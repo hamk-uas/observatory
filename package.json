@@ -1,0 +1,10 @@
+{
+  "name": "observatory-monorepo",
+  "private": true,
+  "scripts": {
+    "build": "pnpm --filter @observatory/stac build"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
