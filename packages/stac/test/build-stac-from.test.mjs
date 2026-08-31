@@ -6,7 +6,6 @@ import { buildSTACFrom, STACCatalog, STACChildNode } from '../dist/index.js';
 test('buildSTACFrom loads the FMI catalog URL', async () => {
   const component = await buildSTACFrom('https://lake.fmi.fi/hiket-stac/catalog.json');
 
-  console.log('component', component);
   assert.ok(component instanceof STACCatalog);
   assert.equal(component.type, 'Catalog');
   assert.equal(component.id, 'hiket-catalog');
@@ -17,7 +16,7 @@ test('catalog children are lazy nodes until get() is called', async () => {
   const catalog = await buildSTACFrom('https://lake.fmi.fi/hiket-stac/catalog.json');
   assert.ok(catalog instanceof STACCatalog);
 
-  const children = catalog.getChildren();
+  const children = catalog.children;
   assert.ok(Array.isArray(children));
 
   for (const node of children) {
@@ -31,13 +30,12 @@ test('catalog child nodes can load a child component', async () => {
   const catalog = await buildSTACFrom('https://lake.fmi.fi/hiket-stac/catalog.json');
   assert.ok(catalog instanceof STACCatalog);
 
-  const [child] = catalog.getChildren();
+  const [child] = catalog.children;
   assert.ok(child);
   assert.equal(child.loaded, false);
 
   const component = await child.get();
 
-  console.log(component);
   assert.equal(child.loaded, true);
   assert.equal(component.href, child.href);
 });

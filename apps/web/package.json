@@ -1,0 +1,23 @@
+{
+  "name": "@observatory/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "comlink": "^4.4.2",
+    "naive-ui": "^2.45.3",
+    "vue": "^3.5.42"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.8",
+    "vite": "^8.2.2",
+    "vite-plugin-comlink": "^5.3.0",
+    "vue-tsc": "^3.3.11"
+  }
+}

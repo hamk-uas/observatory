@@ -1,1 +1,74 @@
 # observatory
+
+A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemporal Asset Catalog) data.
+
+## Packages
+
+- **[`@observatory/stac`](packages/stac)** — a small STAC client that loads a Catalog, Collection, or Feature from a URL and lazily walks the catalog tree.
+- **[`@observatory/web`](apps/web)** — a Vue 3 + Vite demo web app (Naive UI, Comlink web workers) for exercising the monorepo's modules (currently a placeholder "hello world").
+
+## Requirements
+
+- Node.js `>= 22`
+- [pnpm](https://pnpm.io/)
+
+## Getting started
+
+```sh
+pnpm install
+pnpm build
+```
+
+## Scripts
+
+Run from the repository root:
+
+| Script           | Description                                     |
+| ---------------- | ----------------------------------------------- |
+| `pnpm build`     | Build all packages.                             |
+| `pnpm build:web` | Build the STAC package and the demo web app.    |
+| `pnpm dev`       | Start the demo web app dev server (Vite).       |
+| `pnpm typecheck` | Type-check without emitting.                    |
+| `pnpm test`      | Build and run the mocked (offline) unit tests.  |
+
+The `@observatory/stac` package also exposes `pnpm --filter @observatory/stac test:live`, which runs integration tests against a live remote STAC catalog and therefore requires network access.
+
+## Usage
+
+```ts
+import { buildSTACFrom, STACCatalog } from '@observatory/stac';
+
+const component = await buildSTACFrom('https://example.com/catalog.json');
+
+if (component instanceof STACCatalog) {
+  for (const child of component.children) {
+    // Child links are lazy: the network request happens on first get().
+    const resolved = await child.get();
+    console.log(resolved.id, resolved.type);
+  }
+}
+```
+
+## Demo web app
+
+The [`apps/web`](apps/web) package is a Vue 3 + Vite app used to demonstrate the monorepo's modules. It uses [Naive UI](https://www.naiveui.com/) for components and [Comlink](https://github.com/GoogleChromeLabs/comlink) (via [`vite-plugin-comlink`](https://github.com/mathe42/vite-plugin-comlink)) to run computation in web workers off the main thread. It is intentionally minimal for now.
+
+```sh
+pnpm dev            # start the dev server at http://localhost:5173
+pnpm build:web      # produce a production build in apps/web/dist
+```
+
+## Deploying the demo to GitHub Pages
+
+The demo is deployed by the [`Deploy demo to GitHub Pages`](.github/workflows/deploy-pages.yml) workflow, which builds `apps/web` and publishes `apps/web/dist` on every push to `main`.
+
+The app is served from a project subpath (`https://<owner>.github.io/observatory/`), so the Vite `base` is set to `/observatory/` for production builds in [apps/web/vite.config.ts](apps/web/vite.config.ts). **If you rename the repository, update that `base` value to `/<new-repo-name>/`.**
+
+One-time setup you need to do in GitHub:
+
+1. Push this repository to GitHub with the default branch named `main`.
+2. In the repository, open **Settings → Pages**.
+3. Under **Build and deployment → Source**, select **GitHub Actions**.
+4. Push to `main` (or run the workflow manually from the **Actions** tab via **Run workflow**).
+
+After the workflow finishes, the site URL appears in the workflow run's **deploy** job and under **Settings → Pages**.

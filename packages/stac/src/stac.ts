@@ -7,13 +7,20 @@ type STACComponentData = {
     sourceHref?: string;
 };
 
-type STACCatalogData = STACComponentData & {
+type STACCatalogLikeData = STACComponentData & {
     links?: STACLink[];
 };
 
+function toChildNodes(links: STACLink[] | undefined, baseHref: string): STACChildNode[] {
+    return links
+        ?.filter((link): link is STACChildComponentRef => link.rel === 'child')
+        .map(link => new STACChildNode(link, new URL(link.href, baseHref).toString())) ?? [];
+}
+
 // A child entry in a catalog: starts as a link, loads its STACComponent on first get().
 export class STACChildNode {
-    #component?: STACComponent;
+    #component?: Promise<STACComponent>;
+    #loaded = false;
 
     constructor(
         private readonly ref: STACChildComponentRef,
@@ -22,10 +29,19 @@ export class STACChildNode {
 
     get href() { return this.resolvedHref; }
     get title() { return this.ref.title; }
-    get loaded() { return this.#component !== undefined; }
+    get loaded() { return this.#loaded; }
 
     async get(): Promise<STACComponent> {
-        return this.#component ??= await buildSTACFrom(this.resolvedHref);
+        // Cache the in-flight promise so concurrent callers share a single fetch.
+        this.#component ??= buildSTACFrom(this.resolvedHref);
+        try {
+            const component = await this.#component;
+            this.#loaded = true;
+            return component;
+        } catch (error) {
+            this.#component = undefined;
+            throw error;
+        }
     }
 }
 
@@ -43,24 +59,26 @@ export abstract class STACComponent {
     }
 }
 
-// 2. Specific Subclasses with their own unique methods
-export class STACCatalog extends STACComponent {
-    readonly type = 'Catalog';
-    readonly children: STACChildNode[] = [];
+// Shared base for catalog-like components (Catalog and Collection) that hold child links.
+export abstract class STACCatalogLike extends STACComponent {
+    readonly #children: readonly STACChildNode[];
 
-    constructor(data: STACCatalogData) {
+    constructor(data: STACCatalogLikeData) {
         super(data);
-        this.children = data.links
-            ?.filter((link): link is STACChildComponentRef => link.rel === 'child')
-            .map(link => new STACChildNode(link, new URL(link.href, this.href).toString())) ?? [];
+        this.#children = toChildNodes(data.links, this.href);
     }
 
-    getChildren() {
-        return this.children;
+    get children(): readonly STACChildNode[] {
+        return this.#children;
     }
 }
 
-export class STACCollection extends STACComponent {
+// 2. Specific Subclasses with their own unique methods
+export class STACCatalog extends STACCatalogLike {
+    readonly type = 'Catalog';
+}
+
+export class STACCollection extends STACCatalogLike {
     readonly type = 'Collection';
 
     getExtent() {
@@ -85,12 +103,16 @@ export async function buildSTACFrom(href: string): Promise<STACComponent> {
         throw new Error(`Failed to load STAC component from ${sourceHref}: ${response.status} ${response.statusText}`);
     }
 
-    const data = {
-        ...(await response.json() as STACComponentData),
+    const data: STACCatalogLikeData = {
+        ...(await response.json() as STACCatalogLikeData),
         sourceHref,
     };
 
-    switch (data.type as STACComponentType) {
+    if (typeof data.id !== 'string' || data.id.length === 0) {
+        throw new Error(`STAC component from ${sourceHref} is missing a required "id"`);
+    }
+
+    switch (data.type) {
         case "Catalog":
             return new STACCatalog(data);
         case "Collection":

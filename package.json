@@ -1,8 +1,16 @@
 {
   "name": "observatory-monorepo",
   "private": true,
+  "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "build": "pnpm --filter @observatory/stac build"
+    "build": "pnpm --filter @observatory/stac build",
+    "build:web": "pnpm --filter @observatory/stac build && pnpm --filter @observatory/web build",
+    "dev": "pnpm --filter @observatory/web dev",
+    "test": "pnpm --filter @observatory/stac test",
+    "typecheck": "pnpm --filter @observatory/stac typecheck"
   },
   "devDependencies": {
     "rimraf": "^6.1.3",

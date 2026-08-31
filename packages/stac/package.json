@@ -11,9 +11,13 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": ["dist"],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
+    "test": "pnpm run build && node --test test/build-stac-from.unit.test.mjs",
     "test:live": "pnpm run build && node --test test/build-stac-from.test.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"
