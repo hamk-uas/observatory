@@ -1,15 +1,21 @@
-import { createRouter, createWebHashHistory } from 'vue-router';
+import { createRouter, createWebHistory } from 'vue-router';
 
+import { resolveRouterBase } from './i18n';
+import DataView from './views/DataView.vue';
 import DataViewerView from './views/DataViewerView.vue';
-import HomeView from './views/HomeView.vue';
+import PlaceholderView from './views/PlaceholderView.vue';
 
-// Hash history keeps routing client-side across the static /en/, /fi/, /sv/ entry points.
 export const router = createRouter({
-  history: createWebHashHistory(),
+  history: createWebHistory(resolveRouterBase(window.location.pathname)),
   routes: [
-    { component: HomeView, name: 'home', path: '/' },
-    { component: DataViewerView, name: 'data-viewer', path: '/data/:datasetId' },
-    { path: '/:pathMatch(.*)*', redirect: '/' },
+    { name: 'home', path: '/', redirect: '/data/' },
+    { component: DataView, name: 'data', path: '/data/' },
+    { component: DataViewerView, name: 'data-viewer', path: '/data/:datasetId/' },
+    { component: PlaceholderView, meta: { navKey: 'project' }, name: 'project', path: '/project/' },
+    { component: PlaceholderView, meta: { navKey: 'news' }, name: 'news', path: '/news/' },
+    { component: PlaceholderView, meta: { navKey: 'modelling' }, name: 'modelling', path: '/modelling/' },
+    { component: PlaceholderView, meta: { navKey: 'research' }, name: 'research', path: '/research/' },
+    { path: '/:pathMatch(.*)*', redirect: { name: 'data' } },
   ],
   scrollBehavior() {
     return { top: 0 };

@@ -6,6 +6,7 @@
     "jsxImportSource": "vue",
     "types": ["vite/client"],
     "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "noEmit": true
   },

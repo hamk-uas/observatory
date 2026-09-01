@@ -1,4 +1,4 @@
-import type { Locale } from './i18n';
+import type { Locale } from './i18n.ts';
 
 export interface Dataset {
   /** Placeholder card/hero artwork until real imagery is available. */

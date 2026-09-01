@@ -5,9 +5,21 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { comlink } from 'vite-plugin-comlink';
 
-const localePaths = ['en', 'fi', 'sv'] as const;
+import { datasets } from './src/datasets.ts';
 
-function localeAliases() {
+const localePaths = ['en', 'fi', 'sv'] as const;
+const routeDirs = [
+  'data',
+  'project',
+  'news',
+  'modelling',
+  'research',
+  ...datasets.map((dataset) => `data/${dataset.id}`),
+];
+
+// Emits an index.html per locale and per route so history-mode deep links
+// resolve as plain static files (no hash URLs, no server rewrites needed).
+function staticPages() {
   let outDir = '';
 
   return {
@@ -15,20 +27,30 @@ function localeAliases() {
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir);
     },
-    name: 'locale-aliases',
+    name: 'static-pages',
     async writeBundle() {
-      const indexPath = resolve(outDir, 'index.html');
-      const indexHtml = await readFile(indexPath, 'utf8');
+      const indexHtml = await readFile(resolve(outDir, 'index.html'), 'utf8');
+
+      const pages = routeDirs.map((dir) => ({ dir, lang: 'en' }));
 
       for (const locale of localePaths) {
-        const targetPath = resolve(outDir, locale, 'index.html');
+        pages.push({ dir: locale, lang: locale });
+
+        for (const dir of routeDirs) {
+          pages.push({ dir: `${locale}/${dir}`, lang: locale });
+        }
+      }
+
+      for (const { dir, lang } of pages) {
+        const depth = dir.split('/').length;
+        const targetPath = resolve(outDir, dir, 'index.html');
 
         await mkdir(dirname(targetPath), { recursive: true });
         await writeFile(
           targetPath,
           indexHtml
-            .replace('<html lang="en">', `<html lang="${locale}">`)
-            .replaceAll('./assets/', '../assets/'),
+            .replace('<html lang="en">', `<html lang="${lang}">`)
+            .replaceAll('./assets/', `${'../'.repeat(depth)}assets/`),
           'utf8',
         );
       }
@@ -39,7 +61,7 @@ function localeAliases() {
 // Relative base so assets resolve whether Pages serves at the domain root or a /repo/ subpath.
 export default defineConfig({
   base: './',
-  plugins: [comlink(), vue(), localeAliases()],
+  plugins: [comlink(), vue(), staticPages()],
   worker: {
     plugins: () => [comlink()],
   },
