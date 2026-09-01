@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
             class="panel"
             :aria-current="index === activeIndex ? 'page' : undefined"
           >
-            <div class="panel-hero" :style="{ background: dataset.accent }" />
+            <div class="panel-hero" :style="{ backgroundImage: `url(${dataset.image})` }" />
             <h2>{{ dataset.title[locale] }}</h2>
             <p>{{ dataset.description[locale] }}</p>
             <div class="panel-viewer">
@@ -225,8 +225,10 @@ onBeforeUnmount(() => {
 }
 
 .panel-hero {
-  height: 10rem;
+  height: 15rem; /* Taller to accommodate images nicely */
   margin-bottom: 1.25rem;
+  background-size: cover !important; /* Force cover since inline styles will set the url */
+  background-position: center !important;
 }
 
 .panel h2 {

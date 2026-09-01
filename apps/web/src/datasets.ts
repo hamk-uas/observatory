@@ -6,6 +6,7 @@ export interface Dataset {
   description: Record<Locale, string>;
   featured: boolean;
   id: string;
+  image: string;
   title: Record<Locale, string>;
 }
 
@@ -19,6 +20,7 @@ export const datasets: Dataset[] = [
     },
     featured: true,
     id: 'national-carbon-balance',
+    image: '/images/national-land-carbon-balance.jpg',
     title: {
       en: 'National land carbon balance',
       fi: 'Kansallinen maa-alueen hiilitase',
@@ -34,6 +36,7 @@ export const datasets: Dataset[] = [
     },
     featured: false,
     id: 'peatland-fields',
+    image: '/images/peatland-fields.jpg',
     title: {
       en: 'Peatland fields',
       fi: 'Turvepellot',
@@ -49,6 +52,7 @@ export const datasets: Dataset[] = [
     },
     featured: false,
     id: 'peatland-forests',
+    image: '/images/peatland-forests.jpg',
     title: {
       en: 'Peatland forests',
       fi: 'Turvemetsät',
@@ -64,6 +68,7 @@ export const datasets: Dataset[] = [
     },
     featured: false,
     id: 'mineral-soil-fields',
+    image: '/images/mineral-soil-fields.jpg',
     title: {
       en: 'Mineral soil fields',
       fi: 'Kivennäismaapellot',
@@ -79,6 +84,7 @@ export const datasets: Dataset[] = [
     },
     featured: false,
     id: 'mineral-soil-forests',
+    image: '/images/mineral-soil-forests.jpg',
     title: {
       en: 'Mineral soil forests',
       fi: 'Kivennäismaametsät',

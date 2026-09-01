@@ -14,7 +14,9 @@ const cases = datasets.filter((dataset) => !dataset.featured);
       class="card card-featured"
       :to="{ name: 'data-viewer', params: { datasetId: dataset.id } }"
     >
-      <div class="card-image" :style="{ background: dataset.accent }" />
+      <div class="card-image-wrap">
+        <img :src="dataset.image" alt="" class="card-image" />
+      </div>
       <span class="card-label">{{ dataset.title[locale] }}</span>
     </RouterLink>
 
@@ -25,7 +27,9 @@ const cases = datasets.filter((dataset) => !dataset.featured);
         class="card"
         :to="{ name: 'data-viewer', params: { datasetId: dataset.id } }"
       >
-        <div class="card-image" :style="{ background: dataset.accent }" />
+        <div class="card-image-wrap">
+          <img :src="dataset.image" alt="" class="card-image" />
+        </div>
         <span class="card-label">
           {{ messages.caseLabel }}:<br />{{ dataset.title[locale] }}
         </span>
@@ -54,11 +58,11 @@ const cases = datasets.filter((dataset) => !dataset.featured);
 .card {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
   background: #2b3557;
   color: #fff;
   text-decoration: none;
   transition: transform 120ms ease, box-shadow 120ms ease;
+  border: 1px solid #1c2440;
 }
 
 .card:hover,
@@ -67,9 +71,17 @@ const cases = datasets.filter((dataset) => !dataset.featured);
   box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
 }
 
-.card-image {
+.card-image-wrap {
   flex: 1;
-  min-height: 7rem;
+  display: flex;
+  padding: 0.5rem;
+}
+
+.card-image {
+  width: 100%;
+  object-fit: cover;
+  border: 1px solid #fff;
+  min-height: 9rem;
 }
 
 .card-featured .card-image {
@@ -77,8 +89,8 @@ const cases = datasets.filter((dataset) => !dataset.featured);
 }
 
 .card-label {
-  padding: 0.9rem 1rem;
-  font-size: 1rem;
+  padding: 0 1rem 1rem;
+  font-size: 1.1rem;
   font-weight: 600;
   line-height: 1.35;
 }

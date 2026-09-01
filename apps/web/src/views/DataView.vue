@@ -21,7 +21,7 @@ import { messages } from '../i18n';
   min-height: 20rem;
   background:
     linear-gradient(rgb(10 25 12 / 35%), rgb(10 25 12 / 55%)),
-    linear-gradient(165deg, #33552f 0%, #1c3320 45%, #0d1c10 100%);
+    url('/images/main-header.jpg') center/cover;
 }
 
 .hero-banner {
