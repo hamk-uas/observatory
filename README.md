@@ -5,7 +5,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 ## Packages
 
 - **[`@observatory/stac`](packages/stac)** — a small STAC client that loads a Catalog, Collection, or Feature from a URL and lazily walks the catalog tree.
-- **[`@observatory/web`](apps/web)** — a Vue 3 + Vite demo web app (Naive UI, Comlink web workers) for exercising the monorepo's modules (currently a placeholder "hello world").
+- **[`@observatory/web`](apps/web)** — a Vue 3 + Vite web app (Naive UI, Comlink web workers) that currently serves as a demo for HIKET data visualization and may be repurposed in the future.
 
 ## Requirements
 
@@ -26,8 +26,8 @@ Run from the repository root:
 | Script           | Description                                     |
 | ---------------- | ----------------------------------------------- |
 | `pnpm build`     | Build all packages.                             |
-| `pnpm build:web` | Build the STAC package and the demo web app.    |
-| `pnpm dev`       | Start the demo web app dev server (Vite).       |
+| `pnpm build:web` | Build the STAC package and the current web app. |
+| `pnpm dev`       | Start the current web app dev server (Vite).    |
 | `pnpm typecheck` | Type-check without emitting.                    |
 | `pnpm test`      | Build and run the mocked (offline) unit tests.  |
 
@@ -51,7 +51,7 @@ if (component instanceof STACCatalog) {
 
 ## Demo web app
 
-The [`apps/web`](apps/web) package is a Vue 3 + Vite app used to demonstrate the monorepo's modules. It uses [Naive UI](https://www.naiveui.com/) for components and [Comlink](https://github.com/GoogleChromeLabs/comlink) (via [`vite-plugin-comlink`](https://github.com/mathe42/vite-plugin-comlink)) to run computation in web workers off the main thread. It is intentionally minimal for now.
+The [`apps/web`](apps/web) package is a Vue 3 + Vite app that currently acts as a HIKET data-visualization demo built on the monorepo's modules. It uses [Naive UI](https://www.naiveui.com/) for components and [Comlink](https://github.com/GoogleChromeLabs/comlink) (via [`vite-plugin-comlink`](https://github.com/mathe42/vite-plugin-comlink)) to run computation in web workers off the main thread. This role may change in the future.
 
 The build emits localized entry points at `/`, `/en/`, `/fi/`, and `/sv/`, plus a static `index.html` for every in-app route (e.g. `/fi/data/peatland-forests/`), so history-mode URLs (no `#`) deep-link on static hosting without server rewrites. The app selects its language from the current pathname, so those URLs share the same JavaScript application code.
 
@@ -62,7 +62,7 @@ pnpm build:web      # produce a production build in apps/web/dist
 
 ## Deploying the demo to GitHub Pages
 
-The demo is deployed by the [`Deploy demo to GitHub Pages`](.github/workflows/deploy-pages.yml) workflow, which builds `apps/web` and publishes `apps/web/dist` on every push to `main`.
+The current web demo is deployed by the [`Deploy demo to GitHub Pages`](.github/workflows/deploy-pages.yml) workflow, which builds `apps/web` and publishes `apps/web/dist` on every push to `main`.
 
 The Vite `base` is set to `./` (relative) in [apps/web/vite.config.ts](apps/web/vite.config.ts) so assets resolve whether Pages serves the site at the domain root (e.g. `https://<name>.pages.github.io/`) or under a `/<repo>/` subpath. No change is needed if you rename the repository.
 
