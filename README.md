@@ -53,6 +53,8 @@ if (component instanceof STACCatalog) {
 
 The [`apps/web`](apps/web) package is a Vue 3 + Vite app used to demonstrate the monorepo's modules. It uses [Naive UI](https://www.naiveui.com/) for components and [Comlink](https://github.com/GoogleChromeLabs/comlink) (via [`vite-plugin-comlink`](https://github.com/mathe42/vite-plugin-comlink)) to run computation in web workers off the main thread. It is intentionally minimal for now.
 
+The build emits localized entry points at `/`, `/en/`, `/fi/`, and `/sv/`. The app selects its language from the current pathname, so those URLs share the same JavaScript application code.
+
 ```sh
 pnpm dev            # start the dev server at http://localhost:5173
 pnpm build:web      # produce a production build in apps/web/dist
