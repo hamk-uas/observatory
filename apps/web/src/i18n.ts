@@ -63,6 +63,7 @@ export interface UiMessages {
   placeholderBody: string;
   previousDataset: string;
   siteName: string;
+  partnerList: string[];
 }
 
 const uiMessages: Record<Locale, UiMessages> = {
@@ -83,6 +84,13 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Content for this page is under construction.',
     previousDataset: 'Previous dataset',
     siteName: 'HIKET',
+    partnerList: [
+      'HIKET',
+      'University of Helsinki',
+      'Luke',
+      'Finnish Meteorological Institute',
+      'Website: HAMK'
+    ],
   },
   fi: {
     banner: 'Hiilinielujen tietopankki',
@@ -93,7 +101,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     languageName: 'Suomi',
     nav: {
       data: 'Data ja visualisointi',
-      project: 'HIKET-hanke',
+      project: 'HIKET-hanke ↗',
     },
     nextDataset: 'Seuraava aineisto',
     notFound: 'Pyydettyä aineistoa ei löytynyt.',
@@ -101,6 +109,13 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Tämän sivun sisältö on rakenteilla.',
     previousDataset: 'Edellinen aineisto',
     siteName: 'HIKET',
+    partnerList: [
+      'HIKET',
+      'Helsingin yliopisto',
+      'Luke',
+      'Ilmatieteen laitos',
+      'Sivuston toteutus: HAMK'
+    ],
   },
   sv: {
     banner: 'Kunskapsnav för kolsänkor',
@@ -111,7 +126,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     languageName: 'Svenska',
     nav: {
       data: 'Data och visualisering',
-      project: 'HIKET-projektet',
+      project: 'HIKET-projektet ↗',
     },
     nextDataset: 'Nästa dataset',
     notFound: 'Det begärda datasetet hittades inte.',
@@ -119,6 +134,13 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Innehållet på denna sida är under uppbyggnad.',
     previousDataset: 'Föregående dataset',
     siteName: 'HIKET',
+    partnerList: [
+      'HIKET',
+      'Helsingfors universitet',
+      'Luke',
+      'Meteorologiska institutet',
+      'Webbplats: HAMK'
+    ],
   },
 };
 

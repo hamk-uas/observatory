@@ -40,12 +40,6 @@ const navItems: NavItem[] = [
   },
 ];
 
-const partners = [
-  'HIKET',
-  'University of Helsinki',
-  'Luke',
-  'Finnish Meteorological Institute',
-];
 </script>
 
 <template>
@@ -88,7 +82,7 @@ const partners = [
     </main>
 
     <footer class="site-footer" :aria-label="messages.partners">
-      <span v-for="partner of partners" :key="partner" class="partner">
+      <span v-for="partner of messages.partnerList" :key="partner" class="partner">
         {{ partner }}
       </span>
     </footer>
