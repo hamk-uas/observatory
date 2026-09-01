@@ -62,7 +62,7 @@ pnpm build:web      # produce a production build in apps/web/dist
 
 The demo is deployed by the [`Deploy demo to GitHub Pages`](.github/workflows/deploy-pages.yml) workflow, which builds `apps/web` and publishes `apps/web/dist` on every push to `main`.
 
-The app is served from a project subpath (`https://<owner>.github.io/observatory/`), so the Vite `base` is set to `/observatory/` for production builds in [apps/web/vite.config.ts](apps/web/vite.config.ts). **If you rename the repository, update that `base` value to `/<new-repo-name>/`.**
+The Vite `base` is set to `./` (relative) in [apps/web/vite.config.ts](apps/web/vite.config.ts) so assets resolve whether Pages serves the site at the domain root (e.g. `https://<name>.pages.github.io/`) or under a `/<repo>/` subpath. No change is needed if you rename the repository.
 
 One-time setup you need to do in GitHub:
 
