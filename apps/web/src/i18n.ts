@@ -14,7 +14,7 @@ export function resolveLocale(pathname: string): Locale {
 }
 
 // Top-level route segments, used to split a deployment base path from the route.
-export const routeRoots = ['data', 'project', 'news', 'modelling', 'research'];
+export const routeRoots = ['data'];
 
 // App base for history routing: everything up to and including the locale
 // segment, or up to the first route segment when no locale is in the path.
@@ -55,10 +55,7 @@ export interface UiMessages {
   languageName: string;
   nav: {
     data: string;
-    modelling: string;
-    news: string;
     project: string;
-    research: string;
   };
   nextDataset: string;
   notFound: string;
@@ -78,10 +75,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     languageName: 'English',
     nav: {
       data: 'Data & Visualisation',
-      modelling: 'Modelling & scenarios',
-      news: 'News and Media',
-      project: 'HIKET project',
-      research: 'Research',
+      project: 'HIKET project ↗',
     },
     nextDataset: 'Next dataset',
     notFound: 'The requested dataset was not found.',
@@ -99,10 +93,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     languageName: 'Suomi',
     nav: {
       data: 'Data ja visualisointi',
-      modelling: 'Mallinnus ja skenaariot',
-      news: 'Uutiset ja media',
       project: 'HIKET-hanke',
-      research: 'Tutkimus',
     },
     nextDataset: 'Seuraava aineisto',
     notFound: 'Pyydettyä aineistoa ei löytynyt.',
@@ -120,10 +111,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     languageName: 'Svenska',
     nav: {
       data: 'Data och visualisering',
-      modelling: 'Modellering och scenarier',
-      news: 'Nyheter och media',
       project: 'HIKET-projektet',
-      research: 'Forskning',
     },
     nextDataset: 'Nästa dataset',
     notFound: 'Det begärda datasetet hittades inte.',

@@ -6,6 +6,8 @@ import type { RouteLocationRaw } from 'vue-router';
 import { datasets } from './datasets';
 import { buildLocaleHref, locale, locales, messages } from './i18n';
 
+const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastructure-land-use-sector-carbon-sinks';
+
 const route = useRoute();
 
 // Recomputed per navigation so locale switching preserves the current route.
@@ -18,14 +20,14 @@ const localeLinks = computed(() =>
 
 interface NavItem {
   children?: Array<{ key: string; label: string; to: RouteLocationRaw }>;
+  href?: string;
   key: string;
   label: string;
-  to: RouteLocationRaw;
+  to?: RouteLocationRaw;
 }
 
 const navItems: NavItem[] = [
-  { key: 'project', label: messages.nav.project, to: { name: 'project' } },
-  { key: 'news', label: messages.nav.news, to: { name: 'news' } },
+  { href: hiketProjectHref, key: 'project', label: messages.nav.project },
   {
     children: datasets.map((dataset) => ({
       key: dataset.id,
@@ -36,8 +38,6 @@ const navItems: NavItem[] = [
     label: messages.nav.data,
     to: { name: 'data' },
   },
-  { key: 'modelling', label: messages.nav.modelling, to: { name: 'modelling' } },
-  { key: 'research', label: messages.nav.research, to: { name: 'research' } },
 ];
 
 const partners = [
@@ -53,9 +53,12 @@ const partners = [
     <header class="site-header">
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item">
-          <RouterLink class="site-nav-link" :to="item.to">
+          <RouterLink v-if="item.to" class="site-nav-link" :to="item.to">
             {{ item.label }}
           </RouterLink>
+          <a v-else class="site-nav-link" :href="item.href">
+            {{ item.label }}
+          </a>
           <div v-if="item.children" class="dropdown">
             <RouterLink
               v-for="child of item.children"
