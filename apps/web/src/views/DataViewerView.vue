@@ -183,7 +183,7 @@ onBeforeUnmount(() => {
 .back-link {
   display: inline-block;
   margin: 0 0 1.5rem calc((100% - var(--panel)) / 2);
-  color: #2b3557;
+  color: var(--navy-soft);
   font-weight: 600;
   text-decoration: none;
 }
@@ -218,14 +218,16 @@ onBeforeUnmount(() => {
 .panel {
   scroll-snap-align: center;
   scroll-snap-stop: always;
-  padding: 1.5rem;
+  overflow: hidden;
+  padding: 0 0 1.5rem;
   background: #fff;
-  border: 1px solid #dde;
-  border-radius: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 
 .panel-hero {
-  height: 15rem; /* Taller to accommodate images nicely */
+  height: 15rem;
   margin-bottom: 1.25rem;
   background-size: cover !important; /* Force cover since inline styles will set the url */
   background-position: center !important;
@@ -233,20 +235,24 @@ onBeforeUnmount(() => {
 
 .panel h2 {
   margin: 0 0 0.5rem;
-  color: #1c2440;
+  padding: 0 1.5rem;
+  color: var(--navy);
 }
 
 .panel p {
   margin: 0;
+  padding: 0 1.5rem;
+  color: var(--text-muted);
 }
 
 .panel-viewer {
   display: grid;
   place-content: center;
   min-height: 22rem;
-  margin-top: 1.5rem;
-  border: 1px dashed #aab;
-  background: #f7f8fa;
+  margin: 1.5rem 1.5rem 0;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
 }
 
 .arrow {
@@ -259,12 +265,18 @@ onBeforeUnmount(() => {
   height: 2.75rem;
   border: none;
   border-radius: 50%;
-  background: #1c2440;
+  background: var(--navy);
+  box-shadow: var(--shadow-card);
   color: #fff;
   font-size: 1.5rem;
   line-height: 1;
   cursor: pointer;
   transform: translateY(-50%);
+  transition: background 120ms ease;
+}
+
+.arrow:hover:not(:disabled) {
+  background: var(--navy-soft);
 }
 
 .arrow:disabled {
@@ -306,10 +318,12 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   background: #c3c9dd;
   cursor: pointer;
+  transition: background 120ms ease, transform 120ms ease;
 }
 
 .dot.active {
-  background: #1c2440;
+  background: var(--navy);
+  transform: scale(1.25);
 }
 
 .not-found {

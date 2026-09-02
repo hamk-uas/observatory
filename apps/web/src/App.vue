@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import type { RouteLocationRaw } from 'vue-router';
 
@@ -10,12 +10,86 @@ const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastru
 const hiketCatalogHref = 'https://browser.moregeo.it/external/lake.fmi.fi/hiket-stac/catalog.json';
 
 const route = useRoute();
+const friezeRef = ref<HTMLElement | null>(null);
+const friezeTileCount = ref(1);
+const friezeTileHeightPx = ref(40);
+const friezeAspectRatio = 279 / 160;
+const friezeTileHeightRem = 2.5;
+let friezeResizeObserver: ResizeObserver | undefined;
+
+function updateFriezeTileCount() {
+  const width = friezeRef.value?.clientWidth ?? 0;
+  const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const preferredFriezeTileWidth = friezeAspectRatio * friezeTileHeightRem * rootFontSize;
+
+  if (width <= 0 || preferredFriezeTileWidth <= 0) {
+    return;
+  }
+
+  friezeTileCount.value = Math.max(1, Math.round(width / preferredFriezeTileWidth));
+
+  const exactFriezeTileWidth = width / friezeTileCount.value;
+  friezeTileHeightPx.value = exactFriezeTileWidth / friezeAspectRatio;
+}
+
+onMounted(() => {
+  updateFriezeTileCount();
+
+  if (typeof ResizeObserver === 'undefined' || !friezeRef.value) {
+    window.addEventListener('resize', updateFriezeTileCount);
+    return;
+  }
+
+  friezeResizeObserver = new ResizeObserver(updateFriezeTileCount);
+  friezeResizeObserver.observe(friezeRef.value);
+});
+
+onBeforeUnmount(() => {
+  friezeResizeObserver?.disconnect();
+  window.removeEventListener('resize', updateFriezeTileCount);
+});
 
 // Recomputed per navigation so locale switching preserves the current route.
 const localeLinks = computed(() =>
   locales.map((value) => ({
     code: value,
     href: buildLocaleHref(value, route.path),
+  })),
+);
+
+const logoSizeRef = 120;
+
+function computeLogoSize(w: number, h: number, mainH: number | undefined = undefined, ref = logoSizeRef) {
+  let multiplier;
+  
+  if (mainH) {
+    console.log("Got mainH", mainH, "for w", w, "h", h);
+    multiplier = ref * (2 / (mainH * w * (mainH ** 2 + w ** 2))) ** 0.25;
+    if (mainH * multiplier < 61.59) {
+      multiplier = 61.59 / mainH;
+    }
+  } else {
+    multiplier = ref * (2 / (h * w * (h ** 2 + w ** 2))) ** 0.25;
+    if (h * multiplier < 61.59) {
+      multiplier = 61.59 / h;
+    }
+  }
+
+  return {
+    height: Math.round(h * multiplier * 10) / 10,
+    width: Math.round(w * multiplier * 10) / 10,
+  };
+}
+
+const partnerLogos = computed(() =>
+  [
+    { alt: messages.partnerList[1], h: 887, mainH: 604, src: '/images/helsinki-trimmed.png', w: 2473 },
+    { alt: messages.partnerList[2], h: 238.764, src: '/images/luke.svg', w: 356.88 },
+    { alt: messages.partnerList[3], h: 341, src: '/images/fmi-trimmed.png', w: 1859 },
+    { alt: messages.partnerList[4], h: 122, src: '/images/hamk.png', w: 361 },
+  ].map((logo) => ({
+    ...logo,
+    displaySize: computeLogoSize(logo.w, logo.h, logo.mainH),
   })),
 );
 
@@ -56,6 +130,10 @@ const navItems: NavItem[] = [
 <template>
   <div class="app">
     <header class="site-header">
+      <RouterLink class="brand" :to="{ name: 'home' }">
+        <img class="brand-mark" src="/images/hiket-frieze.png" alt="" aria-hidden="true" />
+        <span class="brand-name">{{ messages.siteName }}</span>
+      </RouterLink>
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item">
           <RouterLink v-if="item.to" class="site-nav-link" :to="item.to">
@@ -99,9 +177,35 @@ const navItems: NavItem[] = [
     </main>
 
     <footer class="site-footer" :aria-label="messages.partners">
-      <span v-for="partner of messages.partnerList" :key="partner" class="partner">
-        {{ partner }}
-      </span>
+      <div class="partner-row">
+        <img
+          v-for="logo of partnerLogos"
+          :key="logo.src"
+          class="partner-logo"
+          :src="logo.src"
+          :alt="logo.alt"
+          :width="logo.displaySize.width"
+          :height="logo.displaySize.height"
+          loading="lazy"
+          decoding="async"
+        />
+      </div>
+      <div
+        ref="friezeRef"
+        class="frieze"
+        :style="{ '--frieze-tile-height': `${friezeTileHeightPx}px` }"
+        aria-hidden="true"
+      >
+        <img
+          v-for="tile of friezeTileCount"
+          :key="tile"
+          class="frieze-tile"
+          src="/images/hiket-frieze.png"
+          alt=""
+          loading="lazy"
+          decoding="async"
+        />
+      </div>
     </footer>
   </div>
 </template>
@@ -111,23 +215,48 @@ const navItems: NavItem[] = [
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  font-family: system-ui, sans-serif;
 }
 
 .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.75rem 1.5rem;
-  background: #1c2440;
+  gap: 2rem;
+  padding: 0.65rem 1.5rem;
+  background: rgb(20 27 51 / 92%);
+  backdrop-filter: blur(12px);
   color: #fff;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 8%);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand-mark {
+  display: block;
+  width: auto;
+  height: 2.5rem;
+  object-fit: contain;
+}
+
+.brand-name {
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
 }
 
 .site-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.5rem;
+  gap: 0.5rem;
+  margin-right: auto;
 }
 
 .nav-item {
@@ -135,27 +264,37 @@ const navItems: NavItem[] = [
 }
 
 .site-nav-link {
-  color: inherit;
+  display: inline-block;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-pill);
+  color: rgb(255 255 255 / 85%);
   font-size: 0.9rem;
+  font-weight: 500;
   text-decoration: none;
+  transition: background 120ms ease, color 120ms ease;
 }
 
-.site-nav-link:hover {
-  text-decoration: underline;
+.site-nav-link:hover,
+.site-nav-link:focus-visible,
+.site-nav-link.router-link-active {
+  color: #fff;
+  background: rgb(255 255 255 / 12%);
 }
 
 .dropdown {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 0.35rem);
   left: 0;
   z-index: 10;
   display: none;
   flex-direction: column;
-  min-width: 15rem;
+  min-width: 16rem;
   max-width: calc(100vw - 3rem);
-  padding: 0.5rem 0;
-  background: #1c2440;
-  box-shadow: 0 8px 20px rgb(0 0 0 / 30%);
+  padding: 0.4rem;
+  background: var(--navy-900);
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
 }
 
 /* Hover-driven dropdown is desktop-only; touch users tap through to the grid page. */
@@ -164,11 +303,19 @@ const navItems: NavItem[] = [
   .nav-item:focus-within .dropdown {
     display: flex;
   }
+
+  /* Bridges the hover gap between trigger and menu. */
+  .nav-item:hover::after {
+    content: '';
+    position: absolute;
+    inset: 100% 0 -0.4rem;
+  }
 }
 
 .dropdown-link {
-  padding: 0.55rem 1.1rem;
-  color: #fff;
+  padding: 0.55rem 0.8rem;
+  border-radius: calc(var(--radius-md) - 0.2rem);
+  color: rgb(255 255 255 / 88%);
   font-size: 0.9rem;
   text-decoration: none;
   white-space: nowrap;
@@ -176,23 +323,35 @@ const navItems: NavItem[] = [
 
 .dropdown-link:hover,
 .dropdown-link:focus-visible {
-  background: #2b3557;
+  color: #fff;
+  background: var(--navy-soft);
 }
 
 .language-nav {
   display: flex;
-  gap: 0.75rem;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border: 1px solid rgb(255 255 255 / 15%);
+  border-radius: var(--radius-pill);
 }
 
 .language-nav a {
-  color: inherit;
-  font-size: 0.9rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
+  color: rgb(255 255 255 / 75%);
+  font-size: 0.8rem;
+  font-weight: 600;
   text-decoration: none;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.language-nav a:hover {
+  color: #fff;
 }
 
 .language-nav a[aria-current='page'] {
-  font-weight: 700;
-  text-decoration: underline;
+  color: var(--navy);
+  background: #fff;
 }
 
 .site-main {
@@ -200,18 +359,51 @@ const navItems: NavItem[] = [
 }
 
 .site-footer {
+  margin-top: 3rem;
+  background: var(--navy);
+  color: #fff;
+}
+
+.partner-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 2rem;
-  padding: 1.5rem;
-  background: #fff;
-  border-top: 4px solid #1c2440;
+  gap: 1.1rem 2.2rem;
+  padding: 2rem 1.5rem;
 }
 
-.partner {
-  color: #1c2440;
-  font-weight: 600;
+.partner-logo {
+  display: block;
+  margin: 0.2rem;
+  padding: 0.35rem 0.6rem;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+/* Decorative logo ribbon: the trees stand on the bottom line, as in the brand. */
+.frieze {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  overflow: hidden;
+  height: calc(var(--frieze-tile-height, 2.5rem) + 0.75rem);
+  background: var(--navy-950);
+  border-top: 1px solid rgb(255 255 255 / 12%);
+  border-bottom: 3px solid rgb(255 255 255 / 55%);
+}
+
+.frieze-tile {
+  display: block;
+  flex: none;
+  width: auto;
+  height: var(--frieze-tile-height, 2.5rem);
+}
+
+@media (max-width: 48rem) {
+  .site-header {
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+  }
 }
 </style>

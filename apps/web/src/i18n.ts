@@ -54,9 +54,16 @@ export interface UiMessages {
   datasetsLabel: string;
   dataViewerPlaceholder: string;
   languageName: string;
+  linkedin: {
+    cta: string;
+    description: string;
+    heading: string;
+    note: string;
+  };
   nav: {
     catalog: string;
     data: string;
+    news: string;
     project: string;
   };
   nextDataset: string;
@@ -77,10 +84,17 @@ const uiMessages: Record<Locale, UiMessages> = {
     dataViewerPlaceholder:
       'The interactive data viewer for this dataset is under construction.',
     languageName: 'English',
+    linkedin: {
+      cta: 'Follow HIKET on LinkedIn ↗',
+      description: 'Follow HIKET news and updates on LinkedIn.',
+      heading: 'LinkedIn',
+      note: 'Project updates, events and research highlights are posted on the HIKET LinkedIn page.',
+    },
     nav: {
       catalog: 'Full HIKET catalog ↗',
-      data: 'HIKET data',
-      project: 'Project page ↗',
+      data: 'Data',
+      news: 'News',
+      project: 'Project ↗',
     },
     nextDataset: 'Next dataset',
     notFound: 'The requested dataset was not found.',
@@ -89,7 +103,6 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousDataset: 'Previous dataset',
     siteName: 'HIKET',
     partnerList: [
-      'HIKET',
       'University of Helsinki',
       'Luke',
       'Finnish Meteorological Institute',
@@ -104,10 +117,17 @@ const uiMessages: Record<Locale, UiMessages> = {
     dataViewerPlaceholder:
       'Tämän aineiston interaktiivinen katselin on rakenteilla.',
     languageName: 'Suomi',
+    linkedin: {
+      cta: 'Seuraa HIKETiä LinkedInissä ↗',
+      description: 'Seuraa HIKETin uutisia ja päivityksiä LinkedInissä.',
+      heading: 'LinkedIn',
+      note: 'Hankkeen kuulumiset, tapahtumat ja tutkimusnostot julkaistaan HIKETin LinkedIn-sivulla.',
+    },
     nav: {
       catalog: 'Koko HIKET-katalogi ↗',
-      data: 'HIKET-data',
-      project: 'Hankesivu ↗',
+      data: 'Data',
+      news: 'Uutiset',
+      project: 'Hanke ↗',
     },
     nextDataset: 'Seuraava aineisto',
     notFound: 'Pyydettyä aineistoa ei löytynyt.',
@@ -116,7 +136,6 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousDataset: 'Edellinen aineisto',
     siteName: 'HIKET',
     partnerList: [
-      'HIKET',
       'Helsingin yliopisto',
       'Luke',
       'Ilmatieteen laitos',
@@ -131,10 +150,17 @@ const uiMessages: Record<Locale, UiMessages> = {
     dataViewerPlaceholder:
       'Den interaktiva datavisaren för detta dataset är under uppbyggnad.',
     languageName: 'Svenska',
+    linkedin: {
+      cta: 'Följ HIKET på LinkedIn ↗',
+      description: 'Följ HIKETs nyheter och uppdateringar på LinkedIn.',
+      heading: 'LinkedIn',
+      note: 'Projektets nyheter, evenemang och forskningshöjdpunkter publiceras på HIKETs LinkedIn-sida.',
+    },
     nav: {
       catalog: 'Hela HIKET-katalogen ↗',
-      data: 'HIKET-data',
-      project: 'Projekt sida ↗',
+      data: 'Data',
+      news: 'Nyheter',
+      project: 'Projekt ↗',
     },
     nextDataset: 'Nästa dataset',
     notFound: 'Det begärda datasetet hittades inte.',
@@ -143,7 +169,6 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousDataset: 'Föregående dataset',
     siteName: 'HIKET',
     partnerList: [
-      'HIKET',
       'Helsingfors universitet',
       'Luke',
       'Meteorologiska institutet',

@@ -31,18 +31,19 @@ const cases = datasets.filter((dataset) => !dataset.featured);
           <img :src="dataset.image" alt="" class="card-image" />
         </div>
         <span class="card-label">
-          {{ messages.caseLabel }}:<br />{{ dataset.title[locale] }}
+          <span class="case-chip">{{ messages.caseLabel }}</span>
+          {{ dataset.title[locale] }}
         </span>
       </RouterLink>
     </div>
 
     <a
-      class="card catalog-card"
+      class="catalog-cta"
       href="https://browser.moregeo.it/external/lake.fmi.fi/hiket-stac/catalog.json"
       rel="noreferrer"
       target="_blank"
     >
-      <span class="catalog-card-label">{{ messages.catalogCta }}</span>
+      {{ messages.catalogCta }}
     </a>
   </section>
 </template>
@@ -65,80 +66,108 @@ const cases = datasets.filter((dataset) => !dataset.featured);
 }
 
 .card {
+  position: relative;
   display: flex;
   flex-direction: column;
-  background: #2b3557;
+  overflow: hidden;
+  background: var(--navy);
   color: #fff;
   text-decoration: none;
-  transition: transform 120ms ease, box-shadow 120ms ease;
-  border: 1px solid #1c2440;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
 .card:hover,
 .card:focus-visible {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 25%);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .card-image-wrap {
   flex: 1;
   display: flex;
-  padding: 0.5rem;
+  overflow: hidden;
 }
 
 .card-image {
   width: 100%;
+  min-height: 10rem;
   object-fit: cover;
-  border: 1px solid #fff;
-  min-height: 9rem;
+  transition: transform 300ms ease;
+}
+
+.card:hover .card-image {
+  transform: scale(1.04);
 }
 
 .card-featured .card-image {
-  min-height: 18rem;
+  min-height: 20rem;
+}
+
+/* Legibility gradient behind the label, over the imagery. */
+.card::after {
+  content: '';
+  position: absolute;
+  inset: 40% 0 0;
+  pointer-events: none;
+  background: linear-gradient(rgb(16 22 43 / 0%), rgb(16 22 43 / 85%));
 }
 
 .card-label {
-  padding: 0 1rem 1rem;
-  font-size: 1.1rem;
-  font-weight: 600;
-  line-height: 1.35;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 1rem 1.1rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 40%);
 }
 
-.catalog-card {
-  align-items: center;
-  grid-column: 1 / -1;
-  justify-content: center;
-  min-height: 0;
-  padding: 1rem 1.25rem;
-  background: linear-gradient(180deg, #25314f 0%, #1c2440 100%);
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
-}
-
-.catalog-card:hover,
-.catalog-card:focus-visible {
-  background: linear-gradient(180deg, #2d3a5c 0%, #23304f 100%);
-}
-
-.catalog-card-label {
-  display: block;
-  width: 100%;
-  text-align: center;
-  font-size: 1rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.35;
+.case-chip {
+  padding: 0.15rem 0.6rem;
+  background: var(--green);
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
+  text-shadow: none;
+}
+
+.catalog-cta {
+  grid-column: 1 / -1;
+  justify-self: center;
+  padding: 0.85rem 2.5rem;
+  background: var(--navy);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-card);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: center;
+  text-decoration: none;
+  text-transform: uppercase;
+  transition: background 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.catalog-cta:hover,
+.catalog-cta:focus-visible {
+  background: var(--navy-soft);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card-hover);
 }
 
 @media (max-width: 48rem) {
   .grid,
   .case-grid {
     grid-template-columns: 1fr;
-  }
-
-  .catalog-card {
-    grid-column: auto;
   }
 }
 </style>

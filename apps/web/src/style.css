@@ -1,0 +1,56 @@
+/* Global design tokens and base styles for the HIKET observatory UI. */
+:root {
+  --navy-950: #10162b;
+  --navy-900: #141b33;
+  --navy: #1c2440;
+  --navy-soft: #2b3557;
+  --green: #467535;
+  --green-deep: #2f5327;
+  --surface: #f6f7fa;
+  --border: #e3e7f0;
+  --text: #1d2433;
+  --text-muted: #5a6376;
+  --radius-lg: 1rem;
+  --radius-md: 0.75rem;
+  --radius-pill: 999px;
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 6%), 0 10px 28px rgb(16 24 40 / 12%);
+  --shadow-card-hover: 0 2px 4px rgb(16 24 40 / 8%), 0 16px 40px rgb(16 24 40 / 18%);
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system,
+    'Helvetica Neue', Arial, sans-serif;
+
+  /* HIKET logo ribbon tile, extracted from the official brand banner. */
+  --frieze: url('/images/hiket-frieze.png');
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizelegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--green);
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
