@@ -239,6 +239,22 @@ onBeforeUnmount(() => {
   margin-bottom: 1.25rem;
 }
 
+.panel-hero::before {
+  content: 'AI';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  color: rgb(255 255 255 / 34%);
+  font-size: clamp(2.3rem, 7.5vw, 4rem);
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  text-shadow: 0 1px 8px rgb(16 22 43 / 35%);
+}
+
 .panel-image {
   width: 100%;
   height: 100%;
@@ -248,6 +264,7 @@ onBeforeUnmount(() => {
 .panel-overlay {
   position: absolute;
   inset: 40% 0 0;
+  z-index: 2;
   pointer-events: none;
   background: linear-gradient(rgb(16 22 43 / 0%), rgb(16 22 43 / 85%));
 }
@@ -255,7 +272,7 @@ onBeforeUnmount(() => {
 .panel-title {
   position: absolute;
   inset: auto 0 0;
-  z-index: 1;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: flex-start;

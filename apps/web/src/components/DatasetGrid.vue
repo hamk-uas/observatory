@@ -95,9 +95,26 @@ const cases = datasets.filter((dataset) => !dataset.featured);
 }
 
 .card-image-wrap {
+  position: relative;
   flex: 1;
   display: flex;
   overflow: hidden;
+}
+
+.card-image-wrap::after {
+  content: 'AI';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  color: rgb(255 255 255 / 15%);
+  font-size: clamp(2.3rem, 7.5vw, 4rem);
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  text-shadow: 0 1px 8px rgb(16 22 43 / 5%);
 }
 
 .card-image {
