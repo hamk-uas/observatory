@@ -35,6 +35,15 @@ const cases = datasets.filter((dataset) => !dataset.featured);
         </span>
       </RouterLink>
     </div>
+
+    <a
+      class="card catalog-card"
+      href="https://browser.moregeo.it/external/lake.fmi.fi/hiket-stac/catalog.json"
+      rel="noreferrer"
+      target="_blank"
+    >
+      <span class="catalog-card-label">{{ messages.catalogCta }}</span>
+    </a>
   </section>
 </template>
 
@@ -95,10 +104,41 @@ const cases = datasets.filter((dataset) => !dataset.featured);
   line-height: 1.35;
 }
 
+.catalog-card {
+  align-items: center;
+  grid-column: 1 / -1;
+  justify-content: center;
+  min-height: 0;
+  padding: 1rem 1.25rem;
+  background: linear-gradient(180deg, #25314f 0%, #1c2440 100%);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+}
+
+.catalog-card:hover,
+.catalog-card:focus-visible {
+  background: linear-gradient(180deg, #2d3a5c 0%, #23304f 100%);
+}
+
+.catalog-card-label {
+  display: block;
+  width: 100%;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.35;
+  text-transform: uppercase;
+}
+
 @media (max-width: 48rem) {
   .grid,
   .case-grid {
     grid-template-columns: 1fr;
+  }
+
+  .catalog-card {
+    grid-column: auto;
   }
 }
 </style>

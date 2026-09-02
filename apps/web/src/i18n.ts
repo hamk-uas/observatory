@@ -49,11 +49,13 @@ export const locale = resolveLocale(window.location.pathname);
 
 export interface UiMessages {
   banner: string;
+  catalogCta: string;
   caseLabel: string;
   datasetsLabel: string;
   dataViewerPlaceholder: string;
   languageName: string;
   nav: {
+    catalog: string;
     data: string;
     project: string;
   };
@@ -69,14 +71,16 @@ export interface UiMessages {
 const uiMessages: Record<Locale, UiMessages> = {
   en: {
     banner: 'Knowledge hub on carbon sinks',
+    catalogCta: 'Full HIKET catalog ↗',
     caseLabel: 'CASE',
     datasetsLabel: 'Datasets',
     dataViewerPlaceholder:
       'The interactive data viewer for this dataset is under construction.',
     languageName: 'English',
     nav: {
-      data: 'Data & Visualisation',
-      project: 'HIKET project ↗',
+      catalog: 'Full HIKET catalog ↗',
+      data: 'HIKET data',
+      project: 'Project page ↗',
     },
     nextDataset: 'Next dataset',
     notFound: 'The requested dataset was not found.',
@@ -94,14 +98,16 @@ const uiMessages: Record<Locale, UiMessages> = {
   },
   fi: {
     banner: 'Hiilinielujen tietopankki',
+    catalogCta: 'Koko HIKET-katalogi ↗',
     caseLabel: 'CASE',
     datasetsLabel: 'Aineistot',
     dataViewerPlaceholder:
       'Tämän aineiston interaktiivinen katselin on rakenteilla.',
     languageName: 'Suomi',
     nav: {
-      data: 'Data ja visualisointi',
-      project: 'HIKET-hanke ↗',
+      catalog: 'Koko HIKET-katalogi ↗',
+      data: 'HIKET-data',
+      project: 'Hankesivu ↗',
     },
     nextDataset: 'Seuraava aineisto',
     notFound: 'Pyydettyä aineistoa ei löytynyt.',
@@ -119,14 +125,16 @@ const uiMessages: Record<Locale, UiMessages> = {
   },
   sv: {
     banner: 'Kunskapsnav för kolsänkor',
+    catalogCta: 'Hela HIKET-katalogen ↗',
     caseLabel: 'CASE',
     datasetsLabel: 'Dataset',
     dataViewerPlaceholder:
       'Den interaktiva datavisaren för detta dataset är under uppbyggnad.',
     languageName: 'Svenska',
     nav: {
-      data: 'Data och visualisering',
-      project: 'HIKET-projektet ↗',
+      catalog: 'Hela HIKET-katalogen ↗',
+      data: 'HIKET-data',
+      project: 'Projekt sida ↗',
     },
     nextDataset: 'Nästa dataset',
     notFound: 'Det begärda datasetet hittades inte.',

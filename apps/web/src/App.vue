@@ -7,6 +7,7 @@ import { datasets } from './datasets';
 import { buildLocaleHref, locale, locales, messages } from './i18n';
 
 const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastructure-land-use-sector-carbon-sinks';
+const hiketCatalogHref = 'https://browser.moregeo.it/external/lake.fmi.fi/hiket-stac/catalog.json';
 
 const route = useRoute();
 
@@ -18,8 +19,15 @@ const localeLinks = computed(() =>
   })),
 );
 
+interface NavChildItem {
+  href?: string;
+  key: string;
+  label: string;
+  to?: RouteLocationRaw;
+}
+
 interface NavItem {
-  children?: Array<{ key: string; label: string; to: RouteLocationRaw }>;
+  children?: NavChildItem[];
   href?: string;
   key: string;
   label: string;
@@ -27,17 +35,20 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { href: hiketProjectHref, key: 'project', label: messages.nav.project },
   {
-    children: datasets.map((dataset) => ({
-      key: dataset.id,
-      label: dataset.title[locale],
-      to: { name: 'data-viewer', params: { datasetId: dataset.id } },
-    })),
+    children: [
+      ...datasets.map((dataset) => ({
+        key: dataset.id,
+        label: dataset.title[locale],
+        to: { name: 'data-viewer', params: { datasetId: dataset.id } },
+      })),
+      { href: hiketCatalogHref, key: 'catalog', label: messages.nav.catalog },
+    ],
     key: 'data',
     label: messages.nav.data,
     to: { name: 'data' },
   },
+  { href: hiketProjectHref, key: 'project', label: messages.nav.project }
 ];
 
 </script>
@@ -54,14 +65,20 @@ const navItems: NavItem[] = [
             {{ item.label }}
           </a>
           <div v-if="item.children" class="dropdown">
-            <RouterLink
-              v-for="child of item.children"
-              :key="child.key"
-              class="dropdown-link"
-              :to="child.to"
-            >
-              {{ child.label }}
-            </RouterLink>
+            <template v-for="child of item.children" :key="child.key">
+              <RouterLink v-if="child.to" class="dropdown-link" :to="child.to">
+                {{ child.label }}
+              </RouterLink>
+              <a
+                v-else
+                class="dropdown-link"
+                :href="child.href"
+                rel="noreferrer"
+                target="_blank"
+              >
+                {{ child.label }}
+              </a>
+            </template>
           </div>
         </div>
       </nav>
@@ -130,15 +147,15 @@ const navItems: NavItem[] = [
 .dropdown {
   position: absolute;
   top: 100%;
-  left: 50%;
+  left: 0;
   z-index: 10;
   display: none;
   flex-direction: column;
   min-width: 15rem;
+  max-width: calc(100vw - 3rem);
   padding: 0.5rem 0;
   background: #1c2440;
   box-shadow: 0 8px 20px rgb(0 0 0 / 30%);
-  transform: translateX(-50%);
 }
 
 /* Hover-driven dropdown is desktop-only; touch users tap through to the grid page. */
