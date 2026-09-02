@@ -19,7 +19,7 @@
     'Helvetica Neue', Arial, sans-serif;
 
   /* HIKET logo ribbon tile, extracted from the official brand banner. */
-  --frieze: url('/images/hiket-frieze.png');
+  --frieze: url('/images/hiket-frieze.svg');
 }
 
 * {

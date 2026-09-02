@@ -53,6 +53,9 @@ export interface UiMessages {
   caseLabel: string;
   datasetsLabel: string;
   dataViewerPlaceholder: string;
+  intro: {
+    body: string;
+  };
   languageName: string;
   linkedin: {
     cta: string;
@@ -83,6 +86,9 @@ const uiMessages: Record<Locale, UiMessages> = {
     datasetsLabel: 'Datasets',
     dataViewerPlaceholder:
       'The interactive data viewer for this dataset is under construction.',
+    intro: {
+      body: 'HIKET (Holistic infrastructure for knowledge on land-use sector carbon sinks and emissions tracking) is a joint project of the University of Helsinki, the Finnish Meteorological Institute and the Natural Resources Institute Finland (Luke). It brings together measurements, models and open data to improve understanding of carbon flows and stocks in the land-use sector, reduce the uncertainties in carbon balance estimates, and build a more robust knowledge base for climate policy and decision-making.',
+    },
     languageName: 'English',
     linkedin: {
       cta: 'Follow HIKET on LinkedIn ↗',
@@ -116,6 +122,9 @@ const uiMessages: Record<Locale, UiMessages> = {
     datasetsLabel: 'Aineistot',
     dataViewerPlaceholder:
       'Tämän aineiston interaktiivinen katselin on rakenteilla.',
+    intro: {
+      body: 'HIKET on Helsingin yliopiston, Ilmatieteen laitoksen ja Luonnonvarakeskuksen (Luke) yhteinen hiilinielujen havainnointijärjestelmän kehittämishanke. Se kokoaa yhteen mittaukset, mallit ja avoimen datan vähentääkseen maankäyttösektorin kasvihuonekaasutaseiden epävarmuutta ja vahvistaakseen tietopohjaa ilmastopolitiikan ja päätöksenteon tueksi.',
+    },
     languageName: 'Suomi',
     linkedin: {
       cta: 'Seuraa HIKETiä LinkedInissä ↗',
@@ -149,6 +158,9 @@ const uiMessages: Record<Locale, UiMessages> = {
     datasetsLabel: 'Dataset',
     dataViewerPlaceholder:
       'Den interaktiva datavisaren för detta dataset är under uppbyggnad.',
+    intro: {
+      body: 'HIKET är ett gemensamt projekt mellan Helsingfors universitet, Meteorologiska institutet och Naturresursinstitutet (Luke) för att utveckla ett observationssystem för kolsänkor. Det förenar mätningar, modeller och öppna data för att minska osäkerheten i markanvändningssektorns växthusgasbalanser och stärka kunskapsbasen för klimatpolitik och beslutsfattande.',
+    },
     languageName: 'Svenska',
     linkedin: {
       cta: 'Följ HIKET på LinkedIn ↗',

@@ -13,7 +13,7 @@ const route = useRoute();
 const friezeRef = ref<HTMLElement | null>(null);
 const friezeTileCount = ref(1);
 const friezeTileHeightPx = ref(40);
-const friezeAspectRatio = 279 / 160;
+const friezeAspectRatio = 191.3795 / 120.11268;
 const friezeTileHeightRem = 2.5;
 let friezeResizeObserver: ResizeObserver | undefined;
 
@@ -131,7 +131,7 @@ const navItems: NavItem[] = [
   <div class="app">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
-        <img class="brand-mark" src="/images/hiket-frieze.png" alt="" aria-hidden="true" />
+        <img class="brand-mark" src="/images/hiket-frieze.svg" alt="" aria-hidden="true" />
         <img class="brand-wordmark" src="/images/hiket.png" :alt="messages.siteName" />
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
@@ -200,7 +200,7 @@ const navItems: NavItem[] = [
           v-for="tile of friezeTileCount"
           :key="tile"
           class="frieze-tile"
-          src="/images/hiket-frieze.png"
+          src="/images/hiket-frieze.svg"
           alt=""
           loading="lazy"
           decoding="async"
