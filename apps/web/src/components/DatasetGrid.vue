@@ -70,12 +70,22 @@ const cases = datasets.filter((dataset) => !dataset.featured);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--navy);
+  isolation: isolate;
   color: #fff;
   text-decoration: none;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+/* Underlay carries the background, inset a touch so the image fully covers it on every edge. */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 1.5px;
+  z-index: -1;
+  background: var(--navy);
+  border-radius: var(--radius-lg);
 }
 
 .card:hover,
