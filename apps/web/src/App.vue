@@ -13,22 +13,45 @@ const route = useRoute();
 const friezeRef = ref<HTMLElement | null>(null);
 const friezeTileCount = ref(1);
 const friezeTileHeightPx = ref(40);
-const friezeAspectRatio = 191.3795 / 120.11268;
+const friezeWidthPx = ref(0);
+const friezeTileGapPx = ref(0);
+// Baseline geometry read from hiket-frieze-with-baseline.svg, expressed in tile-viewBox units.
+const friezeTileViewBoxHeight = 120.11268;
+const friezeBaselineStrokeUnits = 4.365;
+const friezeBaselineTickUnits = 24.38181;
+const friezeAspectRatio = 191.3795 / friezeTileViewBoxHeight;
 const friezeTileHeightRem = 2.5;
+const friezeTileGapRem = 0.2625;
 let friezeResizeObserver: ResizeObserver | undefined;
+
+// Scale the baseline stroke and end-tick length to the current tile size.
+const friezeBaselineStrokePx = computed(
+  () => (friezeTileHeightPx.value / friezeTileViewBoxHeight) * friezeBaselineStrokeUnits,
+);
+const friezeBaselineTickPx = computed(
+  () => (friezeTileHeightPx.value / friezeTileViewBoxHeight) * friezeBaselineTickUnits,
+);
 
 function updateFriezeTileCount() {
   const width = friezeRef.value?.clientWidth ?? 0;
   const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const preferredFriezeTileWidth = friezeAspectRatio * friezeTileHeightRem * rootFontSize;
+  const preferredFriezeTileGap = friezeTileGapRem * rootFontSize;
 
   if (width <= 0 || preferredFriezeTileWidth <= 0) {
     return;
   }
 
-  friezeTileCount.value = Math.max(1, Math.round(width / preferredFriezeTileWidth));
+  friezeWidthPx.value = width;
+  friezeTileGapPx.value = preferredFriezeTileGap;
 
-  const exactFriezeTileWidth = width / friezeTileCount.value;
+  friezeTileCount.value = Math.max(
+    1,
+    Math.round((width - preferredFriezeTileGap) / (preferredFriezeTileWidth + preferredFriezeTileGap)),
+  );
+
+  const totalGapWidth = preferredFriezeTileGap * (friezeTileCount.value + 1);
+  const exactFriezeTileWidth = Math.max(0, (width - totalGapWidth) / friezeTileCount.value);
   friezeTileHeightPx.value = exactFriezeTileWidth / friezeAspectRatio;
 }
 
@@ -131,7 +154,7 @@ const navItems: NavItem[] = [
   <div class="app">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
-        <img class="brand-mark" src="/images/hiket-frieze.svg" alt="" aria-hidden="true" />
+        <img class="brand-mark" src="/images/hiket-frieze-with-baseline.svg" alt="" aria-hidden="true" />
         <img class="brand-wordmark" src="/images/hiket.png" :alt="messages.siteName" />
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
@@ -193,7 +216,11 @@ const navItems: NavItem[] = [
       <div
         ref="friezeRef"
         class="frieze"
-        :style="{ '--frieze-tile-height': `${friezeTileHeightPx}px` }"
+        :style="{
+          '--frieze-tile-gap': `${friezeTileGapRem}rem`,
+          '--frieze-tile-height': `${friezeTileHeightPx}px`,
+          '--frieze-baseline-tick': `${friezeBaselineTickPx}px`,
+        }"
         aria-hidden="true"
       >
         <img
@@ -205,6 +232,40 @@ const navItems: NavItem[] = [
           loading="lazy"
           decoding="async"
         />
+        <svg
+          class="frieze-baseline"
+          :viewBox="`0 0 ${friezeWidthPx} ${friezeBaselineTickPx}`"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <line
+            :x1="friezeTileGapPx"
+            :y1="friezeBaselineTickPx / 2"
+            :x2="friezeWidthPx - friezeTileGapPx"
+            :y2="friezeBaselineTickPx / 2"
+            :stroke-width="friezeBaselineStrokePx"
+            stroke="#fff"
+            stroke-linecap="butt"
+          />
+          <line
+            :x1="friezeTileGapPx"
+            :y1="friezeBaselineStrokePx / 2"
+            :x2="friezeTileGapPx"
+            :y2="friezeBaselineTickPx - friezeBaselineStrokePx / 2"
+            :stroke-width="friezeBaselineStrokePx"
+            stroke="#fff"
+            stroke-linecap="round"
+          />
+          <line
+            :x1="friezeWidthPx - friezeTileGapPx"
+            :y1="friezeBaselineStrokePx / 2"
+            :x2="friezeWidthPx - friezeTileGapPx"
+            :y2="friezeBaselineTickPx - friezeBaselineStrokePx / 2"
+            :stroke-width="friezeBaselineStrokePx"
+            stroke="#fff"
+            stroke-linecap="round"
+          />
+        </svg>
       </div>
     </footer>
   </div>
@@ -384,14 +445,17 @@ const navItems: NavItem[] = [
 
 /* Decorative logo ribbon: the trees stand on the bottom line, as in the brand. */
 .frieze {
+  position: relative;
   display: flex;
+  gap: var(--frieze-tile-gap, 0.35rem);
   justify-content: center;
   align-items: flex-end;
   overflow: hidden;
-  height: calc(var(--frieze-tile-height, 2.5rem) + 0.75rem);
+  padding-inline: var(--frieze-tile-gap, 0.35rem);
+  padding-bottom: calc(var(--frieze-baseline-tick, 0px) / 2 + 0.3rem);
+  height: calc(var(--frieze-tile-height, 2.5rem) + 0.75rem + var(--frieze-baseline-tick, 0px) / 2 + 0.3rem);
   background: var(--navy-950);
   border-top: 1px solid rgb(255 255 255 / 12%);
-  border-bottom: 3px solid rgb(255 255 255 / 55%);
 }
 
 .frieze-tile {
@@ -399,6 +463,17 @@ const navItems: NavItem[] = [
   flex: none;
   width: auto;
   height: var(--frieze-tile-height, 2.5rem);
+}
+
+/* Line-terminated baseline drawn to span the full ribbon, matching the brand mark. */
+.frieze-baseline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0.3rem;
+  width: 100%;
+  height: var(--frieze-baseline-tick, 0px);
+  pointer-events: none;
 }
 
 @media (max-width: 48rem) {
