@@ -243,11 +243,6 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform 300ms ease;
-}
-
-.panel:hover .panel-image {
-  transform: scale(1.04);
 }
 
 .panel-overlay {
