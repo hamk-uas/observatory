@@ -132,7 +132,7 @@ const navItems: NavItem[] = [
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
         <img class="brand-mark" src="/images/hiket-frieze.png" alt="" aria-hidden="true" />
-        <span class="brand-name">{{ messages.siteName }}</span>
+        <img class="brand-wordmark" src="/images/hiket.png" :alt="messages.siteName" />
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item">
@@ -246,10 +246,11 @@ const navItems: NavItem[] = [
   object-fit: contain;
 }
 
-.brand-name {
-  font-size: 1.15rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
+.brand-wordmark {
+  display: block;
+  width: auto;
+  height: 1.6rem;
+  object-fit: contain;
 }
 
 .site-nav {
