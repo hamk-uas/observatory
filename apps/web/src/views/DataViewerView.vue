@@ -121,8 +121,14 @@ onBeforeUnmount(() => {
             class="panel"
             :aria-current="index === activeIndex ? 'page' : undefined"
           >
-            <div class="panel-hero" :style="{ backgroundImage: `url(${dataset.image})` }" />
-            <h2>{{ dataset.title[locale] }}</h2>
+            <div class="panel-hero">
+              <img :src="dataset.image" alt="" class="panel-image" />
+              <div class="panel-overlay" />
+              <h2 class="panel-title">
+                <span v-if="!dataset.featured" class="case-chip">{{ messages.caseLabel }}</span>
+                {{ dataset.title[locale] }}
+              </h2>
+            </div>
             <p>{{ dataset.description[locale] }}</p>
             <div class="panel-viewer">
               <n-empty :description="messages.dataViewerPlaceholder" size="large" />
@@ -227,22 +233,62 @@ onBeforeUnmount(() => {
 }
 
 .panel-hero {
+  position: relative;
+  overflow: hidden;
   height: 15rem;
   margin-bottom: 1.25rem;
-  background-size: cover !important; /* Force cover since inline styles will set the url */
-  background-position: center !important;
 }
 
-.panel h2 {
-  margin: 0 0 0.5rem;
-  padding: 0 1.5rem;
-  color: var(--navy);
+.panel-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 300ms ease;
+}
+
+.panel:hover .panel-image {
+  transform: scale(1.04);
+}
+
+.panel-overlay {
+  position: absolute;
+  inset: 40% 0 0;
+  pointer-events: none;
+  background: linear-gradient(rgb(16 22 43 / 0%), rgb(16 22 43 / 85%));
+}
+
+.panel-title {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 1rem 1.1rem;
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 40%);
 }
 
 .panel p {
   margin: 0;
   padding: 0 1.5rem;
   color: var(--text-muted);
+}
+
+.case-chip {
+  padding: 0.15rem 0.6rem;
+  background: var(--green);
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-shadow: none;
 }
 
 .panel-viewer {
