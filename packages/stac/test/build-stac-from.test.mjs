@@ -16,7 +16,7 @@ test('catalog children are lazy nodes until get() is called', async () => {
   const catalog = await buildSTACFrom('https://lake.fmi.fi/hiket-stac/catalog.json');
   assert.ok(catalog instanceof STACCatalog);
 
-  const children = catalog.children;
+  const children = catalog.childNodes;
   assert.ok(Array.isArray(children));
 
   for (const node of children) {
@@ -30,7 +30,7 @@ test('catalog child nodes can load a child component', async () => {
   const catalog = await buildSTACFrom('https://lake.fmi.fi/hiket-stac/catalog.json');
   assert.ok(catalog instanceof STACCatalog);
 
-  const [child] = catalog.children;
+  const [child] = catalog.childNodes;
   assert.ok(child);
   assert.equal(child.loaded, false);
 

@@ -139,8 +139,9 @@ test('catalog resolves relative child links against its own href', async () => {
   });
 
   const catalog = await buildSTACFrom('https://example.com/stac/catalog.json');
-  const children = catalog.children;
+  const children = catalog.childNodes;
 
+  assert.equal(catalog.links.length, 2);
   assert.equal(children.length, 1);
   assert.ok(children[0] instanceof STACChildNode);
   assert.equal(children[0].href, 'https://example.com/stac/child/collection.json');
@@ -163,7 +164,7 @@ test('child nodes lazily load their component', async () => {
   });
 
   const catalog = await buildSTACFrom('https://example.com/catalog.json');
-  const [child] = catalog.children;
+  const [child] = catalog.childNodes;
 
   assert.equal(child.loaded, false);
   const component = await child.get();
@@ -187,7 +188,7 @@ test('concurrent get() calls share a single fetch', async () => {
   });
 
   const catalog = await buildSTACFrom('https://example.com/catalog.json');
-  const [child] = catalog.children;
+  const [child] = catalog.childNodes;
 
   const fetchesBefore = calls.count;
   const [a, b] = await Promise.all([child.get(), child.get()]);
@@ -207,7 +208,7 @@ test('a failed get() can be retried', async () => {
   stubFetch(routes);
 
   const catalog = await buildSTACFrom('https://example.com/catalog.json');
-  const [child] = catalog.children;
+  const [child] = catalog.childNodes;
 
   await assert.rejects(() => child.get());
   assert.equal(child.loaded, false);

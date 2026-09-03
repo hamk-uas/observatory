@@ -1,5 +1,6 @@
 import type { STACLink, STACChildComponentRef, STACComponentType } from './types.js';
 
+/** @internal */
 type STACComponentData = {
     id?: string;
     stac_version?: string;
@@ -7,17 +8,24 @@ type STACComponentData = {
     sourceHref?: string;
 };
 
+/** @internal */
 type STACCatalogLikeData = STACComponentData & {
     links?: STACLink[];
 };
 
-function toChildNodes(links: STACLink[] | undefined, baseHref: string): STACChildNode[] {
+function toChildNodes(links: readonly STACLink[] | undefined, baseHref: string): STACChildNode[] {
     return links
         ?.filter((link): link is STACChildComponentRef => link.rel === 'child')
         .map(link => new STACChildNode(link, new URL(link.href, baseHref).toString())) ?? [];
 }
 
-// A child entry in a catalog: starts as a link, loads its STACComponent on first get().
+/**
+ * Lazy navigation node for a single STAC child link.
+ *
+ * The underlying component is not fetched until {@link STACChildNode.get} is
+ * called for the first time. Concurrent callers share a single in-flight
+ * request; a failed request is cleared so it can be retried.
+ */
 export class STACChildNode {
     #component?: Promise<STACComponent>;
     #loaded = false;
@@ -27,10 +35,14 @@ export class STACChildNode {
         private readonly resolvedHref: string = ref.href,
     ) {}
 
+    /** Resolved absolute URL of the child resource. */
     get href() { return this.resolvedHref; }
+    /** Optional human-readable title from the parent link entry. */
     get title() { return this.ref.title; }
+    /** `true` once a successful {@link get} call has completed. */
     get loaded() { return this.#loaded; }
 
+    /** Fetches and returns the child component, caching the result for subsequent calls. */
     async get(): Promise<STACComponent> {
         // Cache the in-flight promise so concurrent callers share a single fetch.
         this.#component ??= buildSTACFrom(this.resolvedHref);
@@ -45,11 +57,21 @@ export class STACChildNode {
     }
 }
 
-// 1. Abstract Base Class for shared properties and methods
+/**
+ * Abstract base class shared by all STAC component types.
+ *
+ * Concrete subclasses are {@link STACCatalog}, {@link STACCollection}, and
+ * {@link STACFeature}. Use the {@link buildSTACFrom} factory to construct the
+ * correct subclass from a remote URL.
+ */
 export abstract class STACComponent {
+    /** Discriminator matching the STAC spec `type` field. */
     abstract readonly type: STACComponentType;
+    /** STAC specification version string (e.g. `"1.0.0"`). */
     readonly stac_version: string;
+    /** Unique identifier of this component within its catalog. */
     readonly id: string;
+    /** Absolute URL this component was loaded from (library metadata, not a spec field). */
     readonly href: string;
 
     constructor(data: STACComponentData) {
@@ -59,42 +81,59 @@ export abstract class STACComponent {
     }
 }
 
-// Shared base for catalog-like components (Catalog and Collection) that hold child links.
+/**
+ * Abstract base for STAC components that carry a `links` array with child
+ * references — i.e. {@link STACCatalog} and {@link STACCollection}.
+ *
+ * Provides {@link STACCatalogLike.links} for direct spec-field access and
+ * {@link STACCatalogLike.childNodes} as a pre-filtered, lazily-loadable view
+ * of child entries.
+ */
 export abstract class STACCatalogLike extends STACComponent {
-    readonly #children: readonly STACChildNode[];
+    readonly #links: readonly STACLink[];
+    readonly #childNodes: readonly STACChildNode[];
 
     constructor(data: STACCatalogLikeData) {
         super(data);
-        this.#children = toChildNodes(data.links, this.href);
+        this.#links = data.links?.slice() ?? [];
+        this.#childNodes = toChildNodes(this.#links, this.href);
     }
 
-    get children(): readonly STACChildNode[] {
-        return this.#children;
+    /** All links from the raw STAC payload, in their original order. */
+    get links(): readonly STACLink[] {
+        return this.#links;
+    }
+
+    /** Links whose `rel` is `"child"`, wrapped in lazy {@link STACChildNode} instances. */
+    get childNodes(): readonly STACChildNode[] {
+        return this.#childNodes;
     }
 }
 
-// 2. Specific Subclasses with their own unique methods
+/** A top-level STAC Catalog that groups collections or other catalogs. */
 export class STACCatalog extends STACCatalogLike {
     readonly type = 'Catalog';
 }
 
+/** A STAC Collection, typically grouping related features under shared metadata. */
 export class STACCollection extends STACCatalogLike {
     readonly type = 'Collection';
-
-    getExtent() {
-        return {}; // Collection-specific spatial/temporal extent logic
-    }
 }
 
+/** A STAC Feature representing a single spatio-temporal asset (GeoJSON item). */
 export class STACFeature extends STACComponent {
     readonly type = 'Feature';
-
-    getGeometry() {
-        return {}; // Feature-specific GeoJSON geometry logic
-    }
 }
 
-// 3. Factory Function that returns the correct subclass
+/**
+ * Fetches a STAC document from `href` and returns the matching subclass.
+ *
+ * @param href - Absolute URL of a STAC Catalog, Collection, or Feature document.
+ * @returns The appropriate {@link STACCatalog}, {@link STACCollection}, or
+ *   {@link STACFeature} instance.
+ * @throws If the network request fails, the document lacks a required `id`,
+ *   or the `type` field is not a recognised STAC component type.
+ */
 export async function buildSTACFrom(href: string): Promise<STACComponent> {
     const sourceHref = new URL(href).toString();
     const response = await fetch(sourceHref);

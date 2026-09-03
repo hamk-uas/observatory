@@ -59,9 +59,47 @@ function staticPages() {
 }
 
 // Relative base so assets resolve whether Pages serves at the domain root or a /repo/ subpath.
+function serveApiDocs() {
+  const mime: Record<string, string> = {
+    '.css': 'text/css',
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript',
+    '.json': 'application/json',
+    '.png': 'image/png',
+    '.svg': 'image/svg+xml',
+    '.webp': 'image/webp',
+    '.woff2': 'font/woff2',
+  };
+
+  return {
+    name: 'serve-api-docs',
+    configureServer(server: import('vite').ViteDevServer) {
+      // Must run before Vite's HTML middleware to serve TypeDoc's own index.html files.
+      server.middlewares.use(async (req, res, next) => {
+        const url = (req.url ?? '/').split('?')[0];
+        if (!url.startsWith('/api/')) return next();
+
+        const filePath = resolve(
+          server.config.publicDir,
+          (url.endsWith('/') ? `${url}index.html` : url).slice(1),
+        );
+
+        try {
+          const content = await readFile(filePath);
+          const ext = filePath.slice(filePath.lastIndexOf('.'));
+          res.setHeader('Content-Type', mime[ext] ?? 'application/octet-stream');
+          res.end(content);
+        } catch {
+          next();
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [comlink(), vue(), staticPages()],
+  plugins: [comlink(), vue(), staticPages(), serveApiDocs()],
   worker: {
     plugins: () => [comlink()],
   },
