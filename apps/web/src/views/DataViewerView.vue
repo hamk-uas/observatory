@@ -2,9 +2,26 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NEmpty } from 'naive-ui';
+import { buildSTACFrom, STACCollection } from '../../../../packages/stac/src/index.ts';
 
 import { datasets } from '../datasets';
 import { locale, messages } from '../i18n';
+
+interface DebugAssetDatetimeEntry {
+  assetDatetime: string;
+  assetHref: string;
+  assetKey: string;
+  itemHref: string;
+  itemLabel: string;
+}
+
+const tropomiYearlyCollectionHref = 'https://lake.fmi.fi/hiket-stac/fmi/tropomi_stac/tropomi-l3-ch4/collection.json';
+const yearlyItemHrefPattern = /\/ch4-\d{4}\/ch4-\d{4}\.json$/;
+
+function toItemLabel(href: string): string {
+  const match = new URL(href).pathname.match(/ch4-\d{4}\/ch4-\d{4}\.json$/);
+  return match?.[0] ?? href;
+}
 
 // All datasets stay mounted in one deck: swiping only swaps the route param,
 // so state (e.g. data catalogs loaded later) is shared and never reloaded per case.
@@ -12,10 +29,62 @@ const route = useRoute();
 const router = useRouter();
 
 const strip = ref<HTMLElement | null>(null);
+const debugAssetDatetimes = ref<DebugAssetDatetimeEntry[]>([]);
+const debugState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+const debugError = ref('');
 
 const activeIndex = computed(() =>
   datasets.findIndex((dataset) => dataset.id === route.params.datasetId),
 );
+
+async function ensureDebugAssetDatetimesLoaded() {
+  if (debugState.value === 'loading' || debugState.value === 'ready') {
+    return;
+  }
+
+  debugState.value = 'loading';
+  debugError.value = '';
+
+  try {
+    const component = await buildSTACFrom(tropomiYearlyCollectionHref);
+
+    if (!(component instanceof STACCollection)) {
+      throw new Error(`Expected a STAC Collection at ${tropomiYearlyCollectionHref}`);
+    }
+
+    const matchingItems = component.itemNodes.filter((item) => yearlyItemHrefPattern.test(new URL(item.href).pathname));
+    const features = await Promise.all(matchingItems.map((item) => item.get()));
+    const entries = features.flatMap((feature, index) =>
+      feature.dataAssets.flatMap((asset) => {
+        const datetime = asset.properties.datetime;
+
+        if (typeof datetime !== 'string' || datetime.length === 0) {
+          return [];
+        }
+
+        return [{
+          assetDatetime: datetime,
+          assetHref: asset.href,
+          assetKey: asset.key,
+          itemHref: matchingItems[index].href,
+          itemLabel: toItemLabel(matchingItems[index].href),
+        }];
+      }),
+    );
+
+    entries.sort((left, right) =>
+      left.assetDatetime.localeCompare(right.assetDatetime)
+      || left.itemLabel.localeCompare(right.itemLabel)
+      || left.assetKey.localeCompare(right.assetKey),
+    );
+
+    debugAssetDatetimes.value = entries;
+    debugState.value = 'ready';
+  } catch (error) {
+    debugState.value = 'error';
+    debugError.value = error instanceof Error ? error.message : String(error);
+  }
+}
 
 function nearestIndex(): number {
   const container = strip.value;
@@ -88,6 +157,8 @@ watch(activeIndex, (index) => {
 });
 
 onMounted(() => {
+  void ensureDebugAssetDatetimesLoaded();
+
   if (activeIndex.value >= 0) {
     scrollToIndex(activeIndex.value, 'auto');
   }
@@ -131,7 +202,36 @@ onBeforeUnmount(() => {
             </div>
             <p>{{ dataset.description[locale] }}</p>
             <div class="panel-viewer">
-              <n-empty :description="messages.dataViewerPlaceholder" size="large" />
+              <template v-if="index === activeIndex">
+                <div class="debug-panel">
+                  <p class="debug-kicker">Debug</p>
+                  <h3 class="debug-title">TROPOMI yearly asset datetimes</h3>
+                  <p class="debug-copy">
+                    Assets loaded from the CH4 yearly collection item URLs matching
+                    <code>./ch4-YYYY/ch4-YYYY.json</code>.
+                  </p>
+
+                  <p v-if="debugState === 'loading'" class="debug-status">
+                    Loading shared STAC item assets...
+                  </p>
+                  <p v-else-if="debugState === 'error'" class="debug-status debug-status-error">
+                    {{ debugError }}
+                  </p>
+                  <ul v-else-if="debugAssetDatetimes.length > 0" class="debug-list">
+                    <li v-for="entry of debugAssetDatetimes" :key="`${entry.itemHref}:${entry.assetKey}:${entry.assetHref}`" class="debug-item">
+                      <span class="debug-datetime">{{ entry.assetDatetime }}</span>
+                      <span class="debug-separator">•</span>
+                      <span class="debug-item-label">{{ entry.itemLabel }}</span>
+                      <span class="debug-separator">•</span>
+                      <span class="debug-asset-label">{{ entry.assetKey }}</span>
+                    </li>
+                  </ul>
+                  <p v-else class="debug-status">
+                    No matching asset datetimes were found.
+                  </p>
+                </div>
+              </template>
+              <n-empty v-else :description="messages.dataViewerPlaceholder" size="large" />
             </div>
           </article>
         </div>
@@ -305,12 +405,78 @@ onBeforeUnmount(() => {
 
 .panel-viewer {
   display: grid;
-  place-content: center;
   min-height: 22rem;
   margin: 1.5rem 1.5rem 0;
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
+}
+
+.debug-panel {
+  width: 100%;
+  padding: 1.5rem;
+}
+
+.debug-kicker {
+  margin: 0 0 0.35rem;
+  color: var(--green-dark, #2f5d34);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.debug-title {
+  margin: 0;
+  color: var(--navy);
+  font-size: 1rem;
+}
+
+.debug-copy {
+  margin: 0.5rem 0 1rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.debug-status {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.debug-status-error {
+  color: #8a2f2f;
+}
+
+.debug-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.debug-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.8rem 0.95rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.debug-datetime {
+  font-family: ui-monospace, 'SFMono-Regular', 'SF Mono', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.debug-item-label,
+.debug-asset-label,
+.debug-separator {
+  color: var(--text-muted);
 }
 
 .arrow {

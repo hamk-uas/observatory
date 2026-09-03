@@ -15,3 +15,8 @@ export interface STACLink {
 export interface STACChildComponentRef extends STACLink {
     rel: "child";
 }
+
+/** A STAC link whose `rel` field is exactly `"item"`, pointing to a feature within a collection. */
+export interface STACItemComponentRef extends STACLink {
+    rel: "item";
+}

@@ -3,10 +3,12 @@ import test, { afterEach, beforeEach } from 'node:test';
 
 import {
   buildSTACFrom,
+  STACAsset,
   STACCatalog,
   STACCollection,
   STACFeature,
   STACChildNode,
+  STACItemNode,
 } from '../dist/index.js';
 
 const realFetch = globalThis.fetch;
@@ -93,6 +95,50 @@ test('buildSTACFrom dispatches to STACFeature', async () => {
 
   assert.ok(component instanceof STACFeature);
   assert.equal(component.type, 'Feature');
+  assert.equal(component.dataAssets.length, 0);
+});
+
+test('feature collects data assets from its assets dictionary', async () => {
+  stubFetch({
+    'https://example.com/stac/feature.json': {
+      id: 'feat',
+      type: 'Feature',
+      properties: {
+        dataset: 'ch4',
+        datetime: '2020-05-01T00:00:00Z',
+      },
+      assets: {
+        thumbnail: {
+          href: './thumb.png',
+          roles: ['thumbnail'],
+        },
+        dataset: {
+          href: './data.nc',
+          title: 'Dataset',
+          datetime: '2020-05-02T00:00:00Z',
+          roles: ['metadata', 'data'],
+        },
+        metadata: {
+          href: './metadata.json',
+          roles: ['metadata'],
+        },
+      },
+    },
+  });
+
+  const feature = await buildSTACFrom('https://example.com/stac/feature.json');
+
+  assert.ok(feature instanceof STACFeature);
+  assert.equal(feature.dataAssets.length, 1);
+  assert.ok(feature.dataAssets[0] instanceof STACAsset);
+  assert.equal(feature.dataAssets[0].key, 'dataset');
+  assert.equal(feature.dataAssets[0].href, 'https://example.com/stac/data.nc');
+  assert.equal(feature.dataAssets[0].title, 'Dataset');
+  assert.deepEqual(feature.dataAssets[0].roles, ['metadata', 'data']);
+  assert.equal(feature.properties.dataset, 'ch4');
+  assert.equal(feature.dataAssets[0].properties.dataset, 'ch4');
+  assert.equal(feature.dataAssets[0].properties.datetime, '2020-05-02T00:00:00Z');
+  assert.equal(Object.getPrototypeOf(feature.dataAssets[0].properties), feature.properties);
 });
 
 test('buildSTACFrom throws on unsupported type', async () => {
@@ -222,4 +268,109 @@ test('a failed get() can be retried', async () => {
   const component = await child.get();
   assert.ok(component instanceof STACCollection);
   assert.equal(child.loaded, true);
+});
+
+test('collection resolves relative item links against its own href', async () => {
+  stubFetch({
+    'https://example.com/stac/collection.json': {
+      id: 'coll',
+      type: 'Collection',
+      links: [
+        { rel: 'item', href: './items/feature.json', title: 'Feature' },
+        { rel: 'self', href: './collection.json' },
+      ],
+    },
+  });
+
+  const collection = await buildSTACFrom('https://example.com/stac/collection.json');
+
+  assert.ok(collection instanceof STACCollection);
+  assert.equal(collection.itemNodes.length, 1);
+  assert.ok(collection.itemNodes[0] instanceof STACItemNode);
+  assert.equal(collection.itemNodes[0].href, 'https://example.com/stac/items/feature.json');
+  assert.equal(collection.itemNodes[0].title, 'Feature');
+  assert.equal(collection.itemNodes[0].loaded, false);
+});
+
+test('collection item nodes lazily load their feature', async () => {
+  stubFetch({
+    'https://example.com/collection.json': {
+      id: 'coll',
+      type: 'Collection',
+      properties: {
+        dataset: 'ch4',
+        platform: 'sentinel',
+      },
+      links: [{ rel: 'item', href: 'https://example.com/feature.json' }],
+    },
+    'https://example.com/feature.json': {
+      id: 'feat',
+      type: 'Feature',
+      properties: {
+        platform: 'landsat',
+        datetime: '2020-05-01T00:00:00Z',
+      },
+      assets: {
+        dataset: {
+          href: './data.nc',
+          roles: ['data'],
+          dataset: 'co2',
+        },
+      },
+    },
+  });
+
+  const collection = await buildSTACFrom('https://example.com/collection.json');
+
+  assert.ok(collection instanceof STACCollection);
+  const [item] = collection.itemNodes;
+  assert.ok(item);
+  assert.equal(item.loaded, false);
+
+  const component = await item.get();
+
+  assert.equal(item.loaded, true);
+  assert.ok(component instanceof STACFeature);
+  assert.equal(component.href, item.href);
+  assert.equal(component.properties.dataset, 'ch4');
+  assert.equal(component.properties.platform, 'landsat');
+  assert.equal(component.properties.datetime, '2020-05-01T00:00:00Z');
+  assert.equal(Object.getPrototypeOf(component.properties), collection.properties);
+  assert.equal(component.dataAssets[0].properties.dataset, 'co2');
+  assert.equal(component.dataAssets[0].properties.platform, 'landsat');
+  assert.equal(component.dataAssets[0].properties.datetime, '2020-05-01T00:00:00Z');
+  assert.equal(Object.getPrototypeOf(component.dataAssets[0].properties), component.properties);
+});
+
+test('collection item nodes reject non-feature targets and can be retried', async () => {
+  const routes = {
+    'https://example.com/collection.json': {
+      id: 'coll',
+      type: 'Collection',
+      links: [{ rel: 'item', href: 'https://example.com/item.json' }],
+    },
+    'https://example.com/item.json': {
+      id: 'nested',
+      type: 'Collection',
+      links: [],
+    },
+  };
+  stubFetch(routes);
+
+  const collection = await buildSTACFrom('https://example.com/collection.json');
+
+  assert.ok(collection instanceof STACCollection);
+  const [item] = collection.itemNodes;
+
+  await assert.rejects(() => item.get(), /did not resolve to a Feature/);
+  assert.equal(item.loaded, false);
+
+  routes['https://example.com/item.json'] = {
+    id: 'feat',
+    type: 'Feature',
+  };
+
+  const component = await item.get();
+  assert.ok(component instanceof STACFeature);
+  assert.equal(item.loaded, true);
 });

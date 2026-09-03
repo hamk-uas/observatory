@@ -32,11 +32,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build workspace packages
-        run: pnpm --filter @observatory/stac build
-
-      - name: Build demo web app
-        run: pnpm --filter @observatory/web build
+      - name: Build
+        run: pnpm build:web
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

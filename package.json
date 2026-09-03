@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @observatory/stac build && pnpm --filter @observatory/dataloader build",
-    "build:web": "pnpm --filter @observatory/stac build && pnpm --filter @observatory/dataloader build && pnpm --filter @observatory/stac docs && pnpm --filter @observatory/web build",
+    "build:web": "pnpm --filter @observatory/stac build && pnpm --filter @observatory/dataloader build && pnpm --filter @observatory/stac run docs && pnpm --filter @observatory/web build",
     "dev": "pnpm --filter @observatory/web dev",
     "test": "pnpm --filter @observatory/stac test && pnpm --filter @observatory/dataloader test",
     "typecheck": "pnpm --filter @observatory/stac typecheck && pnpm --filter @observatory/dataloader typecheck"

@@ -100,6 +100,13 @@ function serveApiDocs() {
 export default defineConfig({
   base: './',
   plugins: [comlink(), vue(), staticPages(), serveApiDocs()],
+  resolve: {
+    // Point workspace packages directly at source during dev so dist builds are not required.
+    alias: [
+      { find: '@observatory/stac', replacement: resolve(import.meta.dirname, '../../packages/stac/src/index.ts') },
+      { find: '@observatory/dataloader', replacement: resolve(import.meta.dirname, '../../packages/dataloader/src/index.ts') },
+    ],
+  },
   worker: {
     plugins: () => [comlink()],
   },
