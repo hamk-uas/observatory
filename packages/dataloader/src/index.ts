@@ -23,5 +23,16 @@ export async function loadSTAC({ href }: LoadSTACOptions) {
  */
 export class DataLoader {
   #cache = new Map<string, Promise<any>>();
-  function addDataAsset(sourceHref)
+
+  addDataAsset(sourceHref: string): Promise<unknown> {
+    const cached = this.#cache.get(sourceHref);
+
+    if (cached) {
+      return cached;
+    }
+
+    const request = loadSTAC({ href: sourceHref });
+    this.#cache.set(sourceHref, request);
+    return request;
+  }
 }
