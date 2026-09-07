@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/collection-spec/json-schema/collection.json#",
+  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/collection-spec/json-schema/collection.json",
   "title": "STAC Collection Specification",
   "description": "This object represents Collections in a SpatioTemporal Asset Catalog.",
   "allOf": [
@@ -30,13 +30,29 @@
               {
                 "title": "Reference to a JSON Schema",
                 "type": "string",
-                "format": "uri"
+                "format": "uri",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Viittaus JSON-skeemaan"
+                  },
+                  "sv": {
+                    "title": "Referens till ett JSON-schema"
+                  }
+                }
               },
               {
                 "title": "Reference to a core extension",
                 "type": "string"
               }
             ]
+          },
+          "x-i18n": {
+            "fi": {
+              "title": "STAC-laajennukset"
+            },
+            "sv": {
+              "title": "STAC-tillägg"
+            }
           }
         },
         "keywords": {
@@ -44,6 +60,14 @@
           "type": "array",
           "items": {
             "type": "string"
+          },
+          "x-i18n": {
+            "fi": {
+              "title": "Avainsanat"
+            },
+            "sv": {
+              "title": "Nyckelord"
+            }
           }
         },
         "license": {
@@ -108,18 +132,42 @@
                     "type": "array",
                     "oneOf": [
                       {
-                        "minItems":4,
-                        "maxItems":4
+                        "minItems": 4,
+                        "maxItems": 4
                       },
                       {
-                        "minItems":6,
-                        "maxItems":6
+                        "minItems": 6,
+                        "maxItems": 6
                       }
                     ],
                     "items": {
                       "type": "number"
+                    },
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Alueellinen ulottuvuus"
+                      },
+                      "sv": {
+                        "title": "Spatial utsträckning"
+                      }
+                    }
+                  },
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Alueelliset ulottuvuudet"
+                    },
+                    "sv": {
+                      "title": "Spatiala utsträckningar"
                     }
                   }
+                }
+              },
+              "x-i18n": {
+                "fi": {
+                  "title": "Alueellisen ulottuvuuden objekti"
+                },
+                "sv": {
+                  "title": "Spatialt utsträckningsobjekt"
                 }
               }
             },
@@ -145,10 +193,42 @@
                         "null"
                       ],
                       "format": "date-time"
+                    },
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Ajallinen ulottuvuus"
+                      },
+                      "sv": {
+                        "title": "Temporal utsträckning"
+                      }
+                    }
+                  },
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Ajalliset ulottuvuudet"
+                    },
+                    "sv": {
+                      "title": "Temporala utsträckningar"
                     }
                   }
                 }
+              },
+              "x-i18n": {
+                "fi": {
+                  "title": "Ajallisen ulottuvuuden objekti"
+                },
+                "sv": {
+                  "title": "Temporalt utsträckningsobjekt"
+                }
               }
+            }
+          },
+          "x-i18n": {
+            "fi": {
+              "title": "Ulottuvuudet"
+            },
+            "sv": {
+              "title": "Utsträckningar"
             }
           }
         },
@@ -166,11 +246,17 @@
                 "properties": {
                   "min": {
                     "title": "Minimum value",
-                    "type": ["number", "string"]
+                    "type": [
+                      "number",
+                      "string"
+                    ]
                   },
                   "max": {
                     "title": "Maximum value",
-                    "type": ["number", "string"]
+                    "type": [
+                      "number",
+                      "string"
+                    ]
                   }
                 }
               },
@@ -185,7 +271,25 @@
             ]
           }
         }
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "STAC-kokoelma"
+        },
+        "sv": {
+          "title": "STAC-samling"
+        }
       }
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "STAC-kokoelman määrittely",
+      "description": "Tämä objekti edustaa kokoelmia SpatioTemporal Asset Catalog -rakenteessa."
+    },
+    "sv": {
+      "title": "STAC-samlingsspecifikation",
+      "description": "Detta objekt representerar samlingar i en SpatioTemporal Asset Catalog."
     }
   }
 }

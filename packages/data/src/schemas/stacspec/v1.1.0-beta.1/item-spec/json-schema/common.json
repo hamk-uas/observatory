@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.1.0-beta.1/item-spec/json-schema/commonjson",
+  "$id": "https://schemas.stacspec.org/v1.1.0-beta.1/item-spec/json-schema/common.json",
   "title": "STAC Common Metadata",
   "type": "object",
   "description": "This schema includes all common metadata fields.",
@@ -26,5 +26,15 @@
     {
       "$ref": "provider.json"
     }
-  ]
+  ],
+  "x-i18n": {
+    "fi": {
+      "title": "STAC-yhteismetatiedot",
+      "description": "Tämä skeema sisältää kaikki yhteiset metatietokentät."
+    },
+    "sv": {
+      "title": "STAC gemensam metadata",
+      "description": "Detta schema innehåller alla gemensamma metadatafält."
+    }
+  }
 }

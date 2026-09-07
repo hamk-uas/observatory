@@ -1,24 +1,24 @@
 {
-  "$schema":"http://json-schema.org/draft-07/schema#",
-  "$id":"https://schemas.stacspec.org/v1.0.0-beta.2/extensions/projection/json-schema/schema.json#",
-  "title":"Projection Extension",
-  "description":"STAC Projection Extension to a STAC Item",
-  "allOf":[
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/extensions/projection/json-schema/schema.json",
+  "title": "Projection Extension",
+  "description": "STAC Projection Extension to a STAC Item",
+  "allOf": [
     {
       "$ref": "../../../item-spec/json-schema/item.json"
     },
     {
-      "$ref":"#/definitions/proj"
+      "$ref": "#/definitions/proj"
     }
   ],
-  "definitions":{
-    "proj":{
+  "definitions": {
+    "proj": {
       "type": "object",
       "required": [
         "stac_extensions",
         "properties"
       ],
-      "properties":{
+      "properties": {
         "stac_extensions": {
           "type": "array",
           "contains": {
@@ -28,28 +28,28 @@
             ]
           }
         },
-        "properties":{
-          "type":"object",
-          "required":[
+        "properties": {
+          "type": "object",
+          "required": [
             "proj:epsg"
           ],
-          "properties":{
-            "proj:epsg":{
-              "title":"EPSG code",
-              "type":[
+          "properties": {
+            "proj:epsg": {
+              "title": "EPSG code",
+              "type": [
                 "integer",
                 "null"
               ]
             },
-            "proj:wkt2":{
-              "title":"Coordinate Reference System in WKT2 format",
-              "type":[
+            "proj:wkt2": {
+              "title": "Coordinate Reference System in WKT2 format",
+              "type": [
                 "string",
                 "null"
               ]
             },
             "proj:projjson": {
-              "title":"Coordinate Reference System in PROJJSON format",
+              "title": "Coordinate Reference System in PROJJSON format",
               "oneOf": [
                 {
                   "$ref": "https://proj.org/schemas/v0.2/projjson.schema.json"
@@ -59,34 +59,34 @@
                 }
               ]
             },
-            "proj:geometry":{
-              "title":"Geometry",
+            "proj:geometry": {
+              "title": "Geometry",
               "oneOf": [
                 {
                   "$ref": "https://geojson.org/schema/Polygon.json"
                 }
               ]
             },
-            "proj:bbox":{
-              "title":"Extent",
-              "type":"array",
+            "proj:bbox": {
+              "title": "Extent",
+              "type": "array",
               "oneOf": [
                 {
-                  "minItems":4,
-                  "maxItems":4
+                  "minItems": 4,
+                  "maxItems": 4
                 },
                 {
-                  "minItems":6,
-                  "maxItems":6
+                  "minItems": 6,
+                  "maxItems": 6
                 }
               ],
-              "items":{
-                "type":"number"
+              "items": {
+                "type": "number"
               }
             },
-            "proj:centroid":{
-              "title":"Centroid",
-              "type":"object",
+            "proj:centroid": {
+              "title": "Centroid",
+              "type": "object",
               "required": [
                 "lat",
                 "lon"
@@ -104,30 +104,30 @@
                 }
               }
             },
-            "proj:shape":{
-              "title":"Shape",
-              "type":"array",
-              "minItems":2,
-              "maxItems":2,
-              "items":{
-                "type":"integer"
+            "proj:shape": {
+              "title": "Shape",
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer"
               }
             },
-            "proj:transform":{
-              "title":"Transform",
-              "type":"array",
+            "proj:transform": {
+              "title": "Transform",
+              "type": "array",
               "oneOf": [
                 {
-                  "minItems":6,
-                  "maxItems":6
+                  "minItems": 6,
+                  "maxItems": 6
                 },
                 {
-                  "minItems":9,
-                  "maxItems":9
+                  "minItems": 9,
+                  "maxItems": 9
                 }
               ],
-              "items":{
-                "type":"number"
+              "items": {
+                "type": "number"
               }
             }
           }

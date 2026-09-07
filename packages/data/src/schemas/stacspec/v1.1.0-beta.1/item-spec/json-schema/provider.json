@@ -41,7 +41,23 @@
             "format": "iri"
           }
         }
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "Tuottajat"
+        },
+        "sv": {
+          "title": "Leverantörer"
+        }
       }
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Tuottajakentät"
+    },
+    "sv": {
+      "title": "Leverantörsfält"
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/item-spec/json-schema/provider.json#",
+  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/item-spec/json-schema/provider.json",
   "title": "Provider Fields",
   "type": "object",
   "properties": {
@@ -36,7 +36,23 @@
             "format": "url"
           }
         }
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "Tuottajat"
+        },
+        "sv": {
+          "title": "Leverantörer"
+        }
       }
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Tuottajakentät"
+    },
+    "sv": {
+      "title": "Leverantörsfält"
     }
   }
 }

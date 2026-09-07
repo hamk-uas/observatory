@@ -7,13 +7,33 @@
     "title": {
       "title": "Title",
       "description": "A human-readable title describing the entity.",
-      "type": "string"
+      "type": "string",
+      "x-i18n": {
+        "fi": {
+          "title": "Otsikko",
+          "description": "Ihmisluettava otsikko, joka kuvaa entiteettiä."
+        },
+        "sv": {
+          "title": "Titel",
+          "description": "En läsbar titel som beskriver entiteten."
+        }
+      }
     },
     "description": {
       "title": "Description",
       "description": "Detailed multi-line description to fully explain the entity.",
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "x-i18n": {
+        "fi": {
+          "title": "Kuvaus",
+          "description": "Yksityiskohtainen monirivinen kuvaus, joka selittää entiteetin kokonaisuudessaan."
+        },
+        "sv": {
+          "title": "Beskrivning",
+          "description": "Detaljerad flerradig beskrivning som fullständigt förklarar entiteten."
+        }
+      }
     },
     "keywords": {
       "title": "Keywords",
@@ -21,6 +41,16 @@
       "type": "array",
       "items": {
         "type": "string"
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "Avainsanat",
+          "description": "Luettelo entiteettiä kuvaavista avainsanoista."
+        },
+        "sv": {
+          "title": "Nyckelord",
+          "description": "Lista över nyckelord som beskriver entiteten."
+        }
       }
     },
     "roles": {
@@ -28,7 +58,23 @@
       "type": "array",
       "items": {
         "type": "string"
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "Roolit"
+        },
+        "sv": {
+          "title": "Roller"
+        }
       }
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Perustiedot"
+    },
+    "sv": {
+      "title": "Grundläggande beskrivande fält"
     }
   }
 }

@@ -10,6 +10,9 @@ import {
   DataCollection,
   DataFeature,
   DataItemNode,
+  getSTACComponentSchemaInfo,
+  getSTACComponentFieldSchemaInfo,
+  getSTACFieldSchemaInfo,
   STACCatalog,
   STACCollection,
   STACFeature,
@@ -111,7 +114,26 @@ test('buildSTACFrom dispatches to STACCatalog', async () => {
   assert.ok(component instanceof STACCatalog);
   assert.equal(component.type, 'Catalog');
   assert.equal(component.id, 'root');
+  assert.equal(component.description, 'Catalog description');
   assert.equal(component.sourceHref, 'https://example.com/catalog.json');
+});
+
+test('schema metadata exposes component and field titles', () => {
+  const componentInfo = getSTACComponentSchemaInfo('Feature', '1.1.0');
+  const componentFieldInfo = getSTACComponentFieldSchemaInfo('Catalog', '1.1.0', 'description');
+
+  assert.equal(componentInfo?.title, 'STAC Item');
+  assert.equal(componentFieldInfo?.title, 'Description');
+});
+
+test('schema metadata resolves vendored translations by locale', () => {
+  assert.equal(getSTACComponentSchemaInfo('Feature', '1.1.0', 'fi')?.title, 'STAC-kohde');
+  assert.equal(getSTACComponentSchemaInfo('Feature', '1.1.0', 'sv')?.title, 'STAC-objekt');
+  assert.equal(getSTACComponentFieldSchemaInfo('Catalog', '1.1.0', 'description', 'fi')?.title, 'Kuvaus');
+  assert.equal(getSTACComponentFieldSchemaInfo('Catalog', '1.1.0', 'description', 'sv')?.title, 'Beskrivning');
+  assert.equal(getSTACFieldSchemaInfo('1.1.0', 'title', 'fi')?.title, 'Otsikko');
+  // Unknown locale falls back to the canonical English text.
+  assert.equal(getSTACComponentSchemaInfo('Feature', '1.1.0', 'de')?.title, 'STAC Item');
 });
 
 test('buildSTACFrom dispatches to STACCollection', async () => {
@@ -207,6 +229,43 @@ test('buildSTACFrom throws when id is missing', async () => {
     () => buildSTACFrom('https://example.com/no-id.json'),
     /required property 'id'/,
   );
+});
+
+test('buildSTACFrom keeps non-fatal schema mismatches as warnings', async () => {
+  stubFetch({
+    'https://example.com/warn-collection.json': validCollection({
+      providers: [{
+        name: 'Example provider',
+        roles: ['owner'],
+      }],
+    }),
+  });
+
+  const component = await buildSTACFrom('https://example.com/warn-collection.json');
+
+  assert.ok(component instanceof STACCollection);
+  assert.deepEqual(component.validationWarnings, [{
+    message: 'must be equal to one of the allowed values',
+    path: '/providers/0/roles/0',
+  }]);
+  assert.equal(component.providers[0].roles[0], 'owner');
+});
+
+test('buildDataFrom exposes non-fatal schema mismatches on wrapped components', async () => {
+  stubFetch({
+    'https://example.com/warn-collection.json': validCollection({
+      providers: [{
+        name: 'Example provider',
+        roles: ['owner'],
+      }],
+    }),
+  });
+
+  const component = await buildDataFrom('https://example.com/warn-collection.json');
+
+  assert.ok(component instanceof DataCollection);
+  assert.equal(component.validationWarnings.length, 1);
+  assert.equal(component.validationWarnings[0].path, '/providers/0/roles/0');
 });
 
 test('buildSTACFrom throws on a non-ok response', async () => {

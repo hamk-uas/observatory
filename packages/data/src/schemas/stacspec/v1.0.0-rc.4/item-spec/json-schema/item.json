@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.0.0-rc.4/item-spec/json-schema/item.json#",
+  "$id": "https://schemas.stacspec.org/v1.0.0-rc.4/item-spec/json-schema/item.json",
   "title": "STAC Item",
   "type": "object",
   "description": "This object represents the metadata for an item in a SpatioTemporal Asset Catalog.",
@@ -93,7 +93,15 @@
             "stac_version": {
               "title": "STAC version",
               "type": "string",
-              "const": "1.0.0-rc.4"
+              "const": "1.0.0-rc.4",
+              "x-i18n": {
+                "fi": {
+                  "title": "STAC-versio"
+                },
+                "sv": {
+                  "title": "STAC-version"
+                }
+              }
             },
             "stac_extensions": {
               "title": "STAC extensions",
@@ -102,14 +110,40 @@
               "items": {
                 "title": "Reference to a JSON Schema",
                 "type": "string",
-                "format": "iri"
+                "format": "iri",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Viittaus JSON-skeemaan"
+                  },
+                  "sv": {
+                    "title": "Referens till ett JSON-schema"
+                  }
+                }
+              },
+              "x-i18n": {
+                "fi": {
+                  "title": "STAC-laajennukset"
+                },
+                "sv": {
+                  "title": "STAC-tillägg"
+                }
               }
             },
             "id": {
               "title": "Provider ID",
               "description": "Provider item ID",
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "x-i18n": {
+                "fi": {
+                  "title": "Tuottajan tunniste",
+                  "description": "Tuottajan kohdetunniste"
+                },
+                "sv": {
+                  "title": "Leverantörens identifierare",
+                  "description": "Leverantörens objekt-ID"
+                }
+              }
             },
             "links": {
               "title": "Item links",
@@ -117,6 +151,14 @@
               "type": "array",
               "items": {
                 "$ref": "#/definitions/link"
+              },
+              "x-i18n": {
+                "fi": {
+                  "title": "Kohteen linkit"
+                },
+                "sv": {
+                  "title": "Objektets länkar"
+                }
               }
             },
             "assets": {
@@ -178,7 +220,17 @@
                 "title": "Collection ID",
                 "description": "The ID of the STAC Collection this Item references to.",
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "x-i18n": {
+                  "fi": {
+                    "title": "Kokoelman tunniste",
+                    "description": "Sen STAC-kokoelman tunniste, johon tämä kohde viittaa."
+                  },
+                  "sv": {
+                    "title": "Samlingens identifierare",
+                    "description": "ID för den STAC-samling som detta objekt refererar till."
+                  }
+                }
               }
             }
           },
@@ -203,20 +255,52 @@
           "title": "Link reference",
           "type": "string",
           "format": "iri-reference",
-          "minLength": 1
+          "minLength": 1,
+          "x-i18n": {
+            "fi": {
+              "title": "Linkin viite"
+            },
+            "sv": {
+              "title": "Länkreferens"
+            }
+          }
         },
         "rel": {
           "title": "Link relation type",
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "x-i18n": {
+            "fi": {
+              "title": "Linkin suhdetyyppi"
+            },
+            "sv": {
+              "title": "Länkrelationstyp"
+            }
+          }
         },
         "type": {
           "title": "Link type",
-          "type": "string"
+          "type": "string",
+          "x-i18n": {
+            "fi": {
+              "title": "Linkin tyyppi"
+            },
+            "sv": {
+              "title": "Länktyp"
+            }
+          }
         },
         "title": {
           "title": "Link title",
-          "type": "string"
+          "type": "string",
+          "x-i18n": {
+            "fi": {
+              "title": "Linkin otsikko"
+            },
+            "sv": {
+              "title": "Länktitel"
+            }
+          }
         }
       }
     },
@@ -267,6 +351,16 @@
           "$ref": "#/definitions/common_metadata"
         }
       ]
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "STAC-kohde",
+      "description": "Tämä objekti sisältää SpatioTemporal Asset Catalog -kohteen metatiedot."
+    },
+    "sv": {
+      "title": "STAC-objekt",
+      "description": "Detta objekt innehåller metadata för ett objekt i en SpatioTemporal Asset Catalog."
     }
   }
 }

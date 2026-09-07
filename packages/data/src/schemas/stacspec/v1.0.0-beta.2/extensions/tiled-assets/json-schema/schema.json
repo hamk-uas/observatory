@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/extensions/tiled-assets/json-schema/schema.json#",
+  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/extensions/tiled-assets/json-schema/schema.json",
   "title": "Tiled Assets Extension",
   "description": "Tiled Assets Extension to a STAC Item",
   "oneOf": [
@@ -16,7 +16,8 @@
           "$ref": "#/definitions/item-tiles"
         }
       ]
-    }, {
+    },
+    {
       "allOf": [
         {
           "$ref": "../../../catalog-spec/json-schema/catalog.json"
@@ -28,7 +29,8 @@
           "$ref": "#/definitions/catalog-collection-tiles"
         }
       ]
-    }, {
+    },
+    {
       "allOf": [
         {
           "$ref": "../../../collection-spec/json-schema/collection.json"
@@ -114,8 +116,16 @@
     "tile_matrix_link": {
       "type": "object",
       "oneOf": [
-        { "required": ["url"] },
-        { "required": ["well_known_scale_set"] }
+        {
+          "required": [
+            "url"
+          ]
+        },
+        {
+          "required": [
+            "well_known_scale_set"
+          ]
+        }
       ],
       "properties": {
         "url": {

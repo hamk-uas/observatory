@@ -8,5 +8,13 @@
       "type": "string",
       "pattern": "^[\\w\\-\\.\\+]+$"
     }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Lisensointikentät"
+    },
+    "sv": {
+      "title": "Licensieringsfält"
+    }
   }
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/extensions/datacube/json-schema/schema.json#",
+  "$id": "https://schemas.stacspec.org/v1.0.0-beta.2/extensions/datacube/json-schema/schema.json",
   "title": "Data Cube Extension",
   "description": "STAC Data Cube Extension to STAC Items and STAC Collections",
   "oneOf": [
@@ -103,7 +103,9 @@
           }
         ],
         "not": {
-          "required": ["axis"]
+          "required": [
+            "axis"
+          ]
         },
         "properties": {
           "type": {
@@ -225,7 +227,9 @@
           "extent"
         ],
         "not": {
-          "required": ["axis"]
+          "required": [
+            "axis"
+          ]
         },
         "properties": {
           "type": {

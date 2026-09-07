@@ -6,27 +6,75 @@
   "properties": {
     "platform": {
       "title": "Platform",
-      "type": "string"
+      "type": "string",
+      "x-i18n": {
+        "fi": {
+          "title": "Alusta"
+        },
+        "sv": {
+          "title": "Plattform"
+        }
+      }
     },
     "instruments": {
       "title": "Instruments",
       "type": "array",
       "items": {
         "type": "string"
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "Instrumentit"
+        },
+        "sv": {
+          "title": "Instrument"
+        }
       }
     },
     "constellation": {
       "title": "Constellation",
-      "type": "string"
+      "type": "string",
+      "x-i18n": {
+        "fi": {
+          "title": "Konstellaatio"
+        },
+        "sv": {
+          "title": "Konstellation"
+        }
+      }
     },
     "mission": {
       "title": "Mission",
-      "type": "string"
+      "type": "string",
+      "x-i18n": {
+        "fi": {
+          "title": "Missio"
+        },
+        "sv": {
+          "title": "Uppdrag"
+        }
+      }
     },
     "gsd": {
       "title": "Ground Sample Distance",
       "type": "number",
-      "exclusiveMinimum": 0
+      "exclusiveMinimum": 0,
+      "x-i18n": {
+        "fi": {
+          "title": "Maastonäytteenottoväli"
+        },
+        "sv": {
+          "title": "Marksamplingsavstånd"
+        }
+      }
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Instrumenttikentät"
+    },
+    "sv": {
+      "title": "Instrumentfält"
     }
   }
 }

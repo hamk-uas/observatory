@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://schemas.stacspec.org/v1.1.0/item-spec/json-schema/data-values.json#",
+  "$id": "https://schemas.stacspec.org/v1.1.0/item-spec/json-schema/data-values.json",
   "title": "Fields related to data values",
   "type": "object",
   "properties": {
@@ -24,7 +24,15 @@
         "cfloat32",
         "cfloat64",
         "other"
-      ]
+      ],
+      "x-i18n": {
+        "fi": {
+          "title": "Arvojen tietotyyppi"
+        },
+        "sv": {
+          "title": "Värdenas datatyp"
+        }
+      }
     },
     "nodata": {
       "title": "No data value",
@@ -79,6 +87,14 @@
     "unit": {
       "title": "Unit denomination of the data value",
       "type": "string"
+    }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Data-arvoihin liittyvät kentät"
+    },
+    "sv": {
+      "title": "Fält relaterade till datavärden"
     }
   }
 }

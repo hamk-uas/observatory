@@ -37,14 +37,15 @@ const cases = datasets.filter((dataset) => !dataset.featured);
       </RouterLink>
     </div>
 
-    <a
-      class="catalog-cta"
-      href="https://browser.moregeo.it/external/lake.fmi.fi/hiket-stac/catalog.json"
-      rel="noreferrer"
-      target="_blank"
-    >
-      {{ messages.catalogCta }}
-    </a>
+    <section class="catalog-callout">
+      <p class="catalog-copy">{{ messages.catalogDescription }}</p>
+      <RouterLink
+        class="catalog-cta"
+        :to="{ name: 'catalog' }"
+      >
+        {{ messages.catalogCta }}
+      </RouterLink>
+    </section>
   </section>
 </template>
 
@@ -168,7 +169,6 @@ const cases = datasets.filter((dataset) => !dataset.featured);
 }
 
 .catalog-cta {
-  grid-column: 1 / -1;
   justify-self: center;
   padding: 0.85rem 2.5rem;
   background: var(--navy);
@@ -177,10 +177,8 @@ const cases = datasets.filter((dataset) => !dataset.featured);
   color: #fff;
   font-size: 0.95rem;
   font-weight: 600;
-  letter-spacing: 0.05em;
   text-align: center;
   text-decoration: none;
-  text-transform: uppercase;
   transition: background 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
@@ -189,6 +187,24 @@ const cases = datasets.filter((dataset) => !dataset.featured);
   background: var(--navy-soft);
   transform: translateY(-2px);
   box-shadow: var(--shadow-card-hover);
+}
+
+.catalog-callout {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 1rem;
+  justify-items: center;
+  max-width: 54rem;
+  margin: 1rem auto 0;
+  padding: 1rem 0 0;
+  text-align: center;
+}
+
+.catalog-copy {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  line-height: 1.6;
 }
 
 @media (max-width: 48rem) {

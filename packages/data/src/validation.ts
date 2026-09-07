@@ -1,8 +1,6 @@
-import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
-import addFormats from 'ajv-formats';
-import addFormatsDraft2019 from 'ajv-formats-draft2019';
+import type { ErrorObject, ValidateFunction } from 'ajv';
 
-import { stacSchemaEntries, stacSchemaIds } from './schemas.js';
+import { ajv, getComponentSchemaUri, isRegisteredSchemaUri } from './schema-registry.js';
 import type { STACComponentType } from './types.js';
 
 type STACDocument = Record<string, unknown> & {
@@ -11,18 +9,12 @@ type STACDocument = Record<string, unknown> & {
     type: STACComponentType;
 };
 
-const ajv = new Ajv({
-    allErrors: true,
-    strict: false,
-});
-addFormats(ajv);
-addFormatsDraft2019(ajv);
-
-for (const { schema, uri } of stacSchemaEntries) {
-    ajv.addSchema(schema, uri);
-}
-
 const validatorCache = new Map<string, ValidateFunction>();
+
+export interface STACValidationWarning {
+    message: string;
+    path: string;
+}
 
 function formatValidationErrors(errors: ErrorObject[] | null | undefined): string {
     return (errors ?? [])
@@ -33,17 +25,11 @@ function formatValidationErrors(errors: ErrorObject[] | null | undefined): strin
         .join('; ');
 }
 
-function getBaseSchemaUri(type: STACComponentType, stacVersion: string): string {
-    const versionRoot = `https://schemas.stacspec.org/v${stacVersion}`;
-
-    switch (type) {
-        case 'Catalog':
-            return `${versionRoot}/catalog-spec/json-schema/catalog.json`;
-        case 'Collection':
-            return `${versionRoot}/collection-spec/json-schema/collection.json`;
-        case 'Feature':
-            return `${versionRoot}/item-spec/json-schema/item.json`;
-    }
+function toValidationWarnings(errors: ErrorObject[] | null | undefined): readonly STACValidationWarning[] {
+    return (errors ?? []).map((error) => ({
+        message: error.message ?? 'is invalid',
+        path: error.instancePath || '/',
+    }));
 }
 
 function getKnownExtensionSchemaUris(data: Record<string, unknown>): string[] {
@@ -52,7 +38,7 @@ function getKnownExtensionSchemaUris(data: Record<string, unknown>): string[] {
     }
 
     return data.stac_extensions.filter(
-        (extensionUri): extensionUri is string => typeof extensionUri === 'string' && stacSchemaIds.has(extensionUri),
+        (extensionUri): extensionUri is string => typeof extensionUri === 'string' && isRegisteredSchemaUri(extensionUri),
     );
 }
 
@@ -89,7 +75,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function validateLoadedSTACDocument(data: unknown, sourceHref: string): asserts data is STACDocument {
+export function validateLoadedSTACDocument(data: unknown, sourceHref: string): readonly STACValidationWarning[] {
     if (!isRecord(data)) {
         throw new Error(`STAC component from ${sourceHref} is not a JSON object`);
     }
@@ -104,13 +90,25 @@ export function validateLoadedSTACDocument(data: unknown, sourceHref: string): a
         throw new Error(`STAC component from ${sourceHref} is missing a required "stac_version"`);
     }
 
-    const baseSchemaUri = getBaseSchemaUri(type, stacVersion);
-    if (!stacSchemaIds.has(baseSchemaUri)) {
+    if (typeof data.id !== 'string' || data.id.length === 0) {
+        throw new Error(`STAC component from ${sourceHref} failed schema validation: / must have required property 'id'`);
+    }
+
+    const baseSchemaUri = getComponentSchemaUri(type, stacVersion);
+    if (!isRegisteredSchemaUri(baseSchemaUri)) {
         throw new Error(`STAC component from ${sourceHref} uses unsupported STAC version ${stacVersion}`);
     }
 
     const validator = getValidator(baseSchemaUri, getKnownExtensionSchemaUris(data));
     if (!validator(data)) {
-        throw new Error(`STAC component from ${sourceHref} failed schema validation: ${formatValidationErrors(validator.errors)}`);
+        const fatalErrors = (validator.errors ?? []).filter((error) => error.keyword === 'required');
+
+        if (fatalErrors.length > 0) {
+            throw new Error(`STAC component from ${sourceHref} failed schema validation: ${formatValidationErrors(fatalErrors)}`);
+        }
+
+        return toValidationWarnings(validator.errors);
     }
+
+    return [];
 }

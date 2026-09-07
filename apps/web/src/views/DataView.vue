@@ -53,8 +53,13 @@ import { messages } from '../i18n';
 }
 
 @media (max-width: 42rem) {
+  .hero-banner {
+    padding-inline: 1.25rem;
+  }
+
   .hero-banner h1 {
     white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -73,7 +78,7 @@ import { messages } from '../i18n';
 .intro-body {
   margin: 0 auto;
   max-width: 48rem;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 1.05rem;
   line-height: 1.6;
 }

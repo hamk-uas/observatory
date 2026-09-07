@@ -20,5 +20,13 @@
         ]
       }
     }
+  },
+  "x-i18n": {
+    "fi": {
+      "title": "Kanavakenttä"
+    },
+    "sv": {
+      "title": "Bandfält"
+    }
   }
 }

@@ -9,6 +9,7 @@ import { datasets } from './src/datasets.ts';
 
 const localePaths = ['en', 'fi', 'sv'] as const;
 const routeDirs = [
+  'catalog',
   'data',
   'project',
   'news',

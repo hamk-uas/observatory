@@ -1,6 +1,10 @@
 import type { STACLink, STACComponentType } from './types.js';
 
-import { validateLoadedSTACDocument } from './validation.js';
+import { validateLoadedSTACDocument, type STACValidationWarning } from './validation.js';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /** @internal */
 type STACComponentData = {
@@ -8,6 +12,7 @@ type STACComponentData = {
     stac_version?: string;
     type?: STACComponentType;
     sourceHref?: string;
+    validationWarnings?: readonly STACValidationWarning[];
 };
 
 /** @internal */
@@ -30,7 +35,7 @@ type STACFeatureData = STACComponentData & {
 };
 
 function toProperties(properties: STACPropertiesData | undefined): Readonly<Record<string, unknown>> {
-    return { ...(properties ?? {}) };
+    return isRecord(properties) ? { ...properties } : {};
 }
 
 async function loadSTACData(href: string): Promise<STACCollectionData & STACFeatureData> {
@@ -42,11 +47,12 @@ async function loadSTACData(href: string): Promise<STACCollectionData & STACFeat
     }
 
     const rawData = await response.json() as unknown;
-    validateLoadedSTACDocument(rawData, sourceHref);
+    const validationWarnings = validateLoadedSTACDocument(rawData, sourceHref);
 
     const data: STACCollectionData & STACFeatureData = {
         ...(rawData as STACCollectionData & STACFeatureData),
         sourceHref,
+        validationWarnings,
     };
 
     return data;
@@ -72,6 +78,7 @@ export interface STACAsset {
  * correct subclass from a remote URL.
  */
 export abstract class STACComponent {
+    readonly [field: string]: unknown;
     /** Discriminator matching the STAC spec `type` field. */
     abstract readonly type: STACComponentType;
     /** STAC specification version string (e.g. `"1.0.0"`). */
@@ -80,11 +87,16 @@ export abstract class STACComponent {
     readonly id: string;
     /** Absolute URL this component was loaded from (library metadata, not a STAC spec field). */
     readonly sourceHref: string;
+    /** Non-fatal schema mismatches discovered while loading this component. */
+    readonly validationWarnings: readonly STACValidationWarning[];
 
     constructor(data: STACComponentData) {
+        const { sourceHref: _sourceHref, ...rawFields } = data as STACComponentData & Record<string, unknown>;
+        Object.assign(this, rawFields);
         this.stac_version = data.stac_version ?? '1.0.0';
         this.id = data.id ?? '';
         this.sourceHref = data.sourceHref ?? '';
+        this.validationWarnings = data.validationWarnings?.slice() ?? [];
     }
 }
 
@@ -97,7 +109,7 @@ export abstract class STACCatalogLike extends STACComponent {
 
     constructor(data: STACCatalogLikeData) {
         super(data);
-        this.links = data.links?.slice() ?? [];
+        this.links = Array.isArray(data.links) ? data.links.slice() : [];
     }
 }
 
@@ -126,7 +138,7 @@ export class STACFeature extends STACComponent {
     constructor(data: STACFeatureData) {
         super(data);
         this.properties = toProperties(data.properties);
-        this.assets = { ...(data.assets ?? {}) };
+        this.assets = isRecord(data.assets) ? { ...(data.assets as Record<string, STACAsset>) } : {};
     }
 }
 

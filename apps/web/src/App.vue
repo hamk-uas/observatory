@@ -7,7 +7,6 @@ import { datasets } from './datasets';
 import { buildLocaleHref, locale, locales, messages } from './i18n';
 
 const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastructure-land-use-sector-carbon-sinks';
-const hiketCatalogHref = 'https://browser.moregeo.it/external/lake.fmi.fi/hiket-stac/catalog.json';
 
 const route = useRoute();
 const friezeRef = ref<HTMLElement | null>(null);
@@ -76,7 +75,7 @@ onBeforeUnmount(() => {
 const localeLinks = computed(() =>
   locales.map((value) => ({
     code: value,
-    href: buildLocaleHref(value, route.path),
+    href: buildLocaleHref(value, route.path) + route.fullPath.slice(route.path.length),
   })),
 );
 
@@ -139,7 +138,7 @@ const navItems: NavItem[] = [
         label: dataset.title[locale],
         to: { name: 'data-viewer', params: { datasetId: dataset.id } },
       })),
-      { href: hiketCatalogHref, key: 'catalog', label: messages.nav.catalog },
+      { key: 'catalog', label: messages.nav.catalog, to: { name: 'catalog' } },
     ],
     key: 'data',
     label: messages.nav.data,
@@ -159,7 +158,7 @@ const navItems: NavItem[] = [
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item">
-          <RouterLink v-if="item.to" class="site-nav-link" :to="item.to">
+          <RouterLink v-if="item.to" class="site-nav-link" :class="{ 'section-active': item.key === 'data' && (route.name === 'catalog' || route.name === 'data-viewer') }" :to="item.to">
             {{ item.label }}
           </RouterLink>
           <a v-else class="site-nav-link" :href="item.href">
@@ -338,6 +337,7 @@ const navItems: NavItem[] = [
 
 .site-nav-link:hover,
 .site-nav-link:focus-visible,
+.site-nav-link.section-active,
 .site-nav-link.router-link-active {
   color: #fff;
   background: rgb(255 255 255 / 12%);
@@ -380,7 +380,8 @@ const navItems: NavItem[] = [
   color: rgb(255 255 255 / 88%);
   font-size: 0.9rem;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dropdown-link:hover,
@@ -478,8 +479,37 @@ const navItems: NavItem[] = [
 
 @media (max-width: 48rem) {
   .site-header {
-    flex-wrap: wrap;
-    gap: 0.75rem 1rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem 0.75rem;
+    padding: 0.65rem 1rem;
+  }
+
+  .brand {
+    gap: 0.4rem;
+  }
+
+  .brand-mark {
+    height: 2rem;
+  }
+
+  .brand-wordmark {
+    height: 1.25rem;
+  }
+
+  .site-nav {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .language-nav {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .language-nav a {
+    padding: 0.2rem 0.4rem;
+    font-size: 0.8rem;
   }
 }
 </style>
