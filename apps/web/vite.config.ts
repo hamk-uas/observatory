@@ -103,8 +103,7 @@ export default defineConfig({
   resolve: {
     // Point workspace packages directly at source during dev so dist builds are not required.
     alias: [
-      { find: '@observatory/stac', replacement: resolve(import.meta.dirname, '../../packages/stac/src/index.ts') },
-      { find: '@observatory/dataloader', replacement: resolve(import.meta.dirname, '../../packages/dataloader/src/index.ts') },
+      { find: '@observatory/data', replacement: resolve(import.meta.dirname, '../../packages/data/src/index.ts') },
     ],
   },
   worker: {

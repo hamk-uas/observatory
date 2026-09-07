@@ -454,8 +454,8 @@ const navItems: NavItem[] = [
   padding-inline: var(--frieze-tile-gap, 0.35rem);
   padding-bottom: calc(var(--frieze-baseline-tick, 0px) / 2 + 0.3rem);
   height: calc(var(--frieze-tile-height, 2.5rem) + 0.75rem + var(--frieze-baseline-tick, 0px) / 2 + 0.3rem);
-  background: var(--navy-950);
-  border-top: 1px solid rgb(255 255 255 / 12%);
+  /*background: var(--navy-950);  
+  border-top: 1px solid rgb(255 255 255 / 12%);*/
 }
 
 .frieze-tile {

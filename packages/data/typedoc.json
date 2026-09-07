@@ -1,0 +1,13 @@
+{
+  "entryPoints": ["./src/index.ts"],
+  "out": "../../apps/web/public/api/data",
+  "tsconfig": "./tsconfig.json",
+  "name": "@observatory/data",
+  "readme": "none",
+  "includeVersion": true,
+  "excludeInternal": true,
+  "intentionallyNotExported": ["STACComponentData", "STACCatalogLikeData", "STACCollectionData", "STACFeatureData", "DataProperties"],
+  "navigationLinks": {
+    "Observatory": "/"
+  }
+}

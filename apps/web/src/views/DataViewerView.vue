@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NEmpty } from 'naive-ui';
-import { buildSTACFrom, STACCollection } from '../../../../packages/stac/src/index.ts';
+import { buildDataFrom, DataCollection } from '@observatory/data';
 
 import { datasets } from '../datasets';
 import { locale, messages } from '../i18n';
@@ -46,10 +46,10 @@ async function ensureDebugAssetDatetimesLoaded() {
   debugError.value = '';
 
   try {
-    const component = await buildSTACFrom(tropomiYearlyCollectionHref);
+    const component = await buildDataFrom(tropomiYearlyCollectionHref);
 
-    if (!(component instanceof STACCollection)) {
-      throw new Error(`Expected a STAC Collection at ${tropomiYearlyCollectionHref}`);
+    if (!(component instanceof DataCollection)) {
+      throw new Error(`Expected a data Collection at ${tropomiYearlyCollectionHref}`);
     }
 
     const matchingItems = component.itemNodes.filter((item) => yearlyItemHrefPattern.test(new URL(item.href).pathname));
@@ -212,7 +212,7 @@ onBeforeUnmount(() => {
                   </p>
 
                   <p v-if="debugState === 'loading'" class="debug-status">
-                    Loading shared STAC item assets...
+                    Loading shared data item assets...
                   </p>
                   <p v-else-if="debugState === 'error'" class="debug-status debug-status-error">
                     {{ debugError }}

@@ -4,7 +4,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 
 ## Packages
 
-- **[`@observatory/stac`](packages/stac)** — a small STAC client that loads a Catalog, Collection, or Feature from a URL and lazily walks the catalog tree.
+- **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items.
 - **[`@observatory/web`](apps/web)** — a Vue 3 + Vite web app (Naive UI, Comlink web workers) that currently serves as a demo for HIKET data visualization and may be repurposed in the future.
 
 ## Requirements
@@ -26,22 +26,22 @@ Run from the repository root:
 | Script           | Description                                     |
 | ---------------- | ----------------------------------------------- |
 | `pnpm build`     | Build all packages.                             |
-| `pnpm build:web` | Build the STAC package and the current web app. |
+| `pnpm build:web` | Build the data package and the current web app. |
 | `pnpm dev`       | Start the current web app dev server (Vite).    |
 | `pnpm typecheck` | Type-check without emitting.                    |
 | `pnpm test`      | Build and run the mocked (offline) unit tests.  |
 
-The `@observatory/stac` package also exposes `pnpm --filter @observatory/stac test:live`, which runs integration tests against a live remote STAC catalog and therefore requires network access.
+The `@observatory/data` package also exposes `pnpm --filter @observatory/data test:live`, which runs integration tests against a live remote STAC catalog and therefore requires network access.
 
 ## Usage
 
 ```ts
-import { buildSTACFrom, STACCatalog } from '@observatory/stac';
+import { buildDataFrom, DataCatalog } from '@observatory/data';
 
-const component = await buildSTACFrom('https://example.com/catalog.json');
+const component = await buildDataFrom('https://example.com/catalog.json');
 
-if (component instanceof STACCatalog) {
-  for (const child of component.children) {
+if (component instanceof DataCatalog) {
+  for (const child of component.childNodes) {
     // Child links are lazy: the network request happens on first get().
     const resolved = await child.get();
     console.log(resolved.id, resolved.type);
