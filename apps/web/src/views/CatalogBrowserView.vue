@@ -29,6 +29,9 @@ const descriptionElement = ref<HTMLParagraphElement | null>(null);
 const descriptionOverflows = ref(false);
 const mobileTreeOpen = ref(false);
 const activeTab = ref<'contents' | 'metadata' | 'assets'>('contents');
+const browserShellElement = ref<HTMLDivElement | null>(null);
+const treeWidth = ref(320);
+const isResizingTree = ref(false);
 const previousDocumentTitle = document.title;
 const route = useRoute();
 const router = useRouter();
@@ -39,6 +42,83 @@ const tree = useCatalogTree('https://lake.fmi.fi/hiket-stac/catalog.json', {
 });
 const { browserState, browserError, selectedNode, selectedNodeKey, selectedComponent, treeRows, toggleExpanded } = tree;
 const { toDisplayField, toDisplayFields, toDisplayAssets } = createDisplayFields(locale);
+
+const MIN_TREE_WIDTH = 240;
+const MAX_TREE_WIDTH = 560;
+const MIN_DETAILS_WIDTH = 420;
+const SPLITTER_WIDTH = 12;
+const KEYBOARD_RESIZE_STEP = 24;
+
+let resizeStartX = 0;
+let resizeStartWidth = treeWidth.value;
+
+function getMaxTreeWidth() {
+  const shellWidth = browserShellElement.value?.clientWidth ?? window.innerWidth;
+  const available = shellWidth - MIN_DETAILS_WIDTH - SPLITTER_WIDTH;
+  return Math.max(MIN_TREE_WIDTH, Math.min(MAX_TREE_WIDTH, available));
+}
+
+function clampTreeWidth(width: number) {
+  return Math.min(Math.max(width, MIN_TREE_WIDTH), getMaxTreeWidth());
+}
+
+function stopTreeResize() {
+  if (!isResizingTree.value) {
+    return;
+  }
+  isResizingTree.value = false;
+  document.body.style.removeProperty('user-select');
+  document.body.style.removeProperty('cursor');
+  window.removeEventListener('pointermove', onTreeResizePointerMove);
+  window.removeEventListener('pointerup', stopTreeResize);
+}
+
+function onTreeResizePointerMove(event: PointerEvent) {
+  if (!isResizingTree.value) {
+    return;
+  }
+  treeWidth.value = clampTreeWidth(resizeStartWidth + (event.clientX - resizeStartX));
+}
+
+function onTreeResizePointerDown(event: PointerEvent) {
+  if (event.button !== 0) {
+    return;
+  }
+  event.preventDefault();
+  isResizingTree.value = true;
+  resizeStartX = event.clientX;
+  resizeStartWidth = treeWidth.value;
+  document.body.style.userSelect = 'none';
+  document.body.style.cursor = 'col-resize';
+  window.addEventListener('pointermove', onTreeResizePointerMove);
+  window.addEventListener('pointerup', stopTreeResize);
+}
+
+function onTreeResizeKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    treeWidth.value = clampTreeWidth(treeWidth.value - KEYBOARD_RESIZE_STEP);
+    return;
+  }
+  if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    treeWidth.value = clampTreeWidth(treeWidth.value + KEYBOARD_RESIZE_STEP);
+    return;
+  }
+  if (event.key === 'Home') {
+    event.preventDefault();
+    treeWidth.value = MIN_TREE_WIDTH;
+    return;
+  }
+  if (event.key === 'End') {
+    event.preventDefault();
+    treeWidth.value = getMaxTreeWidth();
+  }
+}
+
+function onWindowResize() {
+  treeWidth.value = clampTreeWidth(treeWidth.value);
+}
 
 async function loadRoot() {
   await tree.loadRoot(route.query.node);
@@ -188,9 +268,13 @@ watch([descriptionElement, selectedDescription, descriptionExpanded], ([element]
 onMounted(() => {
   document.title = messages.browser.title;
   void loadRoot();
+  window.addEventListener('resize', onWindowResize);
+  onWindowResize();
 });
 
 onBeforeUnmount(() => {
+  stopTreeResize();
+  window.removeEventListener('resize', onWindowResize);
   document.title = previousDocumentTitle;
 });
 
@@ -219,7 +303,13 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
       <p>{{ browserError }}</p>
       <button class="utility-button" type="button" @click="loadRoot"><RefreshCw :size="16" aria-hidden="true" />{{ messages.browser.retry }}</button>
     </div>
-    <div v-else class="browser-shell">
+    <div
+      v-else
+      ref="browserShellElement"
+      class="browser-shell"
+      :class="{ 'is-resizing': isResizingTree }"
+      :style="{ '--tree-width': `${treeWidth}px` }"
+    >
       <aside id="catalog-tree" class="browser-tree" :class="{ 'is-open': mobileTreeOpen }" :aria-label="messages.browser.tree">
         <div class="tree-header">
           <h2>{{ messages.browser.tree }}</h2>
@@ -268,6 +358,19 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
           </li>
         </ol>
       </aside>
+
+      <div
+        class="tree-divider"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        :aria-label="messages.browser.tree"
+        :aria-valuemin="MIN_TREE_WIDTH"
+        :aria-valuemax="getMaxTreeWidth()"
+        :aria-valuenow="Math.round(treeWidth)"
+        @pointerdown="onTreeResizePointerDown"
+        @keydown="onTreeResizeKeydown"
+      />
 
       <section class="browser-details" :aria-label="messages.browser.details" :aria-busy="selectedNode?.state === 'loading'">
         <nav class="breadcrumbs" :aria-label="messages.browser.breadcrumbs">
@@ -452,7 +555,7 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
 
 .browser-shell {
   display: grid;
-  grid-template-columns: 20rem minmax(0, 1fr);
+  grid-template-columns: var(--tree-width, 20rem) 12px minmax(0, 1fr);
   align-items: start;
   min-height: calc(100dvh - 8rem);
 }
@@ -466,8 +569,53 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
   height: calc(100dvh - 3.8rem);
   min-height: 20rem;
   padding: 1.4rem 0.75rem 1rem;
-  border-right: 1px solid var(--line);
   background: var(--soft);
+}
+
+.tree-divider {
+  position: relative;
+  width: 12px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  background: color-mix(in srgb, var(--soft) 55%, white);
+}
+
+.tree-divider::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+  content: '';
+}
+
+.tree-divider::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 2.75rem;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--navy) 24%, white);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--soft) 85%, white);
+  opacity: 0.8;
+  content: '';
+}
+
+.tree-divider:hover::after,
+.tree-divider:focus-visible::after,
+.browser-shell.is-resizing .tree-divider::after {
+  background: var(--green);
+  opacity: 1;
+}
+
+.tree-divider:focus-visible {
+  outline: 2px solid var(--green-border);
+  outline-offset: -2px;
 }
 
 .tree-header {
@@ -1146,7 +1294,7 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
 
 @media (max-width: 64rem) {
   .browser-shell {
-    grid-template-columns: 17rem minmax(0, 1fr);
+    grid-template-columns: clamp(15rem, 32vw, var(--tree-width, 17rem)) 12px minmax(0, 1fr);
   }
 
   .breadcrumbs,
@@ -1193,6 +1341,10 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
 
   .browser-shell {
     grid-template-columns: 1fr;
+  }
+
+  .tree-divider {
+    display: none;
   }
 
   .browser-tree {

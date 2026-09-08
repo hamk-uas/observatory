@@ -127,7 +127,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       note: 'Project updates, events and research highlights are posted on the HIKET LinkedIn page.',
     },
     nav: {
-      catalog: 'Browse STAC catalog',
+      catalog: 'HIKET STAC catalog',
       data: 'Data',
       news: 'News',
       project: 'Project ↗',
