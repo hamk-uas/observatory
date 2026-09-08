@@ -18,6 +18,7 @@ interface DisplayLink {
   iconHref?: string;
   key: string;
   node: BrowserNode;
+  pathLabel?: string;
   title: string;
   typeLabel: string;
   warningCount: number;
@@ -32,6 +33,9 @@ const activeTab = ref<'contents' | 'metadata' | 'assets'>('contents');
 const browserShellElement = ref<HTMLDivElement | null>(null);
 const treeWidth = ref(320);
 const isResizingTree = ref(false);
+const recursiveSearchEnabled = ref(false);
+const recursiveSearchResults = ref<DisplayLink[]>([]);
+const isSearchingCatalog = ref(false);
 const previousDocumentTitle = document.title;
 const route = useRoute();
 const router = useRouter();
@@ -51,6 +55,7 @@ const KEYBOARD_RESIZE_STEP = 24;
 
 let resizeStartX = 0;
 let resizeStartWidth = treeWidth.value;
+let searchGeneration = 0;
 
 function getMaxTreeWidth() {
   const shellWidth = browserShellElement.value?.clientWidth ?? window.innerWidth;
@@ -123,6 +128,9 @@ function onWindowResize() {
 async function loadRoot() {
   await tree.loadRoot(route.query.node);
   await tree.selectPath(route.query.node);
+  if (recursiveSearchEnabled.value && contentFilter.value.trim()) {
+    await refreshRecursiveSearch();
+  }
 }
 
 function openNode(node: BrowserNode) {
@@ -130,20 +138,66 @@ function openNode(node: BrowserNode) {
   return tree.openNode(node);
 }
 
+function toDisplayLink(node: BrowserNode, path?: BrowserNode[]): DisplayLink {
+  return {
+    description: node.component ? getString(getComponentRecord(node.component), 'description') : undefined,
+    iconHref: getComponentIconHref(node.component),
+    key: node.key,
+    node,
+    pathLabel: path && path.length > 1 ? path.slice(0, -1).map(segment => segment.label).join(' / ') : undefined,
+    title: node.component ? getComponentTitle(node.component) : node.label,
+    typeLabel: node.component?.type ?? node.kind,
+    warningCount: node.component?.validationWarnings.length ?? 0,
+  };
+}
+
 function toDisplayLinks(node: BrowserNode | null): DisplayLink[] {
   if (!node?.component) {
     return [];
   }
 
-  return node.children.map((child) => ({
-    description: child.component ? getString(getComponentRecord(child.component), 'description') : undefined,
-    iconHref: getComponentIconHref(child.component),
-    key: child.key,
-    node: child,
-    title: child.component ? getComponentTitle(child.component) : child.label,
-    typeLabel: child.component?.type ?? child.kind,
-    warningCount: child.component?.validationWarnings.length ?? 0,
-  }));
+  return node.children.map(child => toDisplayLink(child));
+}
+
+function matchesCatalogSearch(node: BrowserNode, query: string) {
+  if (!node.component) {
+    return false;
+  }
+
+  const record = getComponentRecord(node.component);
+  const description = getString(record, 'description') ?? '';
+  return [
+    getComponentTitle(node.component),
+    description,
+    node.component.id,
+    node.component.type,
+    node.component.href,
+  ].join(' ').toLocaleLowerCase(locale).includes(query);
+}
+
+async function refreshRecursiveSearch() {
+  const query = contentFilter.value.trim();
+  const generation = ++searchGeneration;
+  if (!query || !recursiveSearchEnabled.value) {
+    recursiveSearchResults.value = [];
+    isSearchingCatalog.value = false;
+    return;
+  }
+
+  isSearchingCatalog.value = true;
+  recursiveSearchResults.value = [];
+  try {
+    const normalizedQuery = query.toLocaleLowerCase(locale);
+    const results = await tree.search(node => matchesCatalogSearch(node, normalizedQuery), selectedNode.value);
+    if (generation !== searchGeneration) {
+      return;
+    }
+    recursiveSearchResults.value = results.map(result => toDisplayLink(result.node, result.path));
+  } finally {
+    if (generation === searchGeneration) {
+      isSearchingCatalog.value = false;
+    }
+  }
 }
 
 const selectedSchemaInfo = computed(() => selectedComponent.value
@@ -211,12 +265,18 @@ const selectedProperties = computed<DisplayField[]>(() => {
 const selectedChildren = computed<DisplayLink[]>(() => toDisplayLinks(selectedNode.value));
 const selectedAssets = computed<DisplayAsset[]>(() => selectedComponent.value ? toDisplayAssets(selectedComponent.value) : []);
 const hasActiveContentFilter = computed(() => contentFilter.value.trim().length > 0);
+const hasActiveRecursiveSearch = computed(() => recursiveSearchEnabled.value && hasActiveContentFilter.value);
 const filteredChildren = computed(() => {
   const query = contentFilter.value.trim().toLocaleLowerCase(locale);
+  if (!query) {
+    return selectedChildren.value;
+  }
+
   return selectedChildren.value.filter((child) =>
     `${child.title} ${child.description ?? ''} ${child.typeLabel}`.toLocaleLowerCase(locale).includes(query),
   );
 });
+const visibleContents = computed(() => hasActiveRecursiveSearch.value ? recursiveSearchResults.value : filteredChildren.value);
 const breadcrumbs = computed(() => {
   const path: BrowserNode[] = [];
   let current = selectedNode.value;
@@ -227,7 +287,7 @@ const breadcrumbs = computed(() => {
   return path;
 });
 const tabs = computed(() => [
-  ...(selectedChildren.value.length ? [{ key: 'contents' as const, label: messages.browser.children, count: selectedChildren.value.length, icon: Folder }] : []),
+  { key: 'contents' as const, label: messages.browser.children, count: visibleContents.value.length, icon: Folder },
   ...(selectedAssets.value.length ? [{ key: 'assets' as const, label: messages.browser.assets, count: selectedAssets.value.length, icon: ArrowDownToLine }] : []),
   { key: 'metadata' as const, label: messages.browser.metadata, count: null, icon: Info },
 ]);
@@ -247,8 +307,33 @@ function moveTab(event: KeyboardEvent) {
 
 watch(selectedComponent, () => {
   contentFilter.value = '';
+  recursiveSearchResults.value = [];
   descriptionExpanded.value = false;
   activeTab.value = selectedChildren.value.length ? 'contents' : selectedAssets.value.length ? 'assets' : 'metadata';
+});
+
+watch(contentFilter, () => {
+  if (hasActiveContentFilter.value) {
+    activeTab.value = 'contents';
+  }
+  if (recursiveSearchEnabled.value) {
+    void refreshRecursiveSearch();
+  } else {
+    recursiveSearchResults.value = [];
+    isSearchingCatalog.value = false;
+  }
+});
+
+watch(recursiveSearchEnabled, () => {
+  if (hasActiveContentFilter.value) {
+    activeTab.value = 'contents';
+  }
+  if (recursiveSearchEnabled.value) {
+    void refreshRecursiveSearch();
+  } else {
+    recursiveSearchResults.value = [];
+    isSearchingCatalog.value = false;
+  }
 });
 
 watch([descriptionElement, selectedDescription, descriptionExpanded], ([element], _previous, onCleanup) => {
@@ -411,17 +496,28 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
             </button>
           </div>
 
-          <div v-if="selectedChildren.length" v-show="activeTab === 'contents'" id="panel-contents" class="tab-panel" role="tabpanel" aria-labelledby="tab-contents" tabindex="0">
+          <div v-show="activeTab === 'contents'" id="panel-contents" class="tab-panel" role="tabpanel" aria-labelledby="tab-contents" tabindex="0">
             <div class="contents-toolbar">
               <label class="search-field">
                 <Search :size="17" aria-hidden="true" />
                 <input v-model="contentFilter" type="search" :placeholder="messages.browser.filter" :aria-label="messages.browser.filter" />
                 <button v-if="contentFilter" class="icon-button" type="button" :title="messages.browser.clearSearch" :aria-label="messages.browser.clearSearch" @click="contentFilter = ''"><X :size="15" aria-hidden="true" /></button>
               </label>
-              <span v-if="hasActiveContentFilter" class="result-count" role="status" aria-live="polite">{{ filteredChildren.length }} / {{ selectedChildren.length }}</span>
+              <label class="recursive-toggle">
+                <input v-model="recursiveSearchEnabled" type="checkbox" />
+                <span>{{ messages.browser.recursiveSearch }}</span>
+              </label>
             </div>
-            <ul v-if="filteredChildren.length" class="link-list">
-              <li v-for="link of filteredChildren" :key="link.key" class="link-item">
+            <span v-if="hasActiveContentFilter && !isSearchingCatalog" class="result-count result-count-line" role="status" aria-live="polite">
+              {{ hasActiveRecursiveSearch ? messages.browser.recursiveResults : messages.browser.localResults }}: {{ visibleContents.length }}
+            </span>
+
+            <div v-if="hasActiveRecursiveSearch && isSearchingCatalog" class="search-state" role="status" aria-live="polite" aria-busy="true">
+              <LoaderCircle class="spinning" :size="20" aria-hidden="true" />
+              <p>{{ messages.browser.searching }}</p>
+            </div>
+            <ul v-else-if="visibleContents.length" class="link-list">
+              <li v-for="link of visibleContents" :key="link.key" class="link-item">
                 <button class="link-button" type="button" @click="openNode(link.node)">
                   <span class="entry-copy">
                     <span class="link-title-row">
@@ -435,6 +531,7 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
                       </span>
                       <span class="link-title">{{ link.title }}</span>
                     </span>
+                    <span v-if="hasActiveRecursiveSearch && link.pathLabel" class="link-path">{{ link.pathLabel }}</span>
                     <span v-if="link.node.state === 'error'" class="link-description entry-error">{{ link.node.error }}</span>
                     <span v-else-if="link.description" class="link-description">{{ link.description }}</span>
                   </span>
@@ -443,7 +540,11 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
                 </button>
               </li>
             </ul>
-            <div v-else class="empty-state"><Search :size="24" aria-hidden="true" /><p>{{ messages.browser.noResults }}</p><button type="button" class="text-button" @click="contentFilter = ''">{{ messages.browser.clearSearch }}</button></div>
+            <div v-else class="empty-state">
+              <Search :size="24" aria-hidden="true" />
+              <p>{{ hasActiveRecursiveSearch ? messages.browser.noRecursiveResults : hasActiveContentFilter ? messages.browser.noResults : messages.browser.noChildren }}</p>
+              <button v-if="hasActiveContentFilter" type="button" class="text-button" @click="contentFilter = ''">{{ messages.browser.clearSearch }}</button>
+            </div>
           </div>
 
           <div v-show="activeTab === 'metadata'" id="panel-metadata" class="tab-panel" role="tabpanel" aria-labelledby="tab-metadata" tabindex="0">
@@ -952,8 +1053,8 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
 
 .contents-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
   gap: 1rem;
   margin-bottom: 1.1rem;
 }
@@ -962,7 +1063,8 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  width: 25rem;
+  flex: 1 1 20rem;
+  width: 20rem;
   max-width: 100%;
   height: 2.75rem;
   padding: 0 0.7rem;
@@ -1020,6 +1122,39 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
   color: var(--muted);
   font-size: var(--font-size-label);
   font-variant-numeric: tabular-nums;
+}
+
+.result-count-line {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+.recursive-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  color: var(--ink);
+  font-size: var(--font-size-ui);
+  user-select: none;
+}
+
+.recursive-toggle input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
+}
+
+.search-state {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 8rem;
+  color: var(--muted);
+}
+
+.search-state p {
+  margin: 0;
 }
 
 .link-list {
@@ -1120,6 +1255,14 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
   color: var(--muted);
   font-size: 1rem;
   line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.link-path {
+  display: block;
+  margin-top: 0.45rem;
+  color: var(--muted);
+  font-size: var(--font-size-label);
   overflow-wrap: anywhere;
 }
 
@@ -1311,6 +1454,10 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
 
   .link-rel {
     display: none;
+  }
+
+  .contents-toolbar {
+    flex-direction: column;
   }
 }
 

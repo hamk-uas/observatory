@@ -1,0 +1,53 @@
+# @observatory/data at a glance
+
+This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects.
+
+## Functions
+
+<dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
+	<dt style="margin:0;"><a href="functions/buildDataFrom.html"><code>buildDataFrom</code></a></dt><dd style="margin:0;">Loads a STAC document and wraps it in the lazy data hierarchy used by the web app.</dd>
+	<dt style="margin:0;"><a href="functions/buildSTACFrom.html"><code>buildSTACFrom</code></a></dt><dd style="margin:0;">Fetches a STAC Catalog, Collection, or Feature and returns the matching normalized subclass.</dd>
+	<dt style="margin:0;"><a href="functions/getSTACComponentFieldSchemaInfo.html"><code>getSTACComponentFieldSchemaInfo</code></a></dt><dd style="margin:0;">Looks up title and description metadata for a specific STAC field on a component type.</dd>
+	<dt style="margin:0;"><a href="functions/getSTACComponentSchemaInfo.html"><code>getSTACComponentSchemaInfo</code></a></dt><dd style="margin:0;">Looks up title and description metadata for a whole STAC component schema.</dd>
+	<dt style="margin:0;"><a href="functions/getSTACFieldSchemaInfo.html"><code>getSTACFieldSchemaInfo</code></a></dt><dd style="margin:0;">Looks up title and description metadata for a version-wide STAC field.</dd>
+	<dt style="margin:0;"><a href="functions/isSTACAsset.html"><code>isSTACAsset</code></a></dt><dd style="margin:0;">Narrows unknown values to valid STAC asset objects.</dd>
+	<dt style="margin:0;"><a href="functions/isSTACLink.html"><code>isSTACLink</code></a></dt><dd style="margin:0;">Narrows unknown values to valid STAC link objects.</dd>
+	<dt style="margin:0;"><a href="functions/materializeProperties.html"><code>materializeProperties</code></a></dt><dd style="margin:0;">Flattens inherited property objects into a plain serializable record.</dd>
+	<dt style="margin:0;"><a href="functions/resolveSTACHref.html"><code>resolveSTACHref</code></a></dt><dd style="margin:0;">Resolves a possibly relative STAC href against a base document URL.</dd>
+	<dt style="margin:0;"><a href="functions/validateLoadedSTACDocument.html"><code>validateLoadedSTACDocument</code></a></dt><dd style="margin:0;">Validates loaded STAC JSON and returns non-fatal warnings for recoverable issues.</dd>
+</dl>
+
+## Classes
+
+<dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
+	<dt style="margin:0;"><a href="classes/DataAsset.html"><code>DataAsset</code></a></dt><dd style="margin:0;">A loaded data asset with metadata inherited from its parent feature.</dd>
+	<dt style="margin:0;"><a href="classes/DataCatalog.html"><code>DataCatalog</code></a></dt><dd style="margin:0;">A loaded top-level STAC catalog with lazy child navigation.</dd>
+	<dt style="margin:0;"><a href="classes/DataCatalogLike.html"><code>DataCatalogLike</code></a></dt><dd style="margin:0;">Shared base wrapper for loaded catalogs and collections.</dd>
+	<dt style="margin:0;"><a href="classes/DataChildNode.html"><code>DataChildNode</code></a></dt><dd style="margin:0;">Lazy navigation node for a single STAC child link.</dd>
+	<dt style="margin:0;"><a href="classes/DataCollection.html"><code>DataCollection</code></a></dt><dd style="margin:0;">A loaded STAC collection with lazy child and item navigation.</dd>
+	<dt style="margin:0;"><a href="classes/DataComponent.html"><code>DataComponent</code></a></dt><dd style="margin:0;">Base wrapper for loaded data hierarchy nodes.</dd>
+	<dt style="margin:0;"><a href="classes/DataFeature.html"><code>DataFeature</code></a></dt><dd style="margin:0;">A loaded STAC feature with inherited metadata and filtered data assets.</dd>
+	<dt style="margin:0;"><a href="classes/DataItemNode.html"><code>DataItemNode</code></a></dt><dd style="margin:0;">Lazy navigation node for a single STAC item link.</dd>
+	<dt style="margin:0;"><a href="classes/STACCatalog.html"><code>STACCatalog</code></a></dt><dd style="margin:0;">A top-level STAC Catalog that groups collections or other catalogs.</dd>
+	<dt style="margin:0;"><a href="classes/STACCatalogLike.html"><code>STACCatalogLike</code></a></dt><dd style="margin:0;">Abstract base for STAC components that carry a links array.</dd>
+	<dt style="margin:0;"><a href="classes/STACCollection.html"><code>STACCollection</code></a></dt><dd style="margin:0;">A pure STAC Collection, typically grouping related features under shared metadata.</dd>
+	<dt style="margin:0;"><a href="classes/STACComponent.html"><code>STACComponent</code></a></dt><dd style="margin:0;">Abstract base class shared by all STAC component types.</dd>
+	<dt style="margin:0;"><a href="classes/STACFeature.html"><code>STACFeature</code></a></dt><dd style="margin:0;">A pure STAC Feature representing a single spatio-temporal asset.</dd>
+</dl>
+
+## Interfaces
+
+<dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
+	<dt style="margin:0;"><a href="interfaces/STACAsset.html"><code>STACAsset</code></a></dt><dd style="margin:0;">A raw STAC asset object from a Feature's assets dictionary.</dd>
+	<dt style="margin:0;"><a href="interfaces/STACChildComponentRef.html"><code>STACChildComponentRef</code></a></dt><dd style="margin:0;">A STAC link whose rel is exactly child.</dd>
+	<dt style="margin:0;"><a href="interfaces/STACItemComponentRef.html"><code>STACItemComponentRef</code></a></dt><dd style="margin:0;">A STAC link whose rel is exactly item.</dd>
+	<dt style="margin:0;"><a href="interfaces/STACLink.html"><code>STACLink</code></a></dt><dd style="margin:0;">A generic STAC link object as defined by the spec.</dd>
+	<dt style="margin:0;"><a href="interfaces/STACSchemaInfo.html"><code>STACSchemaInfo</code></a></dt><dd style="margin:0;">Title and description metadata extracted from the vendored schemas.</dd>
+	<dt style="margin:0;"><a href="interfaces/STACValidationWarning.html"><code>STACValidationWarning</code></a></dt><dd style="margin:0;">A non-fatal schema mismatch recorded while loading a STAC document.</dd>
+</dl>
+
+## Type Aliases
+
+<dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
+	<dt style="margin:0;"><a href="types/STACComponentType.html"><code>STACComponentType</code></a></dt><dd style="margin:0;">The three top-level entity types defined by the STAC specification.</dd>
+</dl>

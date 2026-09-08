@@ -93,4 +93,48 @@ describe('catalog navigation', () => {
       expect(calls).toBe(3);
     } finally { scope.stop(); }
   });
+
+  it('searches the whole catalog recursively and skips circular references', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './branch.json', rel: 'child' }, { href: './other.json', rel: 'child' }]);
+      const branch = catalog('branch', [{ href: './leaf.json', rel: 'child' }, { href: './root.json', rel: 'child' }]);
+      const leaf = catalog('leaf');
+      const other = catalog('other');
+      root.childNodes[0]!.get = async () => branch;
+      root.childNodes[1]!.get = async () => other;
+      branch.childNodes[0]!.get = async () => leaf;
+      branch.childNodes[1]!.get = async () => root;
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot();
+      const results = await tree.search(node => node.component?.id === 'leaf');
+      expect(results).toHaveLength(1);
+      expect(results[0]!.node.component?.id).toBe('leaf');
+      expect(results[0]!.path.map(node => node.component?.id ?? node.label)).toEqual(['root', 'branch', 'leaf']);
+
+      const branchResults = await tree.search(node => node.component?.id === 'other', tree.rootNode.value!.children[0]!);
+      expect(branchResults).toEqual([]);
+    } finally { scope.stop(); }
+  });
+
+  it('searches breadth-first so siblings are visited before deeper descendants', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './branch-a.json', rel: 'child' }, { href: './branch-b.json', rel: 'child' }]);
+      const branchA = catalog('branch-a', [{ href: './leaf-a.json', rel: 'child' }]);
+      const branchB = catalog('branch-b', [{ href: './leaf-b.json', rel: 'child' }]);
+      const leafA = catalog('leaf-a');
+      const leafB = catalog('leaf-b');
+      root.childNodes[0]!.get = async () => branchA;
+      root.childNodes[1]!.get = async () => branchB;
+      branchA.childNodes[0]!.get = async () => leafA;
+      branchB.childNodes[0]!.get = async () => leafB;
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot();
+
+      const results = await tree.search(node => node.component?.id !== 'root');
+
+      expect(results.map(result => result.node.component?.id)).toEqual(['branch-a', 'branch-b', 'leaf-a', 'leaf-b']);
+    } finally { scope.stop(); }
+  });
 });

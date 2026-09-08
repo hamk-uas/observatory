@@ -16,6 +16,11 @@ export interface BrowserNode {
   state: 'idle' | 'loading' | 'ready' | 'error';
 }
 
+export interface BrowserSearchResult {
+  node: BrowserNode;
+  path: BrowserNode[];
+}
+
 interface TreeOptions {
   fetchRoot?: (href: string) => Promise<DataComponent>;
   onNavigate?: (query: string) => Promise<unknown>;
@@ -41,6 +46,16 @@ export function getNodePath(node: BrowserNode): LinkSegment[] {
   return segments;
 }
 
+function getNodeChain(node: BrowserNode): BrowserNode[] {
+  const path: BrowserNode[] = [];
+  let current: BrowserNode | undefined = node;
+  while (current) {
+    path.unshift(current);
+    current = current.parent;
+  }
+  return path;
+}
+
 export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
   const rootNode = shallowRef<BrowserNode | null>(null);
   const selectedNode = shallowRef<BrowserNode | null>(null);
@@ -49,6 +64,7 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
   const concurrency = Math.max(1, options.concurrency ?? 4);
   const prefetchLimit = Math.max(0, options.prefetchLimit ?? 12);
   let navigationGeneration = 0;
+  let searchGeneration = 0;
   let rootGeneration = 0;
   let disposed = false;
   let activeLoads = 0;
@@ -151,6 +167,33 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     prefetch(node);
   }
 
+  async function search(predicate: (node: BrowserNode) => boolean, startNode: BrowserNode | null = rootNode.value): Promise<BrowserSearchResult[]> {
+    const generation = ++searchGeneration;
+    if (!startNode) return [];
+    const results: BrowserSearchResult[] = [];
+    const initialAncestors = new Set(
+      getNodeChain(startNode)
+        .slice(0, -1)
+        .map(node => node.component?.href ?? node.href),
+    );
+
+    const queue: { ancestors: Set<string>; node: BrowserNode }[] = [{ ancestors: initialAncestors, node: startNode }];
+    for (let index = 0; index < queue.length; index += 1) {
+      if (generation !== searchGeneration || disposed) break;
+      const entry = queue[index]!;
+      const href = entry.node.component?.href ?? entry.node.href;
+      if (entry.ancestors.has(href)) continue;
+      await entry.node.load();
+      if (generation !== searchGeneration || disposed || entry.node.state !== 'ready' || !entry.node.component) continue;
+      const nextAncestors = new Set(entry.ancestors);
+      nextAncestors.add(entry.node.component.href);
+      if (predicate(entry.node)) results.push({ node: entry.node, path: getNodeChain(entry.node) });
+      for (const child of entry.node.children) queue.push({ ancestors: nextAncestors, node: child });
+    }
+
+    return generation === searchGeneration && !disposed ? results : [];
+  }
+
   async function loadRoot(value?: unknown) {
     const generation = ++rootGeneration;
     ++navigationGeneration;
@@ -185,8 +228,8 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     return rows;
   });
 
-  onScopeDispose(() => { disposed = true; ++navigationGeneration; ++rootGeneration; });
+  onScopeDispose(() => { disposed = true; ++navigationGeneration; ++searchGeneration; ++rootGeneration; });
   return { rootNode, selectedNode, selectedNodeKey: computed(() => selectedNode.value?.key ?? ''),
     selectedComponent: computed(() => selectedNode.value?.component ?? null), browserState, browserError,
-    treeRows, loadRoot, openNode, selectPath, toggleExpanded };
+    treeRows, loadRoot, openNode, search, selectPath, toggleExpanded };
 }

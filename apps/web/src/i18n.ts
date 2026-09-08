@@ -24,19 +24,25 @@ export interface UiMessages {
     links: string;
     loading: string;
     loadingNode: string;
+    localResults: string;
     metadata: string;
     noDescription: string;
+    noChildren: string;
     noMetadata: string;
     noProperties: string;
+    noRecursiveResults: string;
     noResults: string;
     openTreeNode: string;
     openJson: string;
     properties: string;
+    recursiveResults: string;
+    recursiveSearch: string;
     retry: string;
     root: string;
     schemaWarning: string;
     schemaWarnings: string;
     schemaWarningRaw: string;
+    searching: string;
     showLess: string;
     showMore: string;
     source: string;
@@ -87,23 +93,29 @@ const uiMessages: Record<Locale, UiMessages> = {
       download: 'Download',
       empty: 'Select a node from the catalog tree to inspect its raw STAC fields.',
       expand: 'Expand',
-      filter: 'Search this catalog',
+      filter: 'Search',
       links: 'Links',
       loading: 'Loading HIKET catalog...',
       loadingNode: 'Loading node...',
+      localResults: 'Current level matches',
       metadata: 'Metadata',
       noDescription: 'This STAC object does not define a description.',
+      noChildren: 'This STAC object has no child catalogs or items.',
       noMetadata: 'No additional top-level metadata was found on this object.',
       noProperties: 'No properties were found on this object.',
+      noRecursiveResults: 'No recursive matches were found from the current component.',
       noResults: 'No matching entries.',
       openTreeNode: 'Open STAC node',
       openJson: 'Open JSON',
       properties: 'Properties',
+      recursiveResults: 'Recursive matches',
+      recursiveSearch: 'Recursive',
       retry: 'Try again',
       root: 'Catalog root',
       schemaWarning: 'Schema warning',
       schemaWarnings: 'Schema warnings',
       schemaWarningRaw: 'Values with warnings are shown exactly as loaded, without schema help for that field.',
+      searching: 'Searching the full catalog...',
       showLess: 'Show less',
       showMore: 'Read more',
       source: 'Source URL',
@@ -158,23 +170,29 @@ const uiMessages: Record<Locale, UiMessages> = {
       download: 'Lataa',
       empty: 'Valitse katalogipuusta solmu nähdäksesi sen raakamuotoiset STAC-kentät.',
       expand: 'Laajenna',
-      filter: 'Hae tästä katalogista',
+      filter: 'Hae tästä katalogitasosta',
       links: 'Linkit',
       loading: 'Ladataan HIKET-katalogia...',
       loadingNode: 'Ladataan solmua...',
+      localResults: 'Osumat nykyiseltä tasolta',
       metadata: 'Metatiedot',
       noDescription: 'Tällä STAC-objektilla ei ole kuvausta.',
+      noChildren: 'Tällä STAC-objektilla ei ole alikatalogeja tai kohteita.',
       noMetadata: 'Tälle objektille ei löytynyt muita ylätason metatietoja.',
       noProperties: 'Tälle objektille ei löytynyt properties-kenttiä.',
+      noRecursiveResults: 'Nykyisestä komponentista ei löytynyt rekursiivisia osumia.',
       noResults: 'Ei hakua vastaavia kohteita.',
       openTreeNode: 'Avaa STAC-solmu',
       openJson: 'Avaa JSON',
       properties: 'Properties',
+      recursiveResults: 'Rekursiiviset osumat',
+      recursiveSearch: 'Rekursiivinen',
       retry: 'Yritä uudelleen',
       root: 'Katalogin juuri',
       schemaWarning: 'Skeemavaroitus',
       schemaWarnings: 'Skeemavaroitukset',
       schemaWarningRaw: 'Varoituksen sisältävät arvot näytetään sellaisina kuin ne ladattiin ilman kyseisen kentän skeemaohjeita.',
+      searching: 'Haetaan koko katalogista...',
       showLess: 'Näytä vähemmän',
       showMore: 'Lue lisää',
       source: 'Lähdeosoite',
@@ -229,23 +247,29 @@ const uiMessages: Record<Locale, UiMessages> = {
       download: 'Ladda ner',
       empty: 'Välj en nod i katalogträdet för att granska dess råa STAC-fält.',
       expand: 'Expandera',
-      filter: 'Sök i denna katalog',
+      filter: 'Sök på denna katalognivå',
       links: 'Länkar',
       loading: 'Laddar HIKET-katalogen...',
       loadingNode: 'Laddar nod...',
+      localResults: 'Träffar på aktuell nivå',
       metadata: 'Metadata',
       noDescription: 'Det här STAC-objektet har ingen beskrivning.',
+      noChildren: 'Det här STAC-objektet har inga underkataloger eller objekt.',
       noMetadata: 'Ingen ytterligare metadata på toppnivå hittades för det här objektet.',
       noProperties: 'Inga properties hittades för det här objektet.',
+      noRecursiveResults: 'Inga rekursiva träffar hittades från den aktuella komponenten.',
       noResults: 'Inga matchande poster.',
       openTreeNode: 'Öppna STAC-nod',
       openJson: 'Öppna JSON',
       properties: 'Properties',
+      recursiveResults: 'Rekursiva träffar',
+      recursiveSearch: 'Rekursiv',
       retry: 'Försök igen',
       root: 'Katalogrot',
       schemaWarning: 'Schemavarning',
       schemaWarnings: 'Schemavarningar',
       schemaWarningRaw: 'Värden med varningar visas exakt som de lästes in, utan schemahjälp för det fältet.',
+      searching: 'Söker i hela katalogen...',
       showLess: 'Visa mindre',
       showMore: 'Läs mer',
       source: 'Käll-URL',

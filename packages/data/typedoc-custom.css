@@ -1,0 +1,10 @@
+code,
+pre,
+math[display="block"] {
+    background: transparent;
+    border-radius: 0;
+}
+
+code {
+    padding: 0;
+}

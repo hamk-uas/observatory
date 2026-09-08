@@ -4,38 +4,54 @@ import { validateLoadedSTACDocument, type STACValidationWarning } from './valida
 import { isRecord, isSTACAsset, isSTACLink } from './document-fields.js';
 
 /** @internal */
-type STACComponentData = {
+// Raw constructor input shared by all STAC classes: validated enough to load,
+// but still treated as untrusted JSON until each subclass normalizes its fields.
+type STACComponentInput = Record<string, unknown> & {
     id?: string;
     stac_version?: string;
-    type?: STACComponentType;
     sourceHref?: string;
     validationWarnings?: readonly STACValidationWarning[];
 };
 
 /** @internal */
-type STACCatalogLikeData = STACComponentData & {
-    links?: STACLink[];
+// Catalogs and collections both accept a raw `links` field, which is filtered to
+// valid STACLink objects by STACCatalogLike.
+type STACCatalogLikeInput = STACComponentInput & {
+    links?: unknown;
 };
 
 /** @internal */
-type STACPropertiesData = Record<string, unknown>;
+type STACProperties = Record<string, unknown>;
 
 /** @internal */
-type STACCollectionData = STACCatalogLikeData & {
-    properties?: STACPropertiesData;
+// Collections and features both expose free-form `properties`, so subclasses
+// normalize them from unknown JSON to plain readonly records.
+type STACCollectionInput = STACCatalogLikeInput & {
+    properties?: unknown;
 };
 
 /** @internal */
-type STACFeatureData = STACComponentData & {
-    properties?: STACPropertiesData;
-    assets?: Record<string, STACAsset>;
+// Features additionally carry `assets`, which are filtered to valid asset objects.
+type STACFeatureInput = STACComponentInput & {
+    properties?: unknown;
+    assets?: unknown;
 };
 
-function toProperties(properties: STACPropertiesData | undefined): Readonly<Record<string, unknown>> {
+/** @internal */
+// This union models the only states that can leave the loader after runtime
+// validation has accepted the document's `type` field.
+type STACLoadedData =
+    | (STACCatalogLikeInput & { type: 'Catalog' })
+    | (STACCollectionInput & { type: 'Collection' })
+    | (STACFeatureInput & { type: 'Feature' });
+
+function toProperties(properties: unknown): Readonly<STACProperties> {
+    // Copy into a plain object so callers never inherit an arbitrary prototype
+    // from parsed JSON or other host objects.
     return isRecord(properties) ? { ...properties } : {};
 }
 
-async function loadSTACData(href: string): Promise<STACCollectionData & STACFeatureData> {
+async function loadSTACData(href: string): Promise<STACLoadedData> {
     const requestedHref = new URL(href).toString();
     const response = await fetch(requestedHref);
     const sourceHref = response.url || requestedHref;
@@ -47,13 +63,23 @@ async function loadSTACData(href: string): Promise<STACCollectionData & STACFeat
     const rawData = await response.json() as unknown;
     const validationWarnings = validateLoadedSTACDocument(rawData, sourceHref);
 
-    const data: STACCollectionData & STACFeatureData = {
-        ...(rawData as STACCollectionData & STACFeatureData),
-        sourceHref,
-        validationWarnings,
-    };
+    if (!isRecord(rawData)) {
+        throw new Error(`STAC component from ${sourceHref} is not a JSON object`);
+    }
 
-    return data;
+    switch (rawData.type) {
+        // Validation has already checked the discriminator and required fields.
+        // This switch exists to narrow the raw payload into an honest TS union
+        // before the class layer performs field-specific normalization.
+        case 'Catalog':
+            return { ...rawData, type: 'Catalog', sourceHref, validationWarnings };
+        case 'Collection':
+            return { ...rawData, type: 'Collection', sourceHref, validationWarnings };
+        case 'Feature':
+            return { ...rawData, type: 'Feature', sourceHref, validationWarnings };
+        default:
+            throw new Error(`STAC component from ${sourceHref} has an unsupported or missing "type"`);
+    }
 }
 
 /** A raw STAC asset object from a Feature's `assets` dictionary. */
@@ -89,8 +115,11 @@ export abstract class STACComponent {
     readonly validationWarnings: readonly STACValidationWarning[];
     readonly raw: Readonly<Record<string, unknown>>;
 
-    constructor(data: STACComponentData) {
-        const { sourceHref: _sourceHref, validationWarnings: _warnings, ...rawFields } = data as STACComponentData & Record<string, unknown>;
+    constructor(data: STACComponentInput) {
+        const { sourceHref: _sourceHref, validationWarnings: _warnings, ...rawFields } = data;
+        // Mirror the payload's own fields onto the instance so downstream code can
+        // read spec fields directly (`component.description`, `component.license`,
+        // etc.) while `raw` retains an immutable snapshot of the original object.
         for (const [key, value] of Object.entries(rawFields)) {
             Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value });
         }
@@ -109,8 +138,10 @@ export abstract class STACComponent {
 export abstract class STACCatalogLike extends STACComponent {
     readonly links: readonly STACLink[];
 
-    constructor(data: STACCatalogLikeData) {
+    constructor(data: STACCatalogLikeInput) {
         super(data);
+        // Keep navigation resilient by dropping malformed link entries instead of
+        // forcing every consumer to re-check the array shape.
         this.links = Array.isArray(data.links) ? data.links.filter(isSTACLink) : [];
     }
 }
@@ -125,7 +156,7 @@ export class STACCollection extends STACCatalogLike {
     readonly properties: Readonly<Record<string, unknown>>;
     readonly type = 'Collection';
 
-    constructor(data: STACCollectionData) {
+    constructor(data: STACCollectionInput) {
         super(data);
         this.properties = toProperties(data.properties);
     }
@@ -137,9 +168,11 @@ export class STACFeature extends STACComponent {
     readonly properties: Readonly<Record<string, unknown>>;
     readonly type = 'Feature';
 
-    constructor(data: STACFeatureData) {
+    constructor(data: STACFeatureInput) {
         super(data);
         this.properties = toProperties(data.properties);
+        // Assets stay addressable by their original keys, but only entries with a
+        // valid STAC asset shape are exposed on the typed surface.
         this.assets = isRecord(data.assets)
             ? Object.fromEntries(Object.entries(data.assets).filter((entry): entry is [string, STACAsset] => isSTACAsset(entry[1])))
             : {};
@@ -155,17 +188,15 @@ export class STACFeature extends STACComponent {
  * @throws If the network request fails, the document lacks a required `id`,
  *   or the `type` field is not a recognised STAC component type.
  */
-export async function buildSTACFrom(href: string): Promise<STACComponent> {
+export async function buildSTACFrom(href: string): Promise<STACCatalog | STACCollection | STACFeature> {
     const data = await loadSTACData(href);
 
     switch (data.type) {
-        case "Catalog":
+        case 'Catalog':
             return new STACCatalog(data);
-        case "Collection":
+        case 'Collection':
             return new STACCollection(data);
-        case "Feature":
+        case 'Feature':
             return new STACFeature(data);
-        default:
-            throw new Error(`Unsupported STAC type: ${data.type}`);
     }
 }
