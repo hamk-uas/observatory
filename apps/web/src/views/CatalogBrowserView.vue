@@ -392,8 +392,12 @@ async function preloadChildren(node: BrowserNode | null) {
   await Promise.all(node.children.map((child) => child.load()));
 }
 
-function toggleExpanded(node: BrowserNode) {
+async function toggleExpanded(node: BrowserNode) {
   node.expanded = !node.expanded;
+
+  if (node.expanded) {
+    await preloadChildren(node);
+  }
 }
 
 async function loadRoot() {
