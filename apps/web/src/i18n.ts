@@ -8,6 +8,7 @@ export function buildLocaleHref(target: Locale, routePath: string): string {
 export const locale = resolveLocale(window.location.pathname);
 
 export interface UiMessages {
+  yearSelectorLabel: string;
   banner: string;
   browser: {
     assets: string;
@@ -81,6 +82,7 @@ export interface UiMessages {
 
 const uiMessages: Record<Locale, UiMessages> = {
   en: {
+    yearSelectorLabel: 'Data year',
     banner: 'Knowledge hub on carbon sinks',
     browser: {
       assets: 'Assets',
@@ -158,6 +160,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     },
   },
   fi: {
+    yearSelectorLabel: 'Aineiston vuosi',
     banner: 'Hiilinielujen tietopankki',
     browser: {
       assets: 'Resurssit',
@@ -235,6 +238,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     },
   },
   sv: {
+    yearSelectorLabel: 'Dataår',
     banner: 'Kunskapsnav för kolsänkor',
     browser: {
       assets: 'Resurser',

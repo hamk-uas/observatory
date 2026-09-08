@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NEmpty } from 'naive-ui';
+import YearTimeline from '../components/YearTimeline.vue';
 import TropomiDebugPanel from '../debug/TropomiDebugPanel.vue';
 import { useTropomiDebug } from '../debug/useTropomiDebug';
 
@@ -13,8 +14,10 @@ import { assetHref } from '../site-links';
 // so state (e.g. data catalogs loaded later) is shared and never reloaded per case.
 const route = useRoute();
 const router = useRouter();
+const FinlandMap = defineAsyncComponent(() => import('../components/FinlandMap.vue'));
 
 const strip = ref<HTMLElement | null>(null);
+const selectedDate = ref('2024-01-01T00:00:00.000Z');
 const debug = useTropomiDebug();
 
 const activeIndex = computed(() =>
@@ -137,9 +140,11 @@ onBeforeUnmount(() => {
             </div>
             <p>{{ dataset.description[locale] }}</p>
             <div class="panel-viewer">
-              <TropomiDebugPanel v-if="index === activeIndex" :state="debug.state" @retry="debug.load" />
+              <FinlandMap v-if="dataset.id === 'national-carbon-balance' && index === activeIndex" />
+              <TropomiDebugPanel v-else-if="index === activeIndex" :state="debug.state" @retry="debug.load" />
               <n-empty v-else :description="messages.dataViewerPlaceholder" size="large" />
             </div>
+            <YearTimeline v-model="selectedDate" />
           </article>
         </div>
 
@@ -229,6 +234,8 @@ onBeforeUnmount(() => {
 }
 
 .panel {
+  display: flex;
+  flex-direction: column;
   scroll-snap-align: center;
   scroll-snap-stop: always;
   overflow: hidden;
@@ -240,6 +247,7 @@ onBeforeUnmount(() => {
 }
 
 .panel-hero {
+  flex-shrink: 0;
   position: relative;
   overflow: hidden;
   height: 15rem;
@@ -313,10 +321,14 @@ onBeforeUnmount(() => {
 .panel-viewer {
   display: grid;
   min-height: 22rem;
-  margin: 1.5rem 1.5rem 0;
+  margin: 1.5rem;
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
+}
+
+.panel > .year-timeline {
+  margin-top: auto;
 }
 
 .arrow {
