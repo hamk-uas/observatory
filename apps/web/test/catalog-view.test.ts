@@ -5,14 +5,14 @@ import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-it('opens duplicate catalog item links, preserves bookmarks, and renders malformed assets', async () => {
+it('opens an item, preserves a compact bookmark, and renders malformed assets', async () => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
   });
   const href = 'https://lake.fmi.fi/hiket-stac/item%2Fname.json';
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
-    links: [{ rel: 'item', href }, { rel: 'item', href }] };
+    links: [{ rel: 'item', href }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'item/name', geometry: null, links: [],
     properties: { datetime: '2020-01-01T00:00:00Z' }, assets: { malformed: { href: './data.nc', roles: 'data' }, empty: null } };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === href ? item : root), {
@@ -22,12 +22,14 @@ it('opens duplicate catalog item links, preserves bookmarks, and renders malform
   await router.push('/catalog/');
   const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
   try {
-    await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(2));
-    await wrapper.findAll('.link-button')[1]!.trigger('click');
+    await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(1));
+    await wrapper.find('.link-button').trigger('click');
     await flushPromises();
     expect(wrapper.find('.detail-header h2').text()).toBe('item/name');
     const bookmark = router.currentRoute.value.query.node;
-    expect(JSON.parse(String(bookmark))[0]).toEqual({ href, occurrence: 1 });
+    expect(bookmark).toBe('item%2Fname');
+    expect(wrapper.find('#tab-assets').text()).toContain('2');
+    expect(wrapper.find('.tree-asset-count').text()).toBe('2');
     expect(wrapper.find('#panel-assets').text()).toContain('must be array');
     expect(wrapper.find('#panel-assets').text()).toContain('null');
     await router.replace({ query: { node: '' } });
@@ -37,6 +39,55 @@ it('opens duplicate catalog item links, preserves bookmarks, and renders malform
     await flushPromises();
     expect(wrapper.find('.detail-header h2').text()).toBe('item/name');
     expect(wrapper.findAll('.tree-row.is-selected')).toHaveLength(1);
+  } finally { wrapper.unmount(); }
+});
+
+it('warns when a compact bookmark matches duplicate IDs', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  const firstHref = 'https://lake.fmi.fi/hiket-stac/first.json';
+  const secondHref = 'https://lake.fmi.fi/hiket-stac/second.json';
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
+    links: [{ rel: 'item', href: firstHref }, { rel: 'item', href: secondHref }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'duplicate', geometry: null, links: [],
+    properties: { datetime: '2020-01-01T00:00:00Z' }, assets: {} };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === firstHref || input === secondHref ? item : root), {
+    headers: { 'Content-Type': 'application/json' },
+  })));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/?node=duplicate');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.find('.path-warning').text()).toContain('multiple entries have the ID "duplicate"'));
+    expect(wrapper.find('.detail-header h2').text()).toBe('root');
+  } finally { wrapper.unmount(); }
+});
+
+it('opens the exact duplicate-ID entry selected by the user', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  const firstHref = 'https://lake.fmi.fi/hiket-stac/first.json';
+  const secondHref = 'https://lake.fmi.fi/hiket-stac/second.json';
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
+    links: [{ rel: 'item', href: firstHref }, { rel: 'item', href: secondHref }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'duplicate', geometry: null, links: [],
+    properties: { datetime: '2020-01-01T00:00:00Z' }, assets: {} };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === firstHref || input === secondHref ? item : root), {
+    headers: { 'Content-Type': 'application/json' },
+  })));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(2));
+    await wrapper.findAll('.link-button')[1]!.trigger('click');
+    await flushPromises();
+    await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('duplicate'));
+    expect(wrapper.find('.path-warning').text()).toContain('multiple entries have the ID "duplicate"');
   } finally { wrapper.unmount(); }
 });
 

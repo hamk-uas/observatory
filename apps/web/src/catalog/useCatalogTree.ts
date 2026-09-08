@@ -1,6 +1,6 @@
 import { computed, markRaw, onScopeDispose, reactive, ref, shallowRef } from 'vue';
 import { buildDataFrom, DataCatalogLike, type DataComponent } from '@observatory/data';
-import { encodeNodePath, parseNodePath, type LinkSegment } from './node-path';
+import { encodeNodePath, parseNodePath } from './node-path';
 
 export interface BrowserNode {
   children: BrowserNode[];
@@ -35,15 +35,15 @@ export function componentTitle(component: DataComponent): string {
   return typeof title === 'string' && title ? title : component.id || component.type;
 }
 
-export function getNodePath(node: BrowserNode): LinkSegment[] {
-  const segments: LinkSegment[] = [];
+export function getNodePath(node: BrowserNode): string[] {
+  const ids: string[] = [];
   let current = node;
   while (current.parent) {
-    const siblings = current.parent.children.filter(child => child.href === current.href);
-    segments.unshift({ href: current.href, occurrence: siblings.indexOf(current) });
+    if (!current.component?.id) return [];
+    ids.unshift(current.component.id);
     current = current.parent;
   }
-  return segments;
+  return ids;
 }
 
 function getNodeChain(node: BrowserNode): BrowserNode[] {
@@ -56,11 +56,18 @@ function getNodeChain(node: BrowserNode): BrowserNode[] {
   return path;
 }
 
+function getDuplicateSiblingId(node: BrowserNode): string {
+  const id = node.component?.id;
+  if (!id || !node.parent) return '';
+  return node.parent.children.some(sibling => sibling !== node && sibling.component?.id === id) ? id : '';
+}
+
 export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
   const rootNode = shallowRef<BrowserNode | null>(null);
   const selectedNode = shallowRef<BrowserNode | null>(null);
   const browserState = ref<'loading' | 'ready' | 'error'>('loading');
   const browserError = ref('');
+  const pathWarning = ref('');
   const concurrency = Math.max(1, options.concurrency ?? 4);
   const prefetchLimit = Math.max(0, options.prefetchLimit ?? 12);
   let navigationGeneration = 0;
@@ -124,25 +131,33 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     }
   }
 
+  async function hydrateChildren(node: BrowserNode, generation: number) {
+    for (const child of node.children) {
+      await child.load();
+      if (generation !== navigationGeneration || disposed) return;
+    }
+  }
+
   async function selectPath(value: unknown) {
     const generation = ++navigationGeneration;
-    const path = parseNodePath(value);
+    const ids = parseNodePath(value);
     let current = rootNode.value;
     if (!current) return;
+    pathWarning.value = '';
     selectedNode.value = current;
-    const segments = path.kind === 'links' ? path.segments : path.ids;
-    for (const segment of segments) {
+    for (const id of ids) {
       if (generation !== navigationGeneration || disposed) return;
-      let next: BrowserNode | undefined;
-      if (typeof segment === 'string') {
-        for (const child of current.children) {
-          await child.load();
-          if (generation !== navigationGeneration || disposed) return;
-          if (child.component?.id === segment) { next = child; break; }
-        }
-      } else {
-        next = current.children.filter(child => child.href === segment.href)[segment.occurrence];
+      const matches: BrowserNode[] = [];
+      for (const child of current.children) {
+        await child.load();
+        if (generation !== navigationGeneration || disposed) return;
+        if (child.component?.id === id) matches.push(child);
       }
+      if (matches.length > 1) {
+        pathWarning.value = id;
+        break;
+      }
+      const next = matches[0];
       if (!next) break;
       current.expanded = true;
       selectedNode.value = next;
@@ -153,18 +168,22 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     }
     if (generation === navigationGeneration && !disposed) {
       current.expanded = true;
-      prefetch(current);
+      if (ids.length) await hydrateChildren(current, generation);
+      else prefetch(current);
     }
   }
 
   async function openNode(node: BrowserNode) {
     const generation = ++navigationGeneration;
     selectedNode.value = node;
-    await options.onNavigate?.(encodeNodePath(getNodePath(node)));
+    pathWarning.value = '';
     await node.load();
     if (generation !== navigationGeneration || disposed) return;
+    pathWarning.value = getDuplicateSiblingId(node);
+    if (node.component?.id) await options.onNavigate?.(encodeNodePath(getNodePath(node)));
+    if (generation !== navigationGeneration || disposed) return;
     node.expanded = true;
-    prefetch(node);
+    await hydrateChildren(node, generation);
   }
 
   async function search(predicate: (node: BrowserNode) => boolean, startNode: BrowserNode | null = rootNode.value): Promise<BrowserSearchResult[]> {
@@ -213,9 +232,13 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     await selectPath(value);
   }
 
-  function toggleExpanded(node: BrowserNode) {
+  async function toggleExpanded(node: BrowserNode) {
     node.expanded = !node.expanded;
-    if (node.expanded) prefetch(node);
+    if (!node.expanded) return;
+    const generation = navigationGeneration;
+    await node.load();
+    if (generation !== navigationGeneration || disposed) return;
+    await hydrateChildren(node, generation);
   }
 
   const treeRows = computed(() => {
@@ -230,6 +253,6 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
 
   onScopeDispose(() => { disposed = true; ++navigationGeneration; ++searchGeneration; ++rootGeneration; });
   return { rootNode, selectedNode, selectedNodeKey: computed(() => selectedNode.value?.key ?? ''),
-    selectedComponent: computed(() => selectedNode.value?.component ?? null), browserState, browserError,
+    selectedComponent: computed(() => selectedNode.value?.component ?? null), browserState, browserError, pathWarning,
     treeRows, loadRoot, openNode, search, selectPath, toggleExpanded };
 }

@@ -8,10 +8,10 @@ export function buildLocaleHref(target: Locale, routePath: string): string {
 export const locale = resolveLocale(window.location.pathname);
 
 export interface UiMessages {
-  yearSelectorLabel: string;
   banner: string;
   browser: {
     assets: string;
+    ambiguousNodeId: string;
     breadcrumbs: string;
     children: string;
     clearSearch: string;
@@ -82,10 +82,10 @@ export interface UiMessages {
 
 const uiMessages: Record<Locale, UiMessages> = {
   en: {
-    yearSelectorLabel: 'Data year',
     banner: 'Knowledge hub on carbon sinks',
     browser: {
       assets: 'Assets',
+      ambiguousNodeId: 'The catalog path is ambiguous because multiple entries have the ID "{id}".',
       breadcrumbs: 'Catalog path',
       children: 'Contents',
       clearSearch: 'Clear search',
@@ -160,10 +160,10 @@ const uiMessages: Record<Locale, UiMessages> = {
     },
   },
   fi: {
-    yearSelectorLabel: 'Aineiston vuosi',
     banner: 'Hiilinielujen tietopankki',
     browser: {
       assets: 'Resurssit',
+      ambiguousNodeId: 'Katalogipolku on epäselvä, koska useilla kohteilla on tunniste "{id}".',
       breadcrumbs: 'Katalogipolku',
       children: 'Sisältö',
       clearSearch: 'Tyhjennä haku',
@@ -238,10 +238,10 @@ const uiMessages: Record<Locale, UiMessages> = {
     },
   },
   sv: {
-    yearSelectorLabel: 'Dataår',
     banner: 'Kunskapsnav för kolsänkor',
     browser: {
       assets: 'Resurser',
+      ambiguousNodeId: 'Katalogsökvägen är tvetydig eftersom flera poster har ID:t "{id}".',
       breadcrumbs: 'Katalogsökväg',
       children: 'Innehåll',
       clearSearch: 'Rensa sökning',

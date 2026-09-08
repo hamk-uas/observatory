@@ -45,34 +45,110 @@ describe('catalog navigation', () => {
     await load;
     expect(tree.selectedNode.value).toBeNull();
   });
-  it('round-trips unusual URLs and duplicate occurrences, and reads old bookmarks', () => {
-    const segments = [{ href: 'https://example.com/group/item%2Fname.json?a=1&b=2#part', occurrence: 1 }];
-    expect(parseNodePath(encodeNodePath(segments))).toEqual({ kind: 'links', segments });
-    expect(parseNodePath('group/item%2Fname')).toEqual({ kind: 'ids', ids: ['group', 'item/name'] });
-    expect(parseNodePath('[invalid')).toEqual({ kind: 'links', segments: [] });
+  it('round-trips ID paths', () => {
+    const ids = ['group', 'item/name'];
+    expect(encodeNodePath(ids)).toBe('group/item%2Fname');
+    expect(parseNodePath(encodeNodePath(ids))).toEqual(ids);
+    expect(parseNodePath('')).toEqual([]);
   });
 
-  it('shares pending loads, distinguishes occurrences, and ignores stale navigation', async () => {
+  it('writes loaded node IDs as the navigation path', async () => {
     const scope = effectScope();
     try {
-      const root = catalog('root', [{ href: './shared.json', rel: 'child' }, { href: './shared.json', rel: 'child' }]);
+      const root = catalog('root', [{ href: './child.json', rel: 'child' }]);
+      root.childNodes[0]!.get = async () => catalog('child/id');
+      let navigationPath = '';
+      const tree = scope.run(() => useCatalogTree(root.href, {
+        fetchRoot: async () => root,
+        onNavigate: async path => { navigationPath = path; },
+        prefetchLimit: 0,
+      }))!;
+      await tree.loadRoot();
+      await tree.openNode(tree.rootNode.value!.children[0]!);
+      expect(navigationPath).toBe('child%2Fid');
+    } finally { scope.stop(); }
+  });
+
+  it('hydrates child titles and counts after opening a catalog node', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './branch.json', rel: 'child' }]);
+      const branch = catalog('branch', [{ href: './leaf.json', rel: 'child' }]);
+      const leaf = catalog('leaf');
+      root.childNodes[0]!.get = async () => branch;
+      branch.childNodes[0]!.get = async () => leaf;
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot();
+      const branchNode = tree.rootNode.value!.children[0]!;
+      await tree.openNode(branchNode);
+      const leafNode = branchNode.children[0]!;
+      expect(branchNode.label).toBe('branch');
+      expect(branchNode.children).toHaveLength(1);
+      expect(leafNode.label).toBe('leaf');
+      expect(leafNode.children).toHaveLength(0);
+    } finally { scope.stop(); }
+  });
+
+  it('hydrates children after resolving a multi-segment bookmark', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './group.json', rel: 'child' }]);
+      const group = catalog('group', [{ href: './target.json', rel: 'child' }]);
+      const target = catalog('target', [{ href: './leaf.json', rel: 'child' }]);
+      const leaf = catalog('leaf');
+      root.childNodes[0]!.get = async () => group;
+      group.childNodes[0]!.get = async () => target;
+      target.childNodes[0]!.get = async () => leaf;
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot('group/target');
+      const targetNode = tree.rootNode.value!.children[0]!.children[0]!;
+      expect(tree.selectedNode.value).toBe(targetNode);
+      expect(targetNode.children).toHaveLength(1);
+      expect(targetNode.children[0]!.label).toBe('leaf');
+    } finally { scope.stop(); }
+  });
+
+  it('hydrates child titles and counts when expanding a catalog node', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './branch.json', rel: 'child' }]);
+      const branch = catalog('branch', [{ href: './leaf.json', rel: 'child' }]);
+      const leaf = catalog('leaf');
+      root.childNodes[0]!.get = async () => branch;
+      branch.childNodes[0]!.get = async () => leaf;
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot();
+      const branchNode = tree.rootNode.value!.children[0]!;
+      await tree.toggleExpanded(branchNode);
+      expect(branchNode.expanded).toBe(true);
+      expect(branchNode.label).toBe('branch');
+      expect(branchNode.children).toHaveLength(1);
+      expect(branchNode.children[0]!.label).toBe('leaf');
+    } finally { scope.stop(); }
+  });
+
+  it('shares pending loads, reports ambiguous IDs, and ignores stale navigation', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './first.json', rel: 'child' }, { href: './second.json', rel: 'child' }]);
       const slow = deferred<DataCatalog>();
       root.childNodes[0]!.get = () => slow.promise;
-      root.childNodes[1]!.get = async () => catalog('fast');
+      root.childNodes[1]!.get = async () => catalog('slow');
       const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
       await tree.loadRoot();
       const [first, second] = tree.rootNode.value!.children;
       expect(first!.key).not.toBe(second!.key);
-      expect(getNodePath(second!)[0]!.occurrence).toBe(1);
       const pending = first!.load();
       expect(first!.load()).toBe(pending);
-      const staleNavigation = tree.selectPath(encodeNodePath(getNodePath(first!)));
-      await tree.selectPath(encodeNodePath(getNodePath(second!)));
+      const staleNavigation = tree.selectPath('slow');
+      const activeNavigation = tree.selectPath('slow');
       slow.resolve(catalog('slow'));
       await staleNavigation;
+      await activeNavigation;
       await pending;
       expect(first!.state).toBe('ready');
-      expect(tree.selectedNode.value).toBe(second);
+      expect(tree.selectedNode.value).toBe(tree.rootNode.value);
+      expect(tree.pathWarning.value).toBe('slow');
     } finally { scope.stop(); }
   });
 

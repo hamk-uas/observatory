@@ -4,7 +4,7 @@ import {
   CircleAlert, Database, FileJson, Folder, FolderOpen, Info, Layers,
   LoaderCircle, Network, PanelLeft, RefreshCw, Search, X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
@@ -39,12 +39,17 @@ const isSearchingCatalog = ref(false);
 const previousDocumentTitle = document.title;
 const route = useRoute();
 const router = useRouter();
+let internallyNavigatedPath: string | undefined;
 const tree = useCatalogTree('https://lake.fmi.fi/hiket-stac/catalog.json', {
   onNavigate: async node => {
-    if (route.query.node !== node) await router.replace({ query: { ...route.query, node } });
+    if (route.query.node === node) return;
+    internallyNavigatedPath = node;
+    await router.replace({ query: { ...route.query, node } });
+    await nextTick();
+    internallyNavigatedPath = undefined;
   },
 });
-const { browserState, browserError, selectedNode, selectedNodeKey, selectedComponent, treeRows, toggleExpanded } = tree;
+const { browserState, browserError, pathWarning, selectedNode, selectedNodeKey, selectedComponent, treeRows, toggleExpanded } = tree;
 const { toDisplayField, toDisplayFields, toDisplayAssets } = createDisplayFields(locale);
 
 const MIN_TREE_WIDTH = 240;
@@ -157,6 +162,11 @@ function toDisplayLinks(node: BrowserNode | null): DisplayLink[] {
   }
 
   return node.children.map(child => toDisplayLink(child));
+}
+
+function getAssetCount(node: BrowserNode): number {
+  const assets = node.component ? getComponentRecord(node.component).assets : undefined;
+  return isRecord(assets) ? Object.keys(assets).length : 0;
 }
 
 function matchesCatalogSearch(node: BrowserNode, query: string) {
@@ -363,7 +373,10 @@ onBeforeUnmount(() => {
   document.title = previousDocumentTitle;
 });
 
-watch(() => route.query.node, value => { void tree.selectPath(value); });
+watch(() => route.query.node, value => {
+  if (value === internallyNavigatedPath) return;
+  void tree.selectPath(value);
+});
 </script>
 
 <template>
@@ -388,8 +401,9 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
       <p>{{ browserError }}</p>
       <button class="utility-button" type="button" @click="loadRoot"><RefreshCw :size="16" aria-hidden="true" />{{ messages.browser.retry }}</button>
     </div>
+    <template v-else>
+    <p v-if="pathWarning" class="path-warning" role="alert"><CircleAlert :size="16" aria-hidden="true" />{{ messages.browser.ambiguousNodeId.replace('{id}', pathWarning) }}</p>
     <div
-      v-else
       ref="browserShellElement"
       class="browser-shell"
       :class="{ 'is-resizing': isResizingTree }"
@@ -438,6 +452,7 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
                 <Folder v-else :size="16" aria-hidden="true" />
                 <span class="tree-label">{{ row.node.label }}</span>
                 <span v-if="row.node.children.length" class="tree-count">{{ row.node.children.length }}</span>
+                <span v-if="getAssetCount(row.node)" class="tree-count tree-asset-count" :aria-label="`${messages.browser.assets}: ${getAssetCount(row.node)}`" :title="`${messages.browser.assets}: ${getAssetCount(row.node)}`"><ArrowDownToLine :size="13" aria-hidden="true" />{{ getAssetCount(row.node) }}</span>
               </button>
             </div>
           </li>
@@ -587,6 +602,7 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
         <div v-else class="browser-status" role="status"><LoaderCircle class="spinning" :size="24" aria-hidden="true" /><p>{{ messages.browser.loadingNode }}</p></div>
       </section>
     </div>
+    </template>
   </section>
 </template>
 
@@ -832,6 +848,16 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
   margin-left: auto;
   font-size: var(--font-size-label);
   font-variant-numeric: tabular-nums;
+}
+
+.tree-count + .tree-count {
+  margin-left: 0;
+}
+
+.tree-asset-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
 }
 
 .browser-details {
@@ -1397,6 +1423,18 @@ watch(() => route.query.node, value => { void tree.selectPath(value); });
 
 .browser > .browser-status {
   min-height: 65dvh;
+}
+
+.path-warning {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.75rem 1.75rem;
+  color: #a34740;
+  background: #fff4f1;
+  border-bottom: 1px solid #e7b4ad;
+  font-size: var(--font-size-small);
 }
 
 .browser-status-error,
