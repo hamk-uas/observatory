@@ -1,6 +1,8 @@
 import type { ErrorObject, ValidateFunction } from 'ajv';
 
-import { ajv, getComponentSchemaUri, isRegisteredSchemaUri } from './schema-registry.js';
+import { getComponentSchemaUri, isRegisteredSchemaUri } from './schema-registry.js';
+import { getAjv } from './validator.js';
+import { isRecord, resolveSTACHref } from './document-fields.js';
 import type { STACComponentType } from './types.js';
 
 type STACDocument = Record<string, unknown> & {
@@ -43,14 +45,16 @@ function getKnownExtensionSchemaUris(data: Record<string, unknown>): string[] {
 }
 
 function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly string[]): ValidateFunction {
-    const cacheKey = [baseSchemaUri, ...extensionSchemaUris].join('\n');
+    const extensions = [...new Set(extensionSchemaUris)].sort();
+    const cacheKey = [baseSchemaUri, ...extensions].join('\n');
     const cached = validatorCache.get(cacheKey);
 
     if (cached) {
         return cached;
     }
 
-    if (extensionSchemaUris.length === 0) {
+    const ajv = getAjv();
+    if (extensions.length === 0) {
         const validator = ajv.getSchema(baseSchemaUri);
         if (!validator) {
             throw new Error(`Missing AJV schema registration for ${baseSchemaUri}`);
@@ -64,15 +68,20 @@ function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly strin
         $id: `urn:observatory:stac-validation:${validatorCache.size + 1}`,
         allOf: [
             { $ref: baseSchemaUri },
-            ...extensionSchemaUris.map((uri) => ({ $ref: uri })),
+            ...extensions.map((uri) => ({ $ref: uri })),
         ],
     });
     validatorCache.set(cacheKey, validator);
     return validator;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+function getHrefWarnings(data: Record<string, unknown>, sourceHref: string): STACValidationWarning[] {
+    const entries: [string, unknown][] = [
+        ...(Array.isArray(data.links) ? data.links.map((link, index): [string, unknown] => [`/links/${index}/href`, link]) : []),
+        ...(isRecord(data.assets) ? Object.entries(data.assets).map(([key, asset]): [string, unknown] => [`/assets/${key.replaceAll('~', '~0').replaceAll('/', '~1')}/href`, asset]) : []),
+    ];
+    return entries.flatMap(([path, value]) => isRecord(value) && typeof value.href === 'string' && !resolveSTACHref(value.href, sourceHref)
+        ? [{ path, message: 'must be a resolvable URL' }] : []);
 }
 
 export function validateLoadedSTACDocument(data: unknown, sourceHref: string): readonly STACValidationWarning[] {
@@ -107,8 +116,8 @@ export function validateLoadedSTACDocument(data: unknown, sourceHref: string): r
             throw new Error(`STAC component from ${sourceHref} failed schema validation: ${formatValidationErrors(fatalErrors)}`);
         }
 
-        return toValidationWarnings(validator.errors);
+        return [...toValidationWarnings(validator.errors), ...getHrefWarnings(data, sourceHref)];
     }
 
-    return [];
+    return getHrefWarnings(data, sourceHref);
 }

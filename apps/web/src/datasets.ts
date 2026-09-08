@@ -1,8 +1,6 @@
-import type { Locale } from './i18n.ts';
+import type { Locale } from './site-config.ts';
 
 export interface Dataset {
-  /** Placeholder card/hero artwork until real imagery is available. */
-  accent: string;
   description: Record<Locale, string>;
   featured: boolean;
   id: string;
@@ -12,7 +10,6 @@ export interface Dataset {
 
 export const datasets: Dataset[] = [
   {
-    accent: 'linear-gradient(160deg, #2f5d34, #16301a)',
     description: {
       en: 'The national carbon balance of land areas in Finland.',
       fi: 'Suomen maa-alueiden kansallinen hiilitase.',
@@ -28,7 +25,6 @@ export const datasets: Dataset[] = [
     },
   },
   {
-    accent: 'linear-gradient(160deg, #a4913f, #57501f)',
     description: {
       en: 'Carbon fluxes of cultivated peatland fields.',
       fi: 'Viljeltyjen turvepeltojen hiilivirrat.',
@@ -44,7 +40,6 @@ export const datasets: Dataset[] = [
     },
   },
   {
-    accent: 'linear-gradient(160deg, #6e8248, #33421f)',
     description: {
       en: 'Carbon fluxes of drained and pristine peatland forests.',
       fi: 'Ojitettujen ja luonnontilaisten turvemetsien hiilivirrat.',
@@ -60,7 +55,6 @@ export const datasets: Dataset[] = [
     },
   },
   {
-    accent: 'linear-gradient(160deg, #8db83f, #47631a)',
     description: {
       en: 'Carbon fluxes of mineral soil croplands.',
       fi: 'Kivennäismaapeltojen hiilivirrat.',
@@ -76,7 +70,6 @@ export const datasets: Dataset[] = [
     },
   },
   {
-    accent: 'linear-gradient(160deg, #3d6b45, #1d3a24)',
     description: {
       en: 'Carbon fluxes of forests on mineral soils.',
       fi: 'Kivennäismaametsien hiilivirrat.',
@@ -92,7 +85,3 @@ export const datasets: Dataset[] = [
     },
   },
 ];
-
-export function findDataset(id: string): Dataset | undefined {
-  return datasets.find((dataset) => dataset.id === id);
-}

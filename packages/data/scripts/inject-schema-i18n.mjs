@@ -1,8 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { globSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-const root = 'c:/Users/olli4/code/observatory/packages/data/src/schemas/stacspec';
+const root = fileURLToPath(new URL('../src/schemas/stacspec/', import.meta.url));
+const check = process.argv.includes('--check');
 
 const titleMap = {
   'STAC Catalog Specification': { fi: 'STAC-katalogin määrittely', sv: 'STAC-katalogspecifikation' },
@@ -94,9 +96,13 @@ function applyI18n(node) {
 let changed = 0;
 for (const relative of globSync('**/*.json', { cwd: root, exclude: [] }).sort()) {
   const path = join(root, relative);
-  const schema = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+  const original = readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
+  const schema = JSON.parse(original);
   applyI18n(schema);
-  writeFileSync(path, JSON.stringify(schema, null, 2) + '\n');
-  changed += 1;
+  if (JSON.stringify(JSON.parse(original)) !== JSON.stringify(schema)) {
+    if (!check) writeFileSync(path, JSON.stringify(schema, null, 2) + '\n');
+    changed += 1;
+  }
 }
-console.log('processed', changed, 'files');
+console.log(check ? 'Schemas requiring translations:' : 'Updated schemas:', changed);
+if (check && changed > 0) process.exitCode = 1;

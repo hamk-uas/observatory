@@ -1,10 +1,7 @@
 import type { STACLink, STACComponentType } from './types.js';
 
 import { validateLoadedSTACDocument, type STACValidationWarning } from './validation.js';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord, isSTACAsset, isSTACLink } from './document-fields.js';
 
 /** @internal */
 type STACComponentData = {
@@ -39,8 +36,9 @@ function toProperties(properties: STACPropertiesData | undefined): Readonly<Reco
 }
 
 async function loadSTACData(href: string): Promise<STACCollectionData & STACFeatureData> {
-    const sourceHref = new URL(href).toString();
-    const response = await fetch(sourceHref);
+    const requestedHref = new URL(href).toString();
+    const response = await fetch(requestedHref);
+    const sourceHref = response.url || requestedHref;
 
     if (!response.ok) {
         throw new Error(`Failed to load STAC component from ${sourceHref}: ${response.status} ${response.statusText}`);
@@ -89,10 +87,14 @@ export abstract class STACComponent {
     readonly sourceHref: string;
     /** Non-fatal schema mismatches discovered while loading this component. */
     readonly validationWarnings: readonly STACValidationWarning[];
+    readonly raw: Readonly<Record<string, unknown>>;
 
     constructor(data: STACComponentData) {
-        const { sourceHref: _sourceHref, ...rawFields } = data as STACComponentData & Record<string, unknown>;
-        Object.assign(this, rawFields);
+        const { sourceHref: _sourceHref, validationWarnings: _warnings, ...rawFields } = data as STACComponentData & Record<string, unknown>;
+        for (const [key, value] of Object.entries(rawFields)) {
+            Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value });
+        }
+        this.raw = Object.freeze({ ...rawFields });
         this.stac_version = data.stac_version ?? '1.0.0';
         this.id = data.id ?? '';
         this.sourceHref = data.sourceHref ?? '';
@@ -109,7 +111,7 @@ export abstract class STACCatalogLike extends STACComponent {
 
     constructor(data: STACCatalogLikeData) {
         super(data);
-        this.links = Array.isArray(data.links) ? data.links.slice() : [];
+        this.links = Array.isArray(data.links) ? data.links.filter(isSTACLink) : [];
     }
 }
 
@@ -138,7 +140,9 @@ export class STACFeature extends STACComponent {
     constructor(data: STACFeatureData) {
         super(data);
         this.properties = toProperties(data.properties);
-        this.assets = isRecord(data.assets) ? { ...(data.assets as Record<string, STACAsset>) } : {};
+        this.assets = isRecord(data.assets)
+            ? Object.fromEntries(Object.entries(data.assets).filter((entry): entry is [string, STACAsset] => isSTACAsset(entry[1])))
+            : {};
     }
 }
 

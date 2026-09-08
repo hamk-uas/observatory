@@ -3,20 +3,12 @@ import { dirname, resolve } from 'node:path';
 
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
-import { comlink } from 'vite-plugin-comlink';
 
 import { datasets } from './src/datasets.ts';
+import { serveApiDocs } from './tooling/api-docs.mjs';
+import { locales, staticRouteDirs } from './src/site-config.ts';
 
-const localePaths = ['en', 'fi', 'sv'] as const;
-const routeDirs = [
-  'catalog',
-  'data',
-  'project',
-  'news',
-  'modelling',
-  'research',
-  ...datasets.map((dataset) => `data/${dataset.id}`),
-];
+const routeDirs = staticRouteDirs(datasets.map(dataset => dataset.id));
 
 // Emits an index.html per locale and per route so history-mode deep links
 // resolve as plain static files (no hash URLs, no server rewrites needed).
@@ -34,7 +26,7 @@ function staticPages() {
 
       const pages = routeDirs.map((dir) => ({ dir, lang: 'en' }));
 
-      for (const locale of localePaths) {
+      for (const locale of locales) {
         pages.push({ dir: locale, lang: locale });
 
         for (const dir of routeDirs) {
@@ -60,54 +52,14 @@ function staticPages() {
 }
 
 // Relative base so assets resolve whether Pages serves at the domain root or a /repo/ subpath.
-function serveApiDocs() {
-  const mime: Record<string, string> = {
-    '.css': 'text/css',
-    '.html': 'text/html; charset=utf-8',
-    '.js': 'text/javascript',
-    '.json': 'application/json',
-    '.png': 'image/png',
-    '.svg': 'image/svg+xml',
-    '.webp': 'image/webp',
-    '.woff2': 'font/woff2',
-  };
-
-  return {
-    name: 'serve-api-docs',
-    configureServer(server: import('vite').ViteDevServer) {
-      // Must run before Vite's HTML middleware to serve TypeDoc's own index.html files.
-      server.middlewares.use(async (req, res, next) => {
-        const url = (req.url ?? '/').split('?')[0];
-        if (!url.startsWith('/api/')) return next();
-
-        const filePath = resolve(
-          server.config.publicDir,
-          (url.endsWith('/') ? `${url}index.html` : url).slice(1),
-        );
-
-        try {
-          const content = await readFile(filePath);
-          const ext = filePath.slice(filePath.lastIndexOf('.'));
-          res.setHeader('Content-Type', mime[ext] ?? 'application/octet-stream');
-          res.end(content);
-        } catch {
-          next();
-        }
-      });
-    },
-  };
-}
-
 export default defineConfig({
   base: './',
-  plugins: [comlink(), vue(), staticPages(), serveApiDocs()],
+  plugins: [vue(), staticPages(), serveApiDocs()],
   resolve: {
     // Point workspace packages directly at source during dev so dist builds are not required.
     alias: [
-      { find: '@observatory/data', replacement: resolve(import.meta.dirname, '../../packages/data/src/index.ts') },
+      { find: /^@observatory\/data\/metadata$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/schema-metadata.ts') },
+      { find: /^@observatory\/data$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/index.ts') },
     ],
-  },
-  worker: {
-    plugins: () => [comlink()],
   },
 });

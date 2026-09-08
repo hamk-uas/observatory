@@ -1,17 +1,14 @@
 import { createRouter, createWebHistory } from 'vue-router';
 
-import { resolveRouterBase } from './i18n';
-import CatalogBrowserView from './views/CatalogBrowserView.vue';
-import DataView from './views/DataView.vue';
-import DataViewerView from './views/DataViewerView.vue';
+import { resolveRouterBase, routePaths } from './site-config';
 
 export const router = createRouter({
   history: createWebHistory(resolveRouterBase(window.location.pathname)),
   routes: [
-    { name: 'home', path: '/', redirect: '/data/' },
-    { component: CatalogBrowserView, name: 'catalog', path: '/catalog/' },
-    { component: DataView, name: 'data', path: '/data/' },
-    { component: DataViewerView, name: 'data-viewer', path: '/data/:datasetId/' },
+    { name: 'home', path: routePaths.home, redirect: { name: 'data' } },
+    { component: () => import('./views/CatalogBrowserView.vue'), name: 'catalog', path: routePaths.catalog },
+    { component: () => import('./views/DataView.vue'), name: 'data', path: routePaths.data },
+    { component: () => import('./views/DataViewerView.vue'), name: 'data-viewer', path: routePaths['data-viewer'] },
     { path: '/:pathMatch(.*)*', redirect: { name: 'data' } },
   ],
   scrollBehavior() {

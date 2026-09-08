@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { datasets } from '../datasets';
 import { locale, messages } from '../i18n';
+import { assetHref } from '../site-links';
 
 const featured = datasets.filter((dataset) => dataset.featured);
 const cases = datasets.filter((dataset) => !dataset.featured);
@@ -15,7 +16,7 @@ const cases = datasets.filter((dataset) => !dataset.featured);
       :to="{ name: 'data-viewer', params: { datasetId: dataset.id } }"
     >
       <div class="card-image-wrap">
-        <img :src="dataset.image" alt="" class="card-image" />
+        <img :src="assetHref(dataset.image)" alt="" class="card-image" />
       </div>
       <span class="card-label">{{ dataset.title[locale] }}</span>
     </RouterLink>
@@ -28,7 +29,7 @@ const cases = datasets.filter((dataset) => !dataset.featured);
         :to="{ name: 'data-viewer', params: { datasetId: dataset.id } }"
       >
         <div class="card-image-wrap">
-          <img :src="dataset.image" alt="" class="card-image" />
+          <img :src="assetHref(dataset.image)" alt="" class="card-image" />
         </div>
         <span class="card-label">
           <span class="case-chip">{{ messages.caseLabel }}</span>

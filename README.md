@@ -5,7 +5,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 ## Packages
 
 - **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items.
-- **[`@observatory/web`](apps/web)** — a Vue 3 + Vite web app (Naive UI, Comlink web workers) that currently serves as a demo for HIKET data visualization and may be repurposed in the future.
+- **[`@observatory/web`](apps/web)** — a Vue 3 + Vite web app that currently serves as a demo for HIKET data visualization and may be repurposed in the future.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ Run from the repository root:
 | `pnpm build:web` | Build the data package and the current web app. |
 | `pnpm dev`       | Start the current web app dev server (Vite).    |
 | `pnpm typecheck` | Type-check without emitting.                    |
-| `pnpm test`      | Build and run the mocked (offline) unit tests.  |
+| `pnpm test`      | Build and run the offline library and web regression tests. |
 
 The `@observatory/data` package also exposes `pnpm --filter @observatory/data test:live`, which runs integration tests against a live remote STAC catalog and therefore requires network access.
 
@@ -51,7 +51,7 @@ if (component instanceof DataCatalog) {
 
 ## Demo web app
 
-The [`apps/web`](apps/web) package is a Vue 3 + Vite app that currently acts as a HIKET data-visualization demo built on the monorepo's modules. It uses [Naive UI](https://www.naiveui.com/) for components and [Comlink](https://github.com/GoogleChromeLabs/comlink) (via [`vite-plugin-comlink`](https://github.com/mathe42/vite-plugin-comlink)) to run computation in web workers off the main thread. This role may change in the future.
+The [`apps/web`](apps/web) package is a Vue 3 + Vite app that currently acts as a HIKET data-visualization demo built on the monorepo's modules. Routes are loaded on demand so the landing page does not initialize STAC validation. The TROPOMI diagnostic example lives under `src/debug` and shares its loading state across dataset panels. This role may change in the future.
 
 The build emits localized entry points at `/`, `/en/`, `/fi/`, and `/sv/`, plus a static `index.html` for every in-app route (e.g. `/fi/data/peatland-forests/`), so history-mode URLs (no `#`) deep-link on static hosting without server rewrites. The app selects its language from the current pathname, so those URLs share the same JavaScript application code.
 
@@ -59,6 +59,22 @@ The build emits localized entry points at `/`, `/en/`, `/fi/`, and `/sv/`, plus 
 pnpm dev            # start the dev server at http://localhost:5173
 pnpm build:web      # produce a production build in apps/web/dist
 ```
+
+## Library contracts
+
+- `component.stac.raw` preserves document fields for inspection. Typed `links` and `assets` expose only structurally checked entries; unresolvable URLs are omitted from navigation and reported as warnings. Missing schema-required fields still reject the document.
+- Relative links and assets resolve against the final HTTP response URL, including redirects.
+- Both catalogs and collections expose lazy `childNodes` and `itemNodes`. Concurrent `get()` calls share a promise, and failed loads can be retried.
+- `properties` retains prototype-based inherited lookup for compatibility. `ownProperties` exposes local metadata; `effectiveProperties` materializes inherited metadata as an enumerable, serializable record. `materializeProperties()` is also available directly.
+- Metadata-only consumers can import from `@observatory/data/metadata` without importing Ajv. Validators initialize on the first validation request.
+
+## Maintenance
+
+Run `pnpm --filter @observatory/data schemas:generate` after updating vendored schemas or their translation map. Paths resolve relative to the scripts, not the working directory. `schemas:check` verifies translations and the generated registry without writing files.
+
+The shared web route/locale manifest drives both routing and static page generation. Runtime public-image links use the deployment base, including repository-subpath hosting. Catalog URLs encode link occurrences losslessly; legacy slash-separated ID bookmarks remain supported. Prefetching is limited to the first 12 children with at most four concurrent loads and does not block rendering the selected node.
+
+Web tests cover navigation races, retry, disposal, malformed metadata rendering, deployment URLs, partner labels, and docs path containment. The deployment workflow runs offline tests and typechecks before publishing.
 
 ## Deploying the demo to GitHub Pages
 

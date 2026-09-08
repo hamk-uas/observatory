@@ -1,48 +1,8 @@
-export const locales = ['en', 'fi', 'sv'] as const;
-
-export type Locale = (typeof locales)[number];
-
-export function isLocale(value: string | undefined): value is Locale {
-  return value !== undefined && locales.includes(value as Locale);
-}
-
-export function resolveLocale(pathname: string): Locale {
-  const segments = pathname.split('/').filter(Boolean);
-  const localeSegment = segments.find(isLocale);
-
-  return localeSegment ?? 'en';
-}
-
-// Top-level route segments, used to split a deployment base path from the route.
-export const routeRoots = ['catalog', 'data'];
-
-// App base for history routing: everything up to and including the locale
-// segment, or up to the first route segment when no locale is in the path.
-export function resolveRouterBase(pathname: string): string {
-  const segments = pathname
-    .split('/')
-    .filter((segment) => segment !== '' && segment !== 'index.html');
-  const localeIndex = segments.findIndex(isLocale);
-  const routeIndex = segments.findIndex((segment) => routeRoots.includes(segment));
-  const end =
-    localeIndex >= 0 ? localeIndex + 1 : routeIndex >= 0 ? routeIndex : segments.length;
-  const base = segments.slice(0, end).join('/');
-
-  return base ? `/${base}/` : '/';
-}
+import { localizedHref, resolveLocale, type Locale } from './site-config';
+export { locales, isLocale, resolveLocale, resolveRouterBase, type Locale } from './site-config';
 
 export function buildLocaleHref(target: Locale, routePath: string): string {
-  const baseSegments = resolveRouterBase(window.location.pathname)
-    .split('/')
-    .filter(Boolean);
-  const prefixSegments = isLocale(baseSegments.at(-1))
-    ? baseSegments.slice(0, -1)
-    : baseSegments;
-  const prefix = prefixSegments.length ? `/${prefixSegments.join('/')}/` : '/';
-  const routeSuffix = routePath.replace(/\/+$/, '');
-
-  // Trailing slash targets the statically emitted directory pages directly.
-  return `${prefix}${target}${routeSuffix ? `${routeSuffix}/` : '/'}`;
+  return localizedHref(target, routePath, window.location.pathname);
 }
 
 export const locale = resolveLocale(window.location.pathname);
@@ -110,7 +70,7 @@ export interface UiMessages {
   placeholderBody: string;
   previousDataset: string;
   siteName: string;
-  partnerList: string[];
+  partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
 }
 
 const uiMessages: Record<Locale, UiMessages> = {
@@ -178,12 +138,12 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Content for this page is under construction.',
     previousDataset: 'Previous dataset',
     siteName: 'HIKET',
-    partnerList: [
-      'University of Helsinki',
-      'Luke',
-      'Finnish Meteorological Institute',
-      'Website: HAMK'
-    ],
+    partnerNames: {
+      helsinki: 'University of Helsinki',
+      luke: 'Luke',
+      fmi: 'Finnish Meteorological Institute',
+      hamk: 'Website: HAMK',
+    },
   },
   fi: {
     banner: 'Hiilinielujen tietopankki',
@@ -249,12 +209,12 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Tämän sivun sisältö on rakenteilla.',
     previousDataset: 'Edellinen aineisto',
     siteName: 'HIKET',
-    partnerList: [
-      'Helsingin yliopisto',
-      'Luke',
-      'Ilmatieteen laitos',
-      'Sivuston toteutus: HAMK'
-    ],
+    partnerNames: {
+      helsinki: 'Helsingin yliopisto',
+      luke: 'Luke',
+      fmi: 'Ilmatieteen laitos',
+      hamk: 'Sivuston toteutus: HAMK',
+    },
   },
   sv: {
     banner: 'Kunskapsnav för kolsänkor',
@@ -320,12 +280,12 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Innehållet på denna sida är under uppbyggnad.',
     previousDataset: 'Föregående dataset',
     siteName: 'HIKET',
-    partnerList: [
-      'Helsingfors universitet',
-      'Luke',
-      'Meteorologiska institutet',
-      'Webbplats: HAMK'
-    ],
+    partnerNames: {
+      helsinki: 'Helsingfors universitet',
+      luke: 'Luke',
+      fmi: 'Meteorologiska institutet',
+      hamk: 'Webbplats: HAMK',
+    },
   },
 };
 

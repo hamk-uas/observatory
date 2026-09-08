@@ -1,22 +1,11 @@
-import Ajv from 'ajv';
-import addFormats from 'ajv-formats';
-import addFormatsDraft2019 from 'ajv-formats-draft2019';
+import jsonpointer from 'jsonpointer';
 
 import { stacSchemaEntries, stacSchemaIds } from './schemas.js';
 import type { STACComponentType } from './types.js';
 
-/** Shared Ajv instance with every vendored STAC and GeoJSON schema registered by canonical URI. */
-export const ajv = new Ajv({
-    allErrors: true,
-    strict: false,
-});
-addFormats(ajv);
-addFormatsDraft2019(ajv);
-
 const schemaByUri = new Map<string, unknown>();
 
 for (const { schema, uri } of stacSchemaEntries) {
-    ajv.addSchema(schema, uri);
     schemaByUri.set(uri, schema);
 }
 
@@ -42,9 +31,13 @@ export function getRegisteredSchema(uri: string): unknown {
     return schemaByUri.get(uri);
 }
 
-/** Resolves a schema node by absolute URI, including JSON-pointer fragments, via Ajv's ref resolution. */
 export function resolveSchemaNode(uri: string): unknown {
-    return ajv.getSchema(uri)?.schema ?? schemaByUri.get(uri);
+    const url = new URL(uri);
+    const pointer = decodeURIComponent(url.hash.slice(1));
+    url.hash = '';
+    const schema = schemaByUri.get(url.toString());
+    if (!schema || typeof schema !== 'object') return undefined;
+    return pointer ? jsonpointer.get(schema, pointer) : schema;
 }
 
 export function getVersionSchemaUris(stacVersion: string): readonly string[] {

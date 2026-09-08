@@ -35,6 +35,12 @@ jobs:
       - name: Build
         run: pnpm build:web
 
+      - name: Check libraries and demo
+        run: |
+          pnpm typecheck
+          pnpm test
+          pnpm --filter @observatory/data schemas:check
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

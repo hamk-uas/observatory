@@ -5,6 +5,7 @@ import type { RouteLocationRaw } from 'vue-router';
 
 import { datasets } from './datasets';
 import { buildLocaleHref, locale, locales, messages } from './i18n';
+import { assetHref } from './site-links';
 
 const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastructure-land-use-sector-carbon-sinks';
 
@@ -85,7 +86,6 @@ function computeLogoSize(w: number, h: number, mainH: number | undefined = undef
   let multiplier;
   
   if (mainH) {
-    console.log("Got mainH", mainH, "for w", w, "h", h);
     multiplier = ref * (2 / (mainH * w * (mainH ** 2 + w ** 2))) ** 0.25;
     if (mainH * multiplier < 61.59) {
       multiplier = 61.59 / mainH;
@@ -105,10 +105,10 @@ function computeLogoSize(w: number, h: number, mainH: number | undefined = undef
 
 const partnerLogos = computed(() =>
   [
-    { alt: messages.partnerList[1], h: 887, mainH: 604, src: '/images/helsinki-trimmed.png', w: 2473 },
-    { alt: messages.partnerList[2], h: 238.764, src: '/images/luke.svg', w: 356.88 },
-    { alt: messages.partnerList[3], h: 341, src: '/images/fmi-trimmed.png', w: 1859 },
-    { alt: messages.partnerList[4], h: 122, src: '/images/hamk.png', w: 361 },
+    { alt: messages.partnerNames.helsinki, h: 887, mainH: 604, src: '/images/helsinki-trimmed.png', w: 2473 },
+    { alt: messages.partnerNames.luke, h: 238.764, src: '/images/luke.svg', w: 356.88 },
+    { alt: messages.partnerNames.fmi, h: 341, src: '/images/fmi-trimmed.png', w: 1859 },
+    { alt: messages.partnerNames.hamk, h: 122, src: '/images/hamk.png', w: 361 },
   ].map((logo) => ({
     ...logo,
     displaySize: computeLogoSize(logo.w, logo.h, logo.mainH),
@@ -153,8 +153,8 @@ const navItems: NavItem[] = [
   <div class="app">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
-        <img class="brand-mark" src="/images/hiket-frieze-with-baseline.svg" alt="" aria-hidden="true" />
-        <img class="brand-wordmark" src="/images/hiket.png" :alt="messages.siteName" />
+        <img class="brand-mark" :src="assetHref('/images/hiket-frieze-with-baseline.svg')" alt="" aria-hidden="true" />
+        <img class="brand-wordmark" :src="assetHref('/images/hiket.png')" :alt="messages.siteName" />
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item">
@@ -204,7 +204,7 @@ const navItems: NavItem[] = [
           v-for="logo of partnerLogos"
           :key="logo.src"
           class="partner-logo"
-          :src="logo.src"
+          :src="assetHref(logo.src)"
           :alt="logo.alt"
           :width="logo.displaySize.width"
           :height="logo.displaySize.height"
@@ -226,7 +226,7 @@ const navItems: NavItem[] = [
           v-for="tile of friezeTileCount"
           :key="tile"
           class="frieze-tile"
-          src="/images/hiket-frieze.svg"
+          :src="assetHref('/images/hiket-frieze.svg')"
           alt=""
           loading="lazy"
           decoding="async"

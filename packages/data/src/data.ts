@@ -1,6 +1,8 @@
 import type { STACChildComponentRef, STACItemComponentRef, STACLink } from './types.js';
 import type { STACAsset } from './stac.js';
 import { buildSTACFrom, STACCatalog, STACCatalogLike, STACCollection, STACComponent, STACFeature } from './stac.js';
+import { resolveSTACHref } from './document-fields.js';
+import { LazyResource } from './lazy-resource.js';
 
 type DataProperties = Readonly<Record<string, unknown>>;
 
@@ -13,7 +15,16 @@ function inheritProperties(
     }
 
     const properties = parentProperties ? Object.create(parentProperties) : {};
-    return Object.assign(properties, ownProperties ?? {});
+    for (const [key, value] of Object.entries(ownProperties ?? {})) {
+        Object.defineProperty(properties, key, { enumerable: true, configurable: true, writable: true, value });
+    }
+    return properties;
+}
+
+export function materializeProperties(properties: DataProperties): DataProperties {
+    const entries: [string, unknown][] = [];
+    for (const key in properties) entries.push([key, properties[key]]);
+    return Object.fromEntries(entries);
 }
 
 function toAssetProperties(asset: STACAsset): Readonly<Record<string, unknown>> {
@@ -24,7 +35,10 @@ function toAssetProperties(asset: STACAsset): Readonly<Record<string, unknown>> 
 function toChildNodes(links: readonly STACLink[] | undefined, baseHref: string): DataChildNode[] {
     return links
         ?.filter((link): link is STACChildComponentRef => link.rel === 'child')
-        .map(link => new DataChildNode(link, new URL(link.href, baseHref).toString())) ?? [];
+        .flatMap(link => {
+            const href = resolveSTACHref(link.href, baseHref);
+            return href ? [new DataChildNode(link, href)] : [];
+        }) ?? [];
 }
 
 function toItemNodes(
@@ -34,7 +48,10 @@ function toItemNodes(
 ): DataItemNode[] {
     return links
         ?.filter((link): link is STACItemComponentRef => link.rel === 'item')
-        .map(link => new DataItemNode(link, new URL(link.href, baseHref).toString(), parentProperties)) ?? [];
+        .flatMap(link => {
+            const href = resolveSTACHref(link.href, baseHref);
+            return href ? [new DataItemNode(link, href, parentProperties)] : [];
+        }) ?? [];
 }
 
 function toDataAssets(
@@ -47,7 +64,8 @@ function toDataAssets(
             return [];
         }
 
-        return [new DataAsset(key, asset, new URL(asset.href, baseHref).toString(), parentProperties)];
+        const href = resolveSTACHref(asset.href, baseHref);
+        return href ? [new DataAsset(key, asset, href, parentProperties)] : [];
     });
 }
 
@@ -98,28 +116,21 @@ export abstract class DataComponent<TSTAC extends STACComponent = STACComponent>
  * request; a failed request is cleared so it can be retried.
  */
 export class DataChildNode {
-    #component?: Promise<DataComponent>;
-    #loaded = false;
+    readonly #resource: LazyResource<DataComponent>;
 
     constructor(
         private readonly ref: STACChildComponentRef,
         private readonly resolvedHref: string = ref.href,
-    ) {}
+    ) {
+        this.#resource = new LazyResource(() => loadDataFrom(this.resolvedHref));
+    }
 
     get href() { return this.resolvedHref; }
     get title() { return this.ref.title; }
-    get loaded() { return this.#loaded; }
+    get loaded() { return this.#resource.loaded; }
 
-    async get(): Promise<DataComponent> {
-        this.#component ??= loadDataFrom(this.resolvedHref);
-        try {
-            const component = await this.#component;
-            this.#loaded = true;
-            return component;
-        } catch (error) {
-            this.#component = undefined;
-            throw error;
-        }
+    get(): Promise<DataComponent> {
+        return this.#resource.get();
     }
 }
 
@@ -131,29 +142,22 @@ export class DataChildNode {
  * request; a failed request is cleared so it can be retried.
  */
 export class DataItemNode {
-    #component?: Promise<DataFeature>;
-    #loaded = false;
+    readonly #resource: LazyResource<DataFeature>;
 
     constructor(
         private readonly ref: STACItemComponentRef,
         private readonly resolvedHref: string = ref.href,
         private readonly parentProperties: DataProperties = {},
-    ) {}
+    ) {
+        this.#resource = new LazyResource(() => this.#loadFeature());
+    }
 
     get href() { return this.resolvedHref; }
     get title() { return this.ref.title; }
-    get loaded() { return this.#loaded; }
+    get loaded() { return this.#resource.loaded; }
 
-    async get(): Promise<DataFeature> {
-        this.#component ??= this.#loadFeature();
-        try {
-            const component = await this.#component;
-            this.#loaded = true;
-            return component;
-        } catch (error) {
-            this.#component = undefined;
-            throw error;
-        }
+    get(): Promise<DataFeature> {
+        return this.#resource.get();
     }
 
     async #loadFeature(): Promise<DataFeature> {
@@ -182,19 +186,27 @@ export class DataAsset {
 
     get roles(): readonly string[] { return this.stac.roles ?? []; }
     get title() { return this.stac.title; }
+    get ownProperties(): DataProperties { return toAssetProperties(this.stac); }
+    get effectiveProperties(): DataProperties { return materializeProperties(this.properties); }
 }
 
 /** Shared base wrapper for loaded catalogs and collections. */
 export abstract class DataCatalogLike<TSTAC extends STACCatalogLike = STACCatalogLike> extends DataComponent<TSTAC> {
     readonly #childNodes: readonly DataChildNode[];
+    readonly #itemNodes: readonly DataItemNode[];
 
-    constructor(stac: TSTAC) {
+    constructor(stac: TSTAC, parentProperties: DataProperties = {}) {
         super(stac);
         this.#childNodes = toChildNodes(stac.links, this.href);
+        this.#itemNodes = toItemNodes(stac.links, this.href, parentProperties);
     }
 
     get childNodes(): readonly DataChildNode[] {
         return this.#childNodes;
+    }
+
+    get itemNodes(): readonly DataItemNode[] {
+        return this.#itemNodes;
     }
 }
 
@@ -203,18 +215,16 @@ export class DataCatalog extends DataCatalogLike<STACCatalog> {}
 
 /** A loaded STAC collection with lazy child and item navigation. */
 export class DataCollection extends DataCatalogLike<STACCollection> {
-    readonly #itemNodes: readonly DataItemNode[];
     readonly #properties: DataProperties;
 
     constructor(stac: STACCollection) {
-        super(stac);
-        this.#properties = inheritProperties(stac.properties);
-        this.#itemNodes = toItemNodes(stac.links, this.href, this.#properties);
+        const properties = inheritProperties(stac.properties);
+        super(stac, properties);
+        this.#properties = properties;
     }
 
-    get itemNodes(): readonly DataItemNode[] {
-        return this.#itemNodes;
-    }
+    get ownProperties(): DataProperties { return this.stac.properties; }
+    get effectiveProperties(): DataProperties { return materializeProperties(this.properties); }
 
     get properties(): DataProperties {
         return this.#properties;
@@ -235,6 +245,9 @@ export class DataFeature extends DataComponent<STACFeature> {
     get dataAssets(): readonly DataAsset[] {
         return this.#dataAssets;
     }
+
+    get ownProperties(): DataProperties { return this.stac.properties; }
+    get effectiveProperties(): DataProperties { return materializeProperties(this.properties); }
 
     get properties(): DataProperties {
         return this.#properties;

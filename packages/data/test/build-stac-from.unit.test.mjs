@@ -465,3 +465,56 @@ test('collection item nodes reject non-feature targets and can be retried', asyn
   assert.ok(component instanceof DataFeature);
   assert.equal(item.loaded, true);
 });
+
+test('warning-only malformed fields remain raw without crashing navigation', async () => {
+  const documents = [
+    validCatalog({ links: [null, { rel: 'child', href: 'http://[' }] }),
+    validFeature({ assets: { nullAsset: null, objectRoles: { href: './data.nc', roles: {} }, stringRoles: { href: './data.nc', roles: 'data' } } }),
+  ];
+  for (const document of documents) {
+    stubFetch({ 'https://example.com/doc.json': document });
+    const component = await buildDataFrom('https://example.com/doc.json');
+    assert.deepEqual(component.stac.raw, document);
+    assert.ok(component.validationWarnings.length > 0);
+    if (component instanceof DataCatalog) assert.equal(component.childNodes.length, 0);
+    if (component instanceof DataFeature) assert.equal(component.dataAssets.length, 0);
+  }
+});
+
+test('catalogs expose direct item links', async () => {
+  stubFetch({
+    'https://example.com/catalog.json': validCatalog({ links: [{ rel: 'item', href: './item.json' }] }),
+    'https://example.com/item.json': validFeature(),
+  });
+  const catalog = await buildDataFrom('https://example.com/catalog.json');
+  assert.equal(catalog.itemNodes.length, 1);
+  assert.ok(await catalog.itemNodes[0].get() instanceof DataFeature);
+});
+
+test('redirected documents resolve links and assets from the final response URL', async () => {
+  globalThis.fetch = async () => ({ ok: true, url: 'https://example.com/redirect/catalog.json', json: async () => validCatalog({ links: [{ rel: 'child', href: './child.json' }] }) });
+  const catalog = await buildDataFrom('https://example.com/catalog.json');
+  assert.equal(catalog.href, 'https://example.com/redirect/catalog.json');
+  assert.equal(catalog.childNodes[0].href, 'https://example.com/redirect/child.json');
+  globalThis.fetch = async () => ({ ok: true, url: 'https://example.com/redirect/item.json', json: async () => validFeature({ assets: { data: { href: './data.nc', roles: ['data'] } } }) });
+  const feature = await buildDataFrom('https://example.com/item.json');
+  assert.equal(feature.dataAssets[0].href, 'https://example.com/redirect/data.nc');
+});
+
+test('effective properties enumerate and serialize inherited values without changing legacy lookup', () => {
+  const parent = { platform: 'parent', dataset: 'inherited' };
+  const feature = new DataFeature(new STACFeature({ sourceHref: 'https://example.com/item.json', properties: { platform: 'own' } }), parent);
+  assert.deepEqual(feature.ownProperties, { platform: 'own' });
+  assert.equal(Object.getPrototypeOf(feature.properties), parent);
+  assert.deepEqual(JSON.parse(JSON.stringify(feature.effectiveProperties)), { platform: 'own', dataset: 'inherited' });
+});
+
+test('metadata lookup covers every vendored STAC version without validator compilation', async () => {
+  const metadata = await import('../dist/metadata.js');
+  for (const version of ['1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0-rc.3', '1.0.0-rc.4', '1.0.0', '1.1.0-beta.1', '1.1.0']) {
+    for (const type of ['Catalog', 'Collection', 'Feature']) {
+      assert.ok(metadata.getSTACComponentSchemaInfo(type, version)?.title, `${type} ${version}`);
+      assert.ok(metadata.getSTACComponentFieldSchemaInfo(type, version, 'id')?.title, `${type} ${version} id`);
+    }
+  }
+});

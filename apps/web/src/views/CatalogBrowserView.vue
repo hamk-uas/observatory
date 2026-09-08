@@ -4,52 +4,14 @@ import {
   CircleAlert, Database, FileJson, Folder, FolderOpen, Info, Layers,
   LoaderCircle, Network, PanelLeft, RefreshCw, Search, X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-
-import {
-  buildDataFrom,
-  DataCatalog,
-  DataCollection,
-  DataFeature,
-  getSTACComponentFieldSchemaInfo,
-  getSTACComponentSchemaInfo,
-  getSTACFieldSchemaInfo,
-  type DataComponent,
-  type STACAsset,
-} from '@observatory/data';
-
+import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
+import CatalogFieldList from '../components/CatalogFieldList.vue';
+import { componentTitle as getComponentTitle, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
+import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getString,
+  getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayWarning } from '../catalog/display-fields';
 import { locale, messages } from '../i18n';
-
-type BrowserNodeKind = 'root' | 'child' | 'item';
-type BrowserNodeState = 'idle' | 'loading' | 'ready' | 'error';
-
-interface BrowserNode {
-  children: BrowserNode[];
-  component?: DataComponent;
-  error?: string;
-  expanded: boolean;
-  href: string;
-  key: string;
-  kind: BrowserNodeKind;
-  label: string;
-  load: () => Promise<void>;
-  parent?: BrowserNode;
-  state: BrowserNodeState;
-}
-
-interface TreeRow {
-  depth: number;
-  node: BrowserNode;
-}
-
-interface DisplayField {
-  description?: string;
-  key: string;
-  label: string;
-  value: unknown;
-  warnings: DisplayWarning[];
-}
 
 interface DisplayLink {
   description?: string;
@@ -61,24 +23,6 @@ interface DisplayLink {
   warningCount: number;
 }
 
-interface DisplayAsset {
-  fields: DisplayField[];
-  href: string;
-  key: string;
-  roles: readonly string[];
-  title?: string;
-}
-
-interface DisplayWarning {
-  key: string;
-  message: string;
-  path: string;
-}
-
-const browserState = ref<'loading' | 'ready' | 'error'>('loading');
-const browserError = ref('');
-const rootNode = ref<BrowserNode | null>(null);
-const selectedNodeKey = ref('');
 const contentFilter = ref('');
 const descriptionExpanded = ref(false);
 const descriptionElement = ref<HTMLParagraphElement | null>(null);
@@ -88,351 +32,22 @@ const activeTab = ref<'contents' | 'metadata' | 'assets'>('contents');
 const previousDocumentTitle = document.title;
 const route = useRoute();
 const router = useRouter();
-let syncingFromRoute = false;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isSTACAsset(value: unknown): value is STACAsset {
-  return isRecord(value) && typeof value.href === 'string';
-}
-
-function isLink(value: unknown): value is Record<string, unknown> & { href: string; rel?: string; title?: string } {
-  return isRecord(value) && typeof value.href === 'string';
-}
-
-function getComponentRecord(component: DataComponent): Record<string, unknown> {
-  return component.stac as Record<string, unknown>;
-}
-
-function getString(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key];
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function resolveHref(href: string, baseHref: string): string {
-  try {
-    return new URL(href, baseHref).toString();
-  } catch {
-    return href;
-  }
-}
-
-function titleizeKey(key: string): string {
-  if (key === 'stac_version') {
-    return 'STAC version';
-  }
-
-  return key
-    .replaceAll(':', ' ')
-    .replaceAll('_', ' ')
-    .replace(/\b\w/g, (match) => match.toUpperCase());
-}
-
-function escapeJsonPointerSegment(segment: string): string {
-  return segment.replaceAll('~', '~0').replaceAll('/', '~1');
-}
-
-function buildJsonPointer(pathPrefix: string, key: string): string {
-  return `${pathPrefix}/${escapeJsonPointerSegment(key)}`;
-}
-
-function toDisplayWarnings(warnings: readonly { message: string; path: string }[]): DisplayWarning[] {
-  return warnings.map((warning, index) => ({
-    key: `${warning.path}:${warning.message}:${index}`,
-    message: warning.message,
-    path: warning.path,
-  }));
-}
-
-function getWarningsForPointer(component: DataComponent, pointer: string): DisplayWarning[] {
-  return toDisplayWarnings(component.validationWarnings.filter((warning) =>
-    warning.path === pointer || warning.path.startsWith(`${pointer}/`),
-  ));
-}
-
-function getFieldInfo(component: DataComponent, key: string, scope: 'component' | 'generic', hasWarnings = false): { description?: string; label: string } {
-  if (hasWarnings) {
-    return {
-      label: titleizeKey(key),
-    };
-  }
-
-  const schemaInfo = scope === 'component'
-    ? getSTACComponentFieldSchemaInfo(component.type, component.stac_version, key, locale) ?? getSTACFieldSchemaInfo(component.stac_version, key, locale)
-    : getSTACFieldSchemaInfo(component.stac_version, key, locale);
-
-  if (key === 'sourceHref') {
-    return { label: messages.browser.source };
-  }
-
-  return {
-    description: schemaInfo?.description,
-    label: schemaInfo?.title ?? titleizeKey(key),
-  };
-}
-
-function getComponentTitle(component: DataComponent): string {
-  const record = getComponentRecord(component);
-  const propertiesTitle = isRecord(record.properties) ? getString(record.properties, 'title') : undefined;
-  return getString(record, 'title') ?? propertiesTitle ?? (component.id || component.type);
-}
-
-function getComponentIconHref(component: DataComponent | null | undefined): string | undefined {
-  if (!component) {
-    return undefined;
-  }
-
-  const links = getComponentRecord(component).links;
-  if (!Array.isArray(links)) {
-    return undefined;
-  }
-
-  const iconLink = links.find((link) => isLink(link) && link.rel === 'icon');
-  return iconLink ? resolveHref(iconLink.href, component.href) : undefined;
-}
-
-function createChildren(component: DataComponent, parent?: BrowserNode): BrowserNode[] {
-  const children: BrowserNode[] = [];
-
-  if (component instanceof DataCatalog || component instanceof DataCollection) {
-    for (const child of component.childNodes) {
-      children.push(createLazyNode(
-        'child',
-        child.href,
-        child.title ?? child.href.split('/').filter(Boolean).at(-1) ?? child.href,
-        async () => child.get(),
-        parent,
-      ));
-    }
-  }
-
-  if (component instanceof DataCollection) {
-    for (const item of component.itemNodes) {
-      children.push(createLazyNode(
-        'item',
-        item.href,
-        item.title ?? item.href.split('/').filter(Boolean).at(-1) ?? item.href,
-        async () => item.get(),
-        parent,
-      ));
-    }
-  }
-
-  return children;
-}
-
-function createLoadedNode(component: DataComponent, kind: BrowserNodeKind, label: string): BrowserNode {
-  const node = reactive<BrowserNode>({
-    children: [],
-    component,
-    expanded: kind === 'root',
-    href: component.href,
-    key: component.href,
-    kind,
-    label,
-    load: async () => {},
-    state: 'ready',
-  });
-  node.children = createChildren(component, node);
-  return node;
-}
-
-function createLazyNode(kind: BrowserNodeKind, href: string, label: string, loader: () => Promise<DataComponent>, parent?: BrowserNode): BrowserNode {
-  const node = reactive<BrowserNode>({
-    children: [],
-    expanded: false,
-    href,
-    key: href,
-    kind,
-    label,
-    load: async () => {
-      if (node.state === 'loading' || node.state === 'ready') {
-        return;
-      }
-
-      node.state = 'loading';
-      node.error = undefined;
-
-      try {
-        const component = await loader();
-        node.component = component;
-        node.label = getComponentTitle(component);
-        node.children = createChildren(component, node);
-        node.state = 'ready';
-      } catch (error) {
-        node.error = error instanceof Error ? error.message : String(error);
-        node.state = 'error';
-      }
-    },
-    parent,
-    state: 'idle',
-  });
-
-  return node;
-}
-
-function flattenTree(node: BrowserNode, depth = 0): TreeRow[] {
-  const rows = [{ depth, node }];
-
-  if (!node.expanded) {
-    return rows;
-  }
-
-  for (const child of node.children) {
-    rows.push(...flattenTree(child, depth + 1));
-  }
-
-  return rows;
-}
-
-function findNode(node: BrowserNode, key: string): BrowserNode | undefined {
-  if (node.key === key) {
-    return node;
-  }
-
-  for (const child of node.children) {
-    const match = findNode(child, key);
-    if (match) {
-      return match;
-    }
-  }
-
-  return undefined;
-}
-
-function getNodePathIds(node: BrowserNode | null): string[] {
-  const ids: string[] = [];
-  let current = node;
-
-  while (current?.parent) {
-    if (current.component?.id) {
-      ids.unshift(current.component.id);
-    }
-    current = current.parent;
-  }
-
-  return ids;
-}
-
-function parseNodeQuery(value: unknown): string[] {
-  const rawValue = Array.isArray(value) ? value[0] : value;
-  if (typeof rawValue !== 'string' || rawValue.length === 0) {
-    return [];
-  }
-
-  return rawValue.split('/').filter((segment) => segment.length > 0);
-}
-
-async function syncRouteToNode(node: BrowserNode | null) {
-  if (syncingFromRoute) {
-    return;
-  }
-
-  const currentPath = parseNodeQuery(route.query.node).join('/');
-  const nextPath = getNodePathIds(node).join('/');
-  if (currentPath === nextPath) {
-    return;
-  }
-
-  const query = { ...route.query };
-  if (nextPath.length > 0) {
-    query.node = nextPath;
-  } else {
-    delete query.node;
-  }
-
-  await router.replace({ query });
-}
-
-async function resolveNodePath(root: BrowserNode, nodeIds: readonly string[]) {
-  let current = root;
-
-  for (const nodeId of nodeIds) {
-    await preloadChildren(current);
-    const next = current.children.find((child) => child.component?.id === nodeId);
-    if (!next) {
-      break;
-    }
-
-    selectedNodeKey.value = next.key;
-    if (next.state === 'idle') {
-      await next.load();
-    }
-    if (next.component && next.children.length > 0) {
-      next.expanded = true;
-    }
-    current.expanded = true;
-    current = next;
-  }
-}
-
-async function openNode(node: BrowserNode) {
-  selectedNodeKey.value = node.key;
-  mobileTreeOpen.value = false;
-
-  if (node.state === 'idle' || node.state === 'error') {
-    await node.load();
-  }
-
-  if (node.component && node.children.length > 0) {
-    node.expanded = true;
-    await preloadChildren(node);
-  }
-
-  await syncRouteToNode(node);
-}
-
-async function preloadChildren(node: BrowserNode | null) {
-  if (!node?.component || node.children.length === 0) {
-    return;
-  }
-
-  await Promise.all(node.children.map((child) => child.load()));
-}
-
-async function toggleExpanded(node: BrowserNode) {
-  node.expanded = !node.expanded;
-
-  if (node.expanded) {
-    await preloadChildren(node);
-  }
-}
+const tree = useCatalogTree('https://lake.fmi.fi/hiket-stac/catalog.json', {
+  onNavigate: async node => {
+    if (route.query.node !== node) await router.replace({ query: { ...route.query, node } });
+  },
+});
+const { browserState, browserError, selectedNode, selectedNodeKey, selectedComponent, treeRows, toggleExpanded } = tree;
+const { toDisplayField, toDisplayFields, toDisplayAssets } = createDisplayFields(locale);
 
 async function loadRoot() {
-  browserState.value = 'loading';
-  browserError.value = '';
-
-  try {
-    const component = await buildDataFrom('https://lake.fmi.fi/hiket-stac/catalog.json');
-    const root = createLoadedNode(component, 'root', getComponentTitle(component) || messages.browser.root);
-    rootNode.value = root;
-    selectedNodeKey.value = root.key;
-    await preloadChildren(root);
-    await resolveNodePath(root, parseNodeQuery(route.query.node));
-    browserState.value = 'ready';
-  } catch (error) {
-    browserState.value = 'error';
-    browserError.value = error instanceof Error ? error.message : String(error);
-  }
+  await tree.loadRoot(route.query.node);
+  await tree.selectPath(route.query.node);
 }
 
-function toDisplayFields(component: DataComponent, record: Record<string, unknown>, scope: 'component' | 'generic', skipKeys: readonly string[], pathPrefix = ''): DisplayField[] {
-  return Object.entries(record)
-    .filter(([key, value]) => !skipKeys.includes(key) && value !== undefined)
-    .map(([key, value]) => {
-      const warnings = getWarningsForPointer(component, buildJsonPointer(pathPrefix, key));
-      const info = getFieldInfo(component, key, scope, warnings.length > 0);
-      return {
-        description: info.description,
-        key,
-        label: info.label,
-        value,
-        warnings,
-      };
-    })
-    .sort((left, right) => left.label.localeCompare(right.label));
+function openNode(node: BrowserNode) {
+  mobileTreeOpen.value = false;
+  return tree.openNode(node);
 }
 
 function toDisplayLinks(node: BrowserNode | null): DisplayLink[] {
@@ -450,63 +65,6 @@ function toDisplayLinks(node: BrowserNode | null): DisplayLink[] {
     warningCount: child.component?.validationWarnings.length ?? 0,
   }));
 }
-
-function toDisplayAssets(component: DataComponent): DisplayAsset[] {
-  const rawAssets = getComponentRecord(component).assets;
-  if (!isRecord(rawAssets)) {
-    return [];
-  }
-
-  return Object.entries(rawAssets).flatMap(([key, value]) => {
-    if (!isSTACAsset(value)) {
-      return [];
-    }
-
-    return [{
-      fields: toDisplayFields(component, value, 'generic', ['href', 'roles', 'title'], `/assets/${escapeJsonPointerSegment(key)}`),
-      href: resolveHref(value.href, component.href),
-      key,
-      roles: value.roles ?? [],
-      title: typeof value.title === 'string' ? value.title : undefined,
-    }];
-  });
-}
-
-function isComplexValue(value: unknown): boolean {
-  return isRecord(value) || (Array.isArray(value) && value.some((item) => typeof item === 'object' && item !== null));
-}
-
-function formatValue(value: unknown): string {
-  if (typeof value === 'string') {
-    return value;
-  }
-
-  if (value === null) {
-    return 'null';
-  }
-
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return String(value);
-  }
-
-  if (Array.isArray(value) && value.every((item) => item === null || ['boolean', 'number', 'string'].includes(typeof item))) {
-    return value.map((item) => item === null ? 'null' : String(item)).join(', ');
-  }
-
-  return JSON.stringify(value, null, 2);
-}
-
-const treeRows = computed(() => rootNode.value ? flattenTree(rootNode.value) : []);
-
-const selectedNode = computed(() => {
-  if (!rootNode.value) {
-    return null;
-  }
-
-  return findNode(rootNode.value, selectedNodeKey.value) ?? rootNode.value;
-});
-
-const selectedComponent = computed(() => selectedNode.value?.component ?? null);
 
 const selectedSchemaInfo = computed(() => selectedComponent.value
   ? getSTACComponentSchemaInfo(selectedComponent.value.type, selectedComponent.value.stac_version, locale)
@@ -533,31 +91,12 @@ const selectedSummaryFields = computed<DisplayField[]>(() => {
   }
 
   return [
-    {
-      key: 'id',
-      label: getFieldInfo(selectedComponent.value, 'id', 'component', getWarningsForPointer(selectedComponent.value, '/id').length > 0).label,
-      description: getFieldInfo(selectedComponent.value, 'id', 'component', getWarningsForPointer(selectedComponent.value, '/id').length > 0).description,
-      value: selectedComponent.value.id,
-      warnings: getWarningsForPointer(selectedComponent.value, '/id'),
-    },
-    {
-      key: 'type',
-      label: getFieldInfo(selectedComponent.value, 'type', 'component', getWarningsForPointer(selectedComponent.value, '/type').length > 0).label,
-      description: getFieldInfo(selectedComponent.value, 'type', 'component', getWarningsForPointer(selectedComponent.value, '/type').length > 0).description,
-      value: selectedComponent.value.type,
-      warnings: getWarningsForPointer(selectedComponent.value, '/type'),
-    },
-    {
-      key: 'stac_version',
-      label: getFieldInfo(selectedComponent.value, 'stac_version', 'component', getWarningsForPointer(selectedComponent.value, '/stac_version').length > 0).label,
-      description: getFieldInfo(selectedComponent.value, 'stac_version', 'component', getWarningsForPointer(selectedComponent.value, '/stac_version').length > 0).description,
-      value: selectedComponent.value.stac_version,
-      warnings: getWarningsForPointer(selectedComponent.value, '/stac_version'),
-    },
+    ...(['id', 'type', 'stac_version'] as const).map(key => toDisplayField(selectedComponent.value!, key, selectedComponent.value![key], 'component')),
     {
       key: 'sourceHref',
       label: messages.browser.source,
       value: selectedComponent.value.href,
+      href: browserHref(selectedComponent.value.href, selectedComponent.value.href),
       warnings: [],
     },
   ];
@@ -572,7 +111,8 @@ const selectedMetadataFields = computed<DisplayField[]>(() => {
     selectedComponent.value,
     getComponentRecord(selectedComponent.value),
     'component',
-    ['assets', 'description', 'id', 'links', 'properties', 'sourceHref', 'stac_version', 'title', 'type'],
+    ['assets', 'description', 'id', 'links', 'properties', 'sourceHref', 'stac_version', 'title', 'type']
+      .filter(key => getWarningsForPointer(selectedComponent.value!, `/${key}`).length === 0),
     '',
   );
 });
@@ -654,26 +194,7 @@ onBeforeUnmount(() => {
   document.title = previousDocumentTitle;
 });
 
-watch(selectedNode, (node) => {
-  void preloadChildren(node);
-});
-
-watch(
-  () => route.query.node,
-  async (value) => {
-    if (!rootNode.value) {
-      return;
-    }
-
-    syncingFromRoute = true;
-    try {
-      selectedNodeKey.value = rootNode.value.key;
-      await resolveNodePath(rootNode.value, parseNodeQuery(value));
-    } finally {
-      syncingFromRoute = false;
-    }
-  },
-);
+watch(() => route.query.node, value => { void tree.selectPath(value); });
 </script>
 
 <template>
@@ -838,22 +359,7 @@ watch(
             <section v-for="group of [{ key: 'metadata', title: messages.browser.metadata, fields: [...selectedSummaryFields, ...selectedMetadataFields] }, { key: 'properties', title: messages.browser.properties, fields: selectedProperties }]" :key="group.key" class="detail-section">
               <template v-if="group.fields.length">
                 <h3>{{ group.title }}</h3>
-                <dl class="field-list">
-                  <div v-for="field of group.fields" :key="field.key" class="field-row">
-                    <dt>
-                      <details v-if="field.description" class="field-definition"><summary>{{ field.label }}<Info :size="13" aria-hidden="true" /></summary><p>{{ field.description }}</p></details>
-                      <span v-else>{{ field.label }}</span>
-                      <ul v-if="field.warnings.length" class="warning-list">
-                        <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
-                      </ul>
-                    </dt>
-                    <dd>
-                      <a v-if="field.key === 'sourceHref'" :href="String(field.value)" rel="noreferrer" target="_blank">{{ field.value }}</a>
-                      <pre v-else-if="isComplexValue(field.value)" class="field-code">{{ formatValue(field.value) }}</pre>
-                      <span v-else>{{ formatValue(field.value) }}</span>
-                    </dd>
-                  </div>
-                </dl>
+                <CatalogFieldList :fields="group.fields" />
               </template>
             </section>
           </div>
@@ -864,24 +370,10 @@ watch(
                 <div class="asset-head">
                   <span class="entry-icon entry-item"><FileJson :size="21" aria-hidden="true" /></span>
                   <div class="asset-title"><h3>{{ asset.title ?? asset.key }}</h3><p>{{ asset.key }}</p></div>
-                  <a class="utility-button" :href="asset.href" rel="noreferrer" target="_blank"><ArrowDownToLine :size="16" aria-hidden="true" />{{ messages.browser.download }}</a>
+                  <a v-if="asset.href" class="utility-button" :href="asset.href" rel="noreferrer" target="_blank"><ArrowDownToLine :size="16" aria-hidden="true" />{{ messages.browser.download }}</a>
                 </div>
                 <p v-if="asset.roles.length > 0" class="asset-roles">{{ asset.roles.join(', ') }}</p>
-                <dl v-if="asset.fields.length > 0" class="field-list">
-                  <div v-for="field of asset.fields" :key="field.key" class="field-row">
-                    <dt>
-                      <details v-if="field.description" class="field-definition"><summary>{{ field.label }}<Info :size="13" aria-hidden="true" /></summary><p>{{ field.description }}</p></details>
-                      <span v-else>{{ field.label }}</span>
-                      <ul v-if="field.warnings.length" class="warning-list">
-                        <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
-                      </ul>
-                    </dt>
-                    <dd>
-                      <pre v-if="isComplexValue(field.value)" class="field-code">{{ formatValue(field.value) }}</pre>
-                      <span v-else>{{ formatValue(field.value) }}</span>
-                    </dd>
-                  </div>
-                </dl>
+                <CatalogFieldList v-if="asset.fields.length" :fields="asset.fields" />
               </article>
             </div>
           </div>
@@ -1541,92 +1033,23 @@ watch(
   line-height: 1.5;
 }
 
-.schema-definition summary,
-.field-definition summary {
+.schema-definition summary {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   list-style: none;
 }
 
-.schema-definition summary::-webkit-details-marker,
-.field-definition summary::-webkit-details-marker {
+.schema-definition summary::-webkit-details-marker {
   display: none;
 }
 
-.schema-definition p,
-.field-definition p {
+.schema-definition p {
   margin: 0.6rem 0 0;
   color: var(--muted);
   font-size: var(--font-size-ui);
   font-weight: 400;
   line-height: 1.7;
-}
-
-.field-list {
-  margin: 0;
-  border-top: 1px solid var(--line);
-}
-
-.field-row {
-  display: grid;
-  grid-template-columns: minmax(9rem, 0.8fr) minmax(0, 2fr);
-  gap: 1.5rem;
-  padding: 1rem 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 1rem;
-  overflow-wrap: anywhere;
-}
-
-.field-row dt {
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.warning-list {
-  display: grid;
-  gap: 0.35rem;
-  margin: 0.5rem 0 0;
-  padding: 0;
-  list-style: none;
-  color: #8f3c37;
-  font-size: var(--font-size-label);
-  font-weight: 500;
-}
-
-.warning-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.35rem;
-  overflow-wrap: anywhere;
-}
-
-.warning-path {
-  font-family: ui-monospace, 'Cascadia Code', monospace;
-  font-weight: 600;
-}
-
-.field-row dd {
-  min-width: 0;
-  margin: 0;
-}
-
-.field-row a {
-  color: var(--navy-soft);
-  text-underline-offset: 3px;
-}
-
-.field-code {
-  margin: 0;
-  padding: 1rem;
-  border-radius: 4px;
-  background: var(--soft);
-  color: var(--navy-soft);
-  font-family: ui-monospace, 'Cascadia Code', monospace;
-  font-size: var(--font-size-small);
-  line-height: 1.8;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .asset-entry + .asset-entry {
@@ -1823,11 +1246,6 @@ watch(
   .link-button {
     min-height: 6rem;
     gap: 0.75rem;
-  }
-
-  .field-row {
-    grid-template-columns: 1fr;
-    gap: 0.5rem;
   }
 
   .asset-head {

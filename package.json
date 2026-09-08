@@ -9,7 +9,7 @@
     "build": "pnpm --filter @observatory/data build",
     "build:web": "pnpm --filter @observatory/data build && pnpm --filter @observatory/data run docs && pnpm --filter @observatory/web build",
     "dev": "pnpm --filter @observatory/web dev",
-    "test": "pnpm --filter @observatory/data test",
+    "test": "pnpm --filter @observatory/data test && pnpm --filter @observatory/web test",
     "typecheck": "pnpm --filter @observatory/data typecheck && pnpm --filter @observatory/web typecheck"
   },
   "devDependencies": {
