@@ -53,7 +53,7 @@ export interface UiMessages {
   catalogCta: string;
   catalogDescription: string;
   caseLabel: string;
-  datasetsLabel: string;
+  thematicsLabel: string;
   dataViewerPlaceholder: string;
   intro: {
     body: string;
@@ -71,12 +71,18 @@ export interface UiMessages {
     news: string;
     project: string;
   };
-  nextDataset: string;
+  nextThematic: string;
   notFound: string;
   partners: string;
   placeholderBody: string;
-  previousDataset: string;
+  previousThematic: string;
   siteName: string;
+  yearSelectorLabel: string;
+  timelineLabel: string;
+  previousYear: string;
+  nextYear: string;
+  methodLabel: string;
+  methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
 }
 
@@ -127,9 +133,9 @@ const uiMessages: Record<Locale, UiMessages> = {
     catalogCta: 'Browse the full STAC catalog',
     catalogDescription: 'HIKET STAC is the project\'s standards-based SpatioTemporal Asset Catalog publication layer. It organizes HIKET metadata as linked STAC Catalogs, Collections, Items, and assets so datasets from the University of Helsinki, the Finnish Meteorological Institute, and Luke can be published and traversed through one interoperable structure.',
     caseLabel: 'CASE',
-    datasetsLabel: 'Datasets',
+    thematicsLabel: 'Thematic views',
     dataViewerPlaceholder:
-      'The interactive data viewer for this dataset is under construction.',
+      'The interactive data viewer for this thematic view is under construction.',
     intro: {
       body: 'HIKET (Holistic infrastructure for knowledge on land-use sector carbon sinks and emissions tracking) is a joint project of the University of Helsinki, the Finnish Meteorological Institute and the Natural Resources Institute Finland (Luke). It brings together measurements, models and open data to improve understanding of carbon flows and stocks in the land-use sector, reduce the uncertainties in carbon balance estimates, and build a more robust knowledge base for climate policy and decision-making.',
     },
@@ -146,12 +152,18 @@ const uiMessages: Record<Locale, UiMessages> = {
       news: 'News',
       project: 'Project ↗',
     },
-    nextDataset: 'Next dataset',
-    notFound: 'The requested dataset was not found.',
+    nextThematic: 'Next thematic view',
+    notFound: 'The requested thematic view was not found.',
     partners: 'Partners',
     placeholderBody: 'Content for this page is under construction.',
-    previousDataset: 'Previous dataset',
+    previousThematic: 'Previous thematic view',
     siteName: 'HIKET',
+    yearSelectorLabel: 'Year selector',
+    timelineLabel: 'Time',
+    previousYear: 'Previous year',
+    nextYear: 'Next year',
+    methodLabel: 'Method',
+    methods: { inventory: 'National inventory', 'inverse-modeling': 'Inverse modeling', ai: 'AI method', upscaling: 'Upscaling' },
     partnerNames: {
       helsinki: 'University of Helsinki',
       luke: 'Luke',
@@ -205,9 +217,9 @@ const uiMessages: Record<Locale, UiMessages> = {
     catalogCta: 'Selaa koko STAC-katalogia',
     catalogDescription: 'HIKET STAC on hankkeen standardipohjainen SpatioTemporal Asset Catalog -julkaisukerros. Se jäsentää HIKETin metatiedot linkittyviksi STAC-katalogeiksi, kokoelmiksi, kohteiksi ja resursseiksi, jotta Helsingin yliopiston, Ilmatieteen laitoksen ja Luken aineistot voidaan julkaista ja selata yhtenä yhteentoimivana rakenteena.',
     caseLabel: 'CASE',
-    datasetsLabel: 'Aineistot',
+    thematicsLabel: 'Teemanäkymät',
     dataViewerPlaceholder:
-      'Tämän aineiston interaktiivinen katselin on rakenteilla.',
+      'Tämän teeman interaktiivinen katselin on rakenteilla.',
     intro: {
       body: 'HIKET on Helsingin yliopiston, Ilmatieteen laitoksen ja Luonnonvarakeskuksen (Luke) yhteinen hiilinielujen havainnointijärjestelmän kehittämishanke. Se kokoaa yhteen mittaukset, mallit ja avoimen datan vähentääkseen maankäyttösektorin kasvihuonekaasutaseiden epävarmuutta ja vahvistaakseen tietopohjaa ilmastopolitiikan ja päätöksenteon tueksi.',
     },
@@ -224,12 +236,18 @@ const uiMessages: Record<Locale, UiMessages> = {
       news: 'Uutiset',
       project: 'Hanke ↗',
     },
-    nextDataset: 'Seuraava aineisto',
-    notFound: 'Pyydettyä aineistoa ei löytynyt.',
+    nextThematic: 'Seuraava teemanäkymä',
+    notFound: 'Pyydettyä teemanäkymää ei löytynyt.',
     partners: 'Yhteistyökumppanit',
     placeholderBody: 'Tämän sivun sisältö on rakenteilla.',
-    previousDataset: 'Edellinen aineisto',
+    previousThematic: 'Edellinen teemanäkymä',
     siteName: 'HIKET',
+    yearSelectorLabel: 'Vuoden valinta',
+    timelineLabel: 'Aika',
+    previousYear: 'Edellinen vuosi',
+    nextYear: 'Seuraava vuosi',
+    methodLabel: 'Menetelmä',
+    methods: { inventory: 'Inventaario', 'inverse-modeling': 'Inversiomallinnus', ai: 'AI-menetelmä', upscaling: 'Upscaling' },
     partnerNames: {
       helsinki: 'Helsingin yliopisto',
       luke: 'Luke',
@@ -283,9 +301,9 @@ const uiMessages: Record<Locale, UiMessages> = {
     catalogCta: 'Bläddra i hela STAC-katalogen',
     catalogDescription: 'HIKET STAC är projektets standardbaserade publiceringslager för SpatioTemporal Asset Catalog. Det organiserar HIKETs metadata som länkade STAC-kataloger, samlingar, objekt och resurser så att dataset från Helsingfors universitet, Meteorologiska institutet och Luke kan publiceras och följas i en gemensam interoperabel struktur.',
     caseLabel: 'CASE',
-    datasetsLabel: 'Dataset',
+    thematicsLabel: 'Tematiska vyer',
     dataViewerPlaceholder:
-      'Den interaktiva datavisaren för detta dataset är under uppbyggnad.',
+      'Den interaktiva datavisaren för denna tematiska vy är under uppbyggnad.',
     intro: {
       body: 'HIKET är ett gemensamt projekt mellan Helsingfors universitet, Meteorologiska institutet och Naturresursinstitutet (Luke) för att utveckla ett observationssystem för kolsänkor. Det förenar mätningar, modeller och öppna data för att minska osäkerheten i markanvändningssektorns växthusgasbalanser och stärka kunskapsbasen för klimatpolitik och beslutsfattande.',
     },
@@ -302,12 +320,18 @@ const uiMessages: Record<Locale, UiMessages> = {
       news: 'Nyheter',
       project: 'Projekt ↗',
     },
-    nextDataset: 'Nästa dataset',
-    notFound: 'Det begärda datasetet hittades inte.',
+    nextThematic: 'Nästa tematiska vy',
+    notFound: 'Den begärda tematiska vyn hittades inte.',
     partners: 'Partner',
     placeholderBody: 'Innehållet på denna sida är under uppbyggnad.',
-    previousDataset: 'Föregående dataset',
+    previousThematic: 'Föregående tematiska vy',
     siteName: 'HIKET',
+    yearSelectorLabel: 'Val av år',
+    timelineLabel: 'Tid',
+    previousYear: 'Föregående år',
+    nextYear: 'Nästa år',
+    methodLabel: 'Metod',
+    methods: { inventory: 'Nationell inventering', 'inverse-modeling': 'Inversmodellering', ai: 'AI-metod', upscaling: 'Uppskalning' },
     partnerNames: {
       helsinki: 'Helsingfors universitet',
       luke: 'Luke',

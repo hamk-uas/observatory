@@ -1,39 +1,39 @@
 <script setup lang="ts">
-import { datasets } from '../datasets';
+import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 
-const featured = datasets.filter((dataset) => dataset.featured);
-const cases = datasets.filter((dataset) => !dataset.featured);
+const featured = thematics.filter((thematic) => thematic.featured);
+const cases = thematics.filter((thematic) => !thematic.featured);
 </script>
 
 <template>
-  <section class="grid" :aria-label="messages.datasetsLabel">
+  <section class="grid" :aria-label="messages.thematicsLabel">
     <RouterLink
-      v-for="dataset of featured"
-      :key="dataset.id"
+      v-for="thematic of featured"
+      :key="thematic.id"
       class="card card-featured"
-      :to="{ name: 'data-viewer', params: { datasetId: dataset.id } }"
+      :to="{ name: 'data-viewer', params: { thematicId: thematic.id } }"
     >
       <div class="card-image-wrap">
-        <img :src="assetHref(dataset.image)" alt="" class="card-image" />
+        <img :src="assetHref(thematic.image)" alt="" class="card-image" />
       </div>
-      <span class="card-label">{{ dataset.title[locale] }}</span>
+      <span class="card-label">{{ thematic.title[locale] }}</span>
     </RouterLink>
 
     <div class="case-grid">
       <RouterLink
-        v-for="dataset of cases"
-        :key="dataset.id"
+        v-for="thematic of cases"
+        :key="thematic.id"
         class="card"
-        :to="{ name: 'data-viewer', params: { datasetId: dataset.id } }"
+        :to="{ name: 'data-viewer', params: { thematicId: thematic.id } }"
       >
         <div class="card-image-wrap">
-          <img :src="assetHref(dataset.image)" alt="" class="card-image" />
+          <img :src="assetHref(thematic.image)" alt="" class="card-image" />
         </div>
         <span class="card-label">
           <span class="case-chip">{{ messages.caseLabel }}</span>
-          {{ dataset.title[locale] }}
+          {{ thematic.title[locale] }}
         </span>
       </RouterLink>
     </div>

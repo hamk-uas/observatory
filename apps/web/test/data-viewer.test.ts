@@ -1,0 +1,107 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { thematics } from '../src/thematics';
+import DataViewerView from '../src/views/DataViewerView.vue';
+
+vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { template: '<div class="map" />' } }));
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it.each([false, true])('uses persistent selectors with desktop=%s', async desktop => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: desktop, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  const scrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/data/', name: 'data', component: { template: '<div />' } },
+    { path: '/data/:thematicId/', name: 'data-viewer', component: DataViewerView },
+  ] });
+  await router.push('/data/national-carbon-balance/');
+  const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const mapElement = wrapper.find('.map').element;
+    const thematicToggle = wrapper.find('.thematic-toggle');
+    expect(thematicToggle.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('.thematic-content').isVisible()).toBe(false);
+    await thematicToggle.trigger('click');
+    expect(thematicToggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('.thematic-content').attributes('style')).not.toContain('display: none');
+    expect(wrapper.find('.thematic-content').text()).toContain('HIKET');
+    const timeToggle = wrapper.find('.time-disclosure .selector-toggle');
+    const methodToggle = wrapper.find('.method-disclosure .selector-toggle');
+    expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
+    expect(methodToggle.attributes('aria-expanded')).toBe(String(desktop));
+    if (desktop) {
+      expect(timeToggle.text()).not.toContain('2024');
+      expect(methodToggle.text()).not.toContain('National inventory');
+      await timeToggle.trigger('click');
+      expect(methodToggle.attributes('aria-expanded')).toBe('true');
+      await methodToggle.trigger('click');
+    }
+    expect(timeToggle.text()).toContain('Time');
+    expect(timeToggle.text()).toContain('2024');
+    expect(methodToggle.text()).toContain('National inventory');
+    expect(wrapper.find('.time-disclosure .selector-content').isVisible()).toBe(false);
+    await timeToggle.trigger('click');
+    expect(timeToggle.attributes('aria-expanded')).toBe('true');
+    await wrapper.find('.year-timeline input').setValue();
+    expect(timeToggle.text()).not.toContain('2015');
+    await methodToggle.trigger('click');
+    expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
+    expect(methodToggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.findAll('.method-selector input')).toHaveLength(4);
+    for (const method of ['inventory', 'inverse-modeling', 'ai', 'upscaling']) {
+      await wrapper.find(`.method-selector input[value="${method}"]`).setValue();
+      expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', method);
+    }
+    expect(methodToggle.text()).not.toContain('Upscaling');
+    await wrapper.find('.method-selector input:checked').trigger('keydown', { key: 'Escape' });
+    expect(methodToggle.attributes('aria-expanded')).toBe('false');
+    expect(methodToggle.text()).toContain('Upscaling');
+    expect(wrapper.find('.method-disclosure .selector-content').isVisible()).toBe(false);
+    for (const thematic of thematics) {
+      await router.push(`/data/${thematic.id}/`);
+      await flushPromises();
+      expect(wrapper.classes()).toContain('viewer-workspace');
+      expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
+      const panel = wrapper.find('.panel[aria-current="page"]');
+      expect(panel.find('.panel-title').text()).toContain(thematic.title.en);
+      expect(panel.find('.panel-image').attributes('src')).toContain(thematic.image.replace(/^\//, ''));
+      expect(panel.find('.ai-watermark').text()).toBe('AI');
+      expect(panel.find('.case-chip').exists()).toBe(!thematic.featured);
+      expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2015-01-01T00:00:00.000Z');
+      expect(wrapper.findAll('.map')).toHaveLength(1);
+      expect(wrapper.find('.map').element).toBe(mapElement);
+      expect(wrapper.findAll('.year-timeline')).toHaveLength(1);
+      expect(wrapper.find('.theme-controller .arrow-next').exists()).toBe(true);
+      expect(wrapper.findAll('.theme-controller .dot')).toHaveLength(thematics.length);
+      expect(wrapper.find('.back-link').exists()).toBe(false);
+      expect(wrapper.find('.theme-card button').exists()).toBe(false);
+      expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'upscaling');
+    }
+    expect(wrapper.find('.arrow-next').attributes('disabled')).toBeDefined();
+    await wrapper.find('.arrow-prev').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.params.thematicId).toBe(thematics.at(-2)!.id);
+    await wrapper.find('.dot').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.params.thematicId).toBe(thematics[0]!.id);
+    expect(wrapper.find('.arrow-prev').attributes('disabled')).toBeDefined();
+    await wrapper.find('.strip').trigger('keydown', { key: 'ArrowRight' });
+    await flushPromises();
+    expect(router.currentRoute.value.params.thematicId).toBe(thematics[1]!.id);
+    expect(wrapper.find('.map').element).toBe(mapElement);
+    await wrapper.find('.thematic-content').trigger('keydown', { key: 'Escape' });
+    expect(thematicToggle.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.find('.thematic-content').isVisible()).toBe(false);
+  } finally {
+    wrapper.unmount();
+    if (scrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', scrollTo);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+  }
+});

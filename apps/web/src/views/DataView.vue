@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import DatasetGrid from '../components/DatasetGrid.vue';
+import ThematicGrid from '../components/ThematicGrid.vue';
 import { messages } from '../i18n';
 </script>
 
@@ -14,7 +14,7 @@ import { messages } from '../i18n';
     <section class="intro">
       <p class="intro-body">{{ messages.intro.body }}</p>
     </section>
-    <DatasetGrid />
+    <ThematicGrid />
   </div>
 </template>
 

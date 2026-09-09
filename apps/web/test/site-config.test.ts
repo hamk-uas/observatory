@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { datasets } from '../src/datasets';
+import { thematics } from '../src/thematics';
 import { locales, localizedHref, publicAssetHref, resolveRouterBase, staticRouteDirs } from '../src/site-config';
 import App from '../src/App.vue';
 
@@ -13,6 +13,7 @@ describe('deployment configuration', () => {
           const pathname = `${prefix}/${locale}${route}`;
           expect(resolveRouterBase(pathname)).toBe(`${prefix}/${locale}/`);
           expect(publicAssetHref('/images/test.png', pathname)).toBe(`${prefix}/images/test.png`);
+          expect(publicAssetHref('country-borders.geojson', pathname)).toBe(`${prefix}/country-borders.geojson`);
           expect(localizedHref('sv', route, pathname)).toBe(`${prefix}/sv${route}`);
         }
       }
@@ -21,11 +22,11 @@ describe('deployment configuration', () => {
   });
 
   it('only emits active static routes', () => {
-    expect(staticRouteDirs(datasets.map(dataset => dataset.id))).toEqual(['catalog', 'data', ...datasets.map(dataset => `data/${dataset.id}`)]);
+    expect(staticRouteDirs(thematics.map(thematic => thematic.id))).toEqual(['catalog', 'data', ...thematics.map(thematic => `data/${thematic.id}`)]);
   });
 
   it('labels every partner logo with its own organization', async () => {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/data/', name: 'data', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/data/:datasetId/', name: 'data-viewer', component: { template: '<div />' } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/data/', name: 'data', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/data/:thematicId/', name: 'data-viewer', component: { template: '<div />' } }] });
     await router.push('/data/');
     const wrapper = mount(App, { global: { plugins: [router] } });
     const labels = wrapper.findAll('.partner-logo').map(image => image.attributes('alt'));

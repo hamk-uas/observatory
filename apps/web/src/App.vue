@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import type { RouteLocationRaw } from 'vue-router';
 
-import { datasets } from './datasets';
+import { thematics } from './thematics';
 import { buildLocaleHref, locale, locales, messages } from './i18n';
 import { assetHref } from './site-links';
 
@@ -133,10 +133,10 @@ interface NavItem {
 const navItems: NavItem[] = [
   {
     children: [
-      ...datasets.map((dataset) => ({
-        key: dataset.id,
-        label: dataset.title[locale],
-        to: { name: 'data-viewer', params: { datasetId: dataset.id } },
+      ...thematics.map((thematic) => ({
+        key: thematic.id,
+        label: thematic.title[locale],
+        to: { name: 'data-viewer', params: { thematicId: thematic.id } },
       })),
       { key: 'catalog', label: messages.nav.catalog, to: { name: 'catalog' } },
     ],
@@ -150,7 +150,7 @@ const navItems: NavItem[] = [
 </script>
 
 <template>
-  <div class="app">
+  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer' }">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
         <img class="brand-mark" :src="assetHref('/images/hiket-frieze-with-baseline.svg')" alt="" aria-hidden="true" />
@@ -419,6 +419,30 @@ const navItems: NavItem[] = [
 
 .site-main {
   flex: 1;
+}
+
+.app-viewer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(28rem, 1fr) auto;
+  height: 100dvh;
+}
+
+.app-viewer .site-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app-viewer .site-footer {
+  margin-top: 0;
+}
+
+@media (max-width: 56.5rem) {
+  .app-viewer {
+    grid-template-rows: auto minmax(22rem, calc(100dvh - 6.5rem)) auto;
+    height: auto;
+  }
 }
 
 .site-footer {

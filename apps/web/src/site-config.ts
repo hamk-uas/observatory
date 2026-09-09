@@ -2,7 +2,7 @@ export const locales = ['en', 'fi', 'sv'] as const;
 export type Locale = (typeof locales)[number];
 
 export const routePaths = {
-  home: '/', catalog: '/catalog/', data: '/data/', 'data-viewer': '/data/:datasetId/',
+  home: '/', catalog: '/catalog/', data: '/data/', 'data-viewer': '/data/:thematicId/',
 } as const;
 export const routeRoots = [...new Set(Object.values(routePaths).map(path => path.split('/')[1]).filter(Boolean))];
 
@@ -38,9 +38,9 @@ export function localizedHref(target: Locale, routePath: string, pathname: strin
   return `${deploymentBase(pathname)}${target}${suffix ? `${suffix}/` : '/'}`;
 }
 
-export function staticRouteDirs(datasetIds: readonly string[]): string[] {
+export function staticRouteDirs(thematicIds: readonly string[]): string[] {
   return [
     ...Object.values(routePaths).filter(path => path !== '/' && !path.includes(':')).map(path => path.replace(/^\/|\/$/g, '')),
-    ...datasetIds.map(id => routePaths['data-viewer'].replace(':datasetId', id).replace(/^\/|\/$/g, '')),
+    ...thematicIds.map(id => routePaths['data-viewer'].replace(':thematicId', id).replace(/^\/|\/$/g, '')),
   ];
 }

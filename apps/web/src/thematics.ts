@@ -1,6 +1,6 @@
 import type { Locale } from './site-config.ts';
 
-export interface Dataset {
+export interface Thematic {
   description: Record<Locale, string>;
   featured: boolean;
   id: string;
@@ -8,7 +8,7 @@ export interface Dataset {
   title: Record<Locale, string>;
 }
 
-export const datasets: Dataset[] = [
+export const thematics: Thematic[] = [
   {
     description: {
       en: 'The national carbon balance of land areas in Finland.',

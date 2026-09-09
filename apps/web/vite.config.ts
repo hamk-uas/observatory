@@ -4,11 +4,11 @@ import { dirname, resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
-import { datasets } from './src/datasets.ts';
+import { thematics } from './src/thematics.ts';
 import { serveApiDocs } from './tooling/api-docs.mjs';
 import { locales, staticRouteDirs } from './src/site-config.ts';
 
-const routeDirs = staticRouteDirs(datasets.map(dataset => dataset.id));
+const routeDirs = staticRouteDirs(thematics.map(thematic => thematic.id));
 
 // Emits an index.html per locale and per route so history-mode deep links
 // resolve as plain static files (no hash URLs, no server rewrites needed).

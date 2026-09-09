@@ -1,410 +1,304 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NEmpty } from 'naive-ui';
+import { ChevronDown, Play } from '@lucide/vue';
+import MapSelector from '../components/MapSelector.vue';
 import YearTimeline from '../components/YearTimeline.vue';
-import TropomiDebugPanel from '../debug/TropomiDebugPanel.vue';
-import { useTropomiDebug } from '../debug/useTropomiDebug';
-
-import { datasets } from '../datasets';
+import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
+import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 
-// All datasets stay mounted in one deck: swiping only swaps the route param,
-// so state (e.g. data catalogs loaded later) is shared and never reloaded per case.
 const route = useRoute();
 const router = useRouter();
 const FinlandMap = defineAsyncComponent(() => import('../components/FinlandMap.vue'));
-
 const strip = ref<HTMLElement | null>(null);
+const thematicExpanded = ref(false);
+const thematicContentId = useId();
+const thematicToggle = ref<HTMLButtonElement>();
 const selectedDate = ref('2024-01-01T00:00:00.000Z');
-const debug = useTropomiDebug();
+const selectedMethod = ref<CarbonMethod>('inventory');
+const desktopQuery = window.matchMedia('(min-width: 56.501rem)');
+const desktop = ref(desktopQuery.matches);
+const timeExpanded = ref(desktop.value);
+const methodExpanded = ref(desktop.value);
 
-const activeIndex = computed(() =>
-  datasets.findIndex((dataset) => dataset.id === route.params.datasetId),
-);
+function updateSelectorLayout(event: MediaQueryListEvent) {
+  desktop.value = event.matches;
+  timeExpanded.value = event.matches;
+  methodExpanded.value = event.matches;
+}
+
+watch(timeExpanded, expanded => {
+  if (expanded && !desktop.value) methodExpanded.value = false;
+});
+watch(methodExpanded, expanded => {
+  if (expanded && !desktop.value) timeExpanded.value = false;
+});
+const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear().toString());
+const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id === route.params.thematicId));
+const activeThematic = computed(() => thematics[activeIndex.value]);
+let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingIndex: number | undefined;
+let resizeObserver: ResizeObserver | undefined;
+
+function closeThematic() {
+  thematicExpanded.value = false;
+  thematicToggle.value?.focus();
+}
 
 function nearestIndex(): number {
   const container = strip.value;
-
-  if (!container) {
-    return -1;
-  }
-
-  const center = container.scrollLeft + container.clientWidth / 2;
-  let best = 0;
-  let bestDistance = Number.POSITIVE_INFINITY;
-
-  for (const [index, child] of [...container.children].entries()) {
-    const panel = child as HTMLElement;
-    const distance = Math.abs(panel.offsetLeft + panel.clientWidth / 2 - center);
-
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = index;
-    }
-  }
-
-  return best;
+  if (!container?.clientWidth) return activeIndex.value;
+  return Math.round(container.scrollLeft / container.clientWidth);
 }
 
 function scrollToIndex(index: number, behavior: ScrollBehavior) {
   const container = strip.value;
-  const panel = container?.children[index] as HTMLElement | undefined;
-
-  if (!container || !panel) {
-    return;
-  }
-
-  container.scrollTo({
-    behavior,
-    left: panel.offsetLeft - (container.clientWidth - panel.clientWidth) / 2,
-  });
+  if (!container || index < 0) return;
+  pendingIndex = index;
+  container.scrollTo({ behavior, left: index * container.clientWidth });
 }
 
-let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-
-// Reflect the settled swipe position in the URL without adding history entries.
 function onScroll() {
   clearTimeout(scrollTimer);
   scrollTimer = setTimeout(() => {
-    const dataset = datasets[nearestIndex()];
-
-    if (dataset && dataset.id !== route.params.datasetId) {
-      router.replace({ name: 'data-viewer', params: { datasetId: dataset.id } });
+    const index = nearestIndex();
+    if (pendingIndex !== undefined) {
+      if (index === pendingIndex) pendingIndex = undefined;
+      return;
+    }
+    const thematic = thematics[index];
+    if (thematic && index !== activeIndex.value) {
+      void router.replace({ name: 'data-viewer', params: { thematicId: thematic.id } });
     }
   }, 120);
 }
 
 function goTo(index: number) {
-  const dataset = datasets[index];
-
-  if (dataset) {
-    router.push({ name: 'data-viewer', params: { datasetId: dataset.id } });
-  }
+  const thematic = thematics[index];
+  if (thematic) void router.push({ name: 'data-viewer', params: { thematicId: thematic.id } });
 }
 
-function step(delta: number) {
-  goTo(activeIndex.value + delta);
-}
-
-watch(activeIndex, (index) => {
-  if (index >= 0 && index !== nearestIndex()) {
-    scrollToIndex(index, 'smooth');
-  }
+watch(activeIndex, async index => {
+  await nextTick();
+  if (index !== nearestIndex()) scrollToIndex(index, 'smooth');
 });
 
 onMounted(() => {
-  if (activeIndex.value >= 0) void debug.load();
-
-  if (activeIndex.value >= 0) {
-    scrollToIndex(activeIndex.value, 'auto');
-  }
+  desktopQuery.addEventListener('change', updateSelectorLayout);
+  scrollToIndex(activeIndex.value, 'auto');
+  resizeObserver = new ResizeObserver(() => scrollToIndex(activeIndex.value, 'auto'));
+  if (strip.value) resizeObserver.observe(strip.value);
 });
 
 onBeforeUnmount(() => {
+  desktopQuery.removeEventListener('change', updateSelectorLayout);
   clearTimeout(scrollTimer);
+  resizeObserver?.disconnect();
 });
 </script>
 
 <template>
-  <section class="viewer">
-    <RouterLink class="back-link" :to="{ name: 'data' }">
-      ← {{ messages.nav.data }}
-    </RouterLink>
-
+  <section class="viewer" :class="{ 'viewer-workspace': activeIndex !== -1 }">
     <template v-if="activeIndex !== -1">
-      <div class="deck">
+      <FinlandMap />
+      <section class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
         <div
           ref="strip"
-          class="strip"
+          class="strip theme-card"
           tabindex="0"
-          :aria-label="messages.datasetsLabel"
+          :aria-label="messages.thematicsLabel"
           @scroll.passive="onScroll"
-          @keydown.left.prevent="step(-1)"
-          @keydown.right.prevent="step(1)"
+          @pointerdown="pendingIndex = undefined"
+          @wheel.passive="pendingIndex = undefined"
+          @keydown.left.prevent="goTo(activeIndex - 1)"
+          @keydown.right.prevent="goTo(activeIndex + 1)"
         >
           <article
-            v-for="(dataset, index) of datasets"
-            :key="dataset.id"
+            v-for="(thematic, index) of thematics"
+            :key="thematic.id"
             class="panel"
             :aria-current="index === activeIndex ? 'page' : undefined"
+            :aria-hidden="index !== activeIndex"
           >
-            <div class="panel-hero">
-              <img :src="assetHref(dataset.image)" alt="" class="panel-image" />
-              <div class="panel-overlay" />
-              <h2 class="panel-title">
-                <span v-if="!dataset.featured" class="case-chip">{{ messages.caseLabel }}</span>
-                {{ dataset.title[locale] }}
-              </h2>
-            </div>
-            <p>{{ dataset.description[locale] }}</p>
-            <div class="panel-viewer">
-              <FinlandMap v-if="dataset.id === 'national-carbon-balance' && index === activeIndex" />
-              <TropomiDebugPanel v-else-if="index === activeIndex" :state="debug.state" @retry="debug.load" />
-              <n-empty v-else :description="messages.dataViewerPlaceholder" size="large" />
-            </div>
-            <YearTimeline v-model="selectedDate" />
+            <img :src="assetHref(thematic.image)" alt="" class="panel-image" />
+            <span class="ai-watermark" aria-hidden="true">AI</span>
+            <div class="panel-overlay" />
+            <h1 class="panel-title">
+              <span v-if="!thematic.featured" class="case-chip">{{ messages.caseLabel }}</span>
+              {{ thematic.title[locale] }}
+            </h1>
           </article>
         </div>
-
-        <button
-          class="arrow arrow-prev"
-          type="button"
-          :disabled="activeIndex <= 0"
-          :aria-label="messages.previousDataset"
-          @click="step(-1)"
-        >
-          ‹
+        <nav class="theme-navigation" :aria-label="messages.thematicsLabel">
+          <button class="control-button arrow-prev" type="button" :disabled="activeIndex <= 0" :aria-label="messages.previousThematic" :title="messages.previousThematic" @click="goTo(activeIndex - 1)">
+            <Play :size="20" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" />
+          </button>
+          <div class="dots">
+            <button v-for="(thematic, index) of thematics" :key="thematic.id" class="dot" type="button" :class="{ active: index === activeIndex }" :aria-label="thematic.title[locale]" :title="thematic.title[locale]" :aria-current="index === activeIndex ? 'page' : undefined" @click="goTo(index)" />
+          </div>
+          <button class="control-button arrow-next" type="button" :disabled="activeIndex >= thematics.length - 1" :aria-label="messages.nextThematic" :title="messages.nextThematic" @click="goTo(activeIndex + 1)">
+            <Play :size="20" fill="currentColor" aria-hidden="true" />
+          </button>
+        </nav>
+        <button ref="thematicToggle" class="control-button thematic-toggle" type="button" :aria-expanded="thematicExpanded" :aria-controls="thematicContentId" :aria-label="thematicExpanded ? messages.browser.showLess : messages.browser.showMore" :title="thematicExpanded ? messages.browser.showLess : messages.browser.showMore" @click="thematicExpanded = !thematicExpanded">
+          <ChevronDown :size="20" :class="{ 'is-expanded': thematicExpanded }" aria-hidden="true" />
         </button>
-        <button
-          class="arrow arrow-next"
-          type="button"
-          :disabled="activeIndex >= datasets.length - 1"
-          :aria-label="messages.nextDataset"
-          @click="step(1)"
-        >
-          ›
-        </button>
-      </div>
-
-      <nav class="dots" :aria-label="messages.datasetsLabel">
-        <button
-          v-for="(dataset, index) of datasets"
-          :key="dataset.id"
-          class="dot"
-          type="button"
-          :class="{ active: index === activeIndex }"
-          :aria-label="dataset.title[locale]"
-          :aria-current="index === activeIndex ? 'page' : undefined"
-          @click="goTo(index)"
-        />
-      </nav>
-    </template>
-
-    <template v-else>
-      <div class="not-found">
-        <h1>404</h1>
-        <p>{{ messages.notFound }}</p>
+        <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
+          <h2>{{ activeThematic?.title[locale] }}</h2>
+          <p>{{ activeThematic?.description[locale] }}</p>
+          <p>{{ messages.intro.body }}</p>
+        </div>
+      </section>
+      <div class="selector-grid">
+        <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="selectedYear">
+          <YearTimeline v-model="selectedDate" :show-legend="false" />
+        </MapSelector>
+        <MapSelector v-model:expanded="methodExpanded" class="method-disclosure" :label="messages.methodLabel" :value="messages.methods[selectedMethod]">
+          <MethodSelector v-model="selectedMethod" :show-legend="false" />
+        </MapSelector>
       </div>
     </template>
+    <div v-else class="not-found">
+      <RouterLink :to="{ name: 'data' }">{{ messages.nav.data }}</RouterLink>
+      <h1>404</h1>
+      <p>{{ messages.notFound }}</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.viewer {
-  --panel: min(56rem, 100vw - 2rem);
-
-  padding: 2rem 0 3rem;
-}
-
-.back-link {
-  display: inline-block;
-  margin: 0 0 1.5rem calc((100% - var(--panel)) / 2);
-  color: var(--navy-soft);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.back-link:hover {
-  text-decoration: underline;
-}
-
-.deck {
+.viewer-workspace {
   position: relative;
-  /* Clip to the active panel: neighbors stay hidden until swiped in. */
-  max-width: var(--panel);
-  margin-inline: auto;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: #35453e;
+}
+
+.viewer-workspace > .map { position: absolute; inset: 0; }
+
+.theme-controller {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 2.5rem;
+  grid-template-rows: auto 2.5rem;
+  align-items: center;
+  gap: 0.25rem;
+  width: min(26.5rem, calc(100% - 1rem));
 }
 
 .strip {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 100%;
-  gap: 1rem;
   overflow-x: auto;
-  padding-bottom: 0.5rem;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
-  outline: none;
+  overscroll-behavior-x: contain;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%);
 }
-
-.strip::-webkit-scrollbar {
-  display: none;
-}
+.strip::-webkit-scrollbar { display: none; }
+.strip:focus-visible { outline-offset: -3px; }
 
 .panel {
-  display: flex;
-  flex-direction: column;
-  scroll-snap-align: center;
-  scroll-snap-stop: always;
-  overflow: hidden;
-  padding: 0 0 1.5rem;
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-}
-
-.panel-hero {
-  flex-shrink: 0;
   position: relative;
+  height: 7rem;
+  min-width: 0;
   overflow: hidden;
-  height: 15rem;
-  margin-bottom: 1.25rem;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 
-.panel-hero::before {
-  content: 'AI';
+.panel-image { width: 100%; height: 100%; object-fit: cover; }
+.ai-watermark {
   position: absolute;
   top: 50%;
   left: 50%;
   z-index: 1;
-  color: rgb(255 255 255 / 34%);
-  font-size: clamp(2.3rem, 7.5vw, 4rem);
+  color: rgb(255 255 255 / 16%);
+  font-size: 3.25rem;
   font-weight: 800;
   letter-spacing: 0.2em;
-  text-transform: uppercase;
+  text-shadow: 0 1px 8px rgb(16 22 43 / 8%);
   transform: translate(-50%, -50%);
-  pointer-events: none;
-  text-shadow: 0 1px 8px rgb(16 22 43 / 35%);
 }
-
-.panel-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.panel-overlay {
-  position: absolute;
-  inset: 40% 0 0;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(rgb(16 22 43 / 0%), rgb(16 22 43 / 85%));
-}
-
+.panel-overlay { position: absolute; inset: 0; background: linear-gradient(transparent 20%, rgb(16 22 43 / 86%)); }
 .panel-title {
   position: absolute;
   inset: auto 0 0;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.4rem;
+  z-index: 1;
   margin: 0;
-  padding: 1rem 1.1rem;
+  padding: 0.55rem 0.75rem;
   color: #fff;
   font-size: 1.05rem;
-  font-weight: 650;
-  line-height: 1.3;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
   text-shadow: 0 1px 3px rgb(0 0 0 / 40%);
 }
-
-.panel p {
-  margin: 0;
-  padding: 0 1.5rem;
-  color: var(--text-muted);
-}
-
 .case-chip {
-  padding: 0.15rem 0.6rem;
-  background: var(--green);
+  display: block;
+  width: max-content;
+  margin-bottom: 0.25rem;
+  padding: 0.1rem 0.45rem;
   border-radius: var(--radius-pill);
-  font-size: 0.7rem;
+  background: var(--green);
+  font-size: 0.625rem;
   font-weight: 700;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  line-height: 1.2;
   text-shadow: none;
 }
 
-.panel-viewer {
-  display: grid;
-  min-height: 22rem;
-  margin: 1.5rem;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
+.theme-navigation { display: contents; }
+.thematic-toggle { grid-column: 3; grid-row: 2; }
+.thematic-toggle .is-expanded { transform: rotate(180deg); }
+.thematic-content { grid-column: 2; grid-row: 3; min-width: 0; max-height: min(18rem, calc(100dvh - 22rem)); overflow-y: auto; overscroll-behavior: contain; padding: 0.75rem; border-radius: 4px; background: rgb(255 255 255 / 96%); color: var(--navy); text-shadow: none; box-shadow: 0 2px 12px rgb(0 0 0 / 25%); font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
+.thematic-content h2 { margin: 0 0 0.5rem; font-size: 0.95rem; line-height: 1.35; }
+.thematic-content p { margin: 0 0 0.75rem; }
+.thematic-content p:last-child { margin-bottom: 0; }
+.arrow-prev { grid-column: 1; grid-row: 1; }
+.arrow-next { grid-column: 3; grid-row: 1; }
+.dots { grid-column: 2; grid-row: 2; display: flex; justify-content: center; }
+.dot { display: grid; place-items: center; width: 1.75rem; height: 2.25rem; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
+.dot::after { content: ''; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--control-ink); box-shadow: var(--control-shadow); }
+.dot.active::after { background: var(--control-active); width: 0.65rem; height: 0.65rem; }
+.dot:hover::after { background: var(--control-active); }
 
-.panel > .year-timeline {
-  margin-top: auto;
-}
-
-.arrow {
+.selector-grid {
   position: absolute;
-  top: 50%;
-  z-index: 1;
-  display: grid;
-  place-content: center;
-  width: 2.75rem;
-  height: 2.75rem;
-  border: none;
-  border-radius: 50%;
-  background: var(--navy);
-  box-shadow: var(--shadow-card);
-  color: #fff;
-  font-size: 1.5rem;
-  line-height: 1;
-  cursor: pointer;
-  transform: translateY(-50%);
-  transition: background 120ms ease;
-}
-
-.arrow:hover:not(:disabled) {
-  background: var(--navy-soft);
-}
-
-.arrow:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.arrow-prev {
-  left: 0.5rem;
-}
-
-.arrow-next {
-  right: 0.5rem;
-}
-
-/* Enough room beside the panel: move the arrows outside it. */
-@media (min-width: 66rem) {
-  .arrow-prev {
-    left: -3.75rem;
-  }
-
-  .arrow-next {
-    right: -3.75rem;
-  }
-}
-
-.dots {
+  z-index: 2;
+  inset: auto 1rem 0.5rem;
   display: flex;
-  gap: 0.6rem;
   justify-content: center;
-  margin-top: 1.25rem;
-}
-
-.dot {
-  width: 0.7rem;
-  height: 0.7rem;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: #c3c9dd;
-  cursor: pointer;
-  transition: background 120ms ease, transform 120ms ease;
-}
-
-.dot.active {
-  background: var(--navy);
-  transform: scale(1.25);
-}
-
-.not-found {
-  max-width: 64rem;
+  align-items: flex-start;
+  gap: 1rem 2.5rem;
+  width: min(72rem, calc(100% - 2rem));
   margin: 0 auto;
-  padding: 0 1.5rem;
+}
+.selector-grid > .map-selector { flex: 0 1 auto; }
+.selector-grid > .time-disclosure:not(.is-expanded) { flex-shrink: 0; }
+.selector-grid > .time-disclosure.is-expanded { flex: 1 1 28rem; }
+.selector-grid > .method-disclosure.is-expanded { flex: 0 1 auto; }
+.not-found { padding: 2rem; }
+
+@media (max-width: 56.5rem) {
+  .theme-controller { width: min(23.5rem, calc(100% - 1rem)); }
+  .panel { height: 2.5rem; }
+  .ai-watermark { font-size: 1rem; }
+  .panel-title { overflow: hidden; padding: 0.25rem 0.5rem; font-size: 0.75rem; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap; }
+  .case-chip { display: inline-block; margin: 0 0.25rem 0 0; padding: 0.08rem 0.3rem; font-size: 0.5rem; vertical-align: middle; }
+  .panel-title { font-size: 0.95rem; padding: 0.5rem 0.75rem; }
+  .selector-grid { gap: 1rem; inset-inline: 0.75rem; width: calc(100% - 1.5rem); padding-inline: 2.25rem; box-sizing: border-box; }
+  .selector-grid > .time-disclosure.is-expanded { flex: 0 1 auto; }
 }
 </style>

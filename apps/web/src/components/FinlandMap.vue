@@ -14,9 +14,11 @@ import Style from 'ol/style/Style';
 import Fill from 'ol/style/Fill';
 import View from 'ol/View';
 import proj4 from 'proj4';
+import { assetHref } from '../site-links';
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
+let resizeObserver: ResizeObserver | undefined;
 
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
@@ -30,8 +32,7 @@ onMounted(async () => {
   });
 
   map = new Map({
-    controls: [new Attribution({ collapsible: false })],
-    interactions: [],
+    controls: [new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' })],
     layers: [
       new TileLayer({
         source: new TileWMS({
@@ -58,7 +59,21 @@ onMounted(async () => {
     view,
   });
 
-  const response = await fetch(`${import.meta.env.BASE_URL}country-borders.geojson`);
+  function fitBorders() {
+    const extent = borderSource.getExtent();
+    if (extent && borderSource.getFeatures().length) {
+      const wide = (mapTarget.value?.clientWidth ?? 0) > 904;
+      view.fit(extent, { padding: wide ? [24, 24, 160, 24] : [112, 24, 100, 24] });
+    }
+  }
+
+  resizeObserver = new ResizeObserver(() => {
+    map?.updateSize();
+    fitBorders();
+  });
+  if (mapTarget.value) resizeObserver.observe(mapTarget.value);
+
+  const response = await fetch(assetHref('country-borders.geojson'));
   if (!response.ok) return;
 
   const borders = new GeoJSON().readFeatures(await response.json(), {
@@ -66,17 +81,17 @@ onMounted(async () => {
     featureProjection: 'EPSG:3067',
   });
   borderSource.addFeatures(borders);
-  const extent = borderSource.getExtent();
-  if (extent) view.fit(extent, { padding: [20, 20, 20, 20] });
+  fitBorders();
 });
 
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
   map?.setTarget(undefined);
 });
 </script>
 
 <template>
-  <div ref="mapTarget" class="map" aria-hidden="true"></div>
+  <div ref="mapTarget" class="map" aria-label="Interactive map of Finland" role="application"></div>
 </template>
 
 <style scoped>
@@ -84,6 +99,10 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   min-height: 20rem;
-  pointer-events: none;
 }
+.map :deep(.ol-attribution) { right: 0.5rem; bottom: 0.5rem; max-width: calc(100% - 1rem); padding: 0; border-radius: 4px; }
+.map :deep(.ol-attribution.ol-collapsed) { background: transparent; }
+.map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 0; border-radius: 50%; background: rgb(255 255 255 / 85%); color: var(--navy); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; text-shadow: none; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); cursor: pointer; }
+.map :deep(.ol-attribution:not(.ol-collapsed) button) { color: var(--navy); text-shadow: none; }
+.map :deep(.ol-attribution ul) { max-width: calc(100% - 3rem); white-space: normal; vertical-align: middle; }
 </style>
