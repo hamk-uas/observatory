@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { thematics } from '../src/thematics';
+import { messages } from '../src/i18n';
 import DataViewerView from '../src/views/DataViewerView.vue';
 
 vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { template: '<div class="map" />' } }));
@@ -16,7 +17,9 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 it.each([false, true])('uses persistent selectors with desktop=%s', async desktop => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: desktop, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const resizeCallbacks: Array<() => void> = [];
   vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resizeCallbacks.push(callback); }
     observe() {}
     disconnect() {}
   });
@@ -31,12 +34,35 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
   try {
     await flushPromises();
     const legend = wrapper.find('.color-legend');
-    expect(legend.find('figcaption').text()).toBe('Net CO2 flux(mol/m²/a)');
+    expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
     expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['20', '10', '0', '-10', '-20']);
     expect(legend.find('.legend-bar').attributes('style')).toContain('linear-gradient(to top');
     expect(wrapper.find('.grid-status').exists()).toBe(false);
     expect(legend.classes()).toContain('map-control');
+    const mapBounds = vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800));
+    const legendBounds = vi.spyOn(legend.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(915, 588, 77, 160));
+    const methodBounds = vi.spyOn(wrapper.find('.method-disclosure .selector-toggle').element, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(850, 700, 100, 48));
+    const resize = async () => {
+      resizeCallbacks.forEach(callback => callback());
+      await flushPromises();
+    };
+    await resize();
+    expect((legend.element as HTMLElement).style.bottom).toContain('60px');
+    legendBounds.mockReturnValue(new DOMRect(915, 528, 77, 160));
+    await resize();
+    expect((legend.element as HTMLElement).style.bottom).toContain('60px');
+    methodBounds.mockReturnValue(new DOMRect(600, 700, 100, 48));
+    await resize();
+    expect((legend.element as HTMLElement).style.bottom).toContain('0px');
+    mapBounds.mockReturnValue(new DOMRect(0, 0, 1000, 700));
+    methodBounds.mockReturnValue(new DOMRect(850, 620, 100, 48));
+    await resize();
+    expect((legend.element as HTMLElement).style.bottom).toContain('40px');
+    methodBounds.mockRestore();
+    legendBounds.mockRestore();
+    mapBounds.mockRestore();
     const mapElement = wrapper.find('.map').element;
     const thematicToggle = wrapper.find('.panel[aria-current="page"] .thematic-toggle');
     expect(thematicToggle.attributes('aria-expanded')).toBe('false');

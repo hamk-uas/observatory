@@ -14,6 +14,7 @@ import { divergingColor } from '../viewer/colormap';
 const route = useRoute();
 const router = useRouter();
 const FinlandMap = defineAsyncComponent(() => import('../components/FinlandMap.vue'));
+const viewer = ref<HTMLElement | null>(null);
 const strip = ref<HTMLElement | null>(null);
 const colorLegend = ref<HTMLElement | null>(null);
 const selectorGrid = ref<HTMLElement | null>(null);
@@ -70,6 +71,7 @@ const legendOffset = ref(0);
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingIndex: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
+let legendObserver: ResizeObserver | undefined;
 
 function closeThematic() {
   thematicExpanded.value = false;
@@ -89,15 +91,25 @@ function scrollToIndex(index: number, behavior: ScrollBehavior) {
   container.scrollTo({ behavior, left: index * container.clientWidth });
 }
 
-async function positionLegend() {
-  legendOffset.value = 0;
-  await nextTick();
+function positionLegend() {
   const legend = colorLegend.value?.getBoundingClientRect();
-  const selectors = selectorGrid.value?.getBoundingClientRect();
-  if (!legend || !selectors || legend.right <= selectors.left || legend.left >= selectors.right) return;
-  if (legend.bottom > selectors.top && legend.top < selectors.bottom) {
-    legendOffset.value = Math.ceil(legend.bottom - selectors.top + 12);
+  const map = viewer.value?.getBoundingClientRect();
+  if (!legend || !map || !selectorGrid.value) return;
+  const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const baseline = map.bottom - 3.25 * rootSize;
+  const height = Math.max(legend.height, colorLegend.value?.scrollHeight ?? 0);
+  let bottom = baseline;
+  const controls = Array.from(selectorGrid.value.querySelectorAll('.selector-toggle, .selector-content'))
+    .map(control => control.getBoundingClientRect())
+    .filter(control => control.width > 0 && control.height > 0)
+    .sort((first, second) => second.bottom - first.bottom);
+  for (const control of controls) {
+    if (legend.right + 12 <= control.left || legend.left >= control.right + 12) continue;
+    if (bottom > control.top - 12 && bottom - height < control.bottom + 12) {
+      bottom = control.top - 12;
+    }
   }
+  legendOffset.value = Math.ceil(baseline - bottom);
 }
 
 function onScroll() {
@@ -124,29 +136,34 @@ watch(activeIndex, async index => {
   await nextTick();
   if (index !== nearestIndex()) scrollToIndex(index, 'smooth');
 });
-watch([colorLegend, selectorGrid, timeExpanded, methodExpanded], () => { void positionLegend(); }, { flush: 'post' });
+watch([timeExpanded, methodExpanded, selectedMethod], positionLegend, { flush: 'post' });
+watch([viewer, colorLegend, selectorGrid], () => {
+  legendObserver?.disconnect();
+  legendObserver = new ResizeObserver(positionLegend);
+  for (const element of [viewer.value, colorLegend.value, selectorGrid.value]) {
+    if (element) legendObserver.observe(element);
+  }
+  selectorGrid.value?.querySelectorAll('.selector-toggle, .selector-content').forEach(control => legendObserver?.observe(control));
+  positionLegend();
+}, { flush: 'post' });
 
 onMounted(() => {
   desktopQuery.addEventListener('change', updateSelectorLayout);
   scrollToIndex(activeIndex.value, 'auto');
-  resizeObserver = new ResizeObserver(() => {
-    scrollToIndex(activeIndex.value, 'auto');
-    void positionLegend();
-  });
+  resizeObserver = new ResizeObserver(() => scrollToIndex(activeIndex.value, 'auto'));
   if (strip.value) resizeObserver.observe(strip.value);
-  if (selectorGrid.value) resizeObserver.observe(selectorGrid.value);
-  void positionLegend();
 });
 
 onBeforeUnmount(() => {
   desktopQuery.removeEventListener('change', updateSelectorLayout);
   clearTimeout(scrollTimer);
   resizeObserver?.disconnect();
+  legendObserver?.disconnect();
 });
 </script>
 
 <template>
-  <section class="viewer" :class="{ 'viewer-workspace': activeIndex !== -1 }">
+  <section ref="viewer" class="viewer" :class="{ 'viewer-workspace': activeIndex !== -1 }">
     <template v-if="activeIndex !== -1">
       <FinlandMap :raster="showGrid ? grid.raster : null" />
       <section class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
@@ -199,7 +216,7 @@ onBeforeUnmount(() => {
           </button>
         </nav>
       </section>
-      <figure v-if="showGrid && grid.raster" ref="colorLegend" class="color-legend map-control" :style="legendOffset ? { bottom: `${52 + legendOffset}px` } : undefined">
+      <figure v-if="showGrid && grid.raster" ref="colorLegend" class="color-legend map-control" :style="{ bottom: `calc(3.25rem + ${legendOffset}px)` }">
           <figcaption>
             <span class="legend-variable">{{ messages.grid.legendVariable }}</span>
             <span class="legend-unit">(mol/m²/a)</span>
