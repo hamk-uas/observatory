@@ -374,10 +374,10 @@ onBeforeUnmount(() => {
   z-index: 2;
   box-sizing: border-box;
   width: 8.5rem;
-  max-width: calc(100% - 1rem);
+  max-width: 4.8rem;
   max-height: min(10rem, calc(100% - 4rem));
   margin: 0;
-  padding: 0.5rem 0.625rem 0.75rem;
+  padding: 0.25rem 0.3125rem 0.75rem;
   border-radius: 4px;
   background: var(--surface-glass);
   backdrop-filter: blur(12px);
