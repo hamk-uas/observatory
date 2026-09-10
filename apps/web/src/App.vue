@@ -285,7 +285,7 @@ const navItems: NavItem[] = [
   align-items: center;
   gap: 2rem;
   padding: 0.65rem 1.5rem;
-  background: rgb(20 27 51 / 92%);
+  background: var(--navy);
   backdrop-filter: blur(12px);
   color: #fff;
   box-shadow: 0 1px 0 rgb(255 255 255 / 8%);
