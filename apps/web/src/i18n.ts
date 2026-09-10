@@ -85,10 +85,7 @@ export interface UiMessages {
   methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
   grid: {
-    loading: string;
-    error: string;
-    unavailable: string;
-    legend: string;
+    legendVariable: string;
   };
 }
 
@@ -177,10 +174,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       hamk: 'Website: HAMK',
     },
     grid: {
-      loading: 'Loading {year} data...',
-      error: 'Data for {year} could not be loaded.',
-      unavailable: 'No data for {year}.',
-      legend: 'Net CO₂ flux {year} ({units}); blue = sink, red = source',
+      legendVariable: 'Net CO₂ flux',
     },
   },
   fi: {
@@ -267,10 +261,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       hamk: 'Sivuston toteutus: HAMK',
     },
     grid: {
-      loading: 'Ladataan vuoden {year} tietoja...',
-      error: 'Vuoden {year} tietoja ei voitu ladata.',
-      unavailable: 'Vuodelle {year} ei ole tietoja.',
-      legend: 'CO₂-nettovuo {year} ({units}); sininen = nielu, punainen = lähde',
+      legendVariable: 'CO₂-nettovuo',
     },
   },
   sv: {
@@ -357,10 +348,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       hamk: 'Webbplats: HAMK',
     },
     grid: {
-      loading: 'Laddar data för {year}...',
-      error: 'Data för {year} kunde inte laddas.',
-      unavailable: 'Inga data för {year}.',
-      legend: 'Netto-CO₂-flöde {year} ({units}); blått = sänka, rött = källa',
+      legendVariable: 'Netto-CO₂-flöde',
     },
   },
 };

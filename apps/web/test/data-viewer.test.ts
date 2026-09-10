@@ -6,7 +6,10 @@ import DataViewerView from '../src/views/DataViewerView.vue';
 
 vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { template: '<div class="map" />' } }));
 vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
-  useCarbonBalanceGrid: () => ({ state: { status: 'idle', error: '', raster: null }, retry: vi.fn() }),
+  useCarbonBalanceGrid: () => ({ state: { status: 'ready', error: '', raster: {
+    variable: 'CO2_flux_net', units: 'mol m-2 year-1', range: [-20, 20],
+    url: 'data:image/png;base64,', extent: [14, 58, 32, 73], projection: 'EPSG:4326',
+  } } }),
 }));
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -27,6 +30,13 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
   const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
   try {
     await flushPromises();
+    const legend = wrapper.find('.color-legend');
+    expect(legend.find('figcaption').text()).toBe('Net CO2 flux(mol/m²/a)');
+    expect(legend.text()).not.toContain('2024');
+    expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['20', '10', '0', '-10', '-20']);
+    expect(legend.find('.legend-bar').attributes('style')).toContain('linear-gradient(to top');
+    expect(wrapper.find('.grid-status').exists()).toBe(false);
+    expect(legend.classes()).toContain('map-control');
     const mapElement = wrapper.find('.map').element;
     const thematicToggle = wrapper.find('.panel[aria-current="page"] .thematic-toggle');
     expect(thematicToggle.attributes('aria-expanded')).toBe('false');
@@ -71,6 +81,7 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
       await router.push(`/data/${thematic.id}/`);
       await flushPromises();
       expect(wrapper.classes()).toContain('viewer-workspace');
+      expect(wrapper.find('.color-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
       const panel = wrapper.find('.panel[aria-current="page"]');
       expect(panel.find('.panel-title').text()).toContain(thematic.title.en);
