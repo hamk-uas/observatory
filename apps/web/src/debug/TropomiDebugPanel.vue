@@ -31,12 +31,12 @@ defineEmits<{ retry: [] }>();
 <style scoped>
 .debug-panel { width: 100%; padding: 1.5rem; overflow-wrap: anywhere; }
 .debug-kicker { margin: 0 0 0.35rem; color: var(--green-deep); font-size: var(--font-size-label); font-weight: 700; text-transform: uppercase; }
-.debug-title { margin: 0; color: var(--navy); font-size: 1rem; }
+.debug-title { margin: 0; color: var(--heading); font-size: 1rem; }
 .debug-copy { margin: 0.5rem 0 1rem; color: var(--text-muted); line-height: 1.5; }
 .debug-status { margin: 0; color: var(--text-muted); }
-.debug-status-error { color: #8a2f2f; }
+.debug-status-error { color: var(--warning); }
 .debug-list { display: grid; gap: 0.65rem; margin: 0; padding: 0; list-style: none; }
-.debug-item { display: flex; flex-wrap: wrap; gap: 0.45rem; padding: 0.8rem 0.95rem; background: #fff; border: 1px solid var(--border); border-radius: 4px; color: var(--text); line-height: 1.45; }
+.debug-item { display: flex; flex-wrap: wrap; gap: 0.45rem; padding: 0.8rem 0.95rem; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 4px; color: var(--text); line-height: 1.45; }
 .debug-datetime { font-family: ui-monospace, Consolas, monospace; font-size: var(--font-size-small); font-weight: 600; }
 .debug-item-label, .debug-asset-label { color: var(--text-muted); }
 button { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; }

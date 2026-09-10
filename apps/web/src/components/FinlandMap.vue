@@ -102,7 +102,8 @@ onBeforeUnmount(() => {
 }
 .map :deep(.ol-attribution) { right: 0.5rem; bottom: 0.5rem; max-width: calc(100% - 1rem); padding: 0; border-radius: 4px; }
 .map :deep(.ol-attribution.ol-collapsed) { background: transparent; }
-.map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 0; border-radius: 50%; background: rgb(255 255 255 / 85%); color: var(--navy); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; text-shadow: none; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); cursor: pointer; }
-.map :deep(.ol-attribution:not(.ol-collapsed) button) { color: var(--navy); text-shadow: none; }
+.map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 0; border-radius: 50%; background: var(--surface-glass); color: var(--text); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; text-shadow: none; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); cursor: pointer; }
+.map :deep(.ol-attribution:not(.ol-collapsed)) { background: var(--surface-glass); color: var(--text); backdrop-filter: blur(12px); }
+.map :deep(.ol-attribution ul) { color: var(--text); text-shadow: none; }
 .map :deep(.ol-attribution ul) { max-width: calc(100% - 3rem); white-space: normal; vertical-align: middle; }
 </style>

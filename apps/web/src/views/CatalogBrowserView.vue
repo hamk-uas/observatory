@@ -611,9 +611,9 @@ watch(() => route.query.node, value => {
   --ink: var(--text);
   --muted: var(--text-muted);
   --line: var(--border);
-  --accent: var(--green);
+  --accent: var(--link);
   --soft: var(--surface);
-  background: #fff;
+  background: var(--surface-raised);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: var(--font-size-body);
@@ -659,7 +659,7 @@ watch(() => route.query.node, value => {
 
 .browser h1 {
   margin: 0;
-  color: var(--navy);
+  color: var(--heading);
   font-size: 1.25rem;
   font-weight: 750;
   overflow-wrap: anywhere;
@@ -695,7 +695,7 @@ watch(() => route.query.node, value => {
   height: 100%;
   cursor: col-resize;
   touch-action: none;
-  background: color-mix(in srgb, var(--soft) 55%, white);
+  background: color-mix(in srgb, var(--soft) 55%, var(--surface-raised));
 }
 
 .tree-divider::before {
@@ -717,8 +717,8 @@ watch(() => route.query.node, value => {
   height: 2.75rem;
   transform: translate(-50%, -50%);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--navy) 24%, white);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--soft) 85%, white);
+  background: var(--line);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--soft) 85%, var(--surface-raised));
   opacity: 0.8;
   content: '';
 }
@@ -758,7 +758,7 @@ watch(() => route.query.node, value => {
   padding: 0 0.35rem;
   border-radius: 4px;
   background: var(--navy-tint);
-  color: var(--navy-soft);
+  color: var(--heading);
   font-size: var(--font-size-label);
   font-variant-numeric: tabular-nums;
 }
@@ -840,7 +840,7 @@ watch(() => route.query.node, value => {
 }
 
 .tree-logo-warning {
-  outline: 1px solid #a34740;
+  outline: 1px solid var(--warning);
   outline-offset: 1px;
 }
 
@@ -956,7 +956,7 @@ watch(() => route.query.node, value => {
 .type-collection {
   background: var(--navy-tint);
   border-color: var(--border);
-  color: var(--navy-soft);
+  color: var(--heading);
 }
 
 .utility-button {
@@ -966,11 +966,11 @@ watch(() => route.query.node, value => {
   gap: 0.5rem;
   min-height: 2.25rem;
   padding: 0.7rem 1.35rem;
-  border: 1px solid color-mix(in srgb, var(--navy) 12%, white);
+  border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--navy-tint) 70%, white);
+  background: color-mix(in srgb, var(--navy-tint) 70%, var(--surface-raised));
   box-shadow: var(--shadow-card);
-  color: var(--navy-soft);
+  color: var(--heading);
   font-size: var(--font-size-ui);
   font-weight: 600;
   text-decoration: none;
@@ -978,8 +978,8 @@ watch(() => route.query.node, value => {
 }
 
 .utility-button:hover {
-  border-color: color-mix(in srgb, var(--navy) 18%, white);
-  background: color-mix(in srgb, var(--navy-tint) 88%, white);
+  border-color: var(--muted);
+  background: color-mix(in srgb, var(--navy-tint) 88%, var(--surface-raised));
   transform: translateY(-2px);
   box-shadow: var(--shadow-card-hover);
 }
@@ -991,7 +991,7 @@ watch(() => route.query.node, value => {
 .detail-header h2 {
   margin: 0;
   min-width: 0;
-  color: var(--navy);
+  color: var(--heading);
   font-size: 1.875rem;
   font-weight: 750;
   line-height: 1.3;
@@ -1097,7 +1097,7 @@ watch(() => route.query.node, value => {
   border: 1px solid var(--line);
   border-radius: 5px;
   color: var(--muted);
-  background: #fff;
+  background: var(--surface-raised);
 }
 
 .search-field:focus-within {
@@ -1220,13 +1220,13 @@ watch(() => route.query.node, value => {
   height: 2.75rem;
   border: 1px solid var(--green-border);
   border-radius: 6px;
-  color: var(--green);
+  color: var(--link);
   background: var(--green-tint);
 }
 
 .entry-collection {
   border-color: var(--border);
-  color: var(--navy-soft);
+  color: var(--heading);
   background: var(--navy-tint);
 }
 
@@ -1237,7 +1237,7 @@ watch(() => route.query.node, value => {
 }
 
 .entry-warning {
-  border-color: color-mix(in srgb, #a34740 40%, white);
+  border-color: var(--warning-border);
 }
 
 .entry-logo {
@@ -1265,7 +1265,7 @@ watch(() => route.query.node, value => {
 
 .link-title {
   display: block;
-  color: var(--navy);
+  color: var(--heading);
   font-size: var(--font-size-body);
   font-weight: 750;
   overflow-wrap: anywhere;
@@ -1309,7 +1309,7 @@ watch(() => route.query.node, value => {
 
 .detail-section h3 {
   margin: 1.5rem 0 0.75rem;
-  color: var(--navy);
+  color: var(--heading);
   font-size: var(--font-size-body);
 }
 
@@ -1328,10 +1328,10 @@ watch(() => route.query.node, value => {
   gap: 0.75rem;
   padding: 0.95rem 1rem;
   margin-bottom: 1rem;
-  border: 1px solid color-mix(in srgb, #a34740 24%, white);
+  border: 1px solid var(--warning-border);
   border-radius: 0.5rem;
-  background: color-mix(in srgb, #a34740 7%, white);
-  color: #8f3c37;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
 .validation-title,
@@ -1392,7 +1392,7 @@ watch(() => route.query.node, value => {
 
 .asset-title h3 {
   margin: 0;
-  color: var(--navy);
+  color: var(--heading);
   font-size: var(--font-size-body);
 }
 
@@ -1431,15 +1431,15 @@ watch(() => route.query.node, value => {
   gap: 0.5rem;
   margin: 0;
   padding: 0.75rem 1.75rem;
-  color: #a34740;
-  background: #fff4f1;
-  border-bottom: 1px solid #e7b4ad;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-bottom: 1px solid var(--warning-border);
   font-size: var(--font-size-small);
 }
 
 .browser-status-error,
 .entry-error {
-  color: #a34740;
+  color: var(--warning);
 }
 
 .loading-lines {

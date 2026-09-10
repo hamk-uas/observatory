@@ -25,7 +25,7 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
   try {
     await flushPromises();
     const mapElement = wrapper.find('.map').element;
-    const thematicToggle = wrapper.find('.thematic-toggle');
+    const thematicToggle = wrapper.find('.panel[aria-current="page"] .thematic-toggle');
     expect(thematicToggle.attributes('aria-expanded')).toBe('false');
     expect(wrapper.find('.thematic-content').isVisible()).toBe(false);
     await thematicToggle.trigger('click');
@@ -81,7 +81,9 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
       expect(wrapper.find('.theme-controller .arrow-next').exists()).toBe(true);
       expect(wrapper.findAll('.theme-controller .dot')).toHaveLength(thematics.length);
       expect(wrapper.find('.back-link').exists()).toBe(false);
-      expect(wrapper.find('.theme-card button').exists()).toBe(false);
+      expect(panel.find('.panel-title .thematic-toggle').exists()).toBe(true);
+      expect(wrapper.find('.theme-card .thematic-content').exists()).toBe(true);
+      expect(panel.find('.thematic-toggle').attributes('tabindex')).toBe('0');
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'upscaling');
     }
     expect(wrapper.find('.arrow-next').attributes('disabled')).toBeDefined();

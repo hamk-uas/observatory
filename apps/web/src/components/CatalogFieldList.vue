@@ -54,14 +54,14 @@ defineProps<{ fields: readonly DisplayField[] }>();
 }
 .field-row dt { color: var(--muted); font-weight: 600; }
 .field-row dd { min-width: 0; margin: 0; }
-.field-row a { color: var(--navy-soft); text-underline-offset: 3px; }
+.field-row a { color: var(--link); text-underline-offset: 3px; }
 .warning-list {
   display: grid;
   gap: 0.35rem;
   margin: 0.5rem 0 0;
   padding: 0;
   list-style: none;
-  color: #8f3c37;
+  color: var(--warning);
   font-size: var(--font-size-label);
   font-weight: 500;
 }
@@ -73,7 +73,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   padding: 1rem;
   border-radius: 4px;
   background: var(--soft);
-  color: var(--navy-soft);
+  color: var(--text);
   font-family: ui-monospace, 'Cascadia Code', monospace;
   font-size: var(--font-size-small);
   line-height: 1.8;
