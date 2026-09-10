@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import 'ol/ol.css';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Attribution from 'ol/control/Attribution';
 import GeoJSON from 'ol/format/GeoJSON';
 import Map from 'ol/Map';
 import { register } from 'ol/proj/proj4';
+import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
+import ImageStatic from 'ol/source/ImageStatic';
 import TileWMS from 'ol/source/TileWMS';
 import VectorSource from 'ol/source/Vector';
 import Stroke from 'ol/style/Stroke';
@@ -15,10 +17,25 @@ import Fill from 'ol/style/Fill';
 import View from 'ol/View';
 import proj4 from 'proj4';
 import { assetHref } from '../site-links';
+import type { GridRaster } from '../viewer/useCarbonBalanceGrid';
+
+const props = defineProps<{ raster?: GridRaster | null }>();
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
 let resizeObserver: ResizeObserver | undefined;
+const rasterLayer = new ImageLayer({ opacity: 0.85 });
+
+function applyRaster(raster: GridRaster | null | undefined) {
+  rasterLayer.setSource(raster ? new ImageStatic({
+    imageExtent: [...raster.extent],
+    interpolate: false,
+    projection: raster.projection,
+    url: raster.url,
+  }) : null);
+}
+
+watch(() => props.raster, applyRaster, { immediate: true });
 
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
@@ -47,6 +64,7 @@ onMounted(async () => {
           url: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
         }),
       }),
+      rasterLayer,
       new VectorLayer({
         source: borderSource,
         style: new Style({

@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [vue()],
   resolve: { alias: [
     { find: /^@observatory\/data\/metadata$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/schema-metadata.ts') },
+    { find: /^@observatory\/data\/ndarray$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/ndarray/index.ts') },
     { find: /^@observatory\/data$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/index.ts') },
   ] },
   test: { environment: 'jsdom', include: ['test/**/*.test.ts'] },

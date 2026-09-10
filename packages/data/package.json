@@ -10,6 +10,10 @@
     "./metadata": {
       "types": "./dist/metadata.d.ts",
       "import": "./dist/metadata.js"
+    },
+    "./ndarray": {
+      "types": "./dist/ndarray.d.ts",
+      "import": "./dist/ndarray.js"
     }
   },
   "main": "./dist/index.js",
@@ -26,8 +30,8 @@
     "docs": "typedoc",
     "schemas:generate": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs",
     "schemas:check": "node scripts/inject-schema-i18n.mjs --check && node scripts/generate-schemas.mjs --check",
-    "test": "pnpm run build && node --test test/build-stac-from.unit.test.mjs",
-    "test:live": "pnpm run build && node --test test/build-stac-from.test.mjs",
+    "test": "pnpm run build && node --test test/build-stac-from.unit.test.mjs test/ndarray.unit.test.mjs",
+    "test:live": "pnpm run build && node --test test/build-stac-from.test.mjs test/ndarray.live.test.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"
   },
@@ -35,9 +39,11 @@
     "typedoc": "^0.28.20"
   },
   "dependencies": {
+    "@hamk-uas/jax-js-nonconsuming": "file:vendor/hamk-uas-jax-js-nonconsuming-0.12.14.tgz",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "ajv-formats-draft2019": "^1.6.1",
+    "h5wasm": "^0.10.3",
     "jsonpointer": "^5.0.1"
   }
 }

@@ -5,6 +5,9 @@ import { thematics } from '../src/thematics';
 import DataViewerView from '../src/views/DataViewerView.vue';
 
 vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { template: '<div class="map" />' } }));
+vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
+  useCarbonBalanceGrid: () => ({ state: { status: 'idle', error: '', raster: null }, retry: vi.fn() }),
+}));
 
 afterEach(() => { vi.unstubAllGlobals(); });
 

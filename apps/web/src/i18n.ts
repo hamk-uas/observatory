@@ -84,6 +84,12 @@ export interface UiMessages {
   methodLabel: string;
   methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
+  grid: {
+    loading: string;
+    error: string;
+    unavailable: string;
+    legend: string;
+  };
 }
 
 const uiMessages: Record<Locale, UiMessages> = {
@@ -170,6 +176,12 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Finnish Meteorological Institute',
       hamk: 'Website: HAMK',
     },
+    grid: {
+      loading: 'Loading {year} data...',
+      error: 'Data for {year} could not be loaded.',
+      unavailable: 'No data for {year}.',
+      legend: 'Net CO₂ flux {year} ({units}); blue = sink, red = source',
+    },
   },
   fi: {
     banner: 'Hiilinielujen tietopankki',
@@ -254,6 +266,12 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Ilmatieteen laitos',
       hamk: 'Sivuston toteutus: HAMK',
     },
+    grid: {
+      loading: 'Ladataan vuoden {year} tietoja...',
+      error: 'Vuoden {year} tietoja ei voitu ladata.',
+      unavailable: 'Vuodelle {year} ei ole tietoja.',
+      legend: 'CO₂-nettovuo {year} ({units}); sininen = nielu, punainen = lähde',
+    },
   },
   sv: {
     banner: 'Kunskapsnav för kolsänkor',
@@ -337,6 +355,12 @@ const uiMessages: Record<Locale, UiMessages> = {
       luke: 'Luke',
       fmi: 'Meteorologiska institutet',
       hamk: 'Webbplats: HAMK',
+    },
+    grid: {
+      loading: 'Laddar data för {year}...',
+      error: 'Data för {year} kunde inte laddas.',
+      unavailable: 'Inga data för {year}.',
+      legend: 'Netto-CO₂-flöde {year} ({units}); blått = sänka, rött = källa',
     },
   },
 };
