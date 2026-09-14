@@ -24,7 +24,7 @@ const props = defineProps<{ raster?: GridRaster | null }>();
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
 let resizeObserver: ResizeObserver | undefined;
-const rasterLayer = new ImageLayer({ opacity: 0.85 });
+const rasterLayer = new ImageLayer({ opacity: 1.0 });
 
 function applyRaster(raster: GridRaster | null | undefined) {
   rasterLayer.setSource(raster ? new ImageStatic({
@@ -66,9 +66,10 @@ onMounted(async () => {
       }),
       rasterLayer,
       new VectorLayer({
+        className: 'vector-layer',
         source: borderSource,
         style: new Style({
-          fill: new Fill({ color: 'rgb(121 184 103 / 18%)' }),
+          //fill: new Fill({ color: 'rgb(121 184 103 / 18%)' }),
           stroke: new Stroke({ color: '#d7f0c7', width: 2 }),
         }),
       }),
@@ -118,6 +119,7 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 20rem;
 }
+.map :deep(.vector-layer) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 50%)); }
 .map :deep(.ol-attribution) { right: 0.5rem; bottom: 0.5rem; max-width: calc(100% - 1rem); padding: 0; border-radius: 4px; }
 .map :deep(.ol-attribution.ol-collapsed) { background: transparent; }
 .map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 0; border-radius: 50%; background: var(--surface-glass); color: var(--text); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; text-shadow: none; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); cursor: pointer; }

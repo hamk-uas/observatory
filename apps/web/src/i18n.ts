@@ -84,7 +84,7 @@ export interface UiMessages {
   methodLabel: string;
   methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
-  chart: { title: string; loading: string; error: string; missing: string };
+  chart: { title: string; loading: string; error: string; missing: string; showChart: string; backToTop: string };
   grid: {
     legendVariable: string;
   };
@@ -174,7 +174,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Finnish Meteorological Institute',
       hamk: 'Website: HAMK',
     },
-    chart: { title: 'Annual net CO₂ flux · Finland', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
+    chart: { title: 'Annual net CO₂ flux · Finland (placeholder data)', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data', showChart: 'Show chart', backToTop: 'Back to top' },
     grid: {
       legendVariable: 'Net CO₂ flux',
     },
@@ -262,7 +262,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Ilmatieteen laitos',
       hamk: 'Sivuston toteutus: HAMK',
     },
-    chart: { title: 'Vuotuinen CO₂-nettovuo · Suomi', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
+    chart: { title: 'Vuotuinen CO₂-nettovuo · Suomi (placeholder data)', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja', showChart: 'Näytä kaavio', backToTop: 'Takaisin alkuun' },
     grid: {
       legendVariable: 'CO₂-nettovuo',
     },
@@ -350,7 +350,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Meteorologiska institutet',
       hamk: 'Webbplats: HAMK',
     },
-    chart: { title: 'Årligt nettoflöde av CO₂ · Finland', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
+    chart: { title: 'Årligt nettoflöde av CO₂ · Finland (placeholder data)', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data', showChart: 'Visa diagram', backToTop: 'Till sidans början' },
     grid: {
       legendVariable: 'Netto-CO₂-flöde',
     },

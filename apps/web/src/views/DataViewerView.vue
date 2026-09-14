@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChevronDown, Play } from '@lucide/vue';
+import { ArrowDown, ArrowUpToLine, ChevronDown, Play } from '@lucide/vue';
 import MapSelector from '../components/MapSelector.vue';
 import YearTimeline from '../components/YearTimeline.vue';
 import AnnualFluxChart from '../components/AnnualFluxChart.vue';
@@ -18,6 +18,12 @@ const route = useRoute();
 const router = useRouter();
 const FinlandMap = defineAsyncComponent(() => import('../components/FinlandMap.vue'));
 const viewer = ref<HTMLElement | null>(null);
+const chartSection = ref<HTMLElement | null>(null);
+const atPageTop = ref(true);
+const atPageBottom = ref(false);
+const chartJumpReached = ref(false);
+let chartJumpTarget: number | undefined;
+let pageScrollFrame: number | undefined;
 const strip = ref<HTMLElement | null>(null);
 const colorLegend = ref<HTMLElement | null>(null);
 const selectorGrid = ref<HTMLElement | null>(null);
@@ -69,10 +75,9 @@ const legendTicks = computed(() => {
     if (Number.isInteger(value) && maximum - value >= minimumDistance && value - minimum >= minimumDistance) integerTicks.push(value);
   }
   const ticks = [...endpointTicks.slice(0, 1), ...integerTicks, ...endpointTicks.slice(1)];
-  return ticks.map((value, index) => ({
+  return ticks.map(value => ({
     position: (maximum - value) / span,
-    // Values reaching an end are clipped, so the end labels read as inclusive bounds.
-    label: `${index === 0 ? '≥' : index === ticks.length - 1 ? '≤' : ''}${legendNumber.format(value)}`,
+    label: legendNumber.format(value),
   }));
 });
 const legendOffset = ref(0);
@@ -81,6 +86,53 @@ let pendingIndex: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let legendObserver: ResizeObserver | undefined;
 let headerObserver: ResizeObserver | undefined;
+let pageObserver: ResizeObserver | undefined;
+
+function updateJumpButtons() {
+  const maximum = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  atPageTop.value = window.scrollY <= 2;
+  atPageBottom.value = maximum > 0 && window.scrollY >= maximum - 2;
+  const reached = chartJumpTarget !== undefined && Math.abs(window.scrollY - chartJumpTarget) <= 2;
+  if (chartJumpReached.value && !reached) chartJumpTarget = undefined;
+  chartJumpReached.value = reached;
+}
+
+function cancelChartJump() {
+  if (pageScrollFrame !== undefined) cancelAnimationFrame(pageScrollFrame);
+  pageScrollFrame = undefined;
+  chartJumpTarget = undefined;
+  chartJumpReached.value = false;
+}
+
+function onPageKeydown(event: KeyboardEvent) {
+  if (!event.defaultPrevented && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelChartJump();
+}
+
+function scrollToSection(destination: 'chart' | 'top') {
+  const chart = chartSection.value;
+  if (!chart) return;
+  const top = destination === 'chart'
+    ? chart.getBoundingClientRect().top + window.scrollY - parseFloat(getComputedStyle(chart).scrollMarginTop)
+    : 0;
+  const target = Math.max(0, Math.min(top, document.documentElement.scrollHeight - window.innerHeight));
+  cancelChartJump();
+  if (destination === 'chart') chartJumpTarget = target;
+  (destination === 'chart' ? chart : viewer.value)?.focus({ preventScroll: true });
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    window.scrollTo({ top: target, behavior: 'instant' });
+    updateJumpButtons();
+    return;
+  }
+  const start = window.scrollY;
+  const started = performance.now();
+  const animate = (now: number) => {
+    const progress = Math.min(1, (now - started) / 450);
+    window.scrollTo({ top: start + (target - start) * (1 - (1 - progress) ** 3), behavior: 'instant' });
+    updateJumpButtons();
+    pageScrollFrame = progress < 1 ? requestAnimationFrame(animate) : undefined;
+  };
+  pageScrollFrame = requestAnimationFrame(animate);
+}
 
 function closeThematic() {
   thematicExpanded.value = false;
@@ -157,6 +209,14 @@ watch([viewer, colorLegend, selectorGrid], () => {
 }, { flush: 'post' });
 
 onMounted(() => {
+  window.addEventListener('scroll', updateJumpButtons, { passive: true });
+  window.addEventListener('resize', updateJumpButtons);
+  window.addEventListener('wheel', cancelChartJump, { passive: true });
+  window.addEventListener('touchmove', cancelChartJump, { passive: true });
+  window.addEventListener('keydown', onPageKeydown);
+  pageObserver = new ResizeObserver(updateJumpButtons);
+  pageObserver.observe(document.body);
+  updateJumpButtons();
   const updateViewerTop = () => { viewerTop.value = (viewer.value?.getBoundingClientRect().top ?? 0) + window.scrollY; };
   updateViewerTop();
   headerObserver = new ResizeObserver(updateViewerTop);
@@ -169,6 +229,13 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  cancelChartJump();
+  window.removeEventListener('scroll', updateJumpButtons);
+  window.removeEventListener('resize', updateJumpButtons);
+  window.removeEventListener('wheel', cancelChartJump);
+  window.removeEventListener('touchmove', cancelChartJump);
+  window.removeEventListener('keydown', onPageKeydown);
+  pageObserver?.disconnect();
   headerObserver?.disconnect();
   desktopQuery.removeEventListener('change', updateSelectorLayout);
   clearTimeout(scrollTimer);
@@ -178,7 +245,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="viewer" class="viewer" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }" :style="{ '--viewer-top': `${viewerTop}px` }">
+  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }" :style="{ '--viewer-top': `${viewerTop}px` }">
     <template v-if="activeIndex !== -1">
       <FinlandMap :raster="showGrid ? grid.raster : null" />
       <section class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
@@ -243,6 +310,9 @@ onBeforeUnmount(() => {
             <span v-for="tick of legendTicks" :key="tick.position" class="legend-tick" :style="{ top: `${tick.position * 100}%` }">{{ tick.label }}</span>
           </div>
       </figure>
+      <button v-if="showGrid" v-show="!atPageTop && (atPageBottom || chartJumpReached)" class="section-scroll scroll-to-top" :class="{ 'at-page-bottom': atPageBottom }" type="button" :aria-label="messages.chart.backToTop" :title="messages.chart.backToTop" @click="scrollToSection('top')">
+        <ArrowUpToLine :size="20" aria-hidden="true" />
+      </button>
       <div class="bottom-controls">
         <div ref="selectorGrid" class="selector-grid">
         <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="selectedYear">
@@ -260,7 +330,12 @@ onBeforeUnmount(() => {
       <p>{{ messages.notFound }}</p>
     </div>
   </section>
-  <AnnualFluxChart v-if="showGrid" v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
+  <section v-if="showGrid" ref="chartSection" class="chart-section" tabindex="-1" :aria-label="messages.chart.title" :style="{ '--viewer-top': `${viewerTop}px` }">
+    <button v-show="atPageTop" class="section-scroll scroll-to-chart" type="button" :aria-label="messages.chart.showChart" :title="messages.chart.showChart" @click="scrollToSection('chart')">
+      <ArrowDown :size="20" aria-hidden="true" />
+    </button>
+    <AnnualFluxChart v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
+  </section>
 </template>
 
 <style scoped>
@@ -273,13 +348,21 @@ onBeforeUnmount(() => {
 }
 
 .viewer-workspace > .map { position: absolute; inset: 0; }
-.viewer-workspace.has-chart { flex: none; height: max(22rem, calc(100svh - var(--viewer-top) - 3rem)); }
+.viewer, .chart-section { --section-peek: 3rem; }
+.viewer-workspace.has-chart { flex: none; height: max(22rem, calc(100svh - var(--viewer-top) - var(--section-peek))); }
+.section-scroll { position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 8px rgb(0 0 0 / 25%); cursor: pointer; }
+.section-scroll:hover { background: var(--surface-raised); color: var(--heading); }
+.section-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.scroll-to-chart { top: 0.125rem; }
+.scroll-to-top { bottom: 0.125rem; }
+.scroll-to-top.at-page-bottom { position: fixed; top: calc(var(--viewer-top) + 0.125rem); bottom: auto; }
+.chart-section { position: relative; scroll-margin-top: calc(var(--viewer-top) + var(--section-peek)); background: var(--surface-raised); }
 
 .theme-controller {
   position: absolute;
   top: 0.5rem;
   left: 0.5rem;
-  z-index: 2;
+  z-index: 3;
   display: grid;
   grid-template-columns: 2.5rem minmax(0, 1fr) 2.5rem;
   grid-template-rows: auto 2.5rem;

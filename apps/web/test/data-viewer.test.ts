@@ -14,7 +14,7 @@ vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
 }));
 vi.mock('../src/viewer/useAnnualCO2Series', () => ({ useAnnualCO2Series: () => ({ state: { status: 'ready', years: [2015, 2024], values: [56, -10], error: '' }, retry: vi.fn() }) }));
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it.each([false, true])('uses persistent selectors with desktop=%s', async desktop => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: desktop, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
@@ -34,10 +34,62 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
   const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
   try {
     await flushPromises();
+    const pageScroll = vi.fn();
+    vi.stubGlobal('scrollTo', pageScroll);
+    const animationFrames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => { animationFrames.push(callback); return animationFrames.length; }));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    const finishAnimation = () => animationFrames.shift()?.(performance.now() + 1000);
+    vi.stubGlobal('innerHeight', 900);
+    vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(1800);
+    vi.stubGlobal('scrollY', 120);
+    const chartSection = wrapper.find('.chart-section');
+    (chartSection.element as HTMLElement).style.scrollMarginTop = '108px';
+    const chartBounds = vi.spyOn(chartSection.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 632, 1000, 700));
+    await wrapper.find('.scroll-to-chart').trigger('click');
+    if (!desktop) {
+      animationFrames.shift()?.(performance.now() + 200);
+      expect(pageScroll.mock.lastCall?.[0].top).toBeGreaterThan(120);
+      expect(pageScroll.mock.lastCall?.[0].top).toBeLessThan(644);
+      finishAnimation();
+    }
+    expect(pageScroll).toHaveBeenLastCalledWith({ top: 644, behavior: 'instant' });
+    chartBounds.mockReturnValue(new DOMRect(0, 108, 1000, 700));
+    vi.stubGlobal('scrollY', 644);
+    window.dispatchEvent(new Event('scroll'));
+    await flushPromises();
+    expect(wrapper.find('.scroll-to-chart').attributes('style')).toContain('display: none');
+    expect(wrapper.find('.scroll-to-top').attributes('style')).not.toContain('display: none');
+    window.dispatchEvent(new Event('touchstart'));
+    await flushPromises();
+    expect(wrapper.find('.scroll-to-top').attributes('style')).not.toContain('display: none');
+    await wrapper.find('.scroll-to-top').trigger('click');
+    finishAnimation();
+    expect(pageScroll).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
+    for (const position of [300, 900, 0]) {
+      vi.stubGlobal('scrollY', position);
+      window.dispatchEvent(new Event('scroll'));
+      await flushPromises();
+      expect(wrapper.find('.scroll-to-chart').attributes('style')?.includes('display: none') ?? false).toBe(position !== 0);
+      expect(wrapper.find('.scroll-to-top').attributes('style')?.includes('display: none') ?? false).toBe(position !== 900);
+    }
+    chartBounds.mockReturnValue(new DOMRect(0, 752, 1000, 700));
+    await wrapper.find('.scroll-to-chart').trigger('click');
+    finishAnimation();
+    vi.stubGlobal('scrollY', 644);
+    window.dispatchEvent(new Event('scroll'));
+    await flushPromises();
+    expect(wrapper.find('.scroll-to-top').attributes('style')).not.toContain('display: none');
+    window.dispatchEvent(new Event('touchmove'));
+    await flushPromises();
+    expect(wrapper.find('.scroll-to-top').attributes('style')).toContain('display: none');
+    expect(wrapper.find('.scroll-to-chart').attributes('title')).toBe(messages.chart.showChart);
+    expect(wrapper.find('.scroll-to-top').attributes('aria-label')).toBe(messages.chart.backToTop);
+    chartBounds.mockRestore();
     const legend = wrapper.find('.color-legend');
     expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
-    expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['≥20', '10', '0', '-10', '≤-20']);
+    expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['20', '10', '0', '-10', '-20']);
     expect(legend.find('.legend-bar').attributes('style')).toContain('linear-gradient(to top');
     expect(legend.find('.legend-clip-above').attributes('style')).toBe('background: rgb(255, 214, 0);');
     expect(legend.find('.legend-clip-below').attributes('style')).toBe('background: rgb(0, 224, 224);');
@@ -116,6 +168,8 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
       expect(wrapper.find('.viewer').classes()).toContain('viewer-workspace');
       expect(wrapper.find('.color-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.annual-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.scroll-to-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.scroll-to-top').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
       const panel = wrapper.find('.panel[aria-current="page"]');
       expect(panel.find('.panel-title').text()).toContain(thematic.title.en);

@@ -25,7 +25,7 @@ it('flags values at or beyond the fixed ends with contrasting clip colours', () 
     expect(ramp).not.toEqual([...clipColor.above]);
     expect(ramp).not.toEqual([...clipColor.below]);
   }
-  const image = gridToRgba([12, -12, 0, Number.NaN], geometry(false));
+  const image = gridToRgba([fluxColorMax + 1, -fluxColorMax - 1, 0, Number.NaN], geometry(false));
   expect([...image.data.slice(0, 4)]).toEqual([...clipColor.above, 230]);
   expect([...image.data.slice(4, 8)]).toEqual([...clipColor.below, 230]);
 });
