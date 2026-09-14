@@ -37,7 +37,7 @@ importers:
         version: 10.10.0
       proj4:
         specifier: ^2.22.0
-        version: 2.22.0
+        version: 2.22.0(geotiff@3.0.5)
       vue:
         specifier: ^3.5.42
         version: 3.5.42(typescript@6.0.3)
@@ -78,6 +78,9 @@ importers:
       ajv-formats-draft2019:
         specifier: ^1.6.1
         version: 1.6.1(ajv@8.20.0)
+      geotiff:
+        specifier: ^3.0.5
+        version: 3.0.5
       h5wasm:
         specifier: ^0.10.3
         version: 0.10.3
@@ -985,6 +988,10 @@ packages:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
+
+  geotiff@3.0.5:
+    resolution: {integrity: sha512-OWcL9S9+yDZ6iAlXMt32T1iwUApJM8UiD47xbm6ZP1h33d10fqkPs14EG/ttT5EnefpZSx3G15iDFC5FxUNUwA==}
+    engines: {node: '>=10.19'}
 
   geotiff@3.1.0-beta.0:
     resolution: {integrity: sha512-wbVwOaQYuN+ywly5NoMXn37nHslwkQg5EFHqMeUTtjDACrSag0EEVlFsc+2DK3Pzmmp6XzJW2RTZOamPsBM6ng==}
@@ -2477,6 +2484,17 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
+  geotiff@3.0.5:
+    dependencies:
+      '@petamoriken/float16': 3.9.3
+      lerc: 3.0.0
+      pako: 2.2.0
+      parse-headers: 2.0.6
+      quick-lru: 6.1.2
+      web-worker: 1.5.0
+      xml-utils: 1.10.2
+      zstddec: 0.2.0
+
   geotiff@3.1.0-beta.0:
     dependencies:
       '@petamoriken/float16': 3.9.3
@@ -2797,10 +2815,12 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.1
 
-  proj4@2.22.0:
+  proj4@2.22.0(geotiff@3.0.5):
     dependencies:
       mgrs: 1.0.0
       wkt-parser: 1.5.6
+    optionalDependencies:
+      geotiff: 3.0.5
 
   proto-list@1.2.4: {}
 

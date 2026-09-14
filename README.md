@@ -69,11 +69,17 @@ try {
 
 Chunked loading and Zarr v3 are planned; the `NdDataset`/`NdDataArray` shapes are designed so those can be added without API changes.
 
+`loadGeoTIFF` decodes single-band GeoTIFFs (via [geotiff.js](https://github.com/geotiffjs/geotiff.js)) into the same shapes, and `createDataArray`/`createDataset` build datasets from typed arrays. `alignGrid`, `co2MassRaster` and `sumMasked` run on jax-js: they re-orient one grid onto another by coordinates (flipping north-up rasters against ascending-latitude NetCDF grids), convert an areal flux (mol m⁻² a⁻¹) to mass per cell (Mt a⁻¹) with a cell-area raster, and reduce a masked grid over its spatial dimensions with NaN treated as 0.
+
+### Out-of-STAC and synthetic data
+
+The data hierarchy is not limited to fetched STAC documents. `DataItemNode.local()` wraps a data file (e.g. a GeoTIFF) as an item with a single `data` asset, `DataItemNode.synthetic()` wraps a computed product, and `DataCatalog.local()` groups such items; `addItemNode()` appends items to any catalog or collection. Each node reports its `origin` (`'stac' | 'local' | 'synthetic'`), and local/synthetic nodes cache their array data behind `data()` until `disposeData()`.
+
 ## Demo web app
 
 The [`apps/web`](apps/web) package is a Vue 3 + Vite app that currently acts as a HIKET data-visualization demo built on the monorepo's modules. Routes are loaded on demand so the landing page does not initialize STAC validation. The TROPOMI diagnostic example lives under `src/debug` and shares its loading state across dataset panels. This role may change in the future.
 
-The national carbon balance view renders the JSBACH-HIMMELI yearly net CO₂ flux grid for the selected timeline year as an OpenLayers image layer (`src/viewer`). The STAC item's `s3://` asset hrefs are rewritten to `https://lake.fmi.fi/...`; h5wasm and jax-js are only downloaded when that view is opened.
+The national carbon balance view renders the JSBACH-HIMMELI yearly net CO₂ flux grid for the selected timeline year as an OpenLayers tile layer (`src/viewer`). The STAC item's `s3://` asset hrefs are rewritten to `https://lake.fmi.fi/...`; h5wasm, geotiff.js and jax-js are only downloaded when that view is opened. Opening it also loads the grid-cell-area and Finland/region mask GeoTIFFs from `public/data/` into a local `DataCatalog` alongside the STAC item, and computes the annual net CO₂ mass flux over Finland for every timeline year (flux × cell area × molar mass, summed over the Finland mask) as a synthetic catalog item. The series is currently written to the browser console.
 
 The build emits localized entry points at `/`, `/en/`, `/fi/`, and `/sv/`, plus a static `index.html` for every in-app route (e.g. `/fi/data/peatland-forests/`), so history-mode URLs (no `#`) deep-link on static hosting without server rewrites. The app selects its language from the current pathname, so those URLs share the same JavaScript application code.
 

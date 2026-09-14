@@ -10,8 +10,9 @@ vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
   useCarbonBalanceGrid: () => ({ state: { status: 'ready', error: '', raster: {
     variable: 'CO2_flux_net', units: 'mol m-2 year-1', range: [-20, 20],
     url: 'data:image/png;base64,', extent: [14, 58, 32, 73], projection: 'EPSG:4326',
-  } } }),
+  } }, datasets: { get: vi.fn(), dispose: vi.fn() } }),
 }));
+vi.mock('../src/viewer/useAnnualCO2Series', () => ({ useAnnualCO2Series: vi.fn() }));
 
 afterEach(() => { vi.unstubAllGlobals(); });
 

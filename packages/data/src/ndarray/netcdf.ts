@@ -1,5 +1,5 @@
 import type { NdAttributes, NdAttributeValue, NdCoordinate, NdDataArray, NdDataset, NdDType, NdTypedArray } from './types.js';
-import { createBackendArray } from './backend.js';
+import { createDataArray, createDataset } from './data-array.js';
 
 /** Attribute shape as exposed by h5wasm. */
 interface H5Attribute {
@@ -124,7 +124,7 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
             if (only && !only.includes(name)) continue;
             if (!isNumericDtype(dataset.dtype)) continue;
             const dims = resolveDims(dataset, attrs, dimensions);
-            const array = await createDataArray(name, dataset, attrs, dims, coords);
+            const array = await toDataArray(name, dataset, attrs, dims, coords);
             created.push(array);
             variables.set(name, array);
         }
@@ -133,12 +133,7 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
         throw error;
     }
 
-    return {
-        attrs: publicAttributes(decodeAttributes(file.attrs)),
-        variables,
-        coords,
-        dispose() { for (const array of variables.values()) array.dispose(); },
-    };
+    return createDataset({ attrs: publicAttributes(decodeAttributes(file.attrs)), variables: created, coords: coords.values() });
 }
 
 function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[]): string[] {
@@ -156,34 +151,12 @@ function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: Dimens
     });
 }
 
-async function createDataArray(name: string, dataset: H5Dataset, attrs: NdAttributes, dims: string[], allCoords: ReadonlyMap<string, NdCoordinate>): Promise<NdDataArray> {
+async function toDataArray(name: string, dataset: H5Dataset, attrs: NdAttributes, dims: string[], coords: ReadonlyMap<string, NdCoordinate>): Promise<NdDataArray> {
     const dtype: NdDType = dataset.dtype.endsWith('d') ? 'float64' : 'float32';
     const raw = numericValues(dataset);
-    const buffer = dtype === 'float64' ? Float64Array.from(raw) : Float32Array.from(raw);
+    const buffer: NdTypedArray = dtype === 'float64' ? Float64Array.from(raw) : Float32Array.from(raw);
     applyCFPacking(buffer, attrs);
-    const shape = [...dataset.shape];
-    const values = await createBackendArray(buffer, shape, dtype);
-    const coords = new Map<string, NdCoordinate>();
-    for (const dim of dims) {
-        const coord = allCoords.get(dim);
-        if (coord) coords.set(dim, coord);
-    }
-    let disposed = false;
-    return {
-        name,
-        dims,
-        shape,
-        dtype,
-        attrs: publicAttributes(attrs),
-        coords,
-        values,
-        toTypedArray: () => values.data(),
-        dispose() {
-            if (disposed) return;
-            disposed = true;
-            values.dispose();
-        },
-    };
+    return createDataArray({ name, values: buffer, shape: [...dataset.shape], dims, attrs: publicAttributes(attrs), coords: coords.values() });
 }
 
 /** Maps fill/missing values to NaN and applies `scale_factor`/`add_offset` in place. */

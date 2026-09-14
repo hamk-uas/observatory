@@ -9,6 +9,8 @@ import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 import { useCarbonBalanceGrid } from '../viewer/useCarbonBalanceGrid';
+import { useAnnualCO2Series } from '../viewer/useAnnualCO2Series';
+import { createLocalCatalog } from '../viewer/local-catalog';
 import { divergingColor } from '../viewer/colormap';
 
 const route = useRoute();
@@ -42,8 +44,9 @@ watch(methodExpanded, expanded => {
 const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear().toString());
 const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id === route.params.thematicId));
 const activeThematic = computed(() => thematics[activeIndex.value]);
-const { state: grid } = useCarbonBalanceGrid(selectedYear);
+const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
 const showGrid = computed(() => activeThematic.value?.id === 'national-carbon-balance');
+useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
 const legendNumber = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
 const legendTicks = computed(() => {

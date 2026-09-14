@@ -28,7 +28,7 @@ This package exposes the normalized STAC data model, the schema metadata helpers
 	<dt style="margin:0;"><a href="classes/index.DataCollection.html"><code>DataCollection</code></a></dt><dd style="margin:0;">A loaded STAC collection with lazy child and item navigation.</dd>
 	<dt style="margin:0;"><a href="classes/index.DataComponent.html"><code>DataComponent</code></a></dt><dd style="margin:0;">Base wrapper for loaded data hierarchy nodes.</dd>
 	<dt style="margin:0;"><a href="classes/index.DataFeature.html"><code>DataFeature</code></a></dt><dd style="margin:0;">A loaded STAC feature with inherited metadata and filtered data assets.</dd>
-	<dt style="margin:0;"><a href="classes/index.DataItemNode.html"><code>DataItemNode</code></a></dt><dd style="margin:0;">Lazy navigation node for a single STAC item link.</dd>
+	<dt style="margin:0;"><a href="classes/index.DataItemNode.html"><code>DataItemNode</code></a></dt><dd style="margin:0;">Lazy navigation node for a single STAC item link; <code>local()</code>/<code>synthetic()</code> wrap out-of-STAC files and computed products with cached array data.</dd>
 	<dt style="margin:0;"><a href="classes/index.STACCatalog.html"><code>STACCatalog</code></a></dt><dd style="margin:0;">A top-level STAC Catalog that groups collections or other catalogs.</dd>
 	<dt style="margin:0;"><a href="classes/index.STACCatalogLike.html"><code>STACCatalogLike</code></a></dt><dd style="margin:0;">Abstract base for STAC components that carry a links array.</dd>
 	<dt style="margin:0;"><a href="classes/index.STACCollection.html"><code>STACCollection</code></a></dt><dd style="margin:0;">A pure STAC Collection, typically grouping related features under shared metadata.</dd>
@@ -57,6 +57,11 @@ This package exposes the normalized STAC data model, the schema metadata helpers
 
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
 	<dt style="margin:0;"><a href="functions/ndarray.loadNetCDF.html"><code>loadNetCDF</code></a></dt><dd style="margin:0;">Decodes a NetCDF4 (HDF5) file from bytes or a URL into an <code>NdDataset</code> of labelled arrays.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.loadGeoTIFF.html"><code>loadGeoTIFF</code></a></dt><dd style="margin:0;">Decodes a single-band GeoTIFF into an <code>NdDataset</code> with cell-centre coordinates.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.createDataArray.html"><code>createDataArray</code></a></dt><dd style="margin:0;">Uploads a typed array to the backend as a labelled array; <code>createDataset</code> groups arrays.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.alignGrid.html"><code>alignGrid</code></a></dt><dd style="margin:0;">Re-orients one grid to broadcast against another by comparing coordinates.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.co2MassRaster.html"><code>co2MassRaster</code></a></dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using a cell-area grid.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.sumMasked.html"><code>sumMasked</code></a></dt><dd style="margin:0;">Multiplies by a mask and sums over its dimensions, treating NaN as 0.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.gridGeometry.html"><code>gridGeometry</code></a></dt><dd style="margin:0;">Derives the cell-edge extent and row order of a 2-D array from its coordinate variables.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.selectDisplayVariable.html"><code>selectDisplayVariable</code></a></dt><dd style="margin:0;">Picks the first variable with exactly two non-trivial dimensions.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.ensureArrayBackend.html"><code>ensureArrayBackend</code></a></dt><dd style="margin:0;">Initialises the jax-js wasm device once.</dd>

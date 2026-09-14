@@ -2,9 +2,8 @@ import { onScopeDispose, reactive, watch, type Ref } from 'vue';
 import { buildDataFrom, DataFeature, resolveS3Href } from '@observatory/data';
 import type { NdDataset } from '@observatory/data/ndarray';
 import { gridToRgba, rasterDataUrl } from './colormap';
-
-export const carbonBalanceItemHref = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/fmi/jsbach-himmeli/co2-flux/jsbach-himmeli-co2.json';
-export const s3Endpoint = 'https://lake.fmi.fi';
+import { carbonBalanceItemHref, s3Endpoint } from './local-catalog';
+import { ndarray } from './ndarray';
 
 /** Ready-to-draw raster for the map: an image URL plus its georeference. */
 export interface GridRaster {
@@ -47,11 +46,11 @@ export function createGridLoader(load = buildDataFrom): GridLoader {
       });
     },
     async loadDataset(href) {
-      const { loadNetCDF } = await import('@observatory/data/ndarray');
+      const { loadNetCDF } = await ndarray();
       return loadNetCDF(href);
     },
     async toRaster(dataset) {
-      const { gridGeometry, selectDisplayVariable } = await import('@observatory/data/ndarray');
+      const { gridGeometry, selectDisplayVariable } = await ndarray();
       const variable = selectDisplayVariable(dataset);
       if (!variable) throw new Error('No 2-D variable found');
       const geometry = gridGeometry(variable);
@@ -68,13 +67,42 @@ export function createGridLoader(load = buildDataFrom): GridLoader {
   };
 }
 
+/** Yearly flux datasets shared by the raster view and derived products, loaded once per year. */
+export interface YearDatasets {
+  /** Resolves to undefined when the item has no asset for `year`. */
+  get(year: string): Promise<NdDataset | undefined>;
+  /** Frees every cached dataset, including ones still loading. */
+  dispose(): void;
+}
+
+export function createYearDatasets(loader: GridLoader): YearDatasets {
+  const cache = new Map<string, Promise<NdDataset | undefined>>();
+  let disposed = false;
+  return {
+    get(year) {
+      let entry = cache.get(year);
+      if (!entry) {
+        entry = loader.assetHref(year).then(href => href ? loader.loadDataset(href) : undefined);
+        cache.set(year, entry);
+        entry.then(dataset => { if (disposed) dataset?.dispose(); }, () => cache.delete(year));
+      }
+      return entry;
+    },
+    dispose() {
+      disposed = true;
+      for (const entry of cache.values()) entry.then(dataset => dataset?.dispose(), () => {});
+      cache.clear();
+    },
+  };
+}
+
 /**
  * Loads the JSBACH-HIMMELI yearly CO2 flux grid for `year` and exposes it as a map raster.
- * Datasets are cached per year and disposed when the scope ends.
+ * Datasets and rasters are cached per year; the datasets are disposed when the scope ends.
  */
-export function useCarbonBalanceGrid(year: Ref<string>, loader: GridLoader = createGridLoader()) {
+export function useCarbonBalanceGrid(year: Ref<string>, loader: GridLoader = createGridLoader(), datasets: YearDatasets = createYearDatasets(loader)) {
   const state = reactive<GridState>({ status: 'idle', error: '', raster: null });
-  const cache = new Map<string, Promise<{ dataset: NdDataset; raster: GridRaster }>>();
+  const rasters = new Map<string, Promise<GridRaster>>();
   let generation = 0;
   let disposed = false;
 
@@ -84,27 +112,20 @@ export function useCarbonBalanceGrid(year: Ref<string>, loader: GridLoader = cre
     state.status = 'loading';
     state.error = '';
     try {
-      const href = await loader.assetHref(requested);
+      const dataset = await datasets.get(requested);
       if (current !== generation || disposed) return;
-      if (!href) {
+      if (!dataset) {
         state.raster = null;
         state.status = 'unavailable';
         return;
       }
-      let entry = cache.get(requested);
+      let entry = rasters.get(requested);
       if (!entry) {
-        entry = loader.loadDataset(href).then(async dataset => {
-          try {
-            return { dataset, raster: await loader.toRaster(dataset) };
-          } catch (error) {
-            dataset.dispose();
-            throw error;
-          }
-        });
-        cache.set(requested, entry);
-        entry.catch(() => cache.delete(requested));
+        entry = loader.toRaster(dataset);
+        rasters.set(requested, entry);
+        entry.catch(() => rasters.delete(requested));
       }
-      const { raster } = await entry;
+      const raster = await entry;
       if (current !== generation || disposed) return;
       state.raster = raster;
       state.status = 'ready';
@@ -121,9 +142,9 @@ export function useCarbonBalanceGrid(year: Ref<string>, loader: GridLoader = cre
   onScopeDispose(() => {
     disposed = true;
     generation++;
-    for (const entry of cache.values()) entry.then(({ dataset }) => dataset.dispose(), () => {});
-    cache.clear();
+    rasters.clear();
+    datasets.dispose();
   });
 
-  return { state, retry: load };
+  return { state, retry: load, datasets };
 }

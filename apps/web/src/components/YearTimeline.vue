@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { Play } from '@lucide/vue';
 import { locale, messages } from '../i18n';
+import { timelineYears } from '../years';
 import './map-controls.css';
 
 const selectedDate = defineModel<string>({ required: true });
@@ -14,8 +15,7 @@ const formatter = new Intl.DateTimeFormat(locale, {
   timeStyle: 'short',
   timeZone: 'UTC',
 });
-const dates = Array.from({ length: 10 }, (_, index) => {
-  const year = 2015 + index;
+const dates = timelineYears.map(year => {
   const date = new Date(Date.UTC(year, 0, 1));
   return { year, value: date.toISOString(), label: `${formatter.format(date)} UTC` };
 });

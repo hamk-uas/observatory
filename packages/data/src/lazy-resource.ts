@@ -16,4 +16,12 @@ export class LazyResource<T> {
         });
         return this.#promise;
     }
+
+    /** Forgets the cached value so the next `get()` reloads; returns the pending or settled promise, if any. */
+    reset(): Promise<T> | undefined {
+        const promise = this.#promise;
+        this.#promise = undefined;
+        this.#loaded = false;
+        return promise;
+    }
 }

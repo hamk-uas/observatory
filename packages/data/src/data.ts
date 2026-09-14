@@ -1,10 +1,57 @@
 import type { STACChildComponentRef, STACItemComponentRef, STACLink } from './types.js';
 import type { STACAsset } from './stac.js';
+import type { NdDataset } from './ndarray/types.js';
 import { buildSTACFrom, STACCatalog, STACCatalogLike, STACCollection, STACComponent, STACFeature } from './stac.js';
 import { resolveSTACHref } from './document-fields.js';
 import { LazyResource } from './lazy-resource.js';
 
 type DataProperties = Readonly<Record<string, unknown>>;
+
+/** Where a hierarchy node comes from: a fetched STAC document, locally described data, or a computed product. */
+export type DataOrigin = 'stac' | 'local' | 'synthetic';
+
+/** Loads the array data behind an item once its feature metadata is available. */
+export type DataLoader = (feature: DataFeature) => Promise<NdDataset>;
+
+/** Describes a data file that is not published through STAC. */
+export interface LocalItemInput {
+    id: string;
+    title: string;
+    description?: string;
+    /** Absolute URL of the data file. */
+    href: string;
+    /** Media type of the data file, e.g. `image/tiff; application=geotiff`. */
+    type?: string;
+    /** `[west, south, east, north]` footprint. */
+    bbox?: readonly number[];
+    properties?: DataProperties;
+}
+
+/** Describes a product computed from other data. */
+export interface SyntheticItemInput {
+    id: string;
+    title: string;
+    description?: string;
+    properties?: DataProperties;
+}
+
+export interface LocalCatalogInput {
+    id: string;
+    title?: string;
+    description?: string;
+    itemNodes?: readonly DataItemNode[];
+}
+
+interface DataItemNodeOptions {
+    origin?: DataOrigin;
+    /** Supplies the feature instead of fetching `href`. */
+    feature?: () => Promise<DataFeature>;
+    data?: DataLoader;
+}
+
+function syntheticHref(kind: 'local' | 'synthetic', id: string): string {
+    return `urn:observatory:${kind}:${encodeURIComponent(id)}`;
+}
 
 function inheritProperties(
     ownProperties: Readonly<Record<string, unknown>> | undefined,
@@ -140,24 +187,79 @@ export class DataChildNode {
  * The underlying data feature is not fetched until {@link DataItemNode.get} is
  * called for the first time. Concurrent callers share a single in-flight
  * request; a failed request is cleared so it can be retried.
+ *
+ * Nodes created with {@link DataItemNode.local} or {@link DataItemNode.synthetic}
+ * additionally cache the item's array data, loaded on first {@link DataItemNode.data}.
  */
 export class DataItemNode {
     readonly #resource: LazyResource<DataFeature>;
+    readonly #data: LazyResource<NdDataset> | undefined;
+    readonly origin: DataOrigin;
 
     constructor(
         private readonly ref: STACItemComponentRef,
         private readonly resolvedHref: string = ref.href,
         private readonly parentProperties: DataProperties = {},
+        options: DataItemNodeOptions = {},
     ) {
-        this.#resource = new LazyResource(() => this.#loadFeature());
+        this.origin = options.origin ?? 'stac';
+        this.#resource = new LazyResource(options.feature ?? (() => this.#loadFeature()));
+        const load = options.data;
+        this.#data = load && new LazyResource(async () => load(await this.get()));
+    }
+
+    /** Wraps a data file outside STAC as an item whose single `data` asset points at `href`. */
+    static local(input: LocalItemInput, loadData: DataLoader): DataItemNode {
+        const feature = new DataFeature(new STACFeature({
+            type: 'Feature',
+            stac_version: '1.0.0',
+            id: input.id,
+            sourceHref: syntheticHref('local', input.id),
+            ...(input.bbox ? { bbox: [...input.bbox] } : {}),
+            geometry: null,
+            properties: { title: input.title, datetime: null, ...(input.description ? { description: input.description } : {}), ...input.properties },
+            links: [],
+            assets: { data: { href: input.href, title: input.title, roles: ['data'], ...(input.type ? { type: input.type } : {}) } },
+        }));
+        return new DataItemNode({ rel: 'item', href: input.href, title: input.title }, feature.href, {}, { origin: 'local', feature: async () => feature, data: loadData });
+    }
+
+    /** Wraps a computed product as an item; `compute` runs on first {@link DataItemNode.data}. */
+    static synthetic(input: SyntheticItemInput, compute: (feature: DataFeature) => Promise<NdDataset>): DataItemNode {
+        const href = syntheticHref('synthetic', input.id);
+        const feature = new DataFeature(new STACFeature({
+            type: 'Feature',
+            stac_version: '1.0.0',
+            id: input.id,
+            sourceHref: href,
+            geometry: null,
+            properties: { title: input.title, datetime: null, ...(input.description ? { description: input.description } : {}), ...input.properties },
+            links: [],
+            assets: {},
+        }));
+        return new DataItemNode({ rel: 'item', href, title: input.title }, href, {}, { origin: 'synthetic', feature: async () => feature, data: compute });
     }
 
     get href() { return this.resolvedHref; }
     get title() { return this.ref.title; }
     get loaded() { return this.#resource.loaded; }
+    /** True when the node knows how to load array data. */
+    get hasData() { return this.#data !== undefined; }
+    get dataLoaded() { return this.#data?.loaded ?? false; }
 
     get(): Promise<DataFeature> {
         return this.#resource.get();
+    }
+
+    /** Array data for this item, loaded once and cached until {@link DataItemNode.disposeData}. */
+    data(): Promise<NdDataset> {
+        if (!this.#data) return Promise.reject(new Error(`Item ${this.resolvedHref} has no data loader`));
+        return this.#data.get();
+    }
+
+    /** Frees cached array data (also once a pending load settles); a later {@link DataItemNode.data} reloads. */
+    disposeData(): void {
+        this.#data?.reset()?.then(dataset => dataset.dispose(), () => {});
     }
 
     async #loadFeature(): Promise<DataFeature> {
@@ -193,7 +295,7 @@ export class DataAsset {
 /** Shared base wrapper for loaded catalogs and collections. */
 export abstract class DataCatalogLike<TSTAC extends STACCatalogLike = STACCatalogLike> extends DataComponent<TSTAC> {
     readonly #childNodes: readonly DataChildNode[];
-    readonly #itemNodes: readonly DataItemNode[];
+    readonly #itemNodes: DataItemNode[];
 
     constructor(stac: TSTAC, parentProperties: DataProperties = {}) {
         super(stac);
@@ -208,10 +310,35 @@ export abstract class DataCatalogLike<TSTAC extends STACCatalogLike = STACCatalo
     get itemNodes(): readonly DataItemNode[] {
         return this.#itemNodes;
     }
+
+    /** Adds an item (typically local or synthetic) alongside those linked from the STAC document. */
+    addItemNode(node: DataItemNode): void {
+        this.#itemNodes.push(node);
+    }
+
+    /** Frees array data cached in this catalog's item nodes. */
+    disposeData(): void {
+        for (const node of this.#itemNodes) node.disposeData();
+    }
 }
 
 /** A loaded top-level STAC catalog with lazy child navigation. */
-export class DataCatalog extends DataCatalogLike<STACCatalog> {}
+export class DataCatalog extends DataCatalogLike<STACCatalog> {
+    /** Creates an in-memory catalog for data that is not published through STAC. */
+    static local(input: LocalCatalogInput): DataCatalog {
+        const catalog = new DataCatalog(new STACCatalog({
+            type: 'Catalog',
+            stac_version: '1.0.0',
+            id: input.id,
+            sourceHref: syntheticHref('local', input.id),
+            ...(input.title ? { title: input.title } : {}),
+            description: input.description ?? '',
+            links: [],
+        }));
+        for (const node of input.itemNodes ?? []) catalog.addItemNode(node);
+        return catalog;
+    }
+}
 
 /** A loaded STAC collection with lazy child and item navigation. */
 export class DataCollection extends DataCatalogLike<STACCollection> {
