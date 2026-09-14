@@ -12,7 +12,7 @@ vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
     url: 'data:image/png;base64,', extent: [14, 58, 32, 73], projection: 'EPSG:4326',
   } }, datasets: { get: vi.fn(), dispose: vi.fn() } }),
 }));
-vi.mock('../src/viewer/useAnnualCO2Series', () => ({ useAnnualCO2Series: vi.fn() }));
+vi.mock('../src/viewer/useAnnualCO2Series', () => ({ useAnnualCO2Series: () => ({ state: { status: 'ready', years: [2015, 2024], values: [56, -10], error: '' }, retry: vi.fn() }) }));
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -37,11 +37,13 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     const legend = wrapper.find('.color-legend');
     expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
-    expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['20', '10', '0', '-10', '-20']);
+    expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['≥20', '10', '0', '-10', '≤-20']);
     expect(legend.find('.legend-bar').attributes('style')).toContain('linear-gradient(to top');
+    expect(legend.find('.legend-clip-above').attributes('style')).toBe('background: rgb(255, 214, 0);');
+    expect(legend.find('.legend-clip-below').attributes('style')).toBe('background: rgb(0, 224, 224);');
     expect(wrapper.find('.grid-status').exists()).toBe(false);
     expect(legend.classes()).toContain('map-control');
-    const mapBounds = vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800));
+    const mapBounds = vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800));
     const legendBounds = vi.spyOn(legend.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(915, 588, 77, 160));
     const methodBounds = vi.spyOn(wrapper.find('.method-disclosure .selector-toggle').element, 'getBoundingClientRect')
       .mockReturnValue(new DOMRect(850, 700, 100, 48));
@@ -90,6 +92,10 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     await timeToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe('true');
     await wrapper.find('.year-timeline input').setValue();
+    expect(wrapper.find('.annual-chart [aria-pressed="true"]').text()).toContain('2015');
+    await wrapper.findAll('.annual-chart [role="button"]')[1]!.trigger('click');
+    expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2024-01-01T00:00:00.000Z');
+    await wrapper.findAll('.annual-chart [role="button"]')[0]!.trigger('click');
     expect(timeToggle.text()).not.toContain('2015');
     await methodToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
@@ -107,8 +113,9 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     for (const thematic of thematics) {
       await router.push(`/data/${thematic.id}/`);
       await flushPromises();
-      expect(wrapper.classes()).toContain('viewer-workspace');
+      expect(wrapper.find('.viewer').classes()).toContain('viewer-workspace');
       expect(wrapper.find('.color-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.annual-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
       const panel = wrapper.find('.panel[aria-current="page"]');
       expect(panel.find('.panel-title').text()).toContain(thematic.title.en);

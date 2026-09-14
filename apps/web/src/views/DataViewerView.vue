@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ChevronDown, Play } from '@lucide/vue';
 import MapSelector from '../components/MapSelector.vue';
 import YearTimeline from '../components/YearTimeline.vue';
+import AnnualFluxChart from '../components/AnnualFluxChart.vue';
 import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
 import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
@@ -11,7 +12,7 @@ import { assetHref } from '../site-links';
 import { useCarbonBalanceGrid } from '../viewer/useCarbonBalanceGrid';
 import { useAnnualCO2Series } from '../viewer/useAnnualCO2Series';
 import { createLocalCatalog } from '../viewer/local-catalog';
-import { divergingColor } from '../viewer/colormap';
+import { clipColor, divergingColor } from '../viewer/colormap';
 
 const route = useRoute();
 const router = useRouter();
@@ -46,8 +47,10 @@ const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id =
 const activeThematic = computed(() => thematics[activeIndex.value]);
 const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
 const showGrid = computed(() => activeThematic.value?.id === 'national-carbon-balance');
-useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
+const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
+const viewerTop = ref(0);
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
+const legendClip = { above: `rgb(${clipColor.above.join(' ')})`, below: `rgb(${clipColor.below.join(' ')})` };
 const legendNumber = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
 const legendTicks = computed(() => {
   if (!grid.raster) return [];
@@ -65,9 +68,11 @@ const legendTicks = computed(() => {
   for (let value = Math.floor(maximum / step) * step; value > minimum; value -= step) {
     if (Number.isInteger(value) && maximum - value >= minimumDistance && value - minimum >= minimumDistance) integerTicks.push(value);
   }
-  return [...endpointTicks.slice(0, 1), ...integerTicks, ...endpointTicks.slice(1)].map(value => ({
+  const ticks = [...endpointTicks.slice(0, 1), ...integerTicks, ...endpointTicks.slice(1)];
+  return ticks.map((value, index) => ({
     position: (maximum - value) / span,
-    label: legendNumber.format(value),
+    // Values reaching an end are clipped, so the end labels read as inclusive bounds.
+    label: `${index === 0 ? '≥' : index === ticks.length - 1 ? '≤' : ''}${legendNumber.format(value)}`,
   }));
 });
 const legendOffset = ref(0);
@@ -75,6 +80,7 @@ let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingIndex: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let legendObserver: ResizeObserver | undefined;
+let headerObserver: ResizeObserver | undefined;
 
 function closeThematic() {
   thematicExpanded.value = false;
@@ -151,6 +157,11 @@ watch([viewer, colorLegend, selectorGrid], () => {
 }, { flush: 'post' });
 
 onMounted(() => {
+  const updateViewerTop = () => { viewerTop.value = (viewer.value?.getBoundingClientRect().top ?? 0) + window.scrollY; };
+  updateViewerTop();
+  headerObserver = new ResizeObserver(updateViewerTop);
+  const header = document.querySelector('.site-header');
+  if (header) headerObserver.observe(header);
   desktopQuery.addEventListener('change', updateSelectorLayout);
   scrollToIndex(activeIndex.value, 'auto');
   resizeObserver = new ResizeObserver(() => scrollToIndex(activeIndex.value, 'auto'));
@@ -158,6 +169,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  headerObserver?.disconnect();
   desktopQuery.removeEventListener('change', updateSelectorLayout);
   clearTimeout(scrollTimer);
   resizeObserver?.disconnect();
@@ -166,7 +178,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="viewer" class="viewer" :class="{ 'viewer-workspace': activeIndex !== -1 }">
+  <section ref="viewer" class="viewer" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }" :style="{ '--viewer-top': `${viewerTop}px` }">
     <template v-if="activeIndex !== -1">
       <FinlandMap :raster="showGrid ? grid.raster : null" />
       <section class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
@@ -225,7 +237,9 @@ onBeforeUnmount(() => {
             <span class="legend-unit">(mol/m²/a)</span>
           </figcaption>
           <div class="legend-scale">
+            <div class="legend-clip legend-clip-above" :style="{ background: legendClip.above }" aria-hidden="true"></div>
             <div class="legend-bar" :style="{ background: legendGradient }" aria-hidden="true"></div>
+            <div class="legend-clip legend-clip-below" :style="{ background: legendClip.below }" aria-hidden="true"></div>
             <span v-for="tick of legendTicks" :key="tick.position" class="legend-tick" :style="{ top: `${tick.position * 100}%` }">{{ tick.label }}</span>
           </div>
       </figure>
@@ -246,6 +260,7 @@ onBeforeUnmount(() => {
       <p>{{ messages.notFound }}</p>
     </div>
   </section>
+  <AnnualFluxChart v-if="showGrid" v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
 </template>
 
 <style scoped>
@@ -258,6 +273,7 @@ onBeforeUnmount(() => {
 }
 
 .viewer-workspace > .map { position: absolute; inset: 0; }
+.viewer-workspace.has-chart { flex: none; height: max(22rem, calc(100svh - var(--viewer-top) - 3rem)); }
 
 .theme-controller {
   position: absolute;
@@ -411,6 +427,9 @@ onBeforeUnmount(() => {
 .legend-variable { font-weight: 600; }
 .legend-scale { position: relative; height: 5rem; margin-top: 0.5rem; }
 .legend-bar { width: 1rem; height: 100%; }
+.legend-clip { position: absolute; left: 0; width: 1rem; height: 0.375rem; }
+.legend-clip-above { top: -0.5rem; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.legend-clip-below { bottom: -0.5rem; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .legend-tick { position: absolute; left: 1rem; padding-left: 0.625rem; transform: translateY(-50%); font-variant-numeric: tabular-nums; }
 .legend-tick::before { content: ''; position: absolute; left: 0; top: 50%; width: 0.375rem; border-top: 1px solid currentColor; }
 .not-found { padding: 2rem; }

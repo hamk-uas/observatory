@@ -150,7 +150,7 @@ const navItems: NavItem[] = [
 </script>
 
 <template>
-  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer' }">
+  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer', 'app-series': route.name === 'data-viewer' && route.params.thematicId === 'national-carbon-balance' }">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
         <img class="brand-mark" :src="assetHref('/images/hiket-frieze-with-baseline.svg')" alt="" aria-hidden="true" />
@@ -444,6 +444,9 @@ const navItems: NavItem[] = [
     height: auto;
   }
 }
+
+.app-series { height: auto; grid-template-rows: auto auto auto; }
+.app-series .site-main { display: block; }
 
 .site-footer {
   margin-top: 3rem;

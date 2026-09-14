@@ -5,21 +5,21 @@ export interface RasterImage {
   data: Uint8ClampedArray<ArrayBuffer>;
   width: number;
   height: number;
-  /** Symmetric colour range `[-max, max]` actually used. */
+  /** Standardized symmetric colour range `[-max, max]`; values outside it get the clip colours. */
   range: readonly [number, number];
 }
 
-/** Robust symmetric range: the given quantile of finite |v| (outliers saturate), or 0 when all masked. */
-export function symmetricRange(values: ArrayLike<number>, quantile = 0.98): number {
-  const magnitudes: number[] = [];
-  for (let index = 0; index < values.length; index++) {
-    const magnitude = Math.abs(values[index]!);
-    if (Number.isFinite(magnitude)) magnitudes.push(magnitude);
-  }
-  if (!magnitudes.length) return 0;
-  magnitudes.sort((a, b) => a - b);
-  return magnitudes[Math.min(magnitudes.length - 1, Math.floor(quantile * (magnitudes.length - 1)))]!;
-}
+/** Fixed half-range of the flux scale in mol/m²/a, so a colour means the same value in every year. */
+export const fluxColorMax = 15;
+
+/**
+ * Off-ramp colours for cells that reach or exceed the fixed range. Cyan and amber sit off the
+ * blue-white-red axis and stay distinguishable under common colour-vision deficiencies.
+ */
+export const clipColor: { below: readonly [number, number, number]; above: readonly [number, number, number] } = {
+  below: [0, 224, 224],
+  above: [255, 214, 0],
+};
 
 /** Diverging blue (negative) → white (0) → red (positive), `t` in [-1, 1]. */
 export function divergingColor(t: number): [number, number, number] {
@@ -29,22 +29,28 @@ export function divergingColor(t: number): [number, number, number] {
   return [Math.round(255 + (r - 255) * weight), Math.round(255 + (g - 255) * weight), Math.round(255 + (b - 255) * weight)];
 }
 
+/** Diverging ramp inside `±max`; clip colours once a value reaches or passes either end. */
+export function scaleColor(value: number, max = fluxColorMax): readonly [number, number, number] {
+  if (value <= -max) return clipColor.below;
+  if (value >= max) return clipColor.above;
+  return divergingColor(value / max);
+}
+
 /**
  * Colour-maps a 2-D grid to north-up RGBA pixels. Non-finite cells become transparent.
  * `values` is the flat row-major buffer whose only non-trivial axes are `geometry.yAxis`/`xAxis`.
  */
-export function gridToRgba(values: ArrayLike<number>, geometry: GridGeometry, max = symmetricRange(values)): RasterImage {
+export function gridToRgba(values: ArrayLike<number>, geometry: GridGeometry, max = fluxColorMax): RasterImage {
   const { width, height, flipY } = geometry;
   const xInner = geometry.xAxis > geometry.yAxis;
   const data = new Uint8ClampedArray(width * height * 4);
-  const scale = max > 0 ? 1 / max : 0;
   for (let row = 0; row < height; row++) {
     const sourceRow = flipY ? height - 1 - row : row;
     for (let col = 0; col < width; col++) {
       const sourceIndex = xInner ? sourceRow * width + col : col * height + sourceRow;
       const value = values[sourceIndex]!;
       if (!Number.isFinite(value)) continue;
-      const [r, g, b] = divergingColor(value * scale);
+      const [r, g, b] = scaleColor(value, max);
       const offset = (row * width + col) * 4;
       data[offset] = r;
       data[offset + 1] = g;
