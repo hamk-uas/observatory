@@ -44,6 +44,7 @@ it.each([
   try {
     await flushPromises();
     expect(wrapper.find('.viewer-layout').classes().includes('chart-overlay')).toBe(overlay);
+    expect(wrapper.find('.map-resizer').exists()).toBe(desktop);
     const legend = wrapper.find('.color-legend');
     expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
@@ -99,6 +100,26 @@ it.each([
       expect((layout.element as HTMLElement).style.getPropertyValue('--chart-top')).toBe('474px');
       expect(layout.classes()).toContain('selectors-aside');
       expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([24, 112, 172, 640]);
+      const capture = vi.fn();
+      Object.defineProperty(Element.prototype, 'setPointerCapture', { configurable: true, value: capture });
+      Object.defineProperty(Element.prototype, 'releasePointerCapture', { configurable: true, value: vi.fn() });
+      const resizer = wrapper.find('.map-resizer');
+      const drag = async (type: string, clientY: number) => {
+        resizer.element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY }));
+        await flushPromises();
+      };
+      // The map is 840px tall, so dragging up 200px and then stepping down leaves 672px.
+      await drag('pointerdown', 500);
+      await drag('pointermove', 300);
+      expect((layout.element as HTMLElement).style.getPropertyValue('--map-height')).toBe('640px');
+      await drag('pointerup', 300);
+      await drag('pointermove', 100);
+      expect((layout.element as HTMLElement).style.getPropertyValue('--map-height')).toBe('640px');
+      await resizer.trigger('keydown', { key: 'ArrowDown' });
+      expect((layout.element as HTMLElement).style.getPropertyValue('--map-height')).toBe('872px');
+      expect((layout.element as HTMLElement).style.getPropertyValue('--map-min')).toBe('990px');
+      Reflect.deleteProperty(Element.prototype, 'setPointerCapture');
+      Reflect.deleteProperty(Element.prototype, 'releasePointerCapture');
       const chartElement = wrapper.find('.annual-chart').element;
       const existingMap = wrapper.find('.map').element;
       changeChartLayout({ matches: false });

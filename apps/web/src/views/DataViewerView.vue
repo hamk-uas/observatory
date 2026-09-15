@@ -88,6 +88,12 @@ const legendTicks = computed(() => {
   }));
 });
 const legendOffset = ref(0);
+/** Explicit map height while the user is resizing it; CSS clamps it to the allowed range. */
+const mapHeight = ref<number>();
+const mapMinimum = ref<number>();
+const resizing = ref(false);
+let resizeOrigin = 0;
+let resizeOriginHeight = 0;
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingIndex: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
@@ -138,13 +144,17 @@ function positionChart() {
   const chart = chartSection.value?.getBoundingClientRect();
   if (!chartOverlay.value || !map || !chart) {
     mapPadding.value = undefined;
+    mapMinimum.value = undefined;
     selectorsAside.value = false;
     return;
   }
   const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const maximumTop = map.height - chart.height - rootSize;
   const themeBottom = (themeController.value?.getBoundingClientRect().bottom ?? map.top) - map.top;
-  chartTop.value = Math.min(maximumTop, Math.max((map.height - chart.height) / 2, themeBottom + rootSize));
+  // Expanded thematic text is excluded, so opening it cannot push the minimum height up.
+  const thematicText = themeController.value?.querySelector('.thematic-content')?.getBoundingClientRect().height ?? 0;
+  mapMinimum.value = Math.ceil(themeBottom - thematicText + chart.height + 2 * rootSize);
+  chartTop.value = Math.max(0, Math.min(maximumTop, Math.max((map.height - chart.height) / 2, themeBottom + rootSize)));
   thematicRoom.value = Math.max(0, maximumTop - 11 * rootSize);
   const selectors = Array.from(selectorGrid.value?.children ?? []).map(control => control.getBoundingClientRect());
   const centeredHeight = Math.max(0, ...selectors.map(control => control.height));
@@ -158,6 +168,31 @@ function positionChart() {
 
 function updateChartLayout(event: MediaQueryListEvent) {
   wideChart.value = event.matches;
+}
+
+function startResize(event: PointerEvent) {
+  const height = viewer.value?.getBoundingClientRect().height;
+  if (height === undefined) return;
+  resizing.value = true;
+  resizeOrigin = event.clientY;
+  resizeOriginHeight = height;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function trackResize(event: PointerEvent) {
+  if (resizing.value) mapHeight.value = resizeOriginHeight + event.clientY - resizeOrigin;
+}
+
+function endResize(event: PointerEvent) {
+  if (!resizing.value) return;
+  resizing.value = false;
+  (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+}
+
+/** Steps from the rendered height, so the clamped range applies to keyboard resizing too. */
+function nudgeResize(delta: number) {
+  const height = viewer.value?.getBoundingClientRect().height;
+  if (height !== undefined) mapHeight.value = height + delta;
 }
 
 function onScroll() {
@@ -226,7 +261,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="viewer-layout" :class="{ 'chart-overlay': chartOverlay, 'selectors-aside': selectorsAside }" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${mapPeek}px`, '--thematic-room': `${thematicRoom}px`, '--chart-top': `${chartTop}px` }">
+  <div class="viewer-layout" :class="{ 'chart-overlay': chartOverlay, 'selectors-aside': selectorsAside }" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${mapPeek}px`, '--thematic-room': `${thematicRoom}px`, '--chart-top': `${chartTop}px`, '--map-height': mapHeight === undefined ? '100svh' : `${mapHeight}px`, '--map-min': mapMinimum === undefined ? '22rem' : `${mapMinimum}px` }">
   <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }">
     <template v-if="activeIndex !== -1">
       <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" />
@@ -304,6 +339,22 @@ onBeforeUnmount(() => {
         </MapSelector>
         </div>
       </div>
+      <div
+        v-if="showGrid && desktop"
+        class="map-resizer"
+        :class="{ 'is-resizing': resizing }"
+        role="separator"
+        aria-orientation="horizontal"
+        tabindex="0"
+        :aria-label="messages.resizeMap"
+        :title="messages.resizeMap"
+        @pointerdown.prevent="startResize"
+        @pointermove="trackResize"
+        @pointerup="endResize"
+        @pointercancel="endResize"
+        @keydown.up.prevent="nudgeResize(-32)"
+        @keydown.down.prevent="nudgeResize(32)"
+      ></div>
     </template>
     <div v-else class="not-found">
       <RouterLink :to="{ name: 'data' }">{{ messages.nav.data }}</RouterLink>
@@ -339,7 +390,11 @@ onBeforeUnmount(() => {
 .viewer-workspace > .map { position: absolute; inset: 0; }
 /* Shares its band with the chart tease, which overlaps it, so the map edge darkens beside the chart. */
 .map-fade { position: absolute; inset: auto 0 0; z-index: 1; height: var(--section-peek); background: linear-gradient(to bottom, transparent, #020615); pointer-events: none; }
-.viewer-workspace.has-chart { flex: none; height: max(22rem, calc(100svh - var(--viewer-top))); }
+.viewer-workspace.has-chart { flex: none; height: clamp(var(--map-min, 22rem), var(--map-height, 100svh), calc(100svh - var(--viewer-top))); }
+.map-resizer { position: absolute; inset: auto 0 var(--section-peek) 0; z-index: 4; height: 0.5rem; cursor: ns-resize; touch-action: none; }
+.map-resizer::after { content: ''; position: absolute; top: 50%; left: 50%; width: 3rem; height: 0.25rem; border-radius: var(--radius-pill); background: rgb(255 255 255 / 45%); box-shadow: 0 1px 3px rgb(0 0 0 / 60%); transform: translate(-50%, -50%); }
+.map-resizer:hover::after, .map-resizer:focus-visible::after, .map-resizer.is-resizing::after { background: var(--control-active); }
+.map-resizer:focus-visible { outline: 2px solid var(--control-active); outline-offset: -2px; }
 .chart-section { position: relative; z-index: 2; margin-top: calc(-1 * var(--section-peek)); padding: 0 0.75rem 1rem; background: linear-gradient(to bottom, transparent var(--section-peek), #020615 var(--section-peek)); }
 
 .theme-controller {
@@ -511,5 +566,9 @@ onBeforeUnmount(() => {
   .selector-grid :deep(.selector-toggle) { grid-row: 2; pointer-events: auto; }
   .selector-grid :deep(.selector-content) { position: static; grid-column: 1 / -1; grid-row: 1; pointer-events: auto; }
   .color-legend { right: 0.75rem; }
+}
+
+@media (max-width: 26rem) {
+  .chart-section { padding-inline: 0; }
 }
 </style>

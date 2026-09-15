@@ -76,6 +76,7 @@ export interface UiMessages {
   partners: string;
   placeholderBody: string;
   previousThematic: string;
+  resizeMap: string;
   siteName: string;
   yearSelectorLabel: string;
   timelineLabel: string;
@@ -161,6 +162,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     partners: 'Partners',
     placeholderBody: 'Content for this page is under construction.',
     previousThematic: 'Previous thematic view',
+    resizeMap: 'Resize the map',
     siteName: 'HIKET',
     yearSelectorLabel: 'Year selector',
     timelineLabel: 'Time',
@@ -249,6 +251,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     partners: 'Yhteistyökumppanit',
     placeholderBody: 'Tämän sivun sisältö on rakenteilla.',
     previousThematic: 'Edellinen teemanäkymä',
+    resizeMap: 'Muuta kartan korkeutta',
     siteName: 'HIKET',
     yearSelectorLabel: 'Vuoden valinta',
     timelineLabel: 'Aika',
@@ -337,6 +340,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     partners: 'Partner',
     placeholderBody: 'Innehållet på denna sida är under uppbyggnad.',
     previousThematic: 'Föregående tematiska vy',
+    resizeMap: 'Ändra kartans höjd',
     siteName: 'HIKET',
     yearSelectorLabel: 'Val av år',
     timelineLabel: 'Tid',
