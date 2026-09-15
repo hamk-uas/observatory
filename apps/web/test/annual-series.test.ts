@@ -100,13 +100,17 @@ it('computes the masked annual CO2 series once active, registers it as synthetic
   ]));
 });
 
-it('reports computation errors', async () => {
+it('reports computation errors with the failing stage', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
+  const reported = vi.spyOn(console, 'error').mockImplementation(() => {});
   const datasets: YearDatasets = { get: vi.fn(async () => { throw new Error('offline'); }), dispose: vi.fn() };
   const scope = effectScope();
   try {
     const series = scope.run(() => useAnnualCO2Series(createLocalCatalog(), datasets, ref(true), [2015]))!;
     expect(await settled(series.state)).toBe('error');
-    expect(series.state.error).toBe('offline');
+    expect(series.state.error).toBe('Loading the 2015 flux grid failed: offline');
+    const [, error, context] = reported.mock.calls[0]!;
+    expect((error as Error).cause).toHaveProperty('message', 'offline');
+    expect(context).toMatchObject({ userAgent: expect.any(String), float16Array: expect.any(String) });
   } finally { scope.stop(); }
 });

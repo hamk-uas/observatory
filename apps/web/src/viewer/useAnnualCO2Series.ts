@@ -22,6 +22,15 @@ function onlyVariable(dataset: NdDataset, label: string): NdDataArray {
   return array;
 }
 
+/** Names the failing step, so a browser-specific failure reports where it happened. */
+async function stage<T>(name: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw new Error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+}
+
 /**
  * Sums the yearly JSBACH-HIMMELI flux grids over Finland as CO2 mass (flux × cell area × molar
  * mass, masked) and registers the resulting time series as a synthetic item in the catalog.
@@ -31,24 +40,25 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
   const state = reactive<AnnualSeriesState>({ status: 'idle', error: '', years, values: [] });
 
   async function compute(): Promise<NdDataset> {
-    const nd = await ndarray();
+    const nd = await stage('Loading the ndarray module', () => ndarray());
     const [area, mask, ...grids] = await Promise.all([
-      local.pixelArea.data(),
-      local.maskFinland.data(),
-      ...years.map(year => datasets.get(String(year))),
+      stage('Reading the grid cell area GeoTIFF', () => local.pixelArea.data()),
+      stage('Reading the Finland mask GeoTIFF', () => local.maskFinland.data()),
+      ...years.map(year => stage(`Loading the ${year} flux grid`, () => datasets.get(String(year)))),
     ]);
     const areaVariable = onlyVariable(area, 'pixel-area');
     const maskVariable = onlyVariable(mask, 'mask-finland');
     const totals = new Float64Array(years.length).fill(Number.NaN);
     for (const [index, grid] of grids.entries()) {
       if (!grid) continue;
+      const year = years[index];
       const flux = nd.selectDisplayVariable(grid);
-      if (!flux) throw new Error(`No 2-D flux variable for ${years[index]}`);
-      const mass = await nd.co2MassRaster(flux, areaVariable);
+      if (!flux) throw new Error(`No 2-D flux variable for ${year}`);
+      const mass = await stage(`Converting the ${year} flux to CO2 mass`, () => nd.co2MassRaster(flux, areaVariable));
       try {
-        const total = await nd.sumMasked(mass, maskVariable);
+        const total = await stage(`Summing ${year} over Finland`, () => nd.sumMasked(mass, maskVariable));
         try {
-          totals[index] = (await total.toTypedArray())[0] ?? Number.NaN;
+          totals[index] = (await stage(`Reading the ${year} total`, () => total.toTypedArray()))[0] ?? Number.NaN;
         } finally {
           total.dispose();
         }
@@ -57,14 +67,14 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
       }
     }
     const time = { name: 'time', dim: 'time', values: Float64Array.from(years), attrs: { units: 'year' } };
-    const series = await nd.createDataArray({
+    const series = await stage('Building the annual series', () => nd.createDataArray({
       name: 'CO2_flux_net',
       values: totals,
       shape: [years.length],
       dims: ['time'],
       attrs: { units: annualSeriesUnits, long_name: 'Annual net CO2 flux over Finland' },
       coords: [time],
-    });
+    }));
     return nd.createDataset({ attrs: { title: 'Annual net CO2 flux, Finland' }, variables: [series] });
   }
 
@@ -90,6 +100,13 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
     } catch (error) {
       state.error = error instanceof Error ? error.message : String(error);
       state.status = 'error';
+      console.error('Annual net CO2 flux over Finland failed to load', error, {
+        cause: error instanceof Error ? error.cause : undefined,
+        userAgent: navigator.userAgent,
+        webgpu: 'gpu' in navigator,
+        float16Array: typeof Float16Array,
+        wasm: typeof WebAssembly,
+      });
     }
   }
 

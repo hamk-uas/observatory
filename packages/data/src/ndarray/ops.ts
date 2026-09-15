@@ -1,3 +1,4 @@
+import './runtime-globals.js';
 import { numpy as np, type Array as JaxArray } from '@hamk-uas/jax-js-nonconsuming';
 import type { NdAttributes, NdAttributeValue, NdBackendArray, NdCoordinate, NdDataArray } from './types.js';
 import { ensureArrayBackend } from './backend.js';
