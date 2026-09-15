@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
-import { RotateCw } from '@lucide/vue';
+import { ChevronDown, RotateCw } from '@lucide/vue';
 import { locale, messages } from '../i18n';
+import { useClampedText } from '../clamped-text';
 import type { AnnualSeriesState } from '../viewer/useAnnualCO2Series';
 
-const props = defineProps<{ series: AnnualSeriesState }>();
+const props = defineProps<{ series: AnnualSeriesState; description?: string }>();
 const selectedDate = defineModel<string>({ required: true });
 const emit = defineEmits<{ retry: [] }>();
 const titleId = useId();
+const descriptionId = useId();
+const descriptionText = computed(() => props.description ?? messages.chart.description);
+const {
+  element: descriptionElement,
+  toggle: descriptionToggle,
+  expanded: descriptionExpanded,
+  clamps: descriptionClamps,
+} = useClampedText(descriptionText);
 const hovered = ref<number>();
 const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear());
 const formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
@@ -44,7 +53,7 @@ function navigate(event: KeyboardEvent, index: number) {
       <div class="chart-body">
         <p v-if="series.status === 'error'" role="alert">{{ messages.chart.error }} <button type="button" :title="messages.browser.retry" :aria-label="messages.browser.retry" @click="emit('retry')"><RotateCw :size="18" /></button></p>
         <p v-else-if="series.status !== 'ready'" role="status">{{ messages.chart.loading }}</p>
-        <svg v-else viewBox="0 0 704 296" :aria-labelledby="titleId" @pointerleave="hovered = undefined">
+        <svg v-else viewBox="0 0 704 296" :aria-labelledby="titleId" :aria-describedby="descriptionId" @pointerleave="hovered = undefined">
           <g v-for="tick in [-1, -0.5, 0, 0.5, 1]" :key="tick" class="axis" aria-hidden="true">
             <line x1="64" x2="680" :y1="ordinate(tick * limit)" :y2="ordinate(tick * limit)" :class="{ zero: tick === 0 }" />
             <text x="54" :y="ordinate(tick * limit) + 4" text-anchor="end">{{ formatter.format(tick * limit) }}</text>
@@ -63,18 +72,28 @@ function navigate(event: KeyboardEvent, index: number) {
           </g>
         </svg>
       </div>
+      <p :id="descriptionId" ref="descriptionElement" class="chart-description" :class="{ 'is-clamped': descriptionClamps && !descriptionExpanded }">{{ descriptionText }}</p>
+      <button v-if="descriptionClamps" ref="descriptionToggle" class="description-toggle" type="button" :aria-expanded="descriptionExpanded" :aria-controls="descriptionId" @click="descriptionExpanded = !descriptionExpanded">
+        {{ descriptionExpanded ? messages.browser.showLess : messages.browser.showMore }}<ChevronDown :size="14" :class="{ rotated: descriptionExpanded }" aria-hidden="true" />
+      </button>
     </div>
   </section>
 </template>
 
 <style scoped>
-.annual-chart { max-width: 64rem; margin: 0 auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%); }
+.annual-chart { container-type: inline-size; max-width: 64rem; margin: 0 auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%); }
 .chart-inner { max-width: 64rem; margin: auto; padding: 1rem 1.25rem 1.5rem; }
 header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; min-height: 4rem; }
 h2 { margin: 0; color: var(--heading); font-size: 1rem; line-height: 1.4; }
 .chart-unit { font-size: 0.75rem; color: var(--text-muted); }
 output { display: flex; flex-direction: column; text-align: right; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .chart-body { min-height: 16rem; }
+.chart-description { margin: 1rem 0 0; color: var(--text-muted); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.chart-description.is-clamped { display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.description-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; padding: 0.4rem 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.8125rem; font-weight: 700; }
+.description-toggle:hover { text-decoration: underline; }
+.description-toggle svg { flex-shrink: 0; width: 14px; height: 14px; min-height: 0; }
+.description-toggle .rotated { transform: rotate(180deg); }
 svg { display: block; width: 100%; overflow: visible; }
 text { fill: var(--text-muted); font-size: 12px; font-family: inherit; }
 .axis line { stroke: var(--border); vector-effect: non-scaling-stroke; }
@@ -86,7 +105,7 @@ text { fill: var(--text-muted); font-size: 12px; font-family: inherit; }
 .selected text { fill: var(--text); font-weight: 700; }
 circle { fill: var(--text); }
 button { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; vertical-align: middle; }
-@media (max-width: 40rem) {
+@container (max-width: 40rem) {
   .chart-inner { padding-inline: 0.75rem; }
   h2 { font-size: 0.875rem; }
   header { min-height: 4.5rem; }

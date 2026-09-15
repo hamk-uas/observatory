@@ -11,6 +11,7 @@ import CatalogFieldList from '../components/CatalogFieldList.vue';
 import { componentTitle as getComponentTitle, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
 import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getString,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayWarning } from '../catalog/display-fields';
+import { useClampedText } from '../clamped-text';
 import { locale, messages } from '../i18n';
 
 interface DisplayLink {
@@ -25,9 +26,6 @@ interface DisplayLink {
 }
 
 const contentFilter = ref('');
-const descriptionExpanded = ref(false);
-const descriptionElement = ref<HTMLParagraphElement | null>(null);
-const descriptionOverflows = ref(false);
 const mobileTreeOpen = ref(false);
 const activeTab = ref<'contents' | 'metadata' | 'assets'>('contents');
 const browserShellElement = ref<HTMLDivElement | null>(null);
@@ -225,6 +223,13 @@ const selectedDescription = computed(() => {
   return getString(getComponentRecord(selectedComponent.value), 'description');
 });
 
+const {
+  element: descriptionElement,
+  toggle: descriptionToggle,
+  expanded: descriptionExpanded,
+  clamps: descriptionClamps,
+} = useClampedText(selectedDescription);
+
 const selectedValidationWarnings = computed<DisplayWarning[]>(() => selectedComponent.value
   ? toDisplayWarnings(selectedComponent.value.validationWarnings)
   : []);
@@ -345,20 +350,6 @@ watch(recursiveSearchEnabled, () => {
     isSearchingCatalog.value = false;
   }
 });
-
-watch([descriptionElement, selectedDescription, descriptionExpanded], ([element], _previous, onCleanup) => {
-  if (!element) {
-    descriptionOverflows.value = false;
-    return;
-  }
-  const measureDescription = () => {
-    descriptionOverflows.value = element.scrollHeight > element.clientHeight + 1;
-  };
-  measureDescription();
-  const observer = new ResizeObserver(measureDescription);
-  observer.observe(element);
-  onCleanup(() => observer.disconnect());
-}, { flush: 'post' });
 
 onMounted(() => {
   document.title = messages.browser.title;
@@ -498,8 +489,8 @@ watch(() => route.query.node, value => {
               <h2>{{ selectedTitle }}</h2>
             </div>
             <div v-if="selectedDescription" class="description-block">
-              <p id="catalog-description" ref="descriptionElement" class="detail-description" :class="{ 'is-clamped': !descriptionExpanded }">{{ selectedDescription }}</p>
-              <button v-if="descriptionExpanded || descriptionOverflows" class="text-button" type="button" :aria-expanded="descriptionExpanded" aria-controls="catalog-description" @click="descriptionExpanded = !descriptionExpanded">
+              <p id="catalog-description" ref="descriptionElement" class="detail-description" :class="{ 'is-clamped': descriptionClamps && !descriptionExpanded }">{{ selectedDescription }}</p>
+              <button v-if="descriptionClamps" ref="descriptionToggle" class="text-button" type="button" :aria-expanded="descriptionExpanded" aria-controls="catalog-description" @click="descriptionExpanded = !descriptionExpanded">
                 {{ descriptionExpanded ? messages.browser.showLess : messages.browser.showMore }}<ChevronDown :size="14" :class="{ rotated: descriptionExpanded }" aria-hidden="true" />
               </button>
             </div>

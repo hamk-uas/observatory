@@ -19,11 +19,12 @@ import proj4 from 'proj4';
 import { assetHref } from '../site-links';
 import type { GridRaster } from '../viewer/useCarbonBalanceGrid';
 
-const props = defineProps<{ raster?: GridRaster | null }>();
+const props = defineProps<{ raster?: GridRaster | null; padding?: number[] }>();
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
 let resizeObserver: ResizeObserver | undefined;
+let fitBorders: (() => void) | undefined;
 const rasterLayer = new ImageLayer({ opacity: 1.0 });
 
 function applyRaster(raster: GridRaster | null | undefined) {
@@ -36,6 +37,7 @@ function applyRaster(raster: GridRaster | null | undefined) {
 }
 
 watch(() => props.raster, applyRaster, { immediate: true });
+watch(() => props.padding, () => fitBorders?.());
 
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
@@ -78,17 +80,17 @@ onMounted(async () => {
     view,
   });
 
-  function fitBorders() {
+  fitBorders = () => {
     const extent = borderSource.getExtent();
     if (extent && borderSource.getFeatures().length) {
       const wide = (mapTarget.value?.clientWidth ?? 0) > 904;
-      view.fit(extent, { padding: wide ? [24, 24, 160, 24] : [112, 24, 100, 24] });
+      view.fit(extent, { padding: props.padding ?? (wide ? [24, 24, 160, 24] : [112, 24, 100, 24]) });
     }
   }
 
   resizeObserver = new ResizeObserver(() => {
     map?.updateSize();
-    fitBorders();
+    fitBorders?.();
   });
   if (mapTarget.value) resizeObserver.observe(mapTarget.value);
 

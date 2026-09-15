@@ -84,7 +84,7 @@ export interface UiMessages {
   methodLabel: string;
   methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
-  chart: { title: string; loading: string; error: string; missing: string };
+  chart: { title: string; description: string; loading: string; error: string; missing: string };
   grid: {
     legendVariable: string;
   };
@@ -174,7 +174,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Finnish Meteorological Institute',
       hamk: 'Website: HAMK',
     },
-    chart: { title: 'Annual net CO₂ flux · Finland (placeholder data)', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
+    chart: { title: 'Annual net CO₂ flux · Finland (placeholder data)', description: 'The yearly totals show the modelled balance between carbon dioxide (CO₂) released by Finland’s land areas and CO₂ taken up from the atmosphere. Positive values mean a net release; negative values mean a net uptake, or carbon sink. Values are in million tonnes of CO₂ per year (Mt CO₂/a). These placeholder data are for demonstration, not official national estimates.', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
     grid: {
       legendVariable: 'Net CO₂ flux',
     },
@@ -262,7 +262,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Ilmatieteen laitos',
       hamk: 'Sivuston toteutus: HAMK',
     },
-    chart: { title: 'Vuotuinen CO₂-nettovuo · Suomi (placeholder data)', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
+    chart: { title: 'Vuotuinen CO₂-nettovuo · Suomi (placeholder data)', description: 'Vuosisummat kuvaavat mallinnettua tasetta Suomen maa-alueilta vapautuvan ja ilmakehästä sitoutuvan hiilidioksidin (CO₂) välillä. Positiivinen arvo tarkoittaa nettopäästöä, negatiivinen arvo nettosidontaa eli hiilinielua. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia arvioita.', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
     grid: {
       legendVariable: 'CO₂-nettovuo',
     },
@@ -350,7 +350,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Meteorologiska institutet',
       hamk: 'Webbplats: HAMK',
     },
-    chart: { title: 'Årligt nettoflöde av CO₂ · Finland (placeholder data)', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
+    chart: { title: 'Årligt nettoflöde av CO₂ · Finland (placeholder data)', description: 'Årssummorna visar den modellerade balansen mellan koldioxid (CO₂) som släpps ut från Finlands landområden och CO₂ som tas upp från atmosfären. Positiva värden betyder nettoutsläpp; negativa värden betyder nettoupptag, eller en kolsänka. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Dessa exempeldata är avsedda för demonstration, inte som officiella nationella uppskattningar.', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
     grid: {
       legendVariable: 'Netto-CO₂-flöde',
     },

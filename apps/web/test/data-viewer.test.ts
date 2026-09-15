@@ -5,7 +5,7 @@ import { thematics } from '../src/thematics';
 import { messages } from '../src/i18n';
 import DataViewerView from '../src/views/DataViewerView.vue';
 
-vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { template: '<div class="map" />' } }));
+vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { name: 'FinlandMap', props: ['raster', 'padding'], template: '<div class="map" />' } }));
 vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
   useCarbonBalanceGrid: () => ({ state: { status: 'ready', error: '', raster: {
     variable: 'CO2_flux_net', units: 'mol m-2 year-1', range: [-20, 20],
@@ -16,8 +16,17 @@ vi.mock('../src/viewer/useAnnualCO2Series', () => ({ useAnnualCO2Series: () => (
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it.each([false, true])('uses persistent selectors with desktop=%s', async desktop => {
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: desktop, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+it.each([
+  { desktop: false, overlay: false },
+  { desktop: true, overlay: false },
+  { desktop: true, overlay: true },
+])('uses persistent selectors with desktop=$desktop and overlay=$overlay', async ({ desktop, overlay }) => {
+  let changeChartLayout: (event: { matches: boolean }) => void = () => {};
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches: query.includes('72rem') ? overlay : desktop,
+    addEventListener: vi.fn((_event, callback) => { if (query.includes('72rem')) changeChartLayout = callback; }),
+    removeEventListener: vi.fn(),
+  })));
   const resizeCallbacks: Array<() => void> = [];
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { resizeCallbacks.push(callback); }
@@ -34,6 +43,7 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
   const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
   try {
     await flushPromises();
+    expect(wrapper.find('.viewer-layout').classes().includes('chart-overlay')).toBe(overlay);
     const legend = wrapper.find('.color-legend');
     expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
@@ -46,7 +56,7 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     const mapBounds = vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800));
     const legendBounds = vi.spyOn(legend.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(915, 588, 77, 160));
     // Control tops are placed relative to the legend baseline, which clears the gradient band.
-    const baseline = (mapBottom: number) => mapBottom - 48 - 3.25 * 16;
+    const baseline = (mapBottom: number) => mapBottom - (overlay ? 0 : 48) - 3.25 * 16;
     const methodBounds = vi.spyOn(wrapper.find('.method-disclosure .selector-toggle').element, 'getBoundingClientRect')
       .mockReturnValue(new DOMRect(850, baseline(800) - 48, 100, 48));
     const resize = async () => {
@@ -68,6 +78,41 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     methodBounds.mockRestore();
     legendBounds.mockRestore();
     mapBounds.mockRestore();
+    if (overlay) {
+      const bounds = [
+        vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 60, 1440, 840)),
+        vi.spyOn(wrapper.find('.chart-section').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 305, 600, 350)),
+        vi.spyOn(wrapper.find('.theme-controller').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 68, 424, 156)),
+        vi.spyOn(wrapper.find('.selector-grid').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(144, 844, 1152, 48)),
+        vi.spyOn(wrapper.find('.time-disclosure').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 844, 60, 48)),
+        vi.spyOn(wrapper.find('.method-disclosure').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(700, 844, 180, 48)),
+      ];
+      await resize();
+      const layout = wrapper.find('.viewer-layout');
+      expect((layout.element as HTMLElement).style.getPropertyValue('--chart-top')).toBe('245px');
+      expect(layout.classes()).not.toContain('selectors-aside');
+      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([24, 112, 80, 640]);
+      bounds[2]!.mockReturnValue(new DOMRect(8, 68, 424, 600));
+      bounds[3]!.mockReturnValue(new DOMRect(144, 752, 1152, 140));
+      bounds[4]!.mockReturnValue(new DOMRect(144, 752, 700, 140));
+      await resize();
+      expect((layout.element as HTMLElement).style.getPropertyValue('--chart-top')).toBe('474px');
+      expect(layout.classes()).toContain('selectors-aside');
+      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([24, 112, 172, 640]);
+      const chartElement = wrapper.find('.annual-chart').element;
+      const existingMap = wrapper.find('.map').element;
+      changeChartLayout({ matches: false });
+      await flushPromises();
+      expect(layout.classes()).not.toContain('chart-overlay');
+      expect(layout.classes()).not.toContain('selectors-aside');
+      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toBeUndefined();
+      expect((layout.element as HTMLElement).style.getPropertyValue('--section-peek')).toBe('48px');
+      changeChartLayout({ matches: true });
+      await flushPromises();
+      expect(wrapper.find('.annual-chart').element).toBe(chartElement);
+      expect(wrapper.find('.map').element).toBe(existingMap);
+      bounds.forEach(bound => bound.mockRestore());
+    }
     const mapElement = wrapper.find('.map').element;
     const thematicToggle = wrapper.find('.panel[aria-current="page"] .thematic-toggle');
     expect(thematicToggle.attributes('aria-expanded')).toBe('false');

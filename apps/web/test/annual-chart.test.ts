@@ -1,10 +1,54 @@
-import { mount } from '@vue/test-utils';
-import { expect, it } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AnnualFluxChart from '../src/components/AnnualFluxChart.vue';
 import { messages } from '../src/i18n';
 import type { AnnualSeriesState } from '../src/viewer/useAnnualCO2Series';
 
 const series: AnnualSeriesState = { status: 'ready', error: '', years: [2021, 2022, 2023, 2024], values: [-80, 60, NaN, 0] };
+const descriptionObservers: Array<() => void> = [];
+beforeEach(() => {
+  descriptionObservers.length = 0;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { descriptionObservers.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it('clamps a description only when that saves more room than the toggle takes', async () => {
+  const wrapper = mount(AnnualFluxChart, { props: { series, modelValue: '2024-01-01T00:00:00.000Z' } });
+  await flushPromises();
+  const description = wrapper.find('.chart-description');
+  // Three clamped lines of 20px; the toggle would add about two lines.
+  Object.defineProperty(description.element, 'clientHeight', { configurable: true, value: 60 });
+  const setTextHeight = async (height: number) => {
+    Object.defineProperty(description.element, 'scrollHeight', { configurable: true, value: height });
+    descriptionObservers.at(-1)!();
+    await flushPromises();
+  };
+  await setTextHeight(80);
+  expect(description.classes()).not.toContain('is-clamped');
+  expect(wrapper.find('.description-toggle').exists()).toBe(false);
+  await setTextHeight(140);
+  const toggle = wrapper.find('.description-toggle');
+  expect(description.classes()).toContain('is-clamped');
+  expect(toggle.text()).toBe(messages.browser.showMore);
+  expect(toggle.attributes('aria-controls')).toBe(description.attributes('id'));
+  await toggle.trigger('click');
+  expect(toggle.attributes('aria-expanded')).toBe('true');
+  expect(toggle.text()).toBe(messages.browser.showLess);
+  expect(description.classes()).not.toContain('is-clamped');
+  await toggle.trigger('click');
+  expect(description.classes()).toContain('is-clamped');
+  await toggle.trigger('click');
+  await wrapper.setProps({ description: 'A short dataset description.' });
+  await setTextHeight(60);
+  expect(description.text()).toBe('A short dataset description.');
+  expect(description.classes()).not.toContain('is-clamped');
+  expect(wrapper.find('.description-toggle').exists()).toBe(false);
+  wrapper.unmount();
+});
 
 it('plots signed totals, preserves gaps, and marks the selected year', async () => {
   const wrapper = mount(AnnualFluxChart, { props: { series, modelValue: '2024-01-01T00:00:00.000Z' } });
@@ -15,6 +59,10 @@ it('plots signed totals, preserves gaps, and marks the selected year', async () 
   expect(wrapper.find('[aria-pressed="true"]').text()).toContain('2024');
   expect(wrapper.findAll('[role="button"]')[2]!.attributes('aria-label')).toContain(messages.chart.missing);
   expect(wrapper.find('svg').html()).not.toMatch(/(?:NaN|Infinity)/);
+  expect(wrapper.find('.chart-description').text()).toBe(messages.chart.description);
+  expect(wrapper.find('svg').attributes('aria-describedby')).toBe(wrapper.find('.chart-description').attributes('id'));
+  await wrapper.setProps({ description: 'Description supplied by the dataset.' });
+  expect(wrapper.find('.chart-description').text()).toBe('Description supplied by the dataset.');
   await wrapper.findAll('[role="button"]')[0]!.trigger('pointerenter');
   expect(wrapper.find('output').text()).toContain('-80');
   await wrapper.find('svg').trigger('pointerleave');

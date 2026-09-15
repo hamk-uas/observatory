@@ -22,6 +22,15 @@ const viewer = ref<HTMLElement | null>(null);
 const strip = ref<HTMLElement | null>(null);
 const colorLegend = ref<HTMLElement | null>(null);
 const selectorGrid = ref<HTMLElement | null>(null);
+const chartSection = ref<HTMLElement | null>(null);
+const themeController = ref<HTMLElement | null>(null);
+const chartQuery = window.matchMedia('(min-width: 72rem) and (min-height: 46rem) and (min-aspect-ratio: 6/5)');
+const wideChart = ref(chartQuery.matches);
+const chartOverlay = computed(() => showGrid.value && wideChart.value);
+const mapPadding = ref<number[]>();
+const thematicRoom = ref(0);
+const chartTop = ref(0);
+const selectorsAside = ref(false);
 const thematicExpanded = ref(false);
 const thematicContentId = useId();
 const selectedDate = ref('2024-01-01T00:00:00.000Z');
@@ -52,6 +61,7 @@ const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLoc
 const viewerTop = ref(0);
 /** Gradient band at the map's bottom edge, and the map strip left visible above the chart. */
 const sectionPeek = 48;
+const mapPeek = computed(() => showGrid.value && !chartOverlay.value ? sectionPeek : 0);
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
 const legendClip = { above: `rgb(${clipColor.above.join(' ')})`, below: `rgb(${clipColor.below.join(' ')})` };
 const legendNumber = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
@@ -107,7 +117,7 @@ function positionLegend() {
   const map = viewer.value?.getBoundingClientRect();
   if (!legend || !map || !selectorGrid.value) return;
   const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const baseline = map.bottom - (showGrid.value ? sectionPeek : 0) - 3.25 * rootSize;
+  const baseline = map.bottom - mapPeek.value - 3.25 * rootSize;
   const height = Math.max(legend.height, colorLegend.value?.scrollHeight ?? 0);
   let bottom = baseline;
   const controls = Array.from(selectorGrid.value.querySelectorAll('.selector-toggle, .selector-content'))
@@ -121,6 +131,33 @@ function positionLegend() {
     }
   }
   legendOffset.value = Math.ceil(baseline - bottom);
+}
+
+function positionChart() {
+  const map = viewer.value?.getBoundingClientRect();
+  const chart = chartSection.value?.getBoundingClientRect();
+  if (!chartOverlay.value || !map || !chart) {
+    mapPadding.value = undefined;
+    selectorsAside.value = false;
+    return;
+  }
+  const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const maximumTop = map.height - chart.height - rootSize;
+  const themeBottom = (themeController.value?.getBoundingClientRect().bottom ?? map.top) - map.top;
+  chartTop.value = Math.min(maximumTop, Math.max((map.height - chart.height) / 2, themeBottom + rootSize));
+  thematicRoom.value = Math.max(0, maximumTop - 11 * rootSize);
+  const selectors = Array.from(selectorGrid.value?.children ?? []).map(control => control.getBoundingClientRect());
+  const centeredHeight = Math.max(0, ...selectors.map(control => control.height));
+  const centeredWidth = timeExpanded.value ? Math.min(72 * rootSize, map.width - 2 * rootSize)
+    : selectors.reduce((width, control) => width + control.width, 0) + 2.5 * rootSize;
+  selectorsAside.value = chartTop.value + chart.height + rootSize > map.height - centeredHeight - 0.5 * rootSize
+    && (map.width - centeredWidth) / 2 < chart.right - map.left + rootSize;
+  const controls = selectorGrid.value?.getBoundingClientRect();
+  mapPadding.value = [24, 7 * rootSize, Math.max(64, map.bottom - (controls?.top ?? map.bottom) + 24), chart.right - map.left + 24];
+}
+
+function updateChartLayout(event: MediaQueryListEvent) {
+  wideChart.value = event.matches;
 }
 
 function onScroll() {
@@ -147,15 +184,22 @@ watch(activeIndex, async index => {
   await nextTick();
   if (index !== nearestIndex()) scrollToIndex(index, 'smooth');
 });
-watch([timeExpanded, methodExpanded, selectedMethod], positionLegend, { flush: 'post' });
-watch([viewer, colorLegend, selectorGrid], () => {
+watch([timeExpanded, methodExpanded, selectedMethod, thematicExpanded, chartOverlay], () => {
+  positionLegend();
+  positionChart();
+}, { flush: 'post' });
+watch([viewer, colorLegend, selectorGrid, chartSection, themeController], () => {
   legendObserver?.disconnect();
-  legendObserver = new ResizeObserver(positionLegend);
-  for (const element of [viewer.value, colorLegend.value, selectorGrid.value]) {
+  legendObserver = new ResizeObserver(() => {
+    positionLegend();
+    positionChart();
+  });
+  for (const element of [viewer.value, colorLegend.value, selectorGrid.value, chartSection.value, themeController.value]) {
     if (element) legendObserver.observe(element);
   }
   selectorGrid.value?.querySelectorAll('.selector-toggle, .selector-content').forEach(control => legendObserver?.observe(control));
   positionLegend();
+  positionChart();
 }, { flush: 'post' });
 
 onMounted(() => {
@@ -165,6 +209,7 @@ onMounted(() => {
   const header = document.querySelector('.site-header');
   if (header) headerObserver.observe(header);
   desktopQuery.addEventListener('change', updateSelectorLayout);
+  chartQuery.addEventListener('change', updateChartLayout);
   scrollToIndex(activeIndex.value, 'auto');
   resizeObserver = new ResizeObserver(() => scrollToIndex(activeIndex.value, 'auto'));
   if (strip.value) resizeObserver.observe(strip.value);
@@ -173,6 +218,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   headerObserver?.disconnect();
   desktopQuery.removeEventListener('change', updateSelectorLayout);
+  chartQuery.removeEventListener('change', updateChartLayout);
   clearTimeout(scrollTimer);
   resizeObserver?.disconnect();
   legendObserver?.disconnect();
@@ -180,11 +226,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${showGrid ? sectionPeek : 0}px` }">
+  <div class="viewer-layout" :class="{ 'chart-overlay': chartOverlay, 'selectors-aside': selectorsAside }" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${mapPeek}px`, '--thematic-room': `${thematicRoom}px`, '--chart-top': `${chartTop}px` }">
+  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }">
     <template v-if="activeIndex !== -1">
-      <FinlandMap :raster="showGrid ? grid.raster : null" />
+      <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" />
       <div v-if="showGrid" class="map-fade" aria-hidden="true"></div>
-      <section class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
+      <section ref="themeController" class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
         <div class="theme-card">
         <div
           ref="strip"
@@ -264,17 +311,28 @@ onBeforeUnmount(() => {
       <p>{{ messages.notFound }}</p>
     </div>
   </section>
-  <section v-if="showGrid" class="chart-section" :aria-label="messages.chart.title" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${sectionPeek}px` }">
+  <section v-if="showGrid" ref="chartSection" class="chart-section" :aria-label="messages.chart.title">
     <AnnualFluxChart v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
   </section>
+  </div>
 </template>
 
 <style scoped>
+.viewer-layout { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.chart-overlay { display: grid; grid-template-columns: minmax(0, 1fr); --chart-width: min(42%, 40rem); }
+.chart-overlay > .viewer, .chart-overlay > .chart-section { grid-area: 1 / 1; }
+.chart-overlay > .chart-section { align-self: start; width: var(--chart-width); margin: var(--chart-top) 0 1rem 1rem; padding: 0; background: none; }
+.chart-overlay.selectors-aside .bottom-controls { left: calc(var(--chart-width) + 2.5rem); }
+.chart-overlay.selectors-aside .selector-grid { flex-wrap: wrap; gap: 1rem; }
+.chart-overlay.selectors-aside .selector-grid > .time-disclosure.is-expanded { flex-basis: 20rem; }
+.chart-overlay .thematic-content { max-height: min(18rem, var(--thematic-room)); }
+
 .viewer-workspace {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
+  overflow: clip;
   background: #020615;
 }
 
