@@ -1,7 +1,7 @@
 .map-control {
   --control-ink: #fff;
   --control-active: #d1f5a7;
-  --control-shadow: 0 1px 3px rgb(0 0 0 / 95%), 0 2px 8px rgb(0 0 0 / 80%);
+  --control-shadow: 0 0px 3px rgb(0 0 0 / 95%), 0 0px 8px rgb(0 0 0 / 90%);
   color: var(--control-ink);
   text-shadow: var(--control-shadow);
 }

@@ -34,58 +34,6 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
   const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
   try {
     await flushPromises();
-    const pageScroll = vi.fn();
-    vi.stubGlobal('scrollTo', pageScroll);
-    const animationFrames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', vi.fn((callback: FrameRequestCallback) => { animationFrames.push(callback); return animationFrames.length; }));
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    const finishAnimation = () => animationFrames.shift()?.(performance.now() + 1000);
-    vi.stubGlobal('innerHeight', 900);
-    vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(1800);
-    vi.stubGlobal('scrollY', 120);
-    const chartSection = wrapper.find('.chart-section');
-    (chartSection.element as HTMLElement).style.scrollMarginTop = '108px';
-    const chartBounds = vi.spyOn(chartSection.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 632, 1000, 700));
-    await wrapper.find('.scroll-to-chart').trigger('click');
-    if (!desktop) {
-      animationFrames.shift()?.(performance.now() + 200);
-      expect(pageScroll.mock.lastCall?.[0].top).toBeGreaterThan(120);
-      expect(pageScroll.mock.lastCall?.[0].top).toBeLessThan(644);
-      finishAnimation();
-    }
-    expect(pageScroll).toHaveBeenLastCalledWith({ top: 644, behavior: 'instant' });
-    chartBounds.mockReturnValue(new DOMRect(0, 108, 1000, 700));
-    vi.stubGlobal('scrollY', 644);
-    window.dispatchEvent(new Event('scroll'));
-    await flushPromises();
-    expect(wrapper.find('.scroll-to-chart').attributes('style')).toContain('display: none');
-    expect(wrapper.find('.scroll-to-top').attributes('style')).not.toContain('display: none');
-    window.dispatchEvent(new Event('touchstart'));
-    await flushPromises();
-    expect(wrapper.find('.scroll-to-top').attributes('style')).not.toContain('display: none');
-    await wrapper.find('.scroll-to-top').trigger('click');
-    finishAnimation();
-    expect(pageScroll).toHaveBeenLastCalledWith({ top: 0, behavior: 'instant' });
-    for (const position of [300, 900, 0]) {
-      vi.stubGlobal('scrollY', position);
-      window.dispatchEvent(new Event('scroll'));
-      await flushPromises();
-      expect(wrapper.find('.scroll-to-chart').attributes('style')?.includes('display: none') ?? false).toBe(position !== 0);
-      expect(wrapper.find('.scroll-to-top').attributes('style')?.includes('display: none') ?? false).toBe(position !== 900);
-    }
-    chartBounds.mockReturnValue(new DOMRect(0, 752, 1000, 700));
-    await wrapper.find('.scroll-to-chart').trigger('click');
-    finishAnimation();
-    vi.stubGlobal('scrollY', 644);
-    window.dispatchEvent(new Event('scroll'));
-    await flushPromises();
-    expect(wrapper.find('.scroll-to-top').attributes('style')).not.toContain('display: none');
-    window.dispatchEvent(new Event('touchmove'));
-    await flushPromises();
-    expect(wrapper.find('.scroll-to-top').attributes('style')).toContain('display: none');
-    expect(wrapper.find('.scroll-to-chart').attributes('title')).toBe(messages.chart.showChart);
-    expect(wrapper.find('.scroll-to-top').attributes('aria-label')).toBe(messages.chart.backToTop);
-    chartBounds.mockRestore();
     const legend = wrapper.find('.color-legend');
     expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
@@ -97,8 +45,10 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     expect(legend.classes()).toContain('map-control');
     const mapBounds = vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800));
     const legendBounds = vi.spyOn(legend.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(915, 588, 77, 160));
+    // Control tops are placed relative to the legend baseline, which clears the gradient band.
+    const baseline = (mapBottom: number) => mapBottom - 48 - 3.25 * 16;
     const methodBounds = vi.spyOn(wrapper.find('.method-disclosure .selector-toggle').element, 'getBoundingClientRect')
-      .mockReturnValue(new DOMRect(850, 700, 100, 48));
+      .mockReturnValue(new DOMRect(850, baseline(800) - 48, 100, 48));
     const resize = async () => {
       resizeCallbacks.forEach(callback => callback());
       await flushPromises();
@@ -108,11 +58,11 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     legendBounds.mockReturnValue(new DOMRect(915, 528, 77, 160));
     await resize();
     expect((legend.element as HTMLElement).style.bottom).toContain('60px');
-    methodBounds.mockReturnValue(new DOMRect(600, 700, 100, 48));
+    methodBounds.mockReturnValue(new DOMRect(600, baseline(800) - 48, 100, 48));
     await resize();
     expect((legend.element as HTMLElement).style.bottom).toContain('0px');
     mapBounds.mockReturnValue(new DOMRect(0, 0, 1000, 700));
-    methodBounds.mockReturnValue(new DOMRect(850, 620, 100, 48));
+    methodBounds.mockReturnValue(new DOMRect(850, baseline(700) - 28, 100, 48));
     await resize();
     expect((legend.element as HTMLElement).style.bottom).toContain('40px');
     methodBounds.mockRestore();
@@ -128,15 +78,8 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
     expect(wrapper.find('.thematic-content').text()).toContain('HIKET');
     const timeToggle = wrapper.find('.time-disclosure .selector-toggle');
     const methodToggle = wrapper.find('.method-disclosure .selector-toggle');
-    expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
-    expect(methodToggle.attributes('aria-expanded')).toBe(String(desktop));
-    if (desktop) {
-      expect(timeToggle.text()).not.toContain('2024');
-      expect(methodToggle.text()).not.toContain('National inventory');
-      await timeToggle.trigger('click');
-      expect(methodToggle.attributes('aria-expanded')).toBe('true');
-      await methodToggle.trigger('click');
-    }
+    expect(timeToggle.attributes('aria-expanded')).toBe('false');
+    expect(methodToggle.attributes('aria-expanded')).toBe('false');
     expect(timeToggle.text()).toContain('Time');
     expect(timeToggle.text()).toContain('2024');
     expect(methodToggle.text()).toContain('National inventory');
@@ -168,8 +111,8 @@ it.each([false, true])('uses persistent selectors with desktop=%s', async deskto
       expect(wrapper.find('.viewer').classes()).toContain('viewer-workspace');
       expect(wrapper.find('.color-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.annual-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
-      expect(wrapper.find('.scroll-to-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
-      expect(wrapper.find('.scroll-to-top').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.map-fade').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.section-scroll').exists()).toBe(false);
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
       const panel = wrapper.find('.panel[aria-current="page"]');
       expect(panel.find('.panel-title').text()).toContain(thematic.title.en);

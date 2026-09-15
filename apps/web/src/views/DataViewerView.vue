@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowDown, ArrowUpToLine, ChevronDown, Play } from '@lucide/vue';
+import { ChevronDown, Play } from '@lucide/vue';
 import MapSelector from '../components/MapSelector.vue';
+import BlurHalo from '../components/BlurHalo.vue';
 import YearTimeline from '../components/YearTimeline.vue';
 import AnnualFluxChart from '../components/AnnualFluxChart.vue';
 import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
@@ -18,12 +19,6 @@ const route = useRoute();
 const router = useRouter();
 const FinlandMap = defineAsyncComponent(() => import('../components/FinlandMap.vue'));
 const viewer = ref<HTMLElement | null>(null);
-const chartSection = ref<HTMLElement | null>(null);
-const atPageTop = ref(true);
-const atPageBottom = ref(false);
-const chartJumpReached = ref(false);
-let chartJumpTarget: number | undefined;
-let pageScrollFrame: number | undefined;
 const strip = ref<HTMLElement | null>(null);
 const colorLegend = ref<HTMLElement | null>(null);
 const selectorGrid = ref<HTMLElement | null>(null);
@@ -33,13 +28,13 @@ const selectedDate = ref('2024-01-01T00:00:00.000Z');
 const selectedMethod = ref<CarbonMethod>('inventory');
 const desktopQuery = window.matchMedia('(min-width: 56.501rem)');
 const desktop = ref(desktopQuery.matches);
-const timeExpanded = ref(desktop.value);
-const methodExpanded = ref(desktop.value);
+const timeExpanded = ref(false);
+const methodExpanded = ref(false);
 
 function updateSelectorLayout(event: MediaQueryListEvent) {
   desktop.value = event.matches;
-  timeExpanded.value = event.matches;
-  methodExpanded.value = event.matches;
+  timeExpanded.value = false;
+  methodExpanded.value = false;
 }
 
 watch(timeExpanded, expanded => {
@@ -55,6 +50,8 @@ const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
 const showGrid = computed(() => activeThematic.value?.id === 'national-carbon-balance');
 const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
 const viewerTop = ref(0);
+/** Gradient band at the map's bottom edge, and the map strip left visible above the chart. */
+const sectionPeek = 48;
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
 const legendClip = { above: `rgb(${clipColor.above.join(' ')})`, below: `rgb(${clipColor.below.join(' ')})` };
 const legendNumber = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
@@ -86,53 +83,6 @@ let pendingIndex: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let legendObserver: ResizeObserver | undefined;
 let headerObserver: ResizeObserver | undefined;
-let pageObserver: ResizeObserver | undefined;
-
-function updateJumpButtons() {
-  const maximum = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-  atPageTop.value = window.scrollY <= 2;
-  atPageBottom.value = maximum > 0 && window.scrollY >= maximum - 2;
-  const reached = chartJumpTarget !== undefined && Math.abs(window.scrollY - chartJumpTarget) <= 2;
-  if (chartJumpReached.value && !reached) chartJumpTarget = undefined;
-  chartJumpReached.value = reached;
-}
-
-function cancelChartJump() {
-  if (pageScrollFrame !== undefined) cancelAnimationFrame(pageScrollFrame);
-  pageScrollFrame = undefined;
-  chartJumpTarget = undefined;
-  chartJumpReached.value = false;
-}
-
-function onPageKeydown(event: KeyboardEvent) {
-  if (!event.defaultPrevented && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelChartJump();
-}
-
-function scrollToSection(destination: 'chart' | 'top') {
-  const chart = chartSection.value;
-  if (!chart) return;
-  const top = destination === 'chart'
-    ? chart.getBoundingClientRect().top + window.scrollY - parseFloat(getComputedStyle(chart).scrollMarginTop)
-    : 0;
-  const target = Math.max(0, Math.min(top, document.documentElement.scrollHeight - window.innerHeight));
-  cancelChartJump();
-  if (destination === 'chart') chartJumpTarget = target;
-  (destination === 'chart' ? chart : viewer.value)?.focus({ preventScroll: true });
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    window.scrollTo({ top: target, behavior: 'instant' });
-    updateJumpButtons();
-    return;
-  }
-  const start = window.scrollY;
-  const started = performance.now();
-  const animate = (now: number) => {
-    const progress = Math.min(1, (now - started) / 450);
-    window.scrollTo({ top: start + (target - start) * (1 - (1 - progress) ** 3), behavior: 'instant' });
-    updateJumpButtons();
-    pageScrollFrame = progress < 1 ? requestAnimationFrame(animate) : undefined;
-  };
-  pageScrollFrame = requestAnimationFrame(animate);
-}
 
 function closeThematic() {
   thematicExpanded.value = false;
@@ -157,7 +107,7 @@ function positionLegend() {
   const map = viewer.value?.getBoundingClientRect();
   if (!legend || !map || !selectorGrid.value) return;
   const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const baseline = map.bottom - 3.25 * rootSize;
+  const baseline = map.bottom - (showGrid.value ? sectionPeek : 0) - 3.25 * rootSize;
   const height = Math.max(legend.height, colorLegend.value?.scrollHeight ?? 0);
   let bottom = baseline;
   const controls = Array.from(selectorGrid.value.querySelectorAll('.selector-toggle, .selector-content'))
@@ -209,14 +159,6 @@ watch([viewer, colorLegend, selectorGrid], () => {
 }, { flush: 'post' });
 
 onMounted(() => {
-  window.addEventListener('scroll', updateJumpButtons, { passive: true });
-  window.addEventListener('resize', updateJumpButtons);
-  window.addEventListener('wheel', cancelChartJump, { passive: true });
-  window.addEventListener('touchmove', cancelChartJump, { passive: true });
-  window.addEventListener('keydown', onPageKeydown);
-  pageObserver = new ResizeObserver(updateJumpButtons);
-  pageObserver.observe(document.body);
-  updateJumpButtons();
   const updateViewerTop = () => { viewerTop.value = (viewer.value?.getBoundingClientRect().top ?? 0) + window.scrollY; };
   updateViewerTop();
   headerObserver = new ResizeObserver(updateViewerTop);
@@ -229,13 +171,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  cancelChartJump();
-  window.removeEventListener('scroll', updateJumpButtons);
-  window.removeEventListener('resize', updateJumpButtons);
-  window.removeEventListener('wheel', cancelChartJump);
-  window.removeEventListener('touchmove', cancelChartJump);
-  window.removeEventListener('keydown', onPageKeydown);
-  pageObserver?.disconnect();
   headerObserver?.disconnect();
   desktopQuery.removeEventListener('change', updateSelectorLayout);
   clearTimeout(scrollTimer);
@@ -245,9 +180,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }" :style="{ '--viewer-top': `${viewerTop}px` }">
+  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${showGrid ? sectionPeek : 0}px` }">
     <template v-if="activeIndex !== -1">
       <FinlandMap :raster="showGrid ? grid.raster : null" />
+      <div v-if="showGrid" class="map-fade" aria-hidden="true"></div>
       <section class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
         <div class="theme-card">
         <div
@@ -298,21 +234,19 @@ onBeforeUnmount(() => {
           </button>
         </nav>
       </section>
-      <figure v-if="showGrid && grid.raster" ref="colorLegend" class="color-legend map-control" :style="{ bottom: `calc(3.25rem + ${legendOffset}px)` }">
-          <figcaption>
-            <span class="legend-variable">{{ messages.grid.legendVariable }}</span>
-            <span class="legend-unit">(mol/m²/a)</span>
-          </figcaption>
-          <div class="legend-scale">
-            <div class="legend-clip legend-clip-above" :style="{ background: legendClip.above }" aria-hidden="true"></div>
-            <div class="legend-bar" :style="{ background: legendGradient }" aria-hidden="true"></div>
-            <div class="legend-clip legend-clip-below" :style="{ background: legendClip.below }" aria-hidden="true"></div>
-            <span v-for="tick of legendTicks" :key="tick.position" class="legend-tick" :style="{ top: `${tick.position * 100}%` }">{{ tick.label }}</span>
-          </div>
+      <figure v-if="showGrid && grid.raster" ref="colorLegend" class="color-legend map-control" :style="{ bottom: `calc(var(--section-peek) + 3.25rem + ${legendOffset}px)` }">
+        <BlurHalo :source="colorLegend" />
+        <figcaption>
+          <span class="legend-variable">{{ messages.grid.legendVariable }}</span>
+          <span class="legend-unit">(mol/m²/a)</span>
+        </figcaption>
+        <div class="legend-scale">
+          <div class="legend-clip legend-clip-above" :style="{ background: legendClip.above }" aria-hidden="true"></div>
+          <div class="legend-bar" :style="{ background: legendGradient }" aria-hidden="true"></div>
+          <div class="legend-clip legend-clip-below" :style="{ background: legendClip.below }" aria-hidden="true"></div>
+          <span v-for="tick of legendTicks" :key="tick.position" class="legend-tick" :style="{ top: `${tick.position * 100}%` }">{{ tick.label }}</span>
+        </div>
       </figure>
-      <button v-if="showGrid" v-show="!atPageTop && (atPageBottom || chartJumpReached)" class="section-scroll scroll-to-top" :class="{ 'at-page-bottom': atPageBottom }" type="button" :aria-label="messages.chart.backToTop" :title="messages.chart.backToTop" @click="scrollToSection('top')">
-        <ArrowUpToLine :size="20" aria-hidden="true" />
-      </button>
       <div class="bottom-controls">
         <div ref="selectorGrid" class="selector-grid">
         <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="selectedYear">
@@ -330,10 +264,7 @@ onBeforeUnmount(() => {
       <p>{{ messages.notFound }}</p>
     </div>
   </section>
-  <section v-if="showGrid" ref="chartSection" class="chart-section" tabindex="-1" :aria-label="messages.chart.title" :style="{ '--viewer-top': `${viewerTop}px` }">
-    <button v-show="atPageTop" class="section-scroll scroll-to-chart" type="button" :aria-label="messages.chart.showChart" :title="messages.chart.showChart" @click="scrollToSection('chart')">
-      <ArrowDown :size="20" aria-hidden="true" />
-    </button>
+  <section v-if="showGrid" class="chart-section" :aria-label="messages.chart.title" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${sectionPeek}px` }">
     <AnnualFluxChart v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
   </section>
 </template>
@@ -344,19 +275,14 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: #35453e;
+  background: #020615;
 }
 
 .viewer-workspace > .map { position: absolute; inset: 0; }
-.viewer, .chart-section { --section-peek: 3rem; }
-.viewer-workspace.has-chart { flex: none; height: max(22rem, calc(100svh - var(--viewer-top) - var(--section-peek))); }
-.section-scroll { position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 8px rgb(0 0 0 / 25%); cursor: pointer; }
-.section-scroll:hover { background: var(--surface-raised); color: var(--heading); }
-.section-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.scroll-to-chart { top: 0.125rem; }
-.scroll-to-top { bottom: 0.125rem; }
-.scroll-to-top.at-page-bottom { position: fixed; top: calc(var(--viewer-top) + 0.125rem); bottom: auto; }
-.chart-section { position: relative; scroll-margin-top: calc(var(--viewer-top) + var(--section-peek)); background: var(--surface-raised); }
+/* Shares its band with the chart tease, which overlaps it, so the map edge darkens beside the chart. */
+.map-fade { position: absolute; inset: auto 0 0; z-index: 1; height: var(--section-peek); background: linear-gradient(to bottom, transparent, #020615); pointer-events: none; }
+.viewer-workspace.has-chart { flex: none; height: max(22rem, calc(100svh - var(--viewer-top))); }
+.chart-section { position: relative; z-index: 2; margin-top: calc(-1 * var(--section-peek)); padding: 0 0.75rem 1rem; background: linear-gradient(to bottom, transparent var(--section-peek), #020615 var(--section-peek)); }
 
 .theme-controller {
   position: absolute;
@@ -468,7 +394,7 @@ onBeforeUnmount(() => {
   position: absolute;
   z-index: 2;
   pointer-events: none;
-  inset: auto 0 0.5rem;
+  inset: auto 0 calc(var(--section-peek) + 0.5rem);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -496,25 +422,20 @@ onBeforeUnmount(() => {
   max-width: 4.8rem;
   max-height: min(10rem, calc(100% - 4rem));
   margin: 0;
-  padding: 0.25rem 0.3125rem 0.75rem;
-  border-radius: 4px;
-  background: var(--surface-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  color: var(--text);
-  text-shadow: none;
+  padding: 0.25rem 0 0.75rem;
   font-size: 0.8125rem;
   line-height: 1.3;
+  text-align: right;
 }
 .legend-variable, .legend-unit { display: block; overflow-wrap: anywhere; }
 .legend-variable { font-weight: 600; }
 .legend-scale { position: relative; height: 5rem; margin-top: 0.5rem; }
-.legend-bar { width: 1rem; height: 100%; }
-.legend-clip { position: absolute; left: 0; width: 1rem; height: 0.375rem; }
+.legend-bar { width: 1rem; height: 100%; margin-left: auto; }
+.legend-clip { position: absolute; right: 0; width: 1rem; height: 0.375rem; }
 .legend-clip-above { top: -0.5rem; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .legend-clip-below { bottom: -0.5rem; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.legend-tick { position: absolute; left: 1rem; padding-left: 0.625rem; transform: translateY(-50%); font-variant-numeric: tabular-nums; }
-.legend-tick::before { content: ''; position: absolute; left: 0; top: 50%; width: 0.375rem; border-top: 1px solid currentColor; }
+.legend-tick { position: absolute; right: 1rem; padding-right: 0.625rem; transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+.legend-tick::before { content: ''; position: absolute; right: 0; top: 50%; width: 0.375rem; border-top: 1px solid currentColor; }
 .not-found { padding: 2rem; }
 
 @media (max-width: 56.5rem) {

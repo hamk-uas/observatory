@@ -68,7 +68,7 @@ function navigate(event: KeyboardEvent, index: number) {
 </template>
 
 <style scoped>
-.annual-chart { flex: none; background: var(--surface-raised); border-top: 1px solid var(--border); color: var(--text); }
+.annual-chart { max-width: 64rem; margin: 0 auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%); }
 .chart-inner { max-width: 64rem; margin: auto; padding: 1rem 1.25rem 1.5rem; }
 header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; min-height: 4rem; }
 h2 { margin: 0; color: var(--heading); font-size: 1rem; line-height: 1.4; }
