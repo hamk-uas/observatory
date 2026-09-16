@@ -16,13 +16,16 @@ import Style from 'ol/style/Style';
 import Fill from 'ol/style/Fill';
 import View from 'ol/View';
 import proj4 from 'proj4';
+import { mountBlurHalo, type BlurHalo } from '@observatory/blur-halo';
 import { assetHref } from '../site-links';
 import type { GridRaster } from '../viewer/useCarbonBalanceGrid';
+import './map-controls.css';
 
 const props = defineProps<{ raster?: GridRaster | null; padding?: number[] }>();
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
+let attributionHalo: BlurHalo | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let fitBorders: (() => void) | undefined;
 const rasterLayer = new ImageLayer({ opacity: 1.0 });
@@ -80,6 +83,12 @@ onMounted(async () => {
     view,
   });
 
+  const attribution = mapTarget.value?.querySelector<HTMLElement>('.ol-attribution');
+  if (attribution) {
+    attribution.classList.add('map-control');
+    attributionHalo = mountBlurHalo(attribution);
+  }
+
   fitBorders = () => {
     const extent = borderSource.getExtent();
     if (extent && borderSource.getFeatures().length) {
@@ -107,6 +116,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
+  attributionHalo?.destroy();
   map?.setTarget(undefined);
 });
 </script>
@@ -122,10 +132,10 @@ onBeforeUnmount(() => {
   min-height: 20rem;
 }
 .map :deep(.vector-layer) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 50%)); }
-.map :deep(.ol-attribution) { right: 0.5rem; bottom: calc(var(--section-peek, 0px) + 0.25rem); max-width: calc(100% - 1rem); padding: 0; border-radius: 4px; }
-.map :deep(.ol-attribution.ol-collapsed) { background: transparent; }
-.map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 0; border-radius: 50%; background: var(--surface-glass); color: var(--text); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; text-shadow: none; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); cursor: pointer; }
-.map :deep(.ol-attribution:not(.ol-collapsed)) { background: var(--surface-glass); color: var(--text); backdrop-filter: blur(12px); }
-.map :deep(.ol-attribution ul) { color: var(--text); text-shadow: none; }
-.map :deep(.ol-attribution ul) { max-width: calc(100% - 3rem); white-space: normal; vertical-align: middle; }
+.map :deep(.ol-attribution) { right: 0.5rem; bottom: calc(var(--section-peek, 0px) + 0.25rem); max-width: calc(100% - 1rem); padding: 0; background: transparent; }
+.map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--control-ink); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; cursor: pointer; }
+.map :deep(.ol-attribution button:hover), .map :deep(.ol-attribution button:focus) { outline: none; color: var(--control-active); }
+.map :deep(.ol-attribution button:focus-visible) { outline: 2px solid var(--control-active); outline-offset: 2px; }
+.map :deep(.ol-attribution ul) { max-width: calc(100% - 3rem); padding: 0.25rem 0.5rem; color: var(--control-ink); font-size: 0.75rem; text-shadow: none; white-space: normal; vertical-align: middle; }
+.map :deep(.ol-attribution a) { color: var(--control-active); }
 </style>

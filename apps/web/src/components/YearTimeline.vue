@@ -109,7 +109,6 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
   inset-inline: 5%;
   height: 2px;
   background: var(--control-ink);
-  box-shadow: var(--control-shadow);
 }
 
 .year-stop {

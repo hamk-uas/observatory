@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from 'vue-router';
 import { ChevronDown, Play } from '@lucide/vue';
 import MapSelector from '../components/MapSelector.vue';
-import BlurHalo from '../components/BlurHalo.vue';
+import { BlurHalo } from '@observatory/blur-halo/vue';
 import YearTimeline from '../components/YearTimeline.vue';
 import AnnualFluxChart from '../components/AnnualFluxChart.vue';
 import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
@@ -267,7 +267,8 @@ onBeforeUnmount(() => {
       <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" />
       <div v-if="showGrid" class="map-fade" aria-hidden="true"></div>
       <section ref="themeController" class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
-        <div class="theme-card">
+        <BlurHalo :source="themeController" />
+        <div class="theme-card" data-blur-halo="ignore">
         <div
           ref="strip"
           class="strip"
@@ -309,7 +310,7 @@ onBeforeUnmount(() => {
             <Play :size="20" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" />
           </button>
           <div class="dots">
-            <button v-for="(thematic, index) of thematics" :key="thematic.id" class="dot" type="button" :class="{ active: index === activeIndex }" :aria-label="thematic.title[locale]" :title="thematic.title[locale]" :aria-current="index === activeIndex ? 'page' : undefined" @click="goTo(index)" />
+            <button v-for="(thematic, index) of thematics" :key="thematic.id" class="dot" type="button" :class="{ active: index === activeIndex }" :aria-label="thematic.title[locale]" :title="thematic.title[locale]" :aria-current="index === activeIndex ? 'page' : undefined" @click="goTo(index)"><span class="dot-mark" aria-hidden="true"></span></button>
           </div>
           <button class="control-button arrow-next" type="button" :disabled="activeIndex >= thematics.length - 1" :aria-label="messages.nextThematic" :title="messages.nextThematic" @click="goTo(activeIndex + 1)">
             <Play :size="20" fill="currentColor" aria-hidden="true" />
@@ -499,9 +500,9 @@ onBeforeUnmount(() => {
 .arrow-prev, .arrow-next { align-self: start; margin-top: 2.25rem; }
 .dots { grid-column: 2; grid-row: 2; display: flex; justify-content: center; }
 .dot { display: grid; place-items: center; width: 1.75rem; height: 2.25rem; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.dot::after { content: ''; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--control-ink); box-shadow: var(--control-shadow); }
-.dot.active::after { background: var(--control-active); width: 0.65rem; height: 0.65rem; }
-.dot:hover::after { background: var(--control-active); }
+.dot-mark { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--control-ink); }
+.dot.active .dot-mark { background: var(--control-active); width: 0.65rem; height: 0.65rem; }
+.dot:hover .dot-mark { background: var(--control-active); }
 
 .bottom-controls {
   position: absolute;

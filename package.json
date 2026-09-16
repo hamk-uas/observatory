@@ -6,11 +6,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "pnpm --filter @observatory/data build",
-    "build:web": "pnpm --filter @observatory/data build && pnpm --filter @observatory/data run docs && pnpm --filter @observatory/web build",
+    "build": "pnpm --filter @observatory/data build && pnpm --filter @observatory/blur-halo build",
+    "build:web": "pnpm --filter @observatory/data build && pnpm --filter @observatory/blur-halo build && pnpm --filter @observatory/data run docs && pnpm --filter @observatory/web build",
     "dev": "pnpm --filter @observatory/web dev",
     "test": "pnpm --filter @observatory/data test && pnpm --filter @observatory/web test",
-    "typecheck": "pnpm --filter @observatory/data typecheck && pnpm --filter @observatory/web typecheck"
+    "typecheck": "pnpm --filter @observatory/data typecheck && pnpm --filter @observatory/blur-halo typecheck && pnpm --filter @observatory/web typecheck"
   },
   "devDependencies": {
     "rimraf": "^6.1.3",

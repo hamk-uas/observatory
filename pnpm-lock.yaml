@@ -26,6 +26,9 @@ importers:
       '@lucide/vue':
         specifier: ^1.41.0
         version: 1.41.0(vue@3.5.42(typescript@6.0.3))
+      '@observatory/blur-halo':
+        specifier: workspace:*
+        version: link:../../packages/blur-halo
       '@observatory/data':
         specifier: workspace:*
         version: link:../../packages/data
@@ -63,6 +66,12 @@ importers:
       vue-tsc:
         specifier: ^3.3.11
         version: 3.3.11(typescript@6.0.3)
+
+  packages/blur-halo:
+    devDependencies:
+      vue:
+        specifier: ^3.5.42
+        version: 3.5.42(typescript@6.0.3)
 
   packages/data:
     dependencies:

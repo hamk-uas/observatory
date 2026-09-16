@@ -1,0 +1,84 @@
+import type { Box, HaloFragment } from './fragments';
+
+export const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createShape(fragment: HaloFragment, origin: Box): SVGElement {
+  const x = fragment.box.left - origin.left;
+  const y = fragment.box.top - origin.top;
+  const width = fragment.box.right - fragment.box.left;
+  const height = fragment.box.bottom - fragment.box.top;
+  switch (fragment.kind) {
+    case 'text': {
+      const text = document.createElementNS(SVG_NS, 'text');
+      const { fontStyle, fontWeight, fontSize, fontFamily, letterSpacing, fontVariantNumeric } = fragment.style;
+      text.setAttribute('x', String(x));
+      text.setAttribute('y', String(y));
+      text.setAttribute('dominant-baseline', 'text-before-edge');
+      text.setAttribute('style', `font: ${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}; letter-spacing: ${letterSpacing}; font-variant-numeric: ${fontVariantNumeric}; white-space: pre`);
+      text.textContent = fragment.text;
+      return text;
+    }
+    case 'circle': {
+      const circle = document.createElementNS(SVG_NS, 'circle');
+      circle.setAttribute('cx', String(x + width / 2));
+      circle.setAttribute('cy', String(y + height / 2));
+      circle.setAttribute('r', String(Math.min(width, height) / 2));
+      return circle;
+    }
+    case 'rect': {
+      const rect = document.createElementNS(SVG_NS, 'rect');
+      rect.setAttribute('x', String(x));
+      rect.setAttribute('y', String(y));
+      rect.setAttribute('width', String(width));
+      rect.setAttribute('height', String(height));
+      rect.setAttribute('rx', String(fragment.radius));
+      return rect;
+    }
+    case 'svg': {
+      const clone = fragment.node.cloneNode(true) as SVGSVGElement;
+      for (const attribute of ['class', 'style', 'aria-hidden']) clone.removeAttribute(attribute);
+      clone.setAttribute('x', String(x));
+      clone.setAttribute('y', String(y));
+      clone.setAttribute('width', String(width));
+      clone.setAttribute('height', String(height));
+      const transform = getComputedStyle(fragment.node).transform;
+      if (transform === 'none') return clone;
+      const wrapper = document.createElementNS(SVG_NS, 'g');
+      const cx = x + width / 2;
+      const cy = y + height / 2;
+      wrapper.setAttribute('transform', `translate(${cx} ${cy}) ${transform} translate(${-cx} ${-cy})`);
+      wrapper.append(clone);
+      return wrapper;
+    }
+  }
+}
+
+/** Replaces the children of `group` with shapes for `fragments`, positioned relative to `origin`. */
+export function renderHaloMask(fragments: HaloFragment[], origin: Box, group: SVGGElement, idPrefix: string) {
+  group.replaceChildren();
+  const clipGroups = new Map<string, SVGGElement>();
+  for (const fragment of fragments) {
+    let parent: SVGElement = group;
+    if (fragment.clip) {
+      const key = `${fragment.clip.left},${fragment.clip.top},${fragment.clip.right},${fragment.clip.bottom}`;
+      let clipped = clipGroups.get(key);
+      if (!clipped) {
+        const id = `${idPrefix}-clip-${clipGroups.size}`;
+        const clipPath = document.createElementNS(SVG_NS, 'clipPath');
+        clipPath.id = id;
+        const rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('x', String(fragment.clip.left - origin.left));
+        rect.setAttribute('y', String(fragment.clip.top - origin.top));
+        rect.setAttribute('width', String(fragment.clip.right - fragment.clip.left));
+        rect.setAttribute('height', String(fragment.clip.bottom - fragment.clip.top));
+        clipPath.append(rect);
+        clipped = document.createElementNS(SVG_NS, 'g');
+        clipped.setAttribute('clip-path', `url(#${id})`);
+        group.append(clipPath, clipped);
+        clipGroups.set(key, clipped);
+      }
+      parent = clipped;
+    }
+    parent.append(createShape(fragment, origin));
+  }
+}

@@ -1,0 +1,289 @@
+import { collectHaloFragments, HALO_ATTRIBUTE, union, type Box, type HaloFragment } from './fragments';
+import { renderHaloMask, SVG_NS } from './mask';
+
+/** Shape of the feathered mask a layer is painted through. */
+export interface HaloMaskOptions {
+  /** How far the mask grows beyond each shape before feathering, in px. */
+  spread?: number;
+  /** Gaussian blur standard deviation that feathers the mask edge, in px. */
+  feather?: number;
+  /** Alpha gain applied after feathering; above 1 keeps the core opaque and thins the fringe. */
+  gain?: number;
+}
+
+export interface BlurLayerOptions extends HaloMaskOptions {
+  /** Backdrop blur radius behind the shapes, in px. */
+  radius?: number;
+}
+
+export interface ShadeLayerOptions extends HaloMaskOptions {
+  /** Tint painted through the mask; the dark halo that lifts light ink off busy imagery. */
+  color?: string;
+}
+
+export interface BlurHaloOptions {
+  /** Backdrop blur layer; `false` disables it. */
+  blur?: BlurLayerOptions | false;
+  /** Tint layer painted above the blur; `false` disables it. */
+  shade?: ShadeLayerOptions | false;
+  /** Room reserved around the outermost shape for the feathered edges, in px; derived from the masks by default. */
+  bleed?: number;
+}
+
+export interface ResolvedBlurHaloOptions {
+  blur: Required<BlurLayerOptions> | false;
+  shade: Required<ShadeLayerOptions> | false;
+  bleed: number;
+}
+
+export const defaultBlurHaloOptions: { blur: Required<BlurLayerOptions>; shade: Required<ShadeLayerOptions> } = {
+  blur: { radius: 5, spread: 3, feather: 5, gain: 2 },
+  shade: { color: 'rgb(0 0 0 / 30%)', spread: 1.5, feather: 2, gain: 1 },
+};
+
+export function resolveBlurHaloOptions(options: BlurHaloOptions = {}): ResolvedBlurHaloOptions {
+  const merge = <T extends object>(defaults: Required<T>, given: T | false | undefined): Required<T> | false => {
+    if (given === false) return false;
+    const resolved = { ...defaults };
+    for (const [key, value] of Object.entries(given ?? {})) {
+      if (value !== undefined) (resolved as Record<string, unknown>)[key] = value;
+    }
+    return resolved;
+  };
+  const blur = merge(defaultBlurHaloOptions.blur, options.blur);
+  const shade = merge(defaultBlurHaloOptions.shade, options.shade);
+  const reach = (mask: Required<HaloMaskOptions> | false) => mask ? mask.spread + 3 * mask.feather : 0;
+  return { blur, shade, bleed: options.bleed ?? Math.ceil(Math.max(reach(blur), reach(shade))) };
+}
+
+/** One masked backdrop layer and the SVG filter/mask that shape it. */
+export interface HaloLayer {
+  element: HTMLElement;
+  filter: SVGFilterElement;
+  group: SVGGElement;
+  maskId: string;
+}
+
+/** The DOM a halo consists of: the masked layers and the SVG holding their masks. */
+export interface HaloLayers {
+  svg: SVGSVGElement;
+  blur?: HaloLayer;
+  shade?: HaloLayer;
+  layers: HaloLayer[];
+}
+
+let sequence = 0;
+
+function createLayer(svg: SVGSVGElement, id: string, kind: 'blur' | 'shade', mask: Required<HaloMaskOptions>): HaloLayer {
+  const element = document.createElement('div');
+  element.className = `blur-halo blur-halo-${kind}`;
+  element.setAttribute(HALO_ATTRIBUTE, 'layer');
+  element.setAttribute('aria-hidden', 'true');
+  Object.assign(element.style, { position: 'absolute', zIndex: '-1', pointerEvents: 'none', width: '0px', height: '0px' });
+
+  const filter = document.createElementNS(SVG_NS, 'filter');
+  filter.id = `${id}-filter`;
+  filter.setAttribute('filterUnits', 'userSpaceOnUse');
+  filter.setAttribute('x', '0');
+  filter.setAttribute('y', '0');
+  filter.setAttribute('width', '0');
+  filter.setAttribute('height', '0');
+  const dilate = document.createElementNS(SVG_NS, 'feMorphology');
+  dilate.setAttribute('operator', 'dilate');
+  dilate.setAttribute('radius', String(mask.spread));
+  const blur = document.createElementNS(SVG_NS, 'feGaussianBlur');
+  blur.setAttribute('stdDeviation', String(mask.feather));
+  const transfer = document.createElementNS(SVG_NS, 'feComponentTransfer');
+  const alpha = document.createElementNS(SVG_NS, 'feFuncA');
+  alpha.setAttribute('type', 'linear');
+  alpha.setAttribute('slope', String(mask.gain));
+  transfer.append(alpha);
+  filter.append(dilate, blur, transfer);
+
+  const maskElement = document.createElementNS(SVG_NS, 'mask');
+  maskElement.id = id;
+  maskElement.setAttribute('maskUnits', 'objectBoundingBox');
+  maskElement.setAttribute('maskContentUnits', 'userSpaceOnUse');
+  maskElement.setAttribute('x', '0');
+  maskElement.setAttribute('y', '0');
+  maskElement.setAttribute('width', '1');
+  maskElement.setAttribute('height', '1');
+  maskElement.style.setProperty('mask-type', 'alpha');
+  const group = document.createElementNS(SVG_NS, 'g');
+  group.setAttribute('fill', '#fff');
+  group.setAttribute('filter', `url(#${filter.id})`);
+  maskElement.append(group);
+  svg.append(filter, maskElement);
+
+  return { element, filter, group, maskId: id };
+}
+
+/**
+ * Builds the halo layers. Each mask uses `objectBoundingBox` units with `userSpaceOnUse` content
+ * (the only combination that renders when an HTML element references an inline SVG mask) and
+ * `mask-type: alpha`, so `<foreignObject>` clones of the live DOM cannot be used as mask content.
+ * The shade layer follows the blur layer so the tint is not itself blurred by the backdrop filter.
+ */
+export function createHaloLayers(options: ResolvedBlurHaloOptions, id = `blur-halo-${++sequence}`): HaloLayers {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'blur-halo-mask');
+  svg.setAttribute(HALO_ATTRIBUTE, 'layer');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
+  svg.style.position = 'absolute';
+
+  const result: HaloLayers = { svg, layers: [] };
+  if (options.blur) {
+    const layer = createLayer(svg, `${id}-blur`, 'blur', options.blur);
+    layer.element.style.backdropFilter = `blur(${options.blur.radius}px)`;
+    layer.element.style.setProperty('-webkit-backdrop-filter', `blur(${options.blur.radius}px)`);
+    result.blur = layer;
+    result.layers.push(layer);
+  }
+  if (options.shade) {
+    const layer = createLayer(svg, `${id}-shade`, 'shade', options.shade);
+    layer.element.style.background = options.shade.color;
+    result.shade = layer;
+    result.layers.push(layer);
+  }
+  return result;
+}
+
+export interface HaloMeasurement { fragments: HaloFragment[]; box: Box }
+
+/** Collects the rendered shapes below `source` and their viewport bounds grown by `bleed`. */
+export function measureHalo(source: Element, bleed: number): HaloMeasurement | null {
+  const fragments: HaloFragment[] = [];
+  collectHaloFragments(source, undefined, fragments);
+  if (fragments.length === 0) return null;
+  const bounds = fragments.map(fragment => fragment.box).reduce(union);
+  return { fragments, box: { left: bounds.left - bleed, top: bounds.top - bleed, right: bounds.right + bleed, bottom: bounds.bottom + bleed } };
+}
+
+export function clearHalo(layers: HaloLayers) {
+  for (const layer of layers.layers) {
+    layer.element.style.width = '0px';
+    layer.element.style.height = '0px';
+    layer.element.style.removeProperty('mask');
+    layer.group.replaceChildren();
+  }
+}
+
+/** Positions the halo layers over the shapes inside `source` and rebuilds their masks. */
+export function renderHalo(source: Element, layers: HaloLayers, bleed: number): boolean {
+  // Positioned relative to the offsetParent, so layers are never display:none.
+  const surface = layers.layers[0]?.element.offsetParent?.getBoundingClientRect();
+  if (!surface) return false;
+  const measured = measureHalo(source, bleed);
+  if (!measured) {
+    clearHalo(layers);
+    return true;
+  }
+  const { box, fragments } = measured;
+  const width = box.right - box.left;
+  const height = box.bottom - box.top;
+  for (const layer of layers.layers) {
+    Object.assign(layer.element.style, {
+      mask: `url(#${layer.maskId})`,
+      left: `${box.left - surface.left}px`,
+      top: `${box.top - surface.top}px`,
+      width: `${width}px`,
+      height: `${height}px`,
+    });
+    layer.filter.setAttribute('width', String(width));
+    layer.filter.setAttribute('height', String(height));
+    renderHaloMask(fragments, box, layer.group, layer.maskId);
+  }
+  return true;
+}
+
+/** Calls `refresh` whenever `source` changes shape or content; returns a disconnect function. */
+export function observeHalo(source: Element, surface: Element | null, refresh: () => void): () => void {
+  const mutations = new MutationObserver(records => {
+    if (records.some(record => !(record.target instanceof Element ? record.target : record.target.parentElement)?.closest(`[${HALO_ATTRIBUTE}]`))) refresh();
+  });
+  mutations.observe(source, { subtree: true, childList: true, characterData: true, attributes: true });
+  const sizes = new ResizeObserver(refresh);
+  sizes.observe(source);
+  if (surface) sizes.observe(surface);
+  const events = ['scroll', 'input', 'change'];
+  for (const type of events) source.addEventListener(type, refresh, { capture: true, passive: true });
+  return () => {
+    mutations.disconnect();
+    sizes.disconnect();
+    for (const type of events) source.removeEventListener(type, refresh, true);
+  };
+}
+
+export interface BlurHalo {
+  readonly layers: HaloLayers;
+  /** Re-measures on the next animation frame. */
+  refresh(): void;
+  /** Follows another element, or none. */
+  setSource(source: Element | null): void;
+  /** Stops observing and removes the layers. */
+  destroy(): void;
+}
+
+export interface MountBlurHaloOptions extends BlurHaloOptions {
+  /**
+   * Element that receives the layers (prepended); defaults to `source`. The layers sit at
+   * `z-index: -1`, so the host must be inside a stacking context that paints above the backdrop.
+   */
+  host?: Element | null;
+}
+
+/**
+ * Blurs and shades the backdrop only behind the letters, dots, lines and icons rendered inside
+ * `source`, following it as it changes. Framework-agnostic; see `./vue` for the Vue adapter.
+ */
+export function mountBlurHalo(source: Element | null, options: MountBlurHaloOptions = {}): BlurHalo {
+  const host = options.host ?? source;
+  if (!host) throw new Error('mountBlurHalo requires a source or host element');
+  const resolved = resolveBlurHaloOptions(options);
+  const layers = createHaloLayers(resolved);
+  host.prepend(layers.svg, ...layers.layers.map(layer => layer.element));
+
+  let current: Element | null = null;
+  let disconnect: (() => void) | undefined;
+  let frame: number | undefined;
+
+  const refresh = () => {
+    if (frame !== undefined) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      if (current) renderHalo(current, layers, resolved.bleed);
+    });
+  };
+
+  const setSource = (next: Element | null) => {
+    disconnect?.();
+    disconnect = undefined;
+    current = next;
+    if (!next) {
+      clearHalo(layers);
+      return;
+    }
+    disconnect = observeHalo(next, layers.layers[0]?.element.offsetParent ?? null, refresh);
+    refresh();
+  };
+
+  window.addEventListener('resize', refresh);
+  document.fonts?.ready.then(refresh);
+  setSource(source);
+
+  return {
+    layers,
+    refresh,
+    setSource,
+    destroy() {
+      setSource(null);
+      window.removeEventListener('resize', refresh);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      layers.svg.remove();
+      for (const layer of layers.layers) layer.element.remove();
+    },
+  };
+}
