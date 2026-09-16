@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
       </div>
       <div
         v-if="showGrid && desktop"
-        class="map-resizer"
+        class="map-resizer map-control"
         :class="{ 'is-resizing': resizing }"
         role="separator"
         aria-orientation="horizontal"
@@ -392,8 +392,8 @@ onBeforeUnmount(() => {
 .map-fade { position: absolute; inset: auto 0 0; z-index: 1; height: var(--section-peek); background: linear-gradient(to bottom, transparent, #020615); pointer-events: none; }
 .viewer-workspace.has-chart { flex: none; height: clamp(var(--map-min, 22rem), var(--map-height, 100svh), calc(100svh - var(--viewer-top))); }
 .map-resizer { position: absolute; inset: auto 0 var(--section-peek) 0; z-index: 4; height: 0.5rem; cursor: ns-resize; touch-action: none; }
-.map-resizer::after { content: ''; position: absolute; top: 50%; left: 50%; width: 3rem; height: 0.25rem; border-radius: var(--radius-pill); background: rgb(255 255 255 / 45%); box-shadow: 0 1px 3px rgb(0 0 0 / 60%); transform: translate(-50%, -50%); }
-.map-resizer:hover::after, .map-resizer:focus-visible::after, .map-resizer.is-resizing::after { background: var(--control-active); }
+.map-resizer::after { content: ''; position: absolute; top: 50%; left: 50%; width: 3rem; height: 0.25rem; border-radius: var(--radius-pill); background: transparent; transform: translate(-50%, -50%); }
+.map-resizer:hover::after, .map-resizer:focus-visible::after, .map-resizer.is-resizing::after { background: var(--control-active); box-shadow: 0 1px 3px rgb(0 0 0 / 60%); }
 .map-resizer:focus-visible { outline: 2px solid var(--control-active); outline-offset: -2px; }
 .chart-section { position: relative; z-index: 2; margin-top: calc(-1 * var(--section-peek)); padding: 0 0.75rem 1rem; background: linear-gradient(to bottom, transparent var(--section-peek), #020615 var(--section-peek)); }
 

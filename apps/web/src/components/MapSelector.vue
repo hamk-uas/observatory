@@ -38,7 +38,7 @@ function close() {
 .selector-toggle { display: grid; grid-template-columns: minmax(0, 1fr) 20px; column-gap: 0.35rem; min-height: 3rem; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; text-shadow: inherit; cursor: pointer; }
 .selector-caption { font-size: 0.75rem; font-weight: 600; }
 .selector-value { grid-column: 1; font-size: 0.875rem; font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }
-.selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; filter: drop-shadow(0 1px 3px #000); }
+.selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; filter: drop-shadow(0 0 3px #000); }
 .selector-chevron.expanded { transform: rotate(-90deg); }
 .is-expanded .selector-toggle { align-items: center; }
 .is-expanded .selector-caption { grid-column: 1; grid-row: 1; }
