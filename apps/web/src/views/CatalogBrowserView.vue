@@ -1488,6 +1488,11 @@ watch(() => route.query.node, value => {
   .contents-toolbar {
     flex-direction: column;
   }
+
+  .search-field {
+    flex: 0 1 auto;
+    width: 100%;
+  }
 }
 
 @media (max-width: 48rem) {
