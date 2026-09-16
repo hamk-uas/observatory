@@ -5,7 +5,7 @@ export interface Box { left: number; top: number; right: number; bottom: number 
 export type HaloFragment = { box: Box; clip?: Box } & (
   | { kind: 'text'; text: string; style: CSSStyleDeclaration }
   | { kind: 'circle' }
-  | { kind: 'rect'; radius: number }
+  | { kind: 'rect'; radius: number; clipPath?: string }
   | { kind: 'svg'; node: SVGSVGElement }
 );
 
@@ -30,6 +30,8 @@ const paints = (style: CSSStyleDeclaration) =>
   hasColor(style.backgroundColor) || (style.backgroundImage !== '' && style.backgroundImage !== 'none')
   || parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderBottomWidth) > 0;
 const clips = (overflow: string) => ['auto', 'scroll', 'hidden', 'clip'].includes(overflow);
+/** Basic shapes resolve against the shape's own box, so the value carries over to the mask rect unchanged. */
+const shapeClip = (style: CSSStyleDeclaration) => style.clipPath && style.clipPath !== 'none' ? style.clipPath : undefined;
 
 function collectText(node: Text, clip: Box | undefined, out: HaloFragment[]) {
   const parent = node.parentElement;
@@ -81,7 +83,7 @@ export function collectHaloFragments(node: Node, clip: Box | undefined, out: Hal
     return;
   }
   if (style.visibility === 'hidden') return;
-  if (paints(style)) out.push({ kind: 'rect', box, radius: parseFloat(style.borderTopLeftRadius) || 0, clip });
+  if (paints(style)) out.push({ kind: 'rect', box, radius: parseFloat(style.borderTopLeftRadius) || 0, clipPath: shapeClip(style), clip });
   for (const pseudo of ['::before', '::after']) {
     const pseudoStyle = getComputedStyle(node, pseudo);
     if (pseudoStyle.content === 'none' || pseudoStyle.position !== 'absolute' || !paints(pseudoStyle)) continue;
@@ -91,7 +93,7 @@ export function collectHaloFragments(node: Node, clip: Box | undefined, out: Hal
     const width = parseFloat(pseudoStyle.width) + parseFloat(pseudoStyle.borderLeftWidth) + parseFloat(pseudoStyle.borderRightWidth);
     const height = parseFloat(pseudoStyle.height) + parseFloat(pseudoStyle.borderTopWidth) + parseFloat(pseudoStyle.borderBottomWidth);
     if ([left, top, width, height].some(Number.isNaN) || !width || !height) continue;
-    out.push({ kind: 'rect', box: { left, top, right: left + width, bottom: top + height }, radius: parseFloat(pseudoStyle.borderTopLeftRadius) || 0, clip });
+    out.push({ kind: 'rect', box: { left, top, right: left + width, bottom: top + height }, radius: parseFloat(pseudoStyle.borderTopLeftRadius) || 0, clipPath: shapeClip(pseudoStyle), clip });
   }
   const childClip = clips(style.overflowX) || clips(style.overflowY) ? (clip ? intersect(clip, box) : box) : clip;
   for (const child of Array.from(node.childNodes)) collectHaloFragments(child, childClip, out);

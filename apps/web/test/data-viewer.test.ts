@@ -79,6 +79,33 @@ it.each([
     methodBounds.mockRestore();
     legendBounds.mockRestore();
     mapBounds.mockRestore();
+    const footer = document.createElement('footer');
+    footer.className = 'site-footer';
+    document.body.append(footer);
+    const footerBounds = vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 1100, 1000, 180));
+    const chartBounds = vi.spyOn(wrapper.find('.chart-section').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 800, 1000, 350));
+    const viewportHeight = window.innerHeight;
+    try {
+      vi.stubGlobal('innerHeight', 1400);
+      await resize();
+      const minimum = () => (wrapper.find('.viewer-layout').element as HTMLElement).style.getPropertyValue('--map-min');
+      expect(minimum()).toBe(overlay ? '1220px' : '918px');
+      footerBounds.mockReturnValue(new DOMRect(0, 1100, 1000, 240));
+      await resize();
+      expect(minimum()).toBe(overlay ? '1160px' : '858px');
+      vi.stubGlobal('innerHeight', 1500);
+      window.dispatchEvent(new Event('resize'));
+      await flushPromises();
+      expect(minimum()).toBe(overlay ? '1260px' : '958px');
+      footerBounds.mockReturnValue(new DOMRect(0, 1100, 1000, 240.375));
+      await resize();
+      expect(minimum()).toBe(overlay ? '1259.625px' : '957.625px');
+    } finally {
+      footer.remove();
+      footerBounds.mockRestore();
+      chartBounds.mockRestore();
+      vi.stubGlobal('innerHeight', viewportHeight);
+    }
     if (overlay) {
       const bounds = [
         vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 60, 1440, 840)),

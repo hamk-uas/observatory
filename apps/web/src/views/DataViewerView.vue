@@ -142,18 +142,21 @@ function positionLegend() {
 function positionChart() {
   const map = viewer.value?.getBoundingClientRect();
   const chart = chartSection.value?.getBoundingClientRect();
+  const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const footer = document.querySelector('.site-footer')?.getBoundingClientRect();
+  const chartBelow = chartOverlay.value ? 0 : Math.max(0, (chart?.height ?? 0) - mapPeek.value);
+  const pageMinimum = footer ? window.innerHeight - viewerTop.value - footer.height - chartBelow : 0;
+  mapMinimum.value = Math.max(22 * rootSize, pageMinimum);
   if (!chartOverlay.value || !map || !chart) {
     mapPadding.value = undefined;
-    mapMinimum.value = undefined;
     selectorsAside.value = false;
     return;
   }
-  const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const maximumTop = map.height - chart.height - rootSize;
   const themeBottom = (themeController.value?.getBoundingClientRect().bottom ?? map.top) - map.top;
   // Expanded thematic text is excluded, so opening it cannot push the minimum height up.
   const thematicText = themeController.value?.querySelector('.thematic-content')?.getBoundingClientRect().height ?? 0;
-  mapMinimum.value = Math.ceil(themeBottom - thematicText + chart.height + 2 * rootSize);
+  mapMinimum.value = Math.max(mapMinimum.value, Math.ceil(themeBottom - thematicText + chart.height + 2 * rootSize));
   chartTop.value = Math.max(0, Math.min(maximumTop, Math.max((map.height - chart.height) / 2, themeBottom + rootSize)));
   thematicRoom.value = Math.max(0, maximumTop - 11 * rootSize);
   const selectors = Array.from(selectorGrid.value?.children ?? []).map(control => control.getBoundingClientRect());
@@ -238,11 +241,17 @@ watch([viewer, colorLegend, selectorGrid, chartSection, themeController], () => 
 }, { flush: 'post' });
 
 onMounted(() => {
-  const updateViewerTop = () => { viewerTop.value = (viewer.value?.getBoundingClientRect().top ?? 0) + window.scrollY; };
+  const updateViewerTop = () => {
+    viewerTop.value = (viewer.value?.getBoundingClientRect().top ?? 0) + window.scrollY;
+    positionChart();
+  };
   updateViewerTop();
   headerObserver = new ResizeObserver(updateViewerTop);
   const header = document.querySelector('.site-header');
   if (header) headerObserver.observe(header);
+  const footer = document.querySelector('.site-footer');
+  if (footer) headerObserver.observe(footer);
+  window.addEventListener('resize', positionChart);
   desktopQuery.addEventListener('change', updateSelectorLayout);
   chartQuery.addEventListener('change', updateChartLayout);
   scrollToIndex(activeIndex.value, 'auto');
@@ -252,6 +261,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   headerObserver?.disconnect();
+  window.removeEventListener('resize', positionChart);
   desktopQuery.removeEventListener('change', updateSelectorLayout);
   chartQuery.removeEventListener('change', updateChartLayout);
   clearTimeout(scrollTimer);

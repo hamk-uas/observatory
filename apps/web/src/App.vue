@@ -445,8 +445,11 @@ const navItems: NavItem[] = [
   }
 }
 
-.app-series { height: auto; grid-template-rows: auto auto auto; }
+.app-series { height: auto; grid-template-rows: auto auto auto; align-content: start; }
 .app-series .site-main { display: block; }
+
+/* A lazy route chunk leaves <main> empty, which would park the footer mid-viewport until it loads. */
+.site-main:empty ~ .site-footer { visibility: hidden; }
 
 .site-footer {
   margin-top: 3rem;

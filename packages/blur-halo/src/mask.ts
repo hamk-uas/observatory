@@ -32,6 +32,7 @@ function createShape(fragment: HaloFragment, origin: Box): SVGElement {
       rect.setAttribute('width', String(width));
       rect.setAttribute('height', String(height));
       rect.setAttribute('rx', String(fragment.radius));
+      if (fragment.clipPath) rect.style.clipPath = fragment.clipPath;
       return rect;
     }
     case 'svg': {
