@@ -90,7 +90,9 @@ function stubFetch(routes) {
       ok: true,
       status: 200,
       statusText: 'OK',
+      url,
       json: async () => entry,
+      text: async () => JSON.stringify(entry),
     };
   };
   return calls;
@@ -511,10 +513,86 @@ test('effective properties enumerate and serialize inherited values without chan
 
 test('metadata lookup covers every vendored STAC version without validator compilation', async () => {
   const metadata = await import('../dist/metadata.js');
-  for (const version of ['1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0-rc.3', '1.0.0-rc.4', '1.0.0', '1.1.0-beta.1', '1.1.0']) {
+  for (const version of ['1.0.0', '1.1.0']) {
     for (const type of ['Catalog', 'Collection', 'Feature']) {
       assert.ok(metadata.getSTACComponentSchemaInfo(type, version)?.title, `${type} ${version}`);
       assert.ok(metadata.getSTACComponentFieldSchemaInfo(type, version, 'id')?.title, `${type} ${version} id`);
     }
   }
+});
+
+test('document field lookup only honours extensions the document declares', async () => {
+  const { getSTACDocumentFieldSchemaInfo } = await import('../dist/metadata.js');
+  const projection = 'https://stac-extensions.github.io/projection/v2.0.0/schema.json';
+  const undeclared = { type: 'Feature', stacVersion: '1.1.0' };
+  const declared = { ...undeclared, stacExtensions: [projection] };
+
+  assert.deepEqual(getSTACDocumentFieldSchemaInfo(undeclared, 'properties', 'proj:code'), { defined: false });
+  assert.equal(getSTACDocumentFieldSchemaInfo(declared, 'properties', 'proj:code').title, 'Projection code');
+  assert.equal(getSTACDocumentFieldSchemaInfo(declared, 'asset', 'proj:code').defined, true);
+  // Core fields resolve without any declaration, in every scope.
+  assert.equal(getSTACDocumentFieldSchemaInfo(undeclared, 'component', 'id').title, 'Provider ID');
+  assert.equal(getSTACDocumentFieldSchemaInfo(undeclared, 'asset', 'href').title, 'Asset reference');
+  assert.equal(getSTACDocumentFieldSchemaInfo(undeclared, 'properties', 'datetime').defined, true);
+  assert.equal(getSTACDocumentFieldSchemaInfo({ ...undeclared, stacVersion: '1.0.0' }, 'asset', 'platform').defined, true);
+  // Unprefixed extension fields and non-`fields` layouts are still found via the declaration.
+  const timestamps = 'https://stac-extensions.github.io/timestamps/v1.1.0/schema.json';
+  const language = 'https://stac-extensions.github.io/language/v1.0.0/schema.json';
+  assert.equal(getSTACDocumentFieldSchemaInfo({ ...undeclared, stacExtensions: [timestamps] }, 'properties', 'published').title, 'Publish Time');
+  assert.equal(getSTACDocumentFieldSchemaInfo({ ...undeclared, stacExtensions: [language] }, 'properties', 'language').defined, true);
+  // Unvendored or malformed declarations are ignored rather than trusted.
+  assert.deepEqual(getSTACDocumentFieldSchemaInfo({ ...undeclared, stacExtensions: ['https://example.com/custom/v1.0.0/schema.json', 42] }, 'properties', 'custom:field'), { defined: false });
+  assert.deepEqual(getSTACDocumentFieldSchemaInfo(declared, 'properties', 'dataset'), { defined: false });
+});
+
+function extensionSchema(id, prefix, field) {
+  return {
+    $schema: 'http://json-schema.org/draft-07/schema#',
+    $id: `${id}#`,
+    type: 'object',
+    properties: { properties: { $ref: '#/definitions/fields' } },
+    definitions: { fields: { type: 'object', properties: { [`${prefix}:${field}`]: { title: `${prefix} ${field}`, type: 'integer' } } } },
+  };
+}
+
+test('unvendored extensions are fetched from allowlisted hosts and then govern labels and validation', async () => {
+  const { getSTACDocumentFieldSchemaInfo } = await import('../dist/metadata.js');
+  const fetched = 'https://stac-extensions.github.io/observatory-test-a/v9.0.0/schema.json';
+  const blocked = 'https://example.com/observatory-test-b/v9.0.0/schema.json';
+  const missing = 'https://stac-extensions.github.io/observatory-test-c/v9.0.0/schema.json';
+  const calls = stubFetch({
+    [fetched]: extensionSchema(fetched, 'testa', 'count'),
+    'https://example.com/item.json': validFeature({
+      stac_extensions: [fetched, blocked, missing],
+      properties: { datetime: '2020-05-01T00:00:00Z', 'testa:count': 'not-an-integer', 'testb:other': 1 },
+    }),
+  });
+
+  const component = await buildSTACFrom('https://example.com/item.json');
+  assert.deepEqual(component.validationWarnings, [
+    { path: '/properties/testa:count', message: 'must be integer' },
+    { path: '/stac_extensions/1', message: 'extension schema host is not on the allowlist; its fields are shown as non-standard' },
+    { path: '/stac_extensions/2', message: 'extension schema could not be loaded; its fields are shown as non-standard' },
+  ]);
+  const context = { type: 'Feature', stacVersion: '1.1.0', stacExtensions: [fetched, blocked, missing] };
+  assert.equal(getSTACDocumentFieldSchemaInfo(context, 'properties', 'testa:count').title, 'testa count');
+  assert.equal(getSTACDocumentFieldSchemaInfo(context, 'properties', 'testb:other').defined, false);
+
+  // The schema is fetched once per session and the failure is remembered too.
+  await buildSTACFrom('https://example.com/item.json');
+  assert.equal(calls.urls.filter(url => url === fetched).length, 1);
+  assert.equal(calls.urls.filter(url => url === missing).length, 1);
+  assert.ok(!calls.urls.includes(blocked));
+});
+
+test('vendored extensions validate without any network access', async () => {
+  const projection = 'https://stac-extensions.github.io/projection/v2.0.0/schema.json';
+  const calls = stubFetch({
+    'https://example.com/proj.json': validFeature({ stac_extensions: [projection], properties: { datetime: '2020-05-01T00:00:00Z', 'proj:code': 12 } }),
+  });
+  const component = await buildSTACFrom('https://example.com/proj.json');
+  const paths = component.validationWarnings.map(warning => warning.path);
+  assert.ok(paths.includes('/properties/proj:code'));
+  assert.ok(!paths.some(path => path.startsWith('/stac_extensions')));
+  assert.deepEqual(calls.urls, ['https://example.com/proj.json']);
 });

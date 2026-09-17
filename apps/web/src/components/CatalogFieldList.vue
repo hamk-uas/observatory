@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { CircleAlert, Info } from '@lucide/vue';
+import { CircleAlert, Info, TriangleAlert } from '@lucide/vue';
 import { formatValue, isComplexValue, type DisplayField } from '../catalog/display-fields';
+import { messages } from '../i18n';
 
 defineProps<{ fields: readonly DisplayField[] }>();
 </script>
 
 <template>
   <dl class="field-list">
-    <div v-for="field of fields" :key="field.key" class="field-row">
+    <div v-for="field of fields" :key="field.key" class="field-row" :class="{ 'non-standard': !field.standard }">
       <dt>
         <details v-if="field.description" class="field-definition"><summary>{{ field.label }}<Info :size="13" aria-hidden="true" /></summary><p>{{ field.description }}</p></details>
         <span v-else>{{ field.label }}</span>
+        <span v-if="!field.standard" class="non-standard-badge" :title="messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.nonStandard }}</span>
         <ul v-if="field.warnings.length" class="warning-list">
           <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
         </ul>
@@ -67,6 +69,16 @@ defineProps<{ fields: readonly DisplayField[] }>();
 }
 .warning-list li { display: flex; align-items: flex-start; gap: 0.35rem; overflow-wrap: anywhere; }
 .warning-path { font-family: ui-monospace, 'Cascadia Code', monospace; font-weight: 600; }
+.non-standard dt > span:first-child, .non-standard .field-definition summary { font-family: ui-monospace, 'Cascadia Code', monospace; }
+.non-standard-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+  color: var(--warning);
+  font-size: var(--font-size-label);
+  font-weight: 500;
+}
 svg { flex-shrink: 0; stroke-width: 1.7; }
 .field-code {
   margin: 0;

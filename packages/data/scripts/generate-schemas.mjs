@@ -25,13 +25,17 @@ ${files.map((_, index) => `    schema${index},`).join('\n')}
 
 export const stacSchemaDocuments = stacSchemaDocumentsList;
 
+// stac-extensions schemas declare \`$id\` with a trailing empty fragment (\`...schema.json#\`),
+// while documents reference them without it in \`stac_extensions\`.
+const normalizeSchemaUri = (id: string): string => id.replace(/#$/, '');
+
 export const stacSchemaEntries = stacSchemaDocumentsList.map((schema) => ({
     schema,
-    uri: schema.$id,
+    uri: normalizeSchemaUri(schema.$id),
 }));
 
 export const stacSchemaIds = new Set<string>(
-    stacSchemaDocumentsList.map((schema) => schema.$id),
+    stacSchemaEntries.map((entry) => entry.uri),
 );
 `;
 const changed = readFileSync(target, 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n') !== content;

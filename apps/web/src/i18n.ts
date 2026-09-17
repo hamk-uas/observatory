@@ -33,6 +33,9 @@ export interface UiMessages {
     noProperties: string;
     noRecursiveResults: string;
     noResults: string;
+    nonStandard: string;
+    nonStandardField: string;
+    nonStandardFields: string;
     openTreeNode: string;
     openJson: string;
     properties: string;
@@ -118,6 +121,9 @@ const uiMessages: Record<Locale, UiMessages> = {
       noProperties: 'No properties were found on this object.',
       noRecursiveResults: 'No recursive matches were found from the current component.',
       noResults: 'No matching entries.',
+      nonStandard: 'Non-standard',
+      nonStandardField: 'Neither STAC core nor an extension declared in stac_extensions defines this field. It is shown with its raw key.',
+      nonStandardFields: 'Non-standard fields',
       openTreeNode: 'Open STAC node',
       openJson: 'Open JSON',
       properties: 'Properties',
@@ -207,6 +213,9 @@ const uiMessages: Record<Locale, UiMessages> = {
       noProperties: 'Tälle objektille ei löytynyt properties-kenttiä.',
       noRecursiveResults: 'Nykyisestä komponentista ei löytynyt rekursiivisia osumia.',
       noResults: 'Ei hakua vastaavia kohteita.',
+      nonStandard: 'Ei-standardi',
+      nonStandardField: 'Tätä kenttää ei määrittele STAC-ydin eikä mikään stac_extensions-kentässä ilmoitettu laajennus. Se näytetään raakana avaimena.',
+      nonStandardFields: 'Ei-standardit kentät',
       openTreeNode: 'Avaa STAC-solmu',
       openJson: 'Avaa JSON',
       properties: 'Properties',
@@ -296,6 +305,9 @@ const uiMessages: Record<Locale, UiMessages> = {
       noProperties: 'Inga properties hittades för det här objektet.',
       noRecursiveResults: 'Inga rekursiva träffar hittades från den aktuella komponenten.',
       noResults: 'Inga matchande poster.',
+      nonStandard: 'Icke-standard',
+      nonStandardField: 'Varken STAC-kärnan eller något tillägg som deklarerats i stac_extensions definierar det här fältet. Det visas med sin råa nyckel.',
+      nonStandardFields: 'Icke-standardfält',
       openTreeNode: 'Öppna STAC-nod',
       openJson: 'Öppna JSON',
       properties: 'Properties',

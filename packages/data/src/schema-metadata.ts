@@ -2,6 +2,7 @@ import {
     getComponentSchemaUri,
     getFieldGroupSchemaUris,
     getSchemaVersionRoot,
+    isRegisteredSchemaUri,
     resolveSchemaNode,
 } from './schema-registry.js';
 import type { STACComponentType } from './types.js';
@@ -9,6 +10,22 @@ import type { STACComponentType } from './types.js';
 export interface STACSchemaInfo {
     readonly description?: string;
     readonly title?: string;
+}
+
+/** Where a field sits in a STAC document; each place is governed by a different part of the schemas. */
+export type STACFieldScope = 'component' | 'properties' | 'asset';
+
+/** The parts of a loaded document that decide which schemas apply to its fields. */
+export interface STACSchemaContext {
+    readonly type: STACComponentType;
+    readonly stacVersion: string;
+    /** Raw `stac_extensions` value; non-string entries and unvendored URIs are ignored. */
+    readonly stacExtensions?: unknown;
+}
+
+export interface STACFieldSchemaInfo extends STACSchemaInfo {
+    /** True when STAC core for this version or a declared, vendored extension defines the field. */
+    readonly defined: boolean;
 }
 
 type LocalizedText = {
@@ -20,6 +37,7 @@ type JSONSchema = {
     $ref?: string;
     allOf?: JSONSchema[];
     anyOf?: JSONSchema[];
+    definitions?: Record<string, JSONSchema>;
     description?: string;
     else?: JSONSchema;
     if?: JSONSchema;
@@ -37,6 +55,8 @@ type PropertyEntry = {
 
 const componentFieldCache = new Map<string, Map<string, PropertyEntry>>();
 const versionFieldCache = new Map<string, Map<string, PropertyEntry>>();
+const assetFieldCache = new Map<string, Map<string, PropertyEntry>>();
+const extensionFieldCache = new Map<string, Map<string, PropertyEntry>>();
 
 function isSchemaObject(value: unknown): value is JSONSchema {
     return typeof value === 'object' && value !== null;
@@ -137,6 +157,51 @@ function getVersionFields(stacVersion: string): Map<string, PropertyEntry> {
     return out;
 }
 
+function getAssetFields(stacVersion: string): Map<string, PropertyEntry> {
+    const cached = assetFieldCache.get(stacVersion);
+    if (cached) {
+        return cached;
+    }
+
+    const out = new Map<string, PropertyEntry>();
+    const assetUri = `${getSchemaVersionRoot(stacVersion)}/item-spec/json-schema/item.json#/definitions/asset`;
+    const assetNode = resolveNode(assetUri);
+    if (assetNode) {
+        gatherProperties(assetNode, documentBase(assetUri), new Set<string>([assetUri]), out);
+    }
+
+    assetFieldCache.set(stacVersion, out);
+    return out;
+}
+
+// Extension schemas list their fields under `definitions.fields`; the top level only wires that node
+// into Items/Collections/assets. Extensions without it (e.g. Language) spread fields over several
+// definitions, so every definition is scanned for them instead.
+function getExtensionFields(extensionUri: string): Map<string, PropertyEntry> {
+    const cached = extensionFieldCache.get(extensionUri);
+    if (cached) {
+        return cached;
+    }
+
+    const out = new Map<string, PropertyEntry>();
+    const definitions = resolveNode(extensionUri)?.definitions ?? {};
+    const sources = isSchemaObject(definitions.fields) ? [definitions.fields] : Object.values(definitions);
+    for (const definition of sources) {
+        if (isSchemaObject(definition)) {
+            gatherProperties(definition, extensionUri, new Set<string>(), out);
+        }
+    }
+
+    extensionFieldCache.set(extensionUri, out);
+    return out;
+}
+
+function getDeclaredExtensionUris(stacExtensions: unknown): string[] {
+    return Array.isArray(stacExtensions)
+        ? stacExtensions.filter((uri): uri is string => typeof uri === 'string' && isRegisteredSchemaUri(uri))
+        : [];
+}
+
 // Single extraction point for displayable schema text; selects a locale from the vendored `x-i18n`
 // annotation and falls back to the canonical English `title`/`description`.
 function readSchemaInfo(node: JSONSchema, locale?: string): STACSchemaInfo | undefined {
@@ -167,4 +232,36 @@ export function getSTACComponentFieldSchemaInfo(
 export function getSTACFieldSchemaInfo(stacVersion: string, fieldKey: string, locale?: string): STACSchemaInfo | undefined {
     const entry = getVersionFields(stacVersion).get(fieldKey);
     return entry ? readSchemaInfo(entry.node, locale) : undefined;
+}
+
+/**
+ * Resolves a field against the schemas that actually govern the document: STAC core for its version
+ * and scope, then only the extensions the document declares in `stac_extensions` whose schema is
+ * registered (vendored, or fetched from an allowlisted host while the document was validated).
+ * Fields defined nowhere in that set come back with `defined: false` so a browser can flag them as
+ * non-standard instead of dressing them up with a title borrowed from an undeclared extension.
+ */
+export function getSTACDocumentFieldSchemaInfo(
+    context: STACSchemaContext,
+    scope: STACFieldScope,
+    fieldKey: string,
+    locale?: string,
+): STACFieldSchemaInfo {
+    const core = scope === 'component'
+        ? getComponentFields(context.type, context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
+        : scope === 'asset'
+            ? getAssetFields(context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
+            : getVersionFields(context.stacVersion).get(fieldKey);
+    if (core) {
+        return { defined: true, ...readSchemaInfo(core.node, locale) };
+    }
+
+    for (const uri of getDeclaredExtensionUris(context.stacExtensions)) {
+        const entry = getExtensionFields(uri).get(fieldKey);
+        if (entry) {
+            return { defined: true, ...readSchemaInfo(entry.node, locale) };
+        }
+    }
+
+    return { defined: false };
 }

@@ -9,11 +9,85 @@ for (const { schema, uri } of stacSchemaEntries) {
     schemaByUri.set(uri, schema);
 }
 
+/** Hosts whose JSON Schemas may be fetched at runtime when a document declares an unvendored extension. */
+export const SCHEMA_HOST_ALLOWLIST: readonly string[] = [
+    'schemas.stacspec.org',
+    'stac-extensions.github.io',
+    'geojson.org',
+    'proj.org',
+    'cs-si.github.io',
+];
+
+const MAX_SCHEMA_BYTES = 1_000_000;
+
+export type SchemaResolution = 'vendored' | 'fetched' | 'disallowed' | 'unresolved';
+
+const runtimeSchemaLoads = new Map<string, Promise<unknown>>();
+
 const componentSchemaPathByType: Record<STACComponentType, string> = {
     Catalog: 'catalog-spec/json-schema/catalog.json',
     Collection: 'collection-spec/json-schema/collection.json',
     Feature: 'item-spec/json-schema/item.json',
 };
+
+export function normalizeSchemaUri(uri: string): string {
+    return uri.replace(/#$/, '');
+}
+
+export function isAllowedSchemaUri(uri: string): boolean {
+    try {
+        const url = new URL(uri);
+        return url.protocol === 'https:' && SCHEMA_HOST_ALLOWLIST.includes(url.hostname);
+    } catch {
+        return false;
+    }
+}
+
+async function fetchSchemaDocument(uri: string): Promise<unknown> {
+    const response = await fetch(uri, { headers: { accept: 'application/schema+json, application/json' } });
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    const text = await response.text();
+    if (text.length > MAX_SCHEMA_BYTES) throw new Error('schema exceeds the size limit');
+    const schema: unknown = JSON.parse(text);
+    if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) throw new Error('schema is not a JSON object');
+    return schema;
+}
+
+/**
+ * Loads a schema that is not vendored, once per URI for the lifetime of the page, and registers it so
+ * that field lookups and validation see it exactly like a vendored copy. Rejections are cached too, so
+ * an unreachable host is asked once, not once per document.
+ */
+export function loadSchemaDocument(uri: string): Promise<unknown> {
+    const key = normalizeSchemaUri(uri);
+    const registered = schemaByUri.get(key);
+    if (registered !== undefined) return Promise.resolve(registered);
+    if (!isAllowedSchemaUri(key)) return Promise.reject(new Error(`schema host is not allowed: ${key}`));
+
+    let pending = runtimeSchemaLoads.get(key);
+    if (!pending) {
+        pending = fetchSchemaDocument(key).then((schema) => {
+            schemaByUri.set(key, schema);
+            return schema;
+        });
+        pending.catch(() => {});
+        runtimeSchemaLoads.set(key, pending);
+    }
+    return pending;
+}
+
+/** Resolves a declared extension URI and reports where its schema came from. */
+export async function resolveSchemaUri(uri: string): Promise<SchemaResolution> {
+    const key = normalizeSchemaUri(uri);
+    if (stacSchemaIds.has(key)) return 'vendored';
+    if (!isAllowedSchemaUri(key)) return 'disallowed';
+    try {
+        await loadSchemaDocument(key);
+        return 'fetched';
+    } catch {
+        return 'unresolved';
+    }
+}
 
 export function getSchemaVersionRoot(stacVersion: string): string {
     return `https://schemas.stacspec.org/v${stacVersion}`;
@@ -23,12 +97,17 @@ export function getComponentSchemaUri(type: STACComponentType, stacVersion: stri
     return `${getSchemaVersionRoot(stacVersion)}/${componentSchemaPathByType[type]}`;
 }
 
+/** True for vendored schemas and for schemas fetched earlier in this session. */
 export function isRegisteredSchemaUri(uri: string): boolean {
-    return stacSchemaIds.has(uri);
+    return schemaByUri.has(normalizeSchemaUri(uri));
+}
+
+export function isVendoredSchemaUri(uri: string): boolean {
+    return stacSchemaIds.has(normalizeSchemaUri(uri));
 }
 
 export function getRegisteredSchema(uri: string): unknown {
-    return schemaByUri.get(uri);
+    return schemaByUri.get(normalizeSchemaUri(uri));
 }
 
 export function resolveSchemaNode(uri: string): unknown {

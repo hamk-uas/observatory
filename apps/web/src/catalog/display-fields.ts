@@ -1,5 +1,5 @@
 import { isSTACLink, resolveSTACHref, type DataComponent } from '@observatory/data';
-import { getSTACComponentFieldSchemaInfo, getSTACFieldSchemaInfo } from '@observatory/data/metadata';
+import { getSTACDocumentFieldSchemaInfo, type STACFieldScope } from '@observatory/data/metadata';
 
 export interface DisplayWarning { key: string; message: string; path: string }
 export interface DisplayField {
@@ -7,6 +7,8 @@ export interface DisplayField {
   href?: string;
   key: string;
   label: string;
+  /** False when neither STAC core nor a declared, vendored extension defines the field. */
+  standard: boolean;
   value: unknown;
   warnings: DisplayWarning[];
 }
@@ -43,10 +45,6 @@ export function getComponentIconHref(component: DataComponent | null | undefined
   return icon ? browserHref(icon.href, component.href) : undefined;
 }
 
-function titleizeKey(key: string): string {
-  return key.replaceAll(':', ' ').replaceAll('_', ' ').replace(/\b\w/g, match => match.toUpperCase());
-}
-
 export function escapeJsonPointerSegment(segment: string): string {
   return segment.replaceAll('~', '~0').replaceAll('/', '~1');
 }
@@ -61,15 +59,16 @@ export function getWarningsForPointer(component: DataComponent, pointer: string)
 }
 
 export function createDisplayFields(locale: string) {
-  function toDisplayField(component: DataComponent, key: string, value: unknown, scope: 'component' | 'generic', pointer = `/${escapeJsonPointerSegment(key)}`): DisplayField {
+  function toDisplayField(component: DataComponent, key: string, value: unknown, scope: STACFieldScope, pointer = `/${escapeJsonPointerSegment(key)}`): DisplayField {
     const warnings = getWarningsForPointer(component, pointer);
-    const info = warnings.length ? undefined : scope === 'component'
-      ? getSTACComponentFieldSchemaInfo(component.type, component.stac_version, key, locale)
-      : getSTACFieldSchemaInfo(component.stac_version, key, locale);
-    return { key, label: info?.title ?? titleizeKey(key), description: info?.description, value, warnings };
+    const context = { type: component.type, stacVersion: component.stac_version, stacExtensions: component.stac.raw.stac_extensions };
+    const info = getSTACDocumentFieldSchemaInfo(context, scope, key, locale);
+    // A field with a validation warning is shown raw, without schema help, even when it is defined.
+    const helped = info.defined && warnings.length === 0;
+    return { key, label: helped && info.title ? info.title : key, description: helped ? info.description : undefined, standard: info.defined, value, warnings };
   }
 
-  function toDisplayFields(component: DataComponent, record: Readonly<Record<string, unknown>>, scope: 'component' | 'generic', skipKeys: readonly string[] = [], prefix = ''): DisplayField[] {
+  function toDisplayFields(component: DataComponent, record: Readonly<Record<string, unknown>>, scope: STACFieldScope, skipKeys: readonly string[] = [], prefix = ''): DisplayField[] {
     return Object.entries(record).filter(([key, value]) => !skipKeys.includes(key) && value !== undefined)
       .map(([key, value]) => toDisplayField(component, key, value, scope, `${prefix}/${escapeJsonPointerSegment(key)}`))
       .sort((left, right) => left.label.localeCompare(right.label, locale));
@@ -80,14 +79,14 @@ export function createDisplayFields(locale: string) {
     if (!isRecord(assets)) return [];
     return Object.entries(assets).map(([key, value]) => {
       const prefix = `/assets/${escapeJsonPointerSegment(key)}`;
-      if (!isRecord(value)) return { key, roles: [], fields: [toDisplayField(component, key, value, 'generic', prefix)] };
+      if (!isRecord(value)) return { key, roles: [], fields: [toDisplayField(component, key, value, 'asset', prefix)] };
       const roles = Array.isArray(value.roles) && value.roles.every(role => typeof role === 'string') ? value.roles : [];
       const href = typeof value.href === 'string' ? browserHref(value.href, component.href) : undefined;
       const title = getString(value, 'title');
       const skip = ['href', 'roles', 'title'].filter(field => getWarningsForPointer(component, `${prefix}/${field}`).length === 0
         && (field !== 'href' || href) && (field !== 'roles' || roles === value.roles || value.roles === undefined)
         && (field !== 'title' || title || value.title === undefined));
-      return { key, href, title, roles, fields: toDisplayFields(component, value, 'generic', skip, prefix) };
+      return { key, href, title, roles, fields: toDisplayFields(component, value, 'asset', skip, prefix) };
     });
   }
   return { toDisplayField, toDisplayFields, toDisplayAssets };

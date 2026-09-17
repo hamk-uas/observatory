@@ -61,7 +61,7 @@ async function loadSTACData(href: string): Promise<STACLoadedData> {
     }
 
     const rawData = await response.json() as unknown;
-    const validationWarnings = validateLoadedSTACDocument(rawData, sourceHref);
+    const validationWarnings = await validateLoadedSTACDocument(rawData, sourceHref);
 
     if (!isRecord(rawData)) {
         throw new Error(`STAC component from ${sourceHref} is not a JSON object`);

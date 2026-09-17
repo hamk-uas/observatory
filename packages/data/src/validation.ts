@@ -1,6 +1,6 @@
-import type { ErrorObject, ValidateFunction } from 'ajv';
+import type { AnySchemaObject, ErrorObject, ValidateFunction } from 'ajv';
 
-import { getComponentSchemaUri, isRegisteredSchemaUri } from './schema-registry.js';
+import { getComponentSchemaUri, getRegisteredSchema, isRegisteredSchemaUri, normalizeSchemaUri, resolveSchemaUri } from './schema-registry.js';
 import { getAjv } from './validator.js';
 import { isRecord, resolveSTACHref } from './document-fields.js';
 import type { STACComponentType } from './types.js';
@@ -11,7 +11,7 @@ type STACDocument = Record<string, unknown> & {
     type: STACComponentType;
 };
 
-const validatorCache = new Map<string, ValidateFunction>();
+const validatorCache = new Map<string, Promise<ValidateFunction>>();
 
 export interface STACValidationWarning {
     message: string;
@@ -34,17 +34,37 @@ function toValidationWarnings(errors: ErrorObject[] | null | undefined): readonl
     }));
 }
 
-function getKnownExtensionSchemaUris(data: Record<string, unknown>): string[] {
+/**
+ * Resolves every declared extension to a schema the validator can use: vendored copies first, then a
+ * one-time fetch from an allowlisted host. Extensions that cannot be resolved are dropped from
+ * validation and reported, so their fields show up as non-standard with a reason attached.
+ */
+async function resolveDeclaredExtensions(data: Record<string, unknown>): Promise<{ uris: string[]; warnings: STACValidationWarning[] }> {
     if (!Array.isArray(data.stac_extensions)) {
-        return [];
+        return { uris: [], warnings: [] };
     }
 
-    return data.stac_extensions.filter(
-        (extensionUri): extensionUri is string => typeof extensionUri === 'string' && isRegisteredSchemaUri(extensionUri),
-    );
+    const uris: string[] = [];
+    const warnings: STACValidationWarning[] = [];
+    await Promise.all(data.stac_extensions.map(async (extensionUri, index) => {
+        if (typeof extensionUri !== 'string') return;
+        const resolution = await resolveSchemaUri(extensionUri);
+        if (resolution === 'vendored' || resolution === 'fetched') {
+            uris.push(normalizeSchemaUri(extensionUri));
+        } else {
+            warnings.push({
+                path: `/stac_extensions/${index}`,
+                message: resolution === 'disallowed'
+                    ? 'extension schema host is not on the allowlist; its fields are shown as non-standard'
+                    : 'extension schema could not be loaded; its fields are shown as non-standard',
+            });
+        }
+    }));
+    warnings.sort((left, right) => left.path.localeCompare(right.path, 'en', { numeric: true }));
+    return { uris, warnings };
 }
 
-function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly string[]): ValidateFunction {
+function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly string[]): Promise<ValidateFunction> {
     const extensions = [...new Set(extensionSchemaUris)].sort();
     const cacheKey = [baseSchemaUri, ...extensions].join('\n');
     const cached = validatorCache.get(cacheKey);
@@ -54,23 +74,30 @@ function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly strin
     }
 
     const ajv = getAjv();
+    const base = ajv.getSchema(baseSchemaUri);
+    if (!base) {
+        throw new Error(`Missing AJV schema registration for ${baseSchemaUri}`);
+    }
     if (extensions.length === 0) {
-        const validator = ajv.getSchema(baseSchemaUri);
-        if (!validator) {
-            throw new Error(`Missing AJV schema registration for ${baseSchemaUri}`);
-        }
-
+        const validator = Promise.resolve(base);
         validatorCache.set(cacheKey, validator);
         return validator;
     }
 
-    const validator = ajv.compile({
+    for (const uri of extensions) {
+        // Fetched schemas are registered lazily; vendored ones were added when Ajv was created.
+        if (!ajv.getSchema(uri) && isRegisteredSchemaUri(uri)) {
+            ajv.addSchema(getRegisteredSchema(uri) as AnySchemaObject, uri);
+        }
+    }
+    const validator = ajv.compileAsync({
         $id: `urn:observatory:stac-validation:${validatorCache.size + 1}`,
         allOf: [
             { $ref: baseSchemaUri },
             ...extensions.map((uri) => ({ $ref: uri })),
         ],
     });
+    validator.catch(() => validatorCache.delete(cacheKey));
     validatorCache.set(cacheKey, validator);
     return validator;
 }
@@ -84,7 +111,7 @@ function getHrefWarnings(data: Record<string, unknown>, sourceHref: string): STA
         ? [{ path, message: 'must be a resolvable URL' }] : []);
 }
 
-export function validateLoadedSTACDocument(data: unknown, sourceHref: string): readonly STACValidationWarning[] {
+export async function validateLoadedSTACDocument(data: unknown, sourceHref: string): Promise<readonly STACValidationWarning[]> {
     if (!isRecord(data)) {
         throw new Error(`STAC component from ${sourceHref} is not a JSON object`);
     }
@@ -108,16 +135,28 @@ export function validateLoadedSTACDocument(data: unknown, sourceHref: string): r
         throw new Error(`STAC component from ${sourceHref} uses unsupported STAC version ${stacVersion}`);
     }
 
-    const validator = getValidator(baseSchemaUri, getKnownExtensionSchemaUris(data));
+    const extensions = await resolveDeclaredExtensions(data);
+    let validator: ValidateFunction;
+    try {
+        validator = await getValidator(baseSchemaUri, extensions.uris);
+    } catch (error) {
+        // A fetched schema that fails to compile must not block the document; validate against core alone.
+        extensions.warnings.push({ path: '/stac_extensions', message: `extension schemas could not be compiled (${error instanceof Error ? error.message : String(error)}); validated against STAC core only` });
+        validator = await getValidator(baseSchemaUri, []);
+    }
     if (!validator(data)) {
-        const fatalErrors = (validator.errors ?? []).filter((error) => error.keyword === 'required');
+        const errors = validator.errors ?? [];
+        // Only STAC core decides whether a document is structurally unusable; extension schemas report
+        // `required` from inside their anyOf/oneOf placement branches and those are mere warnings.
+        const base = await getValidator(baseSchemaUri, []);
+        const fatalErrors = base(data) ? [] : (base.errors ?? []).filter((error) => error.keyword === 'required');
 
         if (fatalErrors.length > 0) {
             throw new Error(`STAC component from ${sourceHref} failed schema validation: ${formatValidationErrors(fatalErrors)}`);
         }
 
-        return [...toValidationWarnings(validator.errors), ...getHrefWarnings(data, sourceHref)];
+        return [...toValidationWarnings(errors), ...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
     }
 
-    return getHrefWarnings(data, sourceHref);
+    return [...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
 }

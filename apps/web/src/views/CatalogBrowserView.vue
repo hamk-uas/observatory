@@ -2,7 +2,7 @@
 import {
   ArrowDownToLine, ArrowRight, Braces, ChevronDown, ChevronRight,
   CircleAlert, Database, FileJson, Folder, FolderOpen, Info, Layers,
-  LoaderCircle, Network, PanelLeft, RefreshCw, Search, X,
+  LoaderCircle, Network, PanelLeft, RefreshCw, Search, TriangleAlert, X,
 } from '@lucide/vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -244,6 +244,7 @@ const selectedSummaryFields = computed<DisplayField[]>(() => {
     {
       key: 'sourceHref',
       label: messages.browser.source,
+      standard: true,
       value: selectedComponent.value.href,
       href: browserHref(selectedComponent.value.href, selectedComponent.value.href),
       warnings: [],
@@ -273,12 +274,14 @@ const selectedProperties = computed<DisplayField[]>(() => {
 
   const rawProperties = getComponentRecord(selectedComponent.value).properties;
   return isRecord(rawProperties)
-    ? toDisplayFields(selectedComponent.value, rawProperties, 'generic', [], '/properties')
+    ? toDisplayFields(selectedComponent.value, rawProperties, 'properties', [], '/properties')
     : [];
 });
 
 const selectedChildren = computed<DisplayLink[]>(() => toDisplayLinks(selectedNode.value));
 const selectedAssets = computed<DisplayAsset[]>(() => selectedComponent.value ? toDisplayAssets(selectedComponent.value) : []);
+const nonStandardFieldCount = computed(() => [...selectedMetadataFields.value, ...selectedProperties.value, ...selectedAssets.value.flatMap(asset => asset.fields)]
+  .filter(field => !field.standard).length);
 const hasActiveContentFilter = computed(() => contentFilter.value.trim().length > 0);
 const hasActiveRecursiveSearch = computed(() => recursiveSearchEnabled.value && hasActiveContentFilter.value);
 const filteredChildren = computed(() => {
@@ -561,6 +564,14 @@ watch(() => route.query.node, value => {
                 <p class="validation-copy">{{ messages.browser.schemaWarningRaw }}</p>
               </div>
               <span class="count">{{ selectedValidationWarnings.length }}</span>
+            </aside>
+            <aside v-if="nonStandardFieldCount > 0" class="validation-summary" role="note">
+              <TriangleAlert :size="18" aria-hidden="true" />
+              <div>
+                <p class="validation-title">{{ messages.browser.nonStandardFields }}</p>
+                <p class="validation-copy">{{ messages.browser.nonStandardField }}</p>
+              </div>
+              <span class="count">{{ nonStandardFieldCount }}</span>
             </aside>
             <details v-if="selectedSchemaInfo?.description" class="schema-definition">
               <summary><Info :size="16" aria-hidden="true" />{{ selectedSchemaInfo.title ?? selectedComponent.type }}</summary>
