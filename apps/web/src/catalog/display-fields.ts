@@ -1,8 +1,10 @@
 import { isSTACLink, resolveSTACHref, type DataComponent } from '@observatory/data';
-import { getSTACDocumentFieldSchemaInfo, type STACFieldScope } from '@observatory/data/metadata';
+import { getSTACDocumentFieldSchemaInfo, type STACExtensionCandidate, type STACFieldScope } from '@observatory/data/metadata';
 
 export interface DisplayWarning { key: string; message: string; path: string }
 export interface DisplayField {
+  /** Vendored extensions that define this key; set only when the field is not standard for the document. */
+  candidates: readonly STACExtensionCandidate[];
   description?: string;
   href?: string;
   key: string;
@@ -65,7 +67,7 @@ export function createDisplayFields(locale: string) {
     const info = getSTACDocumentFieldSchemaInfo(context, scope, key, locale);
     // A field with a validation warning is shown raw, without schema help, even when it is defined.
     const helped = info.defined && warnings.length === 0;
-    return { key, label: helped && info.title ? info.title : key, description: helped ? info.description : undefined, standard: info.defined, value, warnings };
+    return { key, label: helped && info.title ? info.title : key, description: helped ? info.description : undefined, standard: info.defined, candidates: info.candidates ?? [], value, warnings };
   }
 
   function toDisplayFields(component: DataComponent, record: Readonly<Record<string, unknown>>, scope: STACFieldScope, skipKeys: readonly string[] = [], prefix = ''): DisplayField[] {
@@ -90,18 +92,4 @@ export function createDisplayFields(locale: string) {
     });
   }
   return { toDisplayField, toDisplayFields, toDisplayAssets };
-}
-
-export function isComplexValue(value: unknown): boolean {
-  return isRecord(value) || (Array.isArray(value) && value.some(item => typeof item === 'object' && item !== null));
-}
-
-export function formatValue(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === null) return 'null';
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value) && value.every(item => item === null || ['boolean', 'number', 'string'].includes(typeof item))) {
-    return value.map(item => item === null ? 'null' : String(item)).join(', ');
-  }
-  return JSON.stringify(value, null, 2) ?? '';
 }

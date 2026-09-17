@@ -1,0 +1,178 @@
+<script setup lang="ts">
+import { ChevronDown } from '@lucide/vue';
+import { computed, ref } from 'vue';
+import { browserHref, isRecord } from '../catalog/display-fields';
+import { messages } from '../i18n';
+
+const props = withDefaults(defineProps<{ value: unknown; depth?: number }>(), { depth: 0 });
+
+type Kind = 'empty' | 'link' | 'text' | 'scalar' | 'inline-list' | 'link-list' | 'block-list' | 'table' | 'cards' | 'object';
+
+const MAX_TABLE_COLUMNS = 6;
+/** Lists longer than this start collapsed; the toggle reveals the rest. */
+const COLLAPSED_ROWS = 8;
+
+function isScalar(value: unknown): boolean {
+  return value === null || ['boolean', 'number', 'string'].includes(typeof value);
+}
+
+function asLink(value: unknown): string | undefined {
+  return typeof value === 'string' && /^https?:\/\/\S+$/.test(value) ? browserHref(value, value) : undefined;
+}
+
+function kindOf(value: unknown): Kind {
+  if (value === null || value === '' || (Array.isArray(value) && value.length === 0) || (isRecord(value) && Object.keys(value).length === 0)) return 'empty';
+  if (Array.isArray(value)) {
+    if (value.every(isRecord)) return columnsOf(value).length <= MAX_TABLE_COLUMNS && value.length > 1 ? 'table' : 'cards';
+    if (value.every(isScalar)) {
+      if (value.every(item => asLink(item))) return 'link-list';
+      return value.some(item => typeof item === 'string' && (item.length > 40 || item.includes('\n'))) ? 'block-list' : 'inline-list';
+    }
+    return 'block-list';
+  }
+  if (isRecord(value)) return 'object';
+  if (asLink(value)) return 'link';
+  return typeof value === 'string' ? 'text' : 'scalar';
+}
+
+/** Union of keys in first-appearance order, so a sparse column still lines up across rows. */
+function columnsOf(rows: readonly Record<string, unknown>[]): string[] {
+  const columns: string[] = [];
+  for (const row of rows) for (const key of Object.keys(row)) if (!columns.includes(key)) columns.push(key);
+  return columns;
+}
+
+function scalarText(value: unknown): string {
+  if (value === null) return 'null';
+  if (value === '') return '∅';
+  return String(value);
+}
+
+const kind = kindOf(props.value);
+const rows = kind === 'table' || kind === 'cards' ? props.value as Record<string, unknown>[] : [];
+const columns = kind === 'table' ? columnsOf(rows) : [];
+const items = kind === 'link-list' || kind === 'block-list' ? props.value as unknown[] : [];
+const total = Math.max(rows.length, items.length);
+const expanded = ref(false);
+const collapsible = total > COLLAPSED_ROWS;
+const visibleRows = computed(() => collapsible && !expanded.value ? rows.slice(0, COLLAPSED_ROWS) : rows);
+const visibleItems = computed(() => collapsible && !expanded.value ? items.slice(0, COLLAPSED_ROWS) : items);
+const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer : messages.browser.showAll).replace('{shown}', String(COLLAPSED_ROWS)).replace('{total}', String(total)));
+</script>
+
+<template>
+  <span v-if="kind === 'empty'" class="value-empty">{{ Array.isArray(value) ? '[]' : isRecord(value) ? '{}' : scalarText(value) }}</span>
+  <a v-else-if="kind === 'link'" :href="asLink(value)" rel="noreferrer" target="_blank">{{ value }}</a>
+  <span v-else-if="kind === 'text'" class="value-text">{{ value }}</span>
+  <span v-else-if="kind === 'scalar'" class="value-scalar">{{ scalarText(value) }}</span>
+  <span v-else-if="kind === 'inline-list'" class="value-inline-list">
+    <template v-for="(item, index) of (value as unknown[])" :key="index"><template v-if="index > 0">, </template><span :class="typeof item === 'string' ? 'value-text' : 'value-scalar'">{{ scalarText(item) }}</span></template>
+  </span>
+  <ul v-else-if="kind === 'link-list'" class="value-list">
+    <li v-for="(item, index) of (visibleItems as string[])" :key="index"><a :href="asLink(item)" rel="noreferrer" target="_blank">{{ item }}</a></li>
+    <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
+  </ul>
+  <ol v-else-if="kind === 'block-list'" class="value-list value-block-list" :class="{ single: total === 1 }">
+    <li v-for="(item, index) of visibleItems" :key="index"><CatalogValue :value="item" :depth="depth + 1" /></li>
+    <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
+  </ol>
+  <div v-else-if="kind === 'table'" class="value-table-wrap">
+    <table class="value-table">
+      <thead><tr><th v-for="column of columns" :key="column" scope="col">{{ column }}</th></tr></thead>
+      <tbody>
+        <tr v-for="(row, index) of visibleRows" :key="index">
+          <td v-for="column of columns" :key="column" :data-key="column">
+            <CatalogValue v-if="column in row" :value="row[column]" :depth="depth + 1" />
+            <span v-else class="value-empty">–</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <button v-if="collapsible" type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button>
+  </div>
+  <ol v-else-if="kind === 'cards'" class="value-list value-cards" :class="{ single: total === 1 }">
+    <li v-for="(row, index) of visibleRows" :key="index"><CatalogValue :value="row" :depth="depth + 1" /></li>
+    <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
+  </ol>
+  <dl v-else class="value-object" :class="{ nested: depth > 0 }">
+    <div v-for="(item, key) of (value as Record<string, unknown>)" :key="key" class="value-entry">
+      <dt>{{ key }}</dt>
+      <dd><CatalogValue :value="item" :depth="depth + 1" /></dd>
+    </div>
+  </dl>
+</template>
+
+<style scoped>
+.value-empty, .value-scalar { font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-small); }
+.value-empty { color: var(--muted); }
+.value-text { white-space: pre-line; overflow-wrap: anywhere; }
+a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
+
+.value-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.35rem; }
+.value-block-list, .value-cards { counter-reset: item; }
+.value-block-list > li, .value-cards > li {
+  position: relative;
+  padding-left: 1.75rem;
+}
+.value-block-list > li::before, .value-cards > li::before {
+  counter-increment: item;
+  content: counter(item);
+  position: absolute;
+  left: 0;
+  top: 0.15rem;
+  min-width: 1.25rem;
+  color: var(--muted);
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-size: var(--font-size-label);
+  text-align: right;
+}
+.value-cards { gap: 0.75rem; }
+.value-cards > li + li { padding-top: 0.75rem; border-top: 1px dashed var(--line); }
+.value-cards > li + li::before { top: 0.9rem; }
+.value-list.single > li { padding-left: 0; }
+.value-list.single > li::before { content: none; }
+
+.value-object { margin: 0; display: grid; gap: 0.4rem; }
+.value-object.nested { padding-left: 0.85rem; border-left: 2px solid var(--line); }
+.value-entry { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: 0.25rem 1rem; align-items: baseline; }
+.value-entry dt { color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-small); font-weight: 500; overflow-wrap: anywhere; }
+.value-entry dd { margin: 0; min-width: 0; }
+
+.value-table-wrap { max-width: 100%; overflow-x: auto; }
+.value-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-ui); }
+.value-table th, .value-table td { padding: 0.45rem 0.75rem 0.45rem 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.value-table th { color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-small); font-weight: 500; white-space: nowrap; }
+.value-table tr:last-child td { border-bottom: 0; }
+.value-table td { min-width: 5rem; }
+
+.value-toggle-row { padding-left: 0 !important; }
+.value-toggle-row::before { content: none !important; }
+.value-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--font-size-ui);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.value-toggle svg { transition: transform 0.2s ease; }
+.value-toggle svg.rotated { transform: rotate(180deg); }
+
+@media (max-width: 48rem) {
+  .value-entry { grid-template-columns: 1fr; gap: 0.15rem; }
+  .value-object { gap: 0.6rem; }
+  .value-table thead { display: none; }
+  .value-table, .value-table tbody, .value-table tr, .value-table td { display: block; }
+  .value-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+  .value-table tr:last-child { border-bottom: 0; }
+  .value-table td { display: grid; grid-template-columns: minmax(4.5rem, max-content) minmax(0, 1fr); gap: 0.15rem 0.75rem; align-items: baseline; padding: 0.15rem 0; border: 0; min-width: 0; }
+  .value-table td::before { content: attr(data-key); color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-label); overflow-wrap: anywhere; }
+}
+</style>

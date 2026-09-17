@@ -527,7 +527,10 @@ test('document field lookup only honours extensions the document declares', asyn
   const undeclared = { type: 'Feature', stacVersion: '1.1.0' };
   const declared = { ...undeclared, stacExtensions: [projection] };
 
-  assert.deepEqual(getSTACDocumentFieldSchemaInfo(undeclared, 'properties', 'proj:code'), { defined: false });
+  assert.deepEqual(getSTACDocumentFieldSchemaInfo(undeclared, 'properties', 'proj:code'), {
+    defined: false,
+    candidates: [{ uri: projection, title: 'Projection Extension v2.0.0' }],
+  });
   assert.equal(getSTACDocumentFieldSchemaInfo(declared, 'properties', 'proj:code').title, 'Projection code');
   assert.equal(getSTACDocumentFieldSchemaInfo(declared, 'asset', 'proj:code').defined, true);
   // Core fields resolve without any declaration, in every scope.
@@ -543,6 +546,22 @@ test('document field lookup only honours extensions the document declares', asyn
   // Unvendored or malformed declarations are ignored rather than trusted.
   assert.deepEqual(getSTACDocumentFieldSchemaInfo({ ...undeclared, stacExtensions: ['https://example.com/custom/v1.0.0/schema.json', 42] }, 'properties', 'custom:field'), { defined: false });
   assert.deepEqual(getSTACDocumentFieldSchemaInfo(declared, 'properties', 'dataset'), { defined: false });
+});
+
+test('undefined fields name the vendored extensions that define them', async () => {
+  const { findExtensionsDefiningField, getSTACDocumentFieldSchemaInfo } = await import('../dist/metadata.js');
+  const context = { type: 'Feature', stacVersion: '1.1.0' };
+  const fileInfo = { uri: 'https://stac-extensions.github.io/file/v2.1.0/schema.json', title: 'File Info Extension v2.1.0' };
+
+  assert.deepEqual(getSTACDocumentFieldSchemaInfo(context, 'asset', 'file:size'), { defined: false, candidates: [fileInfo] });
+  assert.deepEqual(getSTACDocumentFieldSchemaInfo(context, 'asset', 'zenodo:checksum'), { defined: false });
+  // `description` is core, so it is defined and never gets candidates even though CF lists it too.
+  assert.equal(getSTACDocumentFieldSchemaInfo(context, 'asset', 'description').candidates, undefined);
+  // Once declared, the field is defined and the candidate list disappears.
+  assert.equal(getSTACDocumentFieldSchemaInfo({ ...context, stacExtensions: [fileInfo.uri] }, 'asset', 'file:size').defined, true);
+  // Repeated lookups reuse the same cached array.
+  assert.equal(findExtensionsDefiningField('file:size'), findExtensionsDefiningField('file:size'));
+  assert.ok(findExtensionsDefiningField('published').some(candidate => candidate.title === 'Timestamps Extension v1.1.0'));
 });
 
 function extensionSchema(id, prefix, field) {

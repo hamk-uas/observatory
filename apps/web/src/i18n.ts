@@ -36,6 +36,7 @@ export interface UiMessages {
     nonStandard: string;
     nonStandardField: string;
     nonStandardFields: string;
+    undeclaredExtension: string;
     openTreeNode: string;
     openJson: string;
     properties: string;
@@ -47,6 +48,8 @@ export interface UiMessages {
     schemaWarnings: string;
     schemaWarningRaw: string;
     searching: string;
+    showAll: string;
+    showFewer: string;
     showLess: string;
     showMore: string;
     source: string;
@@ -124,6 +127,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       nonStandard: 'Non-standard',
       nonStandardField: 'Neither STAC core nor an extension declared in stac_extensions defines this field. It is shown with its raw key.',
       nonStandardFields: 'Non-standard fields',
+      undeclaredExtension: 'A field of this name is defined by an extension that is not declared in stac_extensions:',
       openTreeNode: 'Open STAC node',
       openJson: 'Open JSON',
       properties: 'Properties',
@@ -135,6 +139,8 @@ const uiMessages: Record<Locale, UiMessages> = {
       schemaWarnings: 'Schema warnings',
       schemaWarningRaw: 'Values with warnings are shown exactly as loaded, without schema help for that field.',
       searching: 'Searching the full catalog...',
+      showAll: 'Show all {total}',
+      showFewer: 'Show first {shown}',
       showLess: 'Show less',
       showMore: 'Read more',
       source: 'Source URL',
@@ -216,6 +222,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       nonStandard: 'Ei-standardi',
       nonStandardField: 'Tätä kenttää ei määrittele STAC-ydin eikä mikään stac_extensions-kentässä ilmoitettu laajennus. Se näytetään raakana avaimena.',
       nonStandardFields: 'Ei-standardit kentät',
+      undeclaredExtension: 'Tämännimisen kentän määrittelee laajennus, jota ei ole ilmoitettu stac_extensions-kentässä:',
       openTreeNode: 'Avaa STAC-solmu',
       openJson: 'Avaa JSON',
       properties: 'Properties',
@@ -227,6 +234,8 @@ const uiMessages: Record<Locale, UiMessages> = {
       schemaWarnings: 'Skeemavaroitukset',
       schemaWarningRaw: 'Varoituksen sisältävät arvot näytetään sellaisina kuin ne ladattiin ilman kyseisen kentän skeemaohjeita.',
       searching: 'Haetaan koko katalogista...',
+      showAll: 'Näytä kaikki {total}',
+      showFewer: 'Näytä {shown} ensimmäistä',
       showLess: 'Näytä vähemmän',
       showMore: 'Lue lisää',
       source: 'Lähdeosoite',
@@ -308,6 +317,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       nonStandard: 'Icke-standard',
       nonStandardField: 'Varken STAC-kärnan eller något tillägg som deklarerats i stac_extensions definierar det här fältet. Det visas med sin råa nyckel.',
       nonStandardFields: 'Icke-standardfält',
+      undeclaredExtension: 'Ett fält med det här namnet definieras av ett tillägg som inte deklarerats i stac_extensions:',
       openTreeNode: 'Öppna STAC-nod',
       openJson: 'Öppna JSON',
       properties: 'Properties',
@@ -319,6 +329,8 @@ const uiMessages: Record<Locale, UiMessages> = {
       schemaWarnings: 'Schemavarningar',
       schemaWarningRaw: 'Värden med varningar visas exakt som de lästes in, utan schemahjälp för det fältet.',
       searching: 'Söker i hela katalogen...',
+      showAll: 'Visa alla {total}',
+      showFewer: 'Visa de första {shown}',
       showLess: 'Visa mindre',
       showMore: 'Läs mer',
       source: 'Käll-URL',

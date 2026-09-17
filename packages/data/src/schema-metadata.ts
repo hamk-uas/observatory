@@ -2,6 +2,7 @@ import {
     getComponentSchemaUri,
     getFieldGroupSchemaUris,
     getSchemaVersionRoot,
+    getVendoredExtensionUris,
     isRegisteredSchemaUri,
     resolveSchemaNode,
 } from './schema-registry.js';
@@ -23,9 +24,19 @@ export interface STACSchemaContext {
     readonly stacExtensions?: unknown;
 }
 
+/** A vendored extension that defines a field the document did not declare an extension for. */
+export interface STACExtensionCandidate {
+    /** Schema URI as it would appear in `stac_extensions`. */
+    readonly uri: string;
+    /** Schema title with the version appended, e.g. "File Info Extension v2.1.0". */
+    readonly title: string;
+}
+
 export interface STACFieldSchemaInfo extends STACSchemaInfo {
-    /** True when STAC core for this version or a declared, vendored extension defines the field. */
+    /** True when STAC core for this version or a declared, resolved extension defines the field. */
     readonly defined: boolean;
+    /** For undefined fields: vendored extensions that define a field of this name (possibly forgotten declarations). */
+    readonly candidates?: readonly STACExtensionCandidate[];
 }
 
 type LocalizedText = {
@@ -57,6 +68,7 @@ const componentFieldCache = new Map<string, Map<string, PropertyEntry>>();
 const versionFieldCache = new Map<string, Map<string, PropertyEntry>>();
 const assetFieldCache = new Map<string, Map<string, PropertyEntry>>();
 const extensionFieldCache = new Map<string, Map<string, PropertyEntry>>();
+const candidateCache = new Map<string, readonly STACExtensionCandidate[]>();
 
 function isSchemaObject(value: unknown): value is JSONSchema {
     return typeof value === 'object' && value !== null;
@@ -202,6 +214,30 @@ function getDeclaredExtensionUris(stacExtensions: unknown): string[] {
         : [];
 }
 
+function extensionTitle(uri: string): string {
+    const title = resolveNode(uri)?.title ?? uri;
+    const version = /\/(v\d+(?:\.\d+)*(?:-[\w.]+)?)\//.exec(uri)?.[1];
+    return version ? `${title} ${version}` : title;
+}
+
+/**
+ * Vendored extensions that define a field of this name, whatever the document declares. Meant for
+ * undefined fields: a hit usually means the producer forgot to list the extension. Computed once per
+ * field name for the session; the per-extension field indexes are shared with the label lookup.
+ */
+export function findExtensionsDefiningField(fieldKey: string): readonly STACExtensionCandidate[] {
+    const cached = candidateCache.get(fieldKey);
+    if (cached) {
+        return cached;
+    }
+
+    const candidates = getVendoredExtensionUris()
+        .filter((uri) => getExtensionFields(uri).has(fieldKey))
+        .map((uri) => ({ uri, title: extensionTitle(uri) }));
+    candidateCache.set(fieldKey, candidates);
+    return candidates;
+}
+
 // Single extraction point for displayable schema text; selects a locale from the vendored `x-i18n`
 // annotation and falls back to the canonical English `title`/`description`.
 function readSchemaInfo(node: JSONSchema, locale?: string): STACSchemaInfo | undefined {
@@ -263,5 +299,6 @@ export function getSTACDocumentFieldSchemaInfo(
         }
     }
 
-    return { defined: false };
+    const candidates = findExtensionsDefiningField(fieldKey);
+    return candidates.length ? { defined: false, candidates } : { defined: false };
 }

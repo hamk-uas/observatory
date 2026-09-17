@@ -110,6 +110,13 @@ export function getRegisteredSchema(uri: string): unknown {
     return schemaByUri.get(normalizeSchemaUri(uri));
 }
 
+const CORE_SCHEMA_HOSTS = new Set(['schemas.stacspec.org', 'geojson.org', 'proj.org']);
+
+/** Vendored extension schemas, i.e. every vendored schema that is not STAC core or one of its dependencies. */
+export function getVendoredExtensionUris(): readonly string[] {
+    return stacSchemaEntries.map((entry) => entry.uri).filter((uri) => !CORE_SCHEMA_HOSTS.has(new URL(uri).hostname));
+}
+
 export function resolveSchemaNode(uri: string): unknown {
     const url = new URL(uri);
     const pointer = decodeURIComponent(url.hash.slice(1));

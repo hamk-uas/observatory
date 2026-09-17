@@ -245,6 +245,7 @@ const selectedSummaryFields = computed<DisplayField[]>(() => {
       key: 'sourceHref',
       label: messages.browser.source,
       standard: true,
+      candidates: [],
       value: selectedComponent.value.href,
       href: browserHref(selectedComponent.value.href, selectedComponent.value.href),
       warnings: [],
