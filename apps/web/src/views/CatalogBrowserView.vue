@@ -8,6 +8,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
+import CatalogMap from '../components/CatalogMap.vue';
 import { componentTitle as getComponentTitle, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
 import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getString,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayWarning } from '../catalog/display-fields';
@@ -213,6 +214,8 @@ const selectedSchemaInfo = computed(() => selectedComponent.value
   : undefined);
 
 const selectedTitle = computed(() => selectedComponent.value ? getComponentTitle(selectedComponent.value) : '');
+const selectedRecord = computed(() => selectedComponent.value ? getComponentRecord(selectedComponent.value) : undefined);
+const selectedAssetRecords = computed(() => isRecord(selectedRecord.value?.assets) ? selectedRecord.value.assets : {});
 const selectedComponentIconHref = computed(() => getComponentIconHref(selectedComponent.value));
 
 const selectedDescription = computed(() => {
@@ -500,6 +503,8 @@ watch(() => route.query.node, value => {
             </div>
           </header>
 
+          <CatalogMap :record="selectedRecord" :label="selectedTitle" />
+
           <div class="detail-tabs" role="tablist" :aria-label="messages.browser.details" @keydown="moveTab">
             <button v-for="tab of tabs" :id="`tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="`panel-${tab.key}`" :tabindex="activeTab === tab.key ? 0 : -1" @click="activeTab = tab.key">
               <component :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }}<span v-if="tab.count !== null" class="count">{{ tab.count }}</span>
@@ -595,6 +600,7 @@ watch(() => route.query.node, value => {
                   <a v-if="asset.href" class="utility-button" :href="asset.href" rel="noreferrer" target="_blank"><ArrowDownToLine :size="16" aria-hidden="true" />{{ messages.browser.download }}</a>
                 </div>
                 <p v-if="asset.roles.length > 0" class="asset-roles">{{ asset.roles.join(', ') }}</p>
+                <CatalogMap :record="selectedAssetRecords[asset.key]" :inherited="selectedRecord" :label="asset.title ?? asset.key" />
                 <CatalogFieldList v-if="asset.fields.length" :fields="asset.fields" />
               </article>
             </div>
@@ -916,6 +922,15 @@ watch(() => route.query.node, value => {
 
 .detail-header {
   padding: 1.5rem 2.25rem 1.25rem;
+}
+
+.browser-details > .catalog-map {
+  width: calc(100% - 4.5rem);
+  margin: 0 2.25rem 1.25rem;
+}
+
+@media (max-width: 48rem) {
+  .browser-details > .catalog-map { width: calc(100% - 2rem); margin-inline: 1rem; }
 }
 
 .detail-toolbar {

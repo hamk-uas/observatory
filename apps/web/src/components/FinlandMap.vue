@@ -9,7 +9,7 @@ import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import ImageStatic from 'ol/source/ImageStatic';
-import TileWMS from 'ol/source/TileWMS';
+import { createBlueMarbleSource } from './blue-marble';
 import VectorSource from 'ol/source/Vector';
 import Stroke from 'ol/style/Stroke';
 import Style from 'ol/style/Style';
@@ -57,17 +57,7 @@ onMounted(async () => {
     controls: [new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' })],
     layers: [
       new TileLayer({
-        source: new TileWMS({
-          attributions: 'Blue Marble Next Generation courtesy NASA GIBS/ESDIS/Earth Observatory',
-          params: {
-            FORMAT: 'image/jpeg',
-            LAYERS: 'BlueMarble_NextGeneration',
-            TILED: true,
-            VERSION: '1.3.0',
-          },
-          projection: 'EPSG:4326',
-          url: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
-        }),
+        source: createBlueMarbleSource(),
       }),
       rasterLayer,
       new VectorLayer({

@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 
+vi.mock('../src/components/CatalogMap.vue', () => ({ default: { props: ['record', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
+
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it('opens an item, preserves a compact bookmark, and renders malformed assets', async () => {
