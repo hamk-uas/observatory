@@ -59,6 +59,7 @@ export interface UiMessages {
   catalogCta: string;
   catalogDescription: string;
   caseLabel: string;
+  observationLabel: string;
   thematicsLabel: string;
   dataViewerPlaceholder: string;
   intro: {
@@ -92,6 +93,7 @@ export interface UiMessages {
   methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
   chart: { title: string; description: string; loading: string; error: string; missing: string };
+  observation: { description: string; placeholderNote: string; siteNotes: Record<'Pallas' | 'Hyytiälä' | 'Värriö', string> };
   grid: {
     legendVariable: string;
   };
@@ -150,6 +152,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     catalogCta: 'Browse the full STAC catalog',
     catalogDescription: 'HIKET STAC is the project\'s standards-based SpatioTemporal Asset Catalog publication layer. It organizes HIKET metadata as linked STAC Catalogs, Collections, Items, and assets so datasets from the University of Helsinki, the Finnish Meteorological Institute, and Luke can be published and traversed through one interoperable structure.',
     caseLabel: 'CASE',
+    observationLabel: 'OBSERVATION',
     thematicsLabel: 'Thematic views',
     dataViewerPlaceholder:
       'The interactive data viewer for this thematic view is under construction.',
@@ -189,6 +192,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       hamk: 'Website: HAMK',
     },
     chart: { title: 'Annual net CO₂ flux · Finland (placeholder data)', description: 'The yearly totals show the modelled balance between carbon dioxide (CO₂) released by Finland’s land areas and CO₂ taken up from the atmosphere. Positive values mean a net release; negative values mean a net uptake, or carbon sink. Values are in million tonnes of CO₂ per year (Mt CO₂/a). These placeholder data are for demonstration, not official national estimates.', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
+    observation: { description: 'These in-situ measurements show how atmospheric carbon dioxide varies at a Finnish observation site over time. Daily means smooth short-term fluctuations while retaining seasonal patterns that can help connect local conditions with broader carbon-cycle research.', placeholderNote: 'This explanatory text is an AI-generated placeholder.', siteNotes: { Pallas: 'The Pallas series represents a northern atmospheric station in a high-latitude landscape.', 'Hyytiälä': 'The Hyytiälä series represents measurements from a forest research environment in southern Finland.', 'Värriö': 'The Värriö series represents a northern forest station close to the Arctic Circle.' } },
     grid: {
       legendVariable: 'Net CO₂ flux',
     },
@@ -245,6 +249,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     catalogCta: 'Selaa koko STAC-katalogia',
     catalogDescription: 'HIKET STAC on hankkeen standardipohjainen SpatioTemporal Asset Catalog -julkaisukerros. Se jäsentää HIKETin metatiedot linkittyviksi STAC-katalogeiksi, kokoelmiksi, kohteiksi ja resursseiksi, jotta Helsingin yliopiston, Ilmatieteen laitoksen ja Luken aineistot voidaan julkaista ja selata yhtenä yhteentoimivana rakenteena.',
     caseLabel: 'CASE',
+    observationLabel: 'HAVAINTO',
     thematicsLabel: 'Teemanäkymät',
     dataViewerPlaceholder:
       'Tämän teeman interaktiivinen katselin on rakenteilla.',
@@ -284,6 +289,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       hamk: 'Sivuston toteutus: HAMK',
     },
     chart: { title: 'Vuotuinen CO₂-nettovuo · Suomi (placeholder data)', description: 'Vuosisummat kuvaavat mallinnettua tasetta Suomen maa-alueilta vapautuvan ja ilmakehästä sitoutuvan hiilidioksidin (CO₂) välillä. Positiivinen arvo tarkoittaa nettopäästöä, negatiivinen arvo nettosidontaa eli hiilinielua. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia arvioita.', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
+    observation: { description: 'Nämä in situ -mittaukset näyttävät ilmakehän hiilidioksidin vaihtelua suomalaisella havaintoasemalla ajan kuluessa. Päiväkeskiarvot tasoittavat lyhytaikaista vaihtelua ja säilyttävät vuodenaikojen vaihtelun.', placeholderNote: 'Tämä selittävä teksti on tekoälyn tuottama paikkateksti.', siteNotes: { Pallas: 'Pallaksen sarja kuvaa pohjoisen, korkeiden leveysasteiden ilmakehähavaintoja.', 'Hyytiälä': 'Hyytiälän sarja kuvaa Etelä-Suomen metsäisessä tutkimusympäristössä tehtyjä mittauksia.', 'Värriö': 'Värriön sarja kuvaa napapiirin läheisyydessä sijaitsevan pohjoisen metsäaseman mittauksia.' } },
     grid: {
       legendVariable: 'CO₂-nettovuo',
     },
@@ -340,6 +346,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     catalogCta: 'Bläddra i hela STAC-katalogen',
     catalogDescription: 'HIKET STAC är projektets standardbaserade publiceringslager för SpatioTemporal Asset Catalog. Det organiserar HIKETs metadata som länkade STAC-kataloger, samlingar, objekt och resurser så att dataset från Helsingfors universitet, Meteorologiska institutet och Luke kan publiceras och följas i en gemensam interoperabel struktur.',
     caseLabel: 'CASE',
+    observationLabel: 'OBSERVATION',
     thematicsLabel: 'Tematiska vyer',
     dataViewerPlaceholder:
       'Den interaktiva datavisaren för denna tematiska vy är under uppbyggnad.',
@@ -379,6 +386,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       hamk: 'Webbplats: HAMK',
     },
     chart: { title: 'Årligt nettoflöde av CO₂ · Finland (placeholder data)', description: 'Årssummorna visar den modellerade balansen mellan koldioxid (CO₂) som släpps ut från Finlands landområden och CO₂ som tas upp från atmosfären. Positiva värden betyder nettoutsläpp; negativa värden betyder nettoupptag, eller en kolsänka. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Dessa exempeldata är avsedda för demonstration, inte som officiella nationella uppskattningar.', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
+    observation: { description: 'Dessa in situ-mätningar visar hur koldioxid i atmosfären varierar vid en finländsk observationsplats över tid. Dygnsmedelvärden jämnar ut kortvariga variationer och behåller säsongsmönster.', placeholderNote: 'Denna förklarande text är en AI-genererad platshållare.', siteNotes: { Pallas: 'Pallas-serien representerar en nordlig atmosfärstation i ett landskap på hög latitud.', 'Hyytiälä': 'Hyytiälä-serien representerar mätningar från en skoglig forskningsmiljö i södra Finland.', 'Värriö': 'Värriö-serien representerar en nordlig skogsstation nära polcirkeln.' } },
     grid: {
       legendVariable: 'Netto-CO₂-flöde',
     },

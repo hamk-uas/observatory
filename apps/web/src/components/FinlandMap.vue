@@ -11,17 +11,23 @@ import VectorLayer from 'ol/layer/Vector';
 import ImageStatic from 'ol/source/ImageStatic';
 import TileWMS from 'ol/source/TileWMS';
 import VectorSource from 'ol/source/Vector';
+import Feature from 'ol/Feature';
+import Point from 'ol/geom/Point';
+import CircleStyle from 'ol/style/Circle';
 import Stroke from 'ol/style/Stroke';
 import Style from 'ol/style/Style';
 import Fill from 'ol/style/Fill';
 import View from 'ol/View';
+import { fromLonLat } from 'ol/proj';
 import proj4 from 'proj4';
 import { mountBlurHalo, type BlurHalo } from '@observatory/blur-halo';
 import { assetHref } from '../site-links';
 import type { GridRaster } from '../viewer/useCarbonBalanceGrid';
 import './map-controls.css';
 
-const props = defineProps<{ raster?: GridRaster | null; padding?: number[] }>();
+export interface MapMarker { id: string; label: string; coordinates: readonly [number, number] }
+const props = defineProps<{ raster?: GridRaster | null; padding?: number[]; markers?: readonly MapMarker[]; selectedMarkerId?: string }>();
+const emit = defineEmits<{ 'select-marker': [id: string] }>();
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
@@ -29,6 +35,8 @@ let attributionHalo: BlurHalo | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let fitBorders: (() => void) | undefined;
 const rasterLayer = new ImageLayer({ opacity: 1.0 });
+const markerSource = new VectorSource();
+const markerLayer = new VectorLayer({ source: markerSource });
 
 function applyRaster(raster: GridRaster | null | undefined) {
   rasterLayer.setSource(raster ? new ImageStatic({
@@ -41,6 +49,22 @@ function applyRaster(raster: GridRaster | null | undefined) {
 
 watch(() => props.raster, applyRaster, { immediate: true });
 watch(() => props.padding, () => fitBorders?.());
+function applyMarkers() {
+  markerSource.clear();
+  for (const marker of props.markers ?? []) {
+    const feature = new Feature(new Point(fromLonLat([...marker.coordinates], 'EPSG:3067')));
+    feature.setId(marker.id);
+    feature.setStyle(new Style({
+      image: new CircleStyle({
+        radius: marker.id === props.selectedMarkerId ? 8 : 6,
+        fill: new Fill({ color: marker.id === props.selectedMarkerId ? '#b2182b' : '#2166ac' }),
+        stroke: new Stroke({ color: '#fff', width: 2 }),
+      }),
+    }));
+    markerSource.addFeature(feature);
+  }
+}
+watch(() => [props.markers, props.selectedMarkerId], applyMarkers, { immediate: true });
 
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
@@ -70,6 +94,7 @@ onMounted(async () => {
         }),
       }),
       rasterLayer,
+      markerLayer,
       new VectorLayer({
         className: 'vector-layer',
         source: borderSource,
@@ -81,6 +106,13 @@ onMounted(async () => {
     ],
     target: mapTarget.value,
     view,
+  });
+  map.on('singleclick', event => {
+    map?.forEachFeatureAtPixel(event.pixel, feature => {
+      const id = feature.getId();
+      if (typeof id === 'string') emit('select-marker', id);
+      return feature;
+    }, { layerFilter: layer => layer === markerLayer });
   });
 
   const attribution = mapTarget.value?.querySelector<HTMLElement>('.ol-attribution');

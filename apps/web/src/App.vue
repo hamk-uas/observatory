@@ -80,6 +80,10 @@ const localeLinks = computed(() =>
   })),
 );
 
+const seriesViewer = computed(() => route.name === 'data-viewer'
+  && (route.params.thematicId === 'national-carbon-balance'
+    || thematics.find(thematic => thematic.id === route.params.thematicId)?.kind === 'observation'));
+
 const logoSizeRef = 120;
 
 function computeLogoSize(w: number, h: number, mainH: number | undefined = undefined, ref = logoSizeRef) {
@@ -150,7 +154,7 @@ const navItems: NavItem[] = [
 </script>
 
 <template>
-  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer', 'app-series': route.name === 'data-viewer' && route.params.thematicId === 'national-carbon-balance' }">
+  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer', 'app-series': seriesViewer }">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
         <img class="brand-mark" :src="assetHref('/images/hiket-frieze-with-baseline.svg')" alt="" aria-hidden="true" />

@@ -4,11 +4,27 @@ export interface Thematic {
   description: Record<Locale, string>;
   featured: boolean;
   id: string;
-  image: string;
+  image?: string;
+  kind?: 'case' | 'observation';
   title: Record<Locale, string>;
 }
 
 export const thematics: Thematic[] = [
+  {
+    description: {
+      en: 'Daily carbon dioxide measurements from Finnish observation sites.',
+      fi: 'Suomalaisten havaintoasemien päivittäiset hiilidioksidimittaukset.',
+      sv: 'Dagliga koldioxidmätningar från finländska observationsplatser.',
+    },
+    featured: false,
+    id: 'in-situ-measurements',
+    kind: 'observation',
+    title: {
+      en: 'In-situ measurements',
+      fi: 'In situ -mittaukset',
+      sv: 'In situ-mätningar',
+    },
+  },
   {
     description: {
       en: 'The national carbon balance of land areas in Finland.',

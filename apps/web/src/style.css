@@ -15,6 +15,7 @@
   --navy: #1c2440;
   --navy-soft: #2b3557;
   --green: #467535;
+  --observation: #b2182b;
   --green-deep: #2f5327;
   --green-tint: color-mix(in srgb, var(--green) 8%, white);
   --green-selected: color-mix(in srgb, var(--green) 15%, white);

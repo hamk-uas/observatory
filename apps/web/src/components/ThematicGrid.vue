@@ -16,7 +16,8 @@ const cases = thematics.filter((thematic) => !thematic.featured);
       :to="{ name: 'data-viewer', params: { thematicId: thematic.id } }"
     >
       <div class="card-image-wrap">
-        <img :src="assetHref(thematic.image)" alt="" class="card-image" />
+        <img v-if="thematic.image" :src="assetHref(thematic.image)" alt="" class="card-image" />
+        <div v-else class="card-image card-image-placeholder" aria-hidden="true"></div>
       </div>
       <span class="card-label">{{ thematic.title[locale] }}</span>
     </RouterLink>
@@ -29,10 +30,11 @@ const cases = thematics.filter((thematic) => !thematic.featured);
         :to="{ name: 'data-viewer', params: { thematicId: thematic.id } }"
       >
         <div class="card-image-wrap">
-          <img :src="assetHref(thematic.image)" alt="" class="card-image" />
+          <img v-if="thematic.image" :src="assetHref(thematic.image)" alt="" class="card-image" />
+          <div v-else class="card-image card-image-placeholder" aria-hidden="true"></div>
         </div>
         <span class="card-label">
-          <span class="case-chip">{{ messages.caseLabel }}</span>
+          <span class="case-chip" :class="{ 'observation-chip': thematic.kind === 'observation' }">{{ thematic.kind === 'observation' ? messages.observationLabel : messages.caseLabel }}</span>
           {{ thematic.title[locale] }}
         </span>
       </RouterLink>
@@ -125,6 +127,7 @@ const cases = thematics.filter((thematic) => !thematic.featured);
   object-fit: cover;
   transition: transform 300ms ease;
 }
+.card-image-placeholder { background: linear-gradient(135deg, #7f8995, #2166ac); }
 
 .card:hover .card-image {
   transform: scale(1.04);
@@ -168,6 +171,7 @@ const cases = thematics.filter((thematic) => !thematic.featured);
   text-transform: uppercase;
   text-shadow: none;
 }
+.observation-chip { background: var(--observation); }
 
 .catalog-cta {
   justify-self: center;

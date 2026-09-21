@@ -15,6 +15,7 @@
     "@lucide/vue": "^1.41.0",
     "@observatory/blur-halo": "workspace:*",
     "@observatory/data": "workspace:*",
+    "fflate": "^0.8.3",
     "naive-ui": "^2.45.3",
     "ol": "^10.10.0",
     "proj4": "^2.22.0",

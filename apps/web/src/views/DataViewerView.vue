@@ -12,6 +12,8 @@ import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 import { useCarbonBalanceGrid } from '../viewer/useCarbonBalanceGrid';
 import { useAnnualCO2Series } from '../viewer/useAnnualCO2Series';
+import { useObservationSeries, useObservationSites, type ObservationSite } from '../viewer/observations';
+import DailyObservationChart from '../components/DailyObservationChart.vue';
 import { createLocalCatalog } from '../viewer/local-catalog';
 import { clipColor, divergingColor } from '../viewer/colormap';
 
@@ -26,7 +28,7 @@ const chartSection = ref<HTMLElement | null>(null);
 const themeController = ref<HTMLElement | null>(null);
 const chartQuery = window.matchMedia('(min-width: 72rem) and (min-height: 46rem) and (min-aspect-ratio: 6/5)');
 const wideChart = ref(chartQuery.matches);
-const chartOverlay = computed(() => showGrid.value && wideChart.value);
+const chartOverlay = computed(() => showChart.value && wideChart.value);
 const mapPadding = ref<number[]>();
 const thematicRoom = ref(0);
 const chartTop = ref(0);
@@ -57,11 +59,16 @@ const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id =
 const activeThematic = computed(() => thematics[activeIndex.value]);
 const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
 const showGrid = computed(() => activeThematic.value?.id === 'national-carbon-balance');
+const showObservations = computed(() => activeThematic.value?.kind === 'observation');
 const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
+const { state: observationSites } = useObservationSites(showObservations);
+const selectedObservation = ref<ObservationSite | null>(null);
+const { state: observationSeries, selectedSeries: selectedObservationSeries, retry: retryObservationSeries } = useObservationSeries(selectedObservation);
+const showChart = computed(() => showGrid.value || (showObservations.value && selectedObservation.value !== null));
 const viewerTop = ref(0);
 /** Gradient band at the map's bottom edge, and the map strip left visible above the chart. */
 const sectionPeek = 48;
-const mapPeek = computed(() => showGrid.value && !chartOverlay.value ? sectionPeek : 0);
+const mapPeek = computed(() => showChart.value && !chartOverlay.value ? sectionPeek : 0);
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
 const legendClip = { above: `rgb(${clipColor.above.join(' ')})`, below: `rgb(${clipColor.below.join(' ')})` };
 const legendNumber = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
@@ -218,6 +225,19 @@ function goTo(index: number) {
   if (thematic) void router.push({ name: 'data-viewer', params: { thematicId: thematic.id } });
 }
 
+function selectObservation(id: string) {
+  selectedObservation.value = observationSites.sites.find(site => site.id === id) ?? null;
+}
+
+watch([showObservations, () => observationSites.sites], ([shown, sites]) => {
+  if (!shown) {
+    selectedObservation.value = null;
+    return;
+  }
+  // Reselect from the cached site list when returning via the thematic arrows.
+  if (!selectedObservation.value) selectedObservation.value = sites[0] ?? null;
+});
+
 watch(activeIndex, async index => {
   await nextTick();
   if (index !== nearestIndex()) scrollToIndex(index, 'smooth');
@@ -272,10 +292,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="viewer-layout" :class="{ 'chart-overlay': chartOverlay, 'selectors-aside': selectorsAside }" :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${mapPeek}px`, '--thematic-room': `${thematicRoom}px`, '--chart-top': `${chartTop}px`, '--map-height': mapHeight === undefined ? '100svh' : `${mapHeight}px`, '--map-min': mapMinimum === undefined ? '22rem' : `${mapMinimum}px` }">
-  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showGrid }">
+  <section ref="viewer" class="viewer" tabindex="-1" :class="{ 'viewer-workspace': activeIndex !== -1, 'has-chart': showChart }">
     <template v-if="activeIndex !== -1">
-      <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" />
-      <div v-if="showGrid" class="map-fade" aria-hidden="true"></div>
+      <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" :markers="showObservations ? observationSites.sites : []" :selected-marker-id="selectedObservation?.id" @select-marker="selectObservation" />
+      <div v-if="showChart" class="map-fade" aria-hidden="true"></div>
       <section ref="themeController" class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
         <BlurHalo :source="themeController" />
         <div class="theme-card" data-blur-halo="ignore">
@@ -297,11 +317,12 @@ onBeforeUnmount(() => {
             :aria-current="index === activeIndex ? 'page' : undefined"
             :aria-hidden="index !== activeIndex"
           >
-            <img :src="assetHref(thematic.image)" alt="" class="panel-image" />
+            <img v-if="thematic.image" :src="assetHref(thematic.image)" alt="" class="panel-image" />
+            <div v-else class="panel-image panel-image-placeholder" aria-hidden="true"></div>
             <span class="ai-watermark" aria-hidden="true">AI</span>
             <div class="panel-overlay" />
             <h1 class="panel-title">
-              <span v-if="!thematic.featured" class="case-chip">{{ messages.caseLabel }}</span>
+              <span v-if="!thematic.featured" class="case-chip" :class="{ 'observation-chip': thematic.kind === 'observation' }">{{ thematic.kind === 'observation' ? messages.observationLabel : messages.caseLabel }}</span>
               <button class="thematic-toggle" type="button" :tabindex="index === activeIndex ? 0 : -1" :aria-expanded="thematicExpanded" :aria-controls="thematicContentId" :title="thematicExpanded ? messages.browser.showLess : messages.browser.showMore" @click="thematicExpanded = !thematicExpanded">
                 <span>{{ thematic.title[locale] }}</span>
                 <ChevronDown :size="20" :class="{ 'is-expanded': thematicExpanded }" aria-hidden="true" />
@@ -351,7 +372,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div
-        v-if="showGrid && desktop"
+        v-if="showChart && desktop"
         class="map-resizer map-control"
         :class="{ 'is-resizing': resizing }"
         role="separator"
@@ -375,6 +396,10 @@ onBeforeUnmount(() => {
   </section>
   <section v-if="showGrid" ref="chartSection" class="chart-section" :aria-label="messages.chart.title">
     <AnnualFluxChart v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
+  </section>
+  <section v-else-if="showObservations && selectedObservation" ref="chartSection" class="chart-section" aria-label="Daily observation chart">
+    <DailyObservationChart v-if="selectedObservationSeries" :series="observationSeries" :variable="selectedObservationSeries" :site-name="selectedObservation.label" @retry="retryObservationSeries()" />
+    <DailyObservationChart v-else :series="observationSeries" :variable="{ id: 'co2', label: 'CO2', unit: 'ppm', points: [] }" :site-name="selectedObservation.label" @retry="retryObservationSeries()" />
   </section>
   </div>
 </template>
@@ -456,6 +481,7 @@ onBeforeUnmount(() => {
 }
 
 .panel-image { width: 100%; height: 100%; object-fit: cover; }
+.panel-image-placeholder { background: linear-gradient(135deg, #7f8995, #2166ac); }
 .ai-watermark {
   position: absolute;
   top: 50%;
@@ -495,6 +521,7 @@ onBeforeUnmount(() => {
   line-height: 1.2;
   text-shadow: none;
 }
+.observation-chip { background: var(--observation); }
 
 .theme-navigation { display: contents; }
 .thematic-toggle { display: inline-flex; align-items: center; gap: 0.35rem; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; text-shadow: inherit; cursor: pointer; }

@@ -209,9 +209,11 @@ it.each([
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
       const panel = wrapper.find('.panel[aria-current="page"]');
       expect(panel.find('.panel-title').text()).toContain(thematic.title.en);
-      expect(panel.find('.panel-image').attributes('src')).toContain(thematic.image.replace(/^\//, ''));
+      if (thematic.image) expect(panel.find('.panel-image').attributes('src')).toContain(thematic.image.replace(/^\//, ''));
+      else expect(panel.find('.panel-image-placeholder').exists()).toBe(true);
       expect(panel.find('.ai-watermark').text()).toBe('AI');
       expect(panel.find('.case-chip').exists()).toBe(!thematic.featured);
+      if (thematic.kind === 'observation') expect(panel.find('.case-chip').text()).toBe(messages.observationLabel);
       expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2015-01-01T00:00:00.000Z');
       expect(wrapper.findAll('.map')).toHaveLength(1);
       expect(wrapper.find('.map').element).toBe(mapElement);
