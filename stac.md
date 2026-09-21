@@ -2,8 +2,9 @@
 
 In the following, "dashboard" shall refer to any individual Observatory web app including its STAC browser and data viewer services.
 
-Translations shall be supported:
-* STAC field/properties and their descriptions: supported via vendored copies of standard STAC extensions.
+Field help and content translations follow separate policies:
+* **Core field help**: field titles and descriptions come from the vendored STAC core schema for the document's version, with local Finnish/Swedish `x-i18n` annotations and fallback to the original English. JSON field names are never translated.
+* **Extension field help**: only schemas declared in the document's `stac_extensions` and successfully resolved supply field titles and descriptions. Resolution uses pinned vendored copies first, then fetches other declared extensions or versions from allowlisted hosts once per session (see below). Extension help stays in its upstream language; Observatory does not translate extension schemas or invent missing titles/descriptions. Fields without a schema title retain their raw key.
 * Values: natural-language content (titles, descriptions, Classification class `title`s) is translated by whoever owns the text, in both the primary and the navigation STAC (see [below](#two-catalogs-primary-and-navigation)), using the Language extension: one document per language linked with `rel: "alternate"` + `hreflang`. Identifiers (`id`, asset keys, class `name`, variable names) are never translated. No inline translation fields are used.
 
 The following STAC standards shall be supported by the dashboard:
