@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowDownToLine, ArrowRight, Braces, ChevronDown, ChevronRight,
-  CircleAlert, Database, FileJson, Folder, FolderOpen, Info, Layers,
+  CircleAlert, Check, Database, FileJson, Folder, FolderOpen, Info, Layers,
   LoaderCircle, Network, PanelLeft, RefreshCw, Search, TriangleAlert, X,
 } from '@lucide/vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -215,6 +215,28 @@ const selectedSchemaInfo = computed(() => selectedComponent.value
 
 const selectedTitle = computed(() => selectedComponent.value ? getComponentTitle(selectedComponent.value) : '');
 const selectedRecord = computed(() => selectedComponent.value ? getComponentRecord(selectedComponent.value) : undefined);
+const selectedChildRecords = computed(() => (selectedNode.value?.children ?? [])
+  .flatMap(child => child.component ? [{ key: child.key, record: getComponentRecord(child.component) }] : []));
+
+const mapSelectedKeys = ref<string[]>([]);
+
+async function selectMapNodes(keys: string[]) {
+  const selection = selectedChildRecords.value.filter(entry => keys.includes(entry.key)).map(entry => entry.key);
+  if (!selection.length) return;
+  if (selection.every(key => mapSelectedKeys.value.includes(key))) {
+    mapSelectedKeys.value = [];
+    return;
+  }
+  mapSelectedKeys.value = selection;
+  const currentSelection = mapSelectedKeys.value;
+  contentFilter.value = '';
+  activeTab.value = 'contents';
+  await nextTick();
+  if (mapSelectedKeys.value !== currentSelection) return;
+  const first = [...(browserShellElement.value?.querySelectorAll<HTMLElement>('[data-map-key]') ?? [])]
+    .find(element => element.dataset.mapKey === selection[0]);
+  first?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
 const selectedAssetRecords = computed(() => isRecord(selectedRecord.value?.assets) ? selectedRecord.value.assets : {});
 const selectedComponentIconHref = computed(() => getComponentIconHref(selectedComponent.value));
 
@@ -327,11 +349,21 @@ function moveTab(event: KeyboardEvent) {
   tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
 }
 
-watch(selectedComponent, () => {
+watch(selectedComponent, (_, __, onCleanup) => {
+  mapSelectedKeys.value = [];
   contentFilter.value = '';
   recursiveSearchResults.value = [];
   descriptionExpanded.value = false;
   activeTab.value = selectedChildren.value.length ? 'contents' : selectedAssets.value.length ? 'assets' : 'metadata';
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  const children = selectedNode.value?.children ?? [];
+  void (async () => {
+    for (const child of children) {
+      if (cancelled) return;
+      if (child.state !== 'error') await child.load();
+    }
+  })();
 });
 
 watch(contentFilter, () => {
@@ -503,7 +535,7 @@ watch(() => route.query.node, value => {
             </div>
           </header>
 
-          <CatalogMap :record="selectedRecord" :label="selectedTitle" />
+          <CatalogMap :record="selectedRecord" :records="selectedChildRecords" :selected-keys="mapSelectedKeys" :label="selectedTitle" @select="selectMapNodes" />
 
           <div class="detail-tabs" role="tablist" :aria-label="messages.browser.details" @keydown="moveTab">
             <button v-for="tab of tabs" :id="`tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="`panel-${tab.key}`" :tabindex="activeTab === tab.key ? 0 : -1" @click="activeTab = tab.key">
@@ -532,7 +564,7 @@ watch(() => route.query.node, value => {
               <p>{{ messages.browser.searching }}</p>
             </div>
             <ul v-else-if="visibleContents.length" class="link-list">
-              <li v-for="link of visibleContents" :key="link.key" class="link-item">
+              <li v-for="link of visibleContents" :key="link.key" class="link-item" :class="{ 'is-map-selected': mapSelectedKeys.includes(link.key) }" :data-map-key="link.key">
                 <button class="link-button" type="button" @click="openNode(link.node)">
                   <span class="entry-copy">
                     <span class="link-title-row">
@@ -545,6 +577,7 @@ watch(() => route.query.node, value => {
                         <Folder v-else :size="18" aria-hidden="true" />
                       </span>
                       <span class="link-title">{{ link.title }}</span>
+                      <Check v-if="mapSelectedKeys.includes(link.key)" class="map-selection-check" :size="18" aria-hidden="true" />
                     </span>
                     <span v-if="hasActiveRecursiveSearch && link.pathLabel" class="link-path">{{ link.pathLabel }}</span>
                     <span v-if="link.node.state === 'error'" class="link-description entry-error">{{ link.node.error }}</span>
@@ -1207,6 +1240,13 @@ watch(() => route.query.node, value => {
   border-top: 1px solid var(--line);
   list-style: none;
 }
+
+.link-item.is-map-selected {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised));
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.map-selection-check { color: var(--accent); }
 
 .link-item {
   border-bottom: 1px solid var(--line);

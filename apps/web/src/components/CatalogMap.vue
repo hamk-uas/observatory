@@ -10,11 +10,19 @@ import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import { transformExtent } from 'ol/proj';
 import { Circle, Fill, Stroke, Style } from 'ol/style';
-import { spatialFrame, spatialGeometries } from '../catalog/spatial';
+import { mapGeometryKey, spatialFrame, spatialGeometries } from '../catalog/spatial';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 
-const props = defineProps<{ record?: unknown; inherited?: unknown; label: string }>();
-const shapes = computed(() => spatialGeometries(props.record, props.inherited));
+const props = defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown }[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string }>();
+const emit = defineEmits<{ select: [keys: string[]] }>();
+function isCollection(record: unknown): boolean {
+  return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
+}
+
+const shapes = computed(() => [
+  ...spatialGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record) })),
+  ...(props.records ?? []).flatMap(entry => spatialGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record) }))),
+]);
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
 let observer: IntersectionObserver | undefined;
@@ -22,8 +30,27 @@ let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
 const vectors = new VectorSource();
-const stroke = new Stroke({ color: '#d7f0c7', width: 2 });
-const fill = new Fill({ color: 'rgb(121 184 103 / 18%)' });
+const stroke = new Stroke({ color: '#90c8ff', width: 2 });
+const fill = new Fill({ color: 'rgb(45 140 240 / 18%)' });
+const normalStyle = new Style({ stroke, fill, image: new Circle({ radius: 5, stroke, fill: new Fill({ color: '#2d8cf0' }) }) });
+const collectionStroke = new Stroke({ color: '#d7f0c7', width: 2 });
+const collectionStyle = new Style({
+  stroke: collectionStroke,
+  fill: new Fill({ color: 'rgb(121 184 103 / 18%)' }),
+  image: new Circle({ radius: 5, stroke: collectionStroke, fill: new Fill({ color: '#79b867' }) }),
+});
+const selectedStroke = new Stroke({ color: '#ffd600', width: 3 });
+const selectedStyle = new Style({
+  stroke: selectedStroke,
+  fill: new Fill({ color: 'rgb(255 214 0 / 28%)' }),
+  image: new Circle({ radius: 7, stroke: selectedStroke, fill: new Fill({ color: '#344018' }) }),
+  zIndex: 1,
+});
+
+function geometryAtPixel(pixel: number[]): string | undefined {
+  return map?.forEachFeatureAtPixel(pixel, feature => feature.get('nodeKey') !== undefined
+    ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5 });
+}
 
 function update() {
   if (!visible || !target.value || !shapes.value.length) return;
@@ -41,25 +68,44 @@ function update() {
         new VectorLayer({
           source: vectors,
           className: 'catalog-footprints',
-          style: new Style({ stroke, fill, image: new Circle({ radius: 5, stroke, fill: new Fill({ color: '#79b867' }) }) }),
+          style: feature => props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
+            : feature.get('collection') ? collectionStyle : normalStyle,
         }),
       ],
+    });
+    map.on('singleclick', event => {
+      const geometryKey = geometryAtPixel(event.pixel);
+      if (geometryKey === undefined) return;
+      const keys = vectors.getFeatures().filter(feature => feature.get('geometryKey') === geometryKey)
+        .map(feature => feature.get('nodeKey') as string | undefined).filter((key): key is string => key !== undefined);
+      emit('select', [...new Set(keys)]);
+    });
+    map.on('pointermove', event => {
+      if (target.value) target.value.style.cursor = !event.dragging && geometryAtPixel(event.pixel) !== undefined ? 'pointer' : '';
     });
   }
   if (!map.getTarget()) map.setTarget(target.value);
   map.updateSize();
   if (!dirty) return;
-  const frame = spatialFrame(shapes.value);
+  const frame = spatialFrame(shapes.value.map(shape => shape.geometry));
   if (map.getView().getProjection().getCode() !== frame.projection) {
     map.setView(new View({ projection: frame.projection, constrainResolution: true, maxZoom: 10,
       resolutions: frame.projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined }));
   }
   vectors.clear();
-  vectors.addFeatures(shapes.value.map(geometry => new Feature(geometry.clone().transform('EPSG:4326', frame.projection))));
+  vectors.addFeatures(shapes.value.map(shape => new Feature({
+    geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
+    nodeKey: shape.key,
+    collection: shape.collection,
+    geometryKey: mapGeometryKey(shape.geometry),
+  })));
+  target.value.style.cursor = '';
   const extent = transformExtent(frame.extent, 'EPSG:4326', frame.projection, 16);
   if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: [18, 24, 18, 24], maxZoom: 8, nearest: false });
   dirty = false;
 }
+
+watch(() => props.selectedKeys, () => vectors.changed());
 
 watch(shapes, () => {
   dirty = true;

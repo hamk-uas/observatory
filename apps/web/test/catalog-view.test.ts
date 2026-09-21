@@ -3,7 +3,52 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 
-vi.mock('../src/components/CatalogMap.vue', () => ({ default: { props: ['record', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
+vi.mock('../src/components/CatalogMap.vue', () => ({ default: { props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
+
+it('maps catalog children beyond the prefetch limit and clears them when selecting an Item', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
+  const items = Array.from({ length: 14 }, (_, index) => ({
+    stac_version: '1.1.0', type: 'Feature', id: `station-${index}`, links: [], assets: {},
+    geometry: { type: 'Point', coordinates: [25, 61 + index / 10] },
+    bbox: [25, 61 + index / 10, 25, 61 + index / 10], properties: { datetime: '2020-01-01T00:00:00Z' },
+  }));
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Stations',
+    links: items.map(item => ({ rel: 'item', href: `https://lake.fmi.fi/hiket-stac/${item.id}.json` })) };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === rootHref ? root
+    : items.find(item => input.endsWith(`/${item.id}.json`))), { headers: { 'Content-Type': 'application/json' } })));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.findComponent('.map-stub').props('records')).toHaveLength(14));
+    expect(wrapper.findComponent('.map-stub').props('record').id).toBe('root');
+    expect(wrapper.findComponent('.map-stub').props('records')[13].record.geometry).toEqual(items[13]!.geometry);
+    const preview = wrapper.findComponent('.map-stub');
+    const records = preview.props('records');
+    const scroll = vi.fn();
+    for (const row of wrapper.findAll('.link-item')) Object.defineProperty(row.element, 'scrollIntoView', { value: scroll });
+    preview.vm.$emit('select', [records[13].key, records[12].key]);
+    await flushPromises();
+    expect(preview.props('selectedKeys')).toEqual([records[12].key, records[13].key]);
+    expect(wrapper.findAll('.is-map-selected')).toHaveLength(2);
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
+    expect(scroll.mock.instances[0]).toBe(wrapper.findAll('.link-item')[12]!.element);
+    expect(wrapper.find('.detail-header h2').text()).toBe('root');
+    preview.vm.$emit('select', [records[0].key]);
+    await flushPromises();
+    expect(preview.props('selectedKeys')).toEqual([records[0].key]);
+    preview.vm.$emit('select', [records[0].key]);
+    await flushPromises();
+    expect(preview.props('selectedKeys')).toEqual([]);
+    expect(scroll).toHaveBeenCalledTimes(2);
+    await wrapper.findAll('.link-button')[13]!.trigger('click');
+    await flushPromises();
+    expect(wrapper.findComponent('.map-stub').props('records')).toEqual([]);
+    expect(wrapper.findComponent('.map-stub').props('record').id).toBe('station-13');
+    expect(router.currentRoute.value.query.node).toBe('station-13');
+  } finally { wrapper.unmount(); }
+});
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -90,6 +135,9 @@ it('opens the exact duplicate-ID entry selected by the user', async () => {
     await flushPromises();
     await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('duplicate'));
     expect(wrapper.find('.path-warning').text()).toContain('multiple entries have the ID "duplicate"');
+    expect(wrapper.find('.tree-row.is-selected .tree-node').attributes('title')).toBe('duplicate');
+    expect(wrapper.findComponent('.map-stub').props('record')).toBeDefined();
+    expect(wrapper.find('.utility-button[href="https://lake.fmi.fi/hiket-stac/second.json"]').exists()).toBe(true);
   } finally { wrapper.unmount(); }
 });
 

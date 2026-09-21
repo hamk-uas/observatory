@@ -147,6 +147,11 @@ export function spatialGeometries(value: unknown, inherited?: unknown): Geometry
   return [];
 }
 
+export function mapGeometryKey(geometry: Geometry): string {
+  return JSON.stringify(new GeoJSON().writeGeometryObject(geometry), (_key, value: unknown) =>
+    Array.isArray(value) && typeof value[0] === 'number' ? value.slice(0, 2) : value);
+}
+
 export function spatialFrame(geometries: Geometry[]): { extent: Extent; projection: string } {
   const extent = createEmpty();
   for (const geometry of geometries) extend(extent, geometry.getExtent());

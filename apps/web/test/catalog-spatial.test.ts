@@ -1,5 +1,28 @@
 import { expect, it } from 'vitest';
-import { finlandExtent, spatialFrame, spatialGeometries } from '../src/catalog/spatial';
+import GeoJSON from 'ol/format/GeoJSON';
+import { finlandExtent, mapGeometryKey, spatialFrame, spatialGeometries } from '../src/catalog/spatial';
+
+it('groups Pallas points by their displayed location, not their measurement altitude', () => {
+  const keys = [undefined, 567, 572, 574, 577].map(altitude => {
+    const coordinates = altitude === undefined ? [24.1157, 67.9733] : [24.1157, 67.9733, altitude];
+    const geometry = spatialGeometries({ geometry: { type: 'Point', coordinates } })[0]!;
+    const before = new GeoJSON().writeGeometry(geometry);
+    const key = mapGeometryKey(geometry);
+    expect(new GeoJSON().writeGeometry(geometry)).toBe(before);
+    return key;
+  });
+  expect(new Set(keys).size).toBe(1);
+  const nearby = spatialGeometries({ geometry: { type: 'Point', coordinates: [24.1158, 67.9733, 577] } })[0]!;
+  expect(mapGeometryKey(nearby)).not.toBe(keys[0]);
+});
+
+it('ignores altitude in polygon and collection selection keys too', () => {
+  const makeGeometry = (altitude: number) => spatialGeometries({ geometry: { type: 'GeometryCollection', geometries: [
+    { type: 'Polygon', coordinates: [[[24, 67, altitude], [25, 67, altitude], [25, 68, altitude], [24, 67, altitude]]] },
+    { type: 'MultiPoint', coordinates: [[24, 67, altitude], [25, 68, altitude]] },
+  ] } })[0]!;
+  expect(mapGeometryKey(makeGeometry(567))).toBe(mapGeometryKey(makeGeometry(577)));
+});
 
 it('keeps Finnish locations at the same Finland-wide frame', () => {
   for (const geometry of [{ type: 'Point', coordinates: [25, 61] }, { type: 'MultiPoint', coordinates: [[20, 60], [30, 69]] }]) {
