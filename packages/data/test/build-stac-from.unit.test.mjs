@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test, { afterEach, beforeEach } from 'node:test';
+import Ajv from 'ajv';
 
 import {
   buildDataFrom,
@@ -104,6 +106,160 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+});
+
+test('Observatory in situ draft validates separate ICOS quantities and Item-only placement', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../../schemas/in-situ/v0.1.0/schema.json', import.meta.url), 'utf8'));
+  const validate = new Ajv({ strict: false, allErrors: true }).compile(schema);
+  const item = validFeature({
+    stac_extensions: [schema.$id],
+    properties: {
+      datetime: '2020-05-01T00:00:00Z',
+      'in_situ:station_altitude': 565,
+      'in_situ:sensor_height_above_ground': 12,
+      'other:metadata': true,
+    },
+  });
+  assert.equal(validate(item), true, JSON.stringify(validate.errors));
+  for (const properties of [
+    { 'in_situ:station_altitude': -10 },
+    { 'in_situ:sensor_height_above_ground': 0 },
+    { 'in_situ:sampling_height': 12 },
+    { 'in_situ:station_altitude': 565, 'in_situ:station_altitude_vertical_datum': 'https://example.org/verified-datum' },
+  ]) assert.equal(validate({ ...item, properties }), true, JSON.stringify(validate.errors));
+  for (const properties of [
+    {},
+    { 'in_situ:station_altitude': '565' },
+    { 'in_situ:station_altitude': null },
+    { 'in_situ:sensor_height_above_ground': -1 },
+    { 'in_situ:sensor_height_above_ground': '12 m' },
+    { 'in_situ:sampling_height': null },
+    { 'in_situ:station_altitude': 565, 'in_situ:typo': 12 },
+    { 'in_situ:sampling_height': 12, 'in_situ:station_altitude_vertical_datum': 'datum' },
+    { 'in_situ:station_altitude': 565, 'in_situ:station_altitude_vertical_datum': '' },
+  ]) assert.equal(validate({ ...item, properties }), false, JSON.stringify(properties));
+  for (const overrides of [
+    { type: 'Collection' },
+    { type: 'Catalog' },
+    { stac_extensions: [] },
+    { stac_extensions: ['urn:unrelated:extension'] },
+    { properties: null },
+    { 'in_situ:station_altitude': 565 },
+    { assets: { data: { href: 'data.csv', 'in_situ:sampling_height': 12 } } },
+    { links: [{ rel: 'via', href: 'https://example.org', 'in_situ:sampling_height': 12 }] },
+  ]) assert.equal(validate({ ...item, ...overrides }), false, JSON.stringify(overrides));
+  assert.equal(validate(omitKey(item, 'stac_extensions')), false);
+  assert.equal(validate(omitKey(item, 'properties')), false);
+});
+
+test('Datacube variable arrays produce an actionable warning without alternative-branch noise', async () => {
+  const href = 'https://example.com/datacube-collection.json';
+  stubFetch({ [href]: validCollection({
+    stac_extensions: ['https://stac-extensions.github.io/datacube/v2.3.0/schema.json'],
+    'cube:dimensions': { time: { type: 'temporal', extent: [null, null] } },
+    'cube:variables': [{ name: 'CO2_flux_net', unit: 'mol m-2 s-1' }],
+    assets: { data: { href: 'https://example.com/data.nc', type: 'application/netcdf' } },
+    links: [{ rel: 'self', href: './collection.json' }],
+  }) });
+  const component = await buildSTACFrom(href);
+  assert.deepEqual(component.validationWarnings, [
+    { path: '/links/0/href', message: 'The self link must use an absolute URL.' },
+    { path: '/cube:variables', message: 'Datacube variables must be an object keyed by variable name, not an array. Preserve each variable\'s metadata and include its dimensions.' },
+  ]);
+});
+
+test('Datacube respects alternative placements, partial definitions and variable schema requirements', async () => {
+  const uri = 'https://stac-extensions.github.io/datacube/v2.3.0/schema.json';
+  const cube = { 'cube:dimensions': { time: { type: 'temporal', extent: [null, null] } },
+    'cube:variables': { flux: { dimensions: ['time'] } } };
+  const href = 'https://example.com/cube.json';
+  const documents = [
+    validCollection(cube),
+    validFeature({ properties: { datetime: null, start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2021-01-01T00:00:00Z', ...cube } }),
+    validCollection({ assets: { data: { href: 'data.nc', ...cube }, ordinary: { href: 'other.nc' } } }),
+    validFeature({ assets: { data: { href: 'data.nc', ...cube } } }),
+    validCollection({ item_assets: { data: { type: 'application/netcdf', 'cube:variables': { scalar: { dimensions: [] } } } } }),
+    validCollection({ summaries: { 'cube:variables': [{ name: 'summary, not a Variable Object' }] } }),
+    validCollection({ ...cube, assets: { invalidAlternative: { href: 'data.nc', 'cube:variables': [] } } }),
+  ];
+  for (const document of documents) {
+    stubFetch({ [href]: { ...document, stac_extensions: [uri] } });
+    assert.deepEqual((await buildSTACFrom(href)).validationWarnings, [], JSON.stringify(document));
+  }
+  for (const document of [validCollection(), validFeature(), validCollection({ assets: {} }), validCollection({ item_assets: {} })]) {
+    stubFetch({ [href]: { ...document, stac_extensions: [uri] } });
+    const warnings = (await buildSTACFrom(href)).validationWarnings;
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].path, '/stac_extensions/0');
+    assert.match(warnings[0].message, /Datacube is declared/);
+  }
+  stubFetch({ [href]: validCatalog({ stac_extensions: [uri] }) });
+  assert.match((await buildSTACFrom(href)).validationWarnings[0].message, /not Catalogs/);
+  for (const [group, document] of [
+    ['properties', validFeature({ properties: { datetime: '2020-01-01T00:00:00Z', ...cube, 'cube:variables': [] } })],
+    ['assets/data~1~0', validCollection({ assets: { 'data/~': { href: 'data.nc', ...cube, 'cube:variables': [] } } })],
+    ['item_assets/data', validCollection({ item_assets: { data: { type: 'application/netcdf', 'cube:variables': [] } } })],
+  ]) {
+    stubFetch({ [href]: { ...document, stac_extensions: [uri] } });
+    assert.deepEqual((await buildSTACFrom(href)).validationWarnings.map(warning => warning.path), [`/${group}/cube:variables`]);
+  }
+  stubFetch({ [href]: validCollection({ stac_extensions: [uri], ...cube,
+    'cube:variables': { 'bad/~': { variable_type: 'invalid' } } }) });
+  const variableWarnings = (await buildSTACFrom(href)).validationWarnings;
+  assert.ok(variableWarnings.some(warning => warning.path === '/cube:variables/bad~1~0/dimensions'));
+  assert.ok(variableWarnings.some(warning => warning.path === '/cube:variables/bad~1~0/variable_type' && warning.message.includes('auxiliary')));
+  assert.ok(!variableWarnings.some(warning => warning.path.endsWith('/type')));
+});
+
+test('Datacube dimension diagnostics select applicable shapes without spurious alternatives', async () => {
+  const href = 'https://example.com/dimensions.json';
+  const uri = 'https://stac-extensions.github.io/datacube/v2.3.0/schema.json';
+  const valid = [
+    { type: 'spatial', axis: 'x', extent: [0, 10], reference_system: 3067 },
+    { type: 'spatial', axis: 'z', values: ['surface', 'top'] },
+    { type: 'temporal', extent: ['2020-01-01', null], step: 'P1D' },
+    { type: 'temporal', extent: [0, 360], step: 1, reference_system: '360_day calendar' },
+    { type: 'bands', values: ['red', 'nir'] },
+    { type: 'geometry', bbox: [0, 0, 10, 10] },
+  ];
+  for (const dimension of valid) {
+    stubFetch({ [href]: validCollection({ stac_extensions: [uri], 'cube:dimensions': { dim: dimension } }) });
+    assert.deepEqual((await buildSTACFrom(href)).validationWarnings, [], JSON.stringify(dimension));
+  }
+  for (const [dimension, suffix, text] of [
+    [null, '', /must be an object/],
+    [{ type: 'spatial', extent: [0, 1] }, '/axis', /"x", "y", or "z"/],
+    [{ type: 'spatial', axis: 'x' }, '/extent', /requires/],
+    [{ type: 'spatial', axis: 'z' }, '', /either "extent" or "values"/],
+    [{ type: 'bands' }, '', /either "extent" or "values"/],
+    [{ type: 'geometry', bbox: [0, 1, 2] }, '/bbox', /4 or 6 numbers/],
+    [{ type: 'spatial', axis: 'x', extent: [0, 1], reference_system: {} }, '/reference_system', /PROJJSON/],
+    [{ type: 'temporal', extent: ['2020-01-01', null], axis: 'x' }, '/axis', /must not have/],
+    [{ type: 'temporal', extent: ['2020-01-01', false] }, '/extent/1', /string.*null/],
+    [{ type: 'spatial', axis: 'y', extent: [null, 1] }, '/extent/0', /number/],
+  ]) {
+    stubFetch({ [href]: validCollection({ stac_extensions: [uri], 'cube:dimensions': { 'dim/~': dimension } }) });
+    const warnings = (await buildSTACFrom(href)).validationWarnings;
+    assert.ok(warnings.some(warning => warning.path === `/cube:dimensions/dim~1~0${suffix}` && text.test(warning.message)), JSON.stringify(warnings));
+    assert.ok(warnings.every(warning => !/must NOT be valid|anyOf|oneOf|constant/.test(warning.message)));
+  }
+});
+
+test('Datacube diagnostics retain independent dimension errors and normalized declaration paths', async () => {
+  const uri = 'https://stac-extensions.github.io/datacube/v2.3.0/schema.json';
+  const href = 'https://example.com/cube-errors.json';
+  stubFetch({ [href]: validCollection({ stac_extensions: [uri], 'cube:dimensions': {
+    broken: { type: 123, axis: 'x', step: 'bad' },
+    time: { type: 'temporal', extent: [null, null], step: false },
+  } }) });
+  const warnings = (await buildSTACFrom(href)).validationWarnings;
+  for (const path of ['/cube:dimensions/broken', '/cube:dimensions/broken/type', '/cube:dimensions/broken/axis',
+    '/cube:dimensions/broken/step', '/cube:dimensions/time/step']) {
+    assert.ok(warnings.some(warning => warning.path === path), `${path}: ${JSON.stringify(warnings)}`);
+  }
+  assert.match(warnings.find(warning => warning.path === '/cube:dimensions/time/step').message, /string.*null/);
+  stubFetch({ [href]: validCollection({ stac_extensions: [`${uri}#`] }) });
+  assert.equal((await buildSTACFrom(href)).validationWarnings[0].path, '/stac_extensions/0');
 });
 
 test('buildSTACFrom dispatches to STACCatalog', async () => {
@@ -251,6 +407,24 @@ test('buildSTACFrom keeps non-fatal schema mismatches as warnings', async () => 
     path: '/providers/0/roles/0',
   }]);
   assert.equal(component.providers[0].roles[0], 'owner');
+});
+
+test('relative self links produce one actionable warning without hiding unrelated errors', async () => {
+  const href = 'https://example.com/self-link.json';
+  stubFetch({ [href]: validCatalog({ links: [
+    { rel: 'parent', href: '../catalog.json' },
+    { rel: 'self', href: './catalog.json' },
+    { rel: 'child', href: './collection.json', type: 123 },
+  ] }) });
+  const component = await buildSTACFrom(href);
+  assert.deepEqual(component.validationWarnings, [
+    { path: '/links/1/href', message: 'The self link must use an absolute URL.' },
+    { path: '/links/2/type', message: 'must be string' },
+  ]);
+  assert.equal(component.raw.links[1].href, './catalog.json');
+
+  stubFetch({ [href]: validCatalog({ links: [{ rel: 'self', href }, { rel: 'child', href: './collection.json' }] }) });
+  assert.deepEqual((await buildSTACFrom(href)).validationWarnings, []);
 });
 
 test('buildDataFrom exposes non-fatal schema mismatches on wrapped components', async () => {
@@ -564,6 +738,217 @@ test('undefined fields name the vendored extensions that define them', async () 
   assert.ok(findExtensionsDefiningField('published').some(candidate => candidate.title === 'Timestamps Extension v1.1.0'));
 });
 
+test('lint recommends standard counterparts for orphan fields and hints at better alternatives', async () => {
+  const { lintSTACDocument, STAC_LINT_RULES } = await import('../dist/metadata.js');
+  const doc = {
+    type: 'Feature', stac_version: '1.0.0', id: 'x', stac_extensions: ['https://github.io', 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json'],
+    title: ' bad \uFFFD ', license: 'proprietary', providers: [{ name: 'Host', roles: ['host'] }, { name: 'Producer', roles: ['producer'] }],
+    geometry: null, properties: { datetime: '2020-01-01T00:00:00Z', dataset: 'co2', 'storage:platform': 'S3', 'file:size': 1, 'acme:thing': 1, custom: 1,
+      'cube:variables': [{ name: 'v' }], 'cube:dimensions': { time: { type: 'temporal', extent: ['2020-01-01T00:00:00', null] } } },
+    assets: { data: { href: 's3://bucket/a.nc', 'zenodo:checksum': 'md5:aa', 'file:checksum': 'md5:aa', alternate: {},
+      start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2021-01-01T00:00:00Z' }, page: { href: 'https://example.com/p', type: 'application/html', roles: ['metadata'] } },
+    links: [{ rel: 'root', href: 'https://example.com/other/catalog.json', type: 'text/html' }, { rel: 'items', href: 'https://example.com/api/items' }],
+  };
+  const findings = lintSTACDocument(doc, { sourceHref: 'https://example.com/item.json', ancestorHrefs: ['https://example.com/catalog.json'] });
+  const byPath = Object.fromEntries(findings.map(finding => [`${finding.path} ${finding.code}`, finding]));
+  const codes = key => findings.filter(finding => finding.path === key).map(finding => finding.code);
+
+  assert.ok(byPath['/properties/dataset non-standard-field'].recommendation.includes('product:type'));
+  assert.equal(byPath['/properties/storage:platform legacy-field'].links[0].href, 'https://github.com/stac-extensions/storage/blob/v2.0.0/README.md#fields');
+  assert.equal(byPath['/properties/file:size undeclared-extension'].links[0].title, 'File Info Extension v2.1.0');
+  assert.ok(byPath['/properties/acme:thing non-standard-field'].recommendation.includes('Publish a JSON Schema'));
+  assert.ok(byPath['/properties/custom non-standard-field'].message.includes('unprefixed'));
+  // Declared datacube v2.2.0 defines cube:* only when fetched; offline the declaration itself is still hinted about.
+  assert.deepEqual(codes('/properties/cube:variables'), ['datacube-variables-array']);
+  assert.ok(byPath['/properties/cube:variables datacube-variables-array'].links.some(link => link.href.includes('/cf/blob/v1.0.0/README.md#cfstandard_name')));
+  assert.ok(findings.every(finding => finding.links?.length), 'Every emitted suggestion in this fixture needs documentation');
+  assert.ok(findings.flatMap(finding => finding.links ?? []).every(link => !link.href.endsWith('/schema.json')));
+  assert.deepEqual(codes('/properties/cube:dimensions/time/extent/0'), ['timestamp-without-offset']);
+  assert.ok(byPath['/assets/data/zenodo:checksum non-standard-field'].recommendation.includes('file:checksum'));
+  assert.equal(byPath['/assets/data/alternate non-standard-field'].links[0].title, 'Alternate Assets Extension v1.2.0');
+  assert.deepEqual(codes('/assets/data').sort(), ['asset-type-missing']);
+  assert.deepEqual(codes('/assets/data/href'), ['asset-href-scheme']);
+  assert.equal(byPath['/assets/page/type media-type-nonstandard'].recommendation, 'Use `text/html`.');
+  assert.deepEqual(codes('/links/0/href'), ['root-link-mismatch']);
+  assert.deepEqual(codes('/links/1/rel'), ['api-link-relation']);
+  assert.deepEqual(codes('/links'), ['parent-link-missing']);
+  assert.ok(byPath['/stac_extensions/0 extension-uri-invalid'].recommendation.includes('storage/v2.0.0'));
+  assert.ok(byPath['/stac_extensions/0 extension-uri-invalid'].recommendation.includes('alternate-assets'));
+  assert.deepEqual(codes('/stac_extensions/1'), ['extension-newer-release']);
+  assert.deepEqual(codes('/stac_version'), ['stac-version-outdated']);
+  assert.ok(findings.every(finding => STAC_LINT_RULES[finding.code].severity === finding.severity));
+  const allRules = [...findings, ...lintSTACDocument({ ...doc, links: [] })];
+  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).sort());
+  assert.ok(allRules.every(finding => finding.links?.length));
+  assert.ok(byPath['/stac_extensions/0 extension-uri-invalid'].recommendation.includes('/schema.json'));
+
+  // A clean document produces nothing; the root may omit `parent` and point `root` at itself.
+  const clean = { type: 'Catalog', stac_version: '1.1.0', id: 'root', description: 'd', links: [{ rel: 'root', href: './catalog.json', type: 'application/json' }, { rel: 'self', href: './catalog.json', type: 'application/json' }] };
+  assert.deepEqual(lintSTACDocument(clean, { sourceHref: 'https://example.com/catalog.json', isRoot: true }), []);
+  // Declared-but-unloaded extensions are not reported twice: the validation warning on stac_extensions already explains them.
+  const declared = { ...clean, type: 'Collection', contacts: [], stac_extensions: ['https://stac-extensions.github.io/contacts/v0.1.1/schema.json'] };
+  assert.equal(lintSTACDocument(declared, { sourceHref: 'https://example.com/catalog.json', isRoot: true }).filter(f => f.path === '/contacts').length, 0);
+});
+
+test('contacts advice preserves creator attribution and requires the extension declaration', async () => {
+  const { lintSTACDocument, getSTACFieldRecommendations } = await import('../dist/metadata.js');
+  const contacts = [{ name: 'Tiina Tonteri', roles: ['creator'], organization: 'Natural Resources Institute Finland' }];
+  const schema = 'https://stac-extensions.github.io/contacts/v0.1.1/schema.json';
+  for (const [doc, path] of [
+    [validCollection({ contacts }), '/contacts'],
+    [validFeature({ properties: { datetime: '2020-01-01T00:00:00Z', contacts } }), '/properties/contacts'],
+  ]) {
+    const finding = lintSTACDocument(doc).find(entry => entry.path === path);
+    assert.ok(finding);
+    assert.match(finding.recommendation, /Preserve dataset creator attribution/);
+    assert.match(finding.recommendation, /where supplied by the source; retain other published roles/);
+    assert.match(finding.recommendation, /does not imply responsibility for enquiries or individual field measurements/);
+    assert.match(finding.recommendation, /even without email addresses/);
+    assert.match(finding.recommendation, /do not automatically convert `creator` to `producer`/);
+    assert.ok(finding.recommendation.includes(schema));
+    assert.ok(finding.links.some(link => link.href.includes('/contacts/blob/v0.1.1/README.md')));
+    assert.equal(lintSTACDocument({ ...doc, stac_extensions: [schema] }).some(entry => entry.path === path), false);
+  }
+  for (const key of ['creator', 'author', 'publisher']) {
+    const recommendation = getSTACFieldRecommendations().get(key).recommendation;
+    assert.match(recommendation, /Preserve creator\/author attribution/);
+    assert.match(recommendation, /infer `licensor` from affiliation/);
+    assert.match(recommendation, /equate publisher with `host`/);
+  }
+  assert.deepEqual(contacts, [{ name: 'Tiina Tonteri', roles: ['creator'], organization: 'Natural Resources Institute Finland' }]);
+});
+
+test('Datacube advice separates schema requirements from documentation and respects its scopes', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const cube = { 'cube:variables': [{ name: 'flux' }, { name: 'flux' }],
+    'cube:dimensions': { time: { type: 'temporal', extent: ['2020-01-01T00:00:00', null] } } };
+  const doc = validCollection({ stac_extensions: ['https://stac-extensions.github.io/datacube/v2.2.0/schema.json'],
+    assets: { data: { href: 'data.nc', type: 'application/netcdf', ...cube } },
+    item_assets: { partial: { type: 'application/netcdf', ...cube } },
+    summaries: { 'cube:variables': [{ name: 'summary' }] } });
+  const findings = lintSTACDocument(doc);
+  const variableHints = findings.filter(finding => finding.code === 'datacube-variables-array');
+  assert.deepEqual(variableHints.map(finding => finding.path), ['/assets/data/cube:variables', '/item_assets/partial/cube:variables']);
+  assert.ok(variableHints.every(finding => /optional `variable_type`/.test(finding.recommendation)
+    && /README/.test(finding.recommendation) && /overwriting duplicates/.test(finding.recommendation)));
+  assert.ok(variableHints.every(finding => finding.links.some(link => link.href.includes('/v2.2.0/README.md#variable-object'))));
+  assert.ok(findings.filter(finding => finding.code === 'timestamp-without-offset').every(finding => /semantic check/.test(finding.message)));
+  for (const time of [{ type: 'temporal', extent: ['2020-01-01', null] },
+    { type: 'temporal', extent: [0, 360], reference_system: '360_day', values: ['2020-01-01T00:00:00'] }]) {
+    assert.equal(lintSTACDocument(validCollection({ 'cube:dimensions': { time } })).some(finding => finding.code === 'timestamp-without-offset'), false);
+  }
+  assert.equal(lintSTACDocument(validCatalog(cube)).some(finding => finding.code === 'datacube-variables-array'), false);
+});
+
+test('lint preserves Common Metadata and extension fields in table columns', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const findings = lintSTACDocument(validFeature({
+    stac_version: '1.1.0',
+    stac_extensions: ['https://stac-extensions.github.io/table/v1.2.0/schema.json'],
+    assets: { data: { href: 'https://example.com/data.csv', type: 'text/csv',
+      'table:columns': [{ name: 'temperature', type: 'number', unit: 'K', data_type: 'float32', nodata: -9999, statistics: { minimum: 0 }, 'custom:quality': 'measured' }] } },
+  }));
+  assert.equal(findings.filter(finding => finding.path.includes('table:columns')).length, 0);
+});
+
+test('lint keeps semantic recommendations conditional and preserves scientific metadata', async () => {
+  const { lintSTACDocument, getSTACFieldRecommendations } = await import('../dist/metadata.js');
+  const advice = getSTACFieldRecommendations();
+  for (const [key, entry] of advice) {
+    assert.ok(entry.links.length, `${key} needs documentation`);
+    assert.ok(entry.links.every(link => URL.canParse(link.href) && link.title && !link.href.endsWith('/schema.json')), key);
+    for (const [reference, destination] of [
+      [/\bCF\b/, '/cf/'], [/cube:variables/, '/datacube/'], [/CommonMark/, 'commonmark.org'],
+      [/RFC 3339/, 'rfc3339'], [/GeoJSON z/, 'rfc7946'], [/multihash/, '/multihash'],
+      [/SPDX/, 'spdx.org'], [/IANA/, 'iana.org'], [/ESA EOPF/, 'eopf'],
+    ]) {
+      if (reference.test(entry.recommendation)) assert.ok(entry.links.some(link => link.href.includes(destination)), `${key}: missing ${reference}`);
+    }
+  }
+  assert.match(advice.get('dataset').recommendation, /constituent.*keywords/);
+  assert.match(advice.get('gtk:use_limitation').recommendation, /fitness-for-use.*description/);
+  assert.match(advice.get('in_situ:station_altitude').recommendation, /Do not overwrite/);
+  assert.match(advice.get('in_situ:sensor_height_above_ground').recommendation, /separately from absolute altitude/);
+  assert.match(advice.get('resolution').recommendation, /checking units and meaning/);
+  const findings = lintSTACDocument(validFeature({
+    properties: { datetime: '2020-01-01T00:00:00Z' },
+    stac_extensions: ['https://example.com/schema'],
+    assets: { data: { href: 'data.nc', type: 'application/netcdf', start_datetime: '2020-01-01T00:00:00', end_datetime: '2020-12-31T00:00:00Z' } },
+  }));
+  assert.equal(findings.some(finding => ['extension-uri-invalid', 'parent-link-missing'].includes(finding.code)), false);
+  assert.match(findings.find(finding => finding.code === 'item-datetime-vs-asset-range').recommendation, /Keep a meaningful nominal/);
+  assert.match(findings.find(finding => finding.code === 'timestamp-without-offset').recommendation, /only if.*known to be UTC/);
+});
+
+test('crs advice suggests considering removal when it only describes the STAC bounding box', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const doc = {
+    type: 'Collection',
+    stac_version: '1.1.0',
+    crs: ['http://www.opengis.net/def/crs/OGC/1.3/CRS84'],
+    extent: { spatial: { bbox: [[19, 59, 32, 71]] } },
+  };
+  const before = structuredClone(doc);
+  const finding = lintSTACDocument(doc).find(entry => entry.path === '/crs' && entry.code === 'non-standard-field');
+  assert.ok(finding);
+  assert.match(finding.recommendation, /If the only spatial coordinates.*`crs` merely describes that box, consider removing `crs`/);
+  assert.match(finding.recommendation, /WGS 84 with longitude\/latitude ordering/);
+  assert.match(finding.recommendation, /Preserve API capability metadata at the API/);
+  assert.match(finding.recommendation, /verified native data CRS.*proj:code/);
+  assert.ok(finding.links.some(link => link.href.endsWith('#spatial-extent-object')));
+  assert.deepEqual(doc, before);
+});
+
+test('Fairdata access restriction advice suggests manual download instructions only for the matching value', async () => {
+  const { lintSTACDocument, getSTACFieldRecommendations } = await import('../dist/metadata.js');
+  for (const value of ['Authentication required via Fairdata services', 'API authentication required']) {
+    for (const [doc, path] of [
+      [{ type: 'Collection', stac_version: '1.1.0', access_restriction: value }, '/access_restriction'],
+      [validFeature({ properties: { datetime: null, access_restriction: value } }), '/properties/access_restriction'],
+    ]) {
+      const before = structuredClone(doc);
+      const finding = lintSTACDocument(doc).find(entry => entry.path === path && entry.code === 'non-standard-field');
+      assert.ok(finding);
+      if (value === 'Authentication required via Fairdata services') {
+        assert.match(finding.recommendation, /Include in `description`: "Data download must be done manually via Fairdata Etsin, using the provided link\."/);
+        assert.match(finding.recommendation, /Retain the public Etsin dataset page in `links`/);
+        assert.doesNotMatch(finding.recommendation, /auth:schemes|license/);
+        assert.ok(finding.links.length);
+        assert.ok(finding.links.every(link => !link.href.includes('/authentication/')));
+      } else {
+        assert.ok(finding.recommendation.endsWith(getSTACFieldRecommendations().get('access_restriction').recommendation));
+        assert.doesNotMatch(finding.recommendation, /Fairdata Etsin/);
+      }
+      assert.deepEqual(doc, before);
+    }
+  }
+});
+
+test('lint checks multihash varints and digest lengths, not just hexadecimal spelling', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  for (const [value, valid] of [
+    ['d50110' + 'ab'.repeat(16), true], ['1220' + 'ab'.repeat(32), true],
+    ['1114' + 'ab'.repeat(20), true], ['d510' + 'ab'.repeat(16), false],
+    ['1220' + 'ab'.repeat(31), false], ['1221' + 'ab'.repeat(33), false],
+    ['abcdef', false], ['md5:' + 'ab'.repeat(16), false], ['1220a', false],
+  ]) {
+    const findings = lintSTACDocument(validFeature({ assets: { data: { href: 'data.bin', type: 'application/octet-stream', 'file:checksum': value } } }));
+    assert.equal(findings.some(finding => finding.code === 'file-checksum-not-multihash'), !valid, value);
+  }
+});
+
+test('a declared resolved schema does not hide unknown fields sharing its prefix', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const uri = 'https://stac-extensions.github.io/table/v9.8.7/schema.json';
+  stubFetch({ [uri]: extensionSchema(uri, 'table', 'known'),
+    'https://example.com/table-item.json': validFeature({ stac_extensions: [uri], properties: { datetime: '2020-01-01T00:00:00Z', 'table:typo': 1 } }),
+  });
+  const component = await buildSTACFrom('https://example.com/table-item.json');
+  assert.ok(lintSTACDocument(component.raw).some(finding => finding.path === '/properties/table:typo'));
+  const impostor = validFeature({ stac_extensions: ['https://example.com/table/v1.2.0/schema.json'], properties: { datetime: null, 'table:typo': 1 } });
+  assert.ok(lintSTACDocument(impostor).some(finding => finding.path === '/properties/table:typo'));
+});
+
 function extensionSchema(id, prefix, field) {
   return {
     $schema: 'http://json-schema.org/draft-07/schema#',
@@ -602,6 +987,25 @@ test('unvendored extensions are fetched from allowlisted hosts and then govern l
   assert.equal(calls.urls.filter(url => url === fetched).length, 1);
   assert.equal(calls.urls.filter(url => url === missing).length, 1);
   assert.ok(!calls.urls.includes(blocked));
+});
+
+test('other extension alternatives are explained without hiding independent errors or ambiguous matches', async () => {
+  const uri = 'https://stac-extensions.github.io/observatory-alternatives/v1.0.0/schema.json';
+  const href = 'https://example.com/alternatives.json';
+  const schema = { $id: uri, title: 'Alternative Test Extension', type: 'object',
+    properties: { count: { type: 'integer' }, forbidden: { not: { const: true } } },
+    oneOf: [{ required: ['first'] }, { required: ['second'] }] };
+  stubFetch({ [uri]: schema, [href]: validCollection({ stac_extensions: [uri], count: 'bad', forbidden: true }) });
+  const warnings = (await buildSTACFrom(href)).validationWarnings;
+  assert.ok(warnings.some(warning => warning.path === '/count' && warning.message === 'must be integer'));
+  assert.ok(warnings.some(warning => warning.path === '/forbidden' && /fails an exclusion check/.test(warning.message)));
+  assert.ok(warnings.some(warning => /One alternative.*requires "first"/.test(warning.message)));
+  assert.ok(warnings.some(warning => /None of the allowed alternatives/.test(warning.message)));
+  assert.ok(warnings.every(warning => !/must NOT be valid|must have required property/.test(warning.message)));
+  stubFetch({ [href]: validCollection({ stac_extensions: [uri], first: true, second: true }) });
+  assert.match((await buildSTACFrom(href)).validationWarnings[0].message, /More than one alternative/);
+  stubFetch({ [href]: validCollection({ stac_extensions: [uri], first: true }) });
+  assert.deepEqual((await buildSTACFrom(href)).validationWarnings, []);
 });
 
 test('vendored extensions validate without any network access', async () => {

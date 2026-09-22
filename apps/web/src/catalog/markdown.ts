@@ -1,0 +1,45 @@
+import MarkdownIt from 'markdown-it';
+
+const markdown = new MarkdownIt('commonmark', { html: false });
+
+function resolveHref(href: string, baseHref: unknown, image: boolean): string | undefined {
+  try {
+    const url = new URL(href, typeof baseHref === 'string' ? baseHref : undefined);
+    return (image ? ['http:', 'https:'] : ['http:', 'https:', 'mailto:']).includes(url.protocol) ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+  const token = tokens[index]!;
+  const href = resolveHref(String(token.attrGet('href') ?? ''), env?.baseHref, false);
+  token.attrs = (token.attrs ?? []).filter(([name]) => name !== 'href');
+  if (href) {
+    token.attrSet('href', href);
+    token.attrSet('target', '_blank');
+    token.attrSet('rel', 'noopener noreferrer');
+  }
+  return renderer.renderToken(tokens, index, options);
+};
+
+const renderImage = markdown.renderer.rules.image!;
+markdown.renderer.rules.image = (tokens, index, options, env, renderer) => {
+  const token = tokens[index]!;
+  const src = resolveHref(String(token.attrGet('src') ?? ''), env?.baseHref, true);
+  if (!src) return markdown.utils.escapeHtml(token.content);
+  token.attrSet('src', src);
+  token.attrSet('loading', 'lazy');
+  token.attrSet('referrerpolicy', 'no-referrer');
+  return renderImage(tokens, index, options, env, renderer);
+};
+
+export function renderMarkdown(text: string, baseHref?: string, inline = false): string {
+  return inline ? markdown.renderInline(text, { baseHref }) : markdown.render(text, { baseHref });
+}
+
+export function markdownText(text: string): string {
+  return markdown.parse(text, {}).flatMap(token => token.type === 'inline'
+    ? [(token.children ?? []).map(child => ['softbreak', 'hardbreak'].includes(child.type) ? ' ' : child.content).join('')]
+    : ['fence', 'code_block'].includes(token.type) ? [token.content] : []).join('\n');
+}

@@ -15,6 +15,30 @@ function deferred<T>() {
 }
 
 describe('catalog navigation', () => {
+  it('scans unique URLs, reports failures and remains independent of text-search cancellation', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './leaf.json', rel: 'child' }, { href: './leaf.json', rel: 'child' }, { href: './failed.json', rel: 'child' }]);
+      const leaf = deferred<DataCatalog>();
+      root.childNodes[0]!.get = () => leaf.promise;
+      root.childNodes[1]!.get = async () => { throw new Error('duplicate fetched'); };
+      root.childNodes[2]!.get = async () => { throw new Error('unavailable'); };
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot();
+      const controller = new AbortController();
+      const errors: string[] = [];
+      const progress: number[] = [];
+      const scan = tree.search(() => true, tree.rootNode.value, count => progress.push(count), { signal: controller.signal, onError: node => errors.push(node.error!) });
+      tree.cancelSearch();
+      leaf.resolve(catalog('leaf'));
+      expect((await scan).map(result => result.node.component?.id)).toEqual(['root', 'leaf']);
+      expect(errors).toEqual(['unavailable']);
+      expect(progress).toEqual([1, 2, 3]);
+      controller.abort();
+      expect(await tree.search(() => true, tree.rootNode.value, undefined, { signal: controller.signal, onError: () => {} })).toEqual([]);
+    } finally { scope.stop(); }
+  });
+
   it('allows failed node loads to be retried', async () => {
     const scope = effectScope();
     try {

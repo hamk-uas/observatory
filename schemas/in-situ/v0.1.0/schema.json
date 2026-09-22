@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:observatory:stac:in-situ:0.1.0",
+  "title": "Observatory In Situ Metadata (draft 0.1.0)",
+  "description": "Observatory-owned STAC Item extension for station elevation and sampling height. Not an official ICOS or STAC community extension. Validate alongside the declared STAC core schema.",
+  "$comment": "Unpublished draft identifier. Before publication, replace this $id and the stac_extensions constant with the same stable versioned HTTPS schema URL. Source vocabulary: http://meta.icos-cp.eu/ontologies/cpmeta/ .",
+  "type": "object",
+  "required": ["type", "stac_extensions", "properties"],
+  "propertyNames": { "pattern": "^(?!in_situ:)" },
+  "properties": {
+    "type": { "const": "Feature" },
+    "stac_extensions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "contains": { "const": "urn:observatory:stac:in-situ:0.1.0" }
+    },
+    "properties": { "$ref": "#/definitions/fields" },
+    "assets": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/noInSituFields" }
+    },
+    "links": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/noInSituFields" }
+    }
+  },
+  "definitions": {
+    "noInSituFields": {
+      "type": "object",
+      "propertyNames": { "pattern": "^(?!in_situ:)" }
+    },
+    "fields": {
+      "type": "object",
+      "anyOf": [
+        { "required": ["in_situ:station_altitude"] },
+        { "required": ["in_situ:sensor_height_above_ground"] },
+        { "required": ["in_situ:sampling_height"] }
+      ],
+      "properties": {
+        "in_situ:station_altitude": {
+          "type": "number",
+          "title": "Station elevation above sea level",
+          "description": "Station elevation above sea level in metres. Maps ICOS specificInfo.acquisition.station.location.alt, sourced from cpmeta:hasElevation ('Elevation above sea level in meters'). The station reference point and precise vertical datum are not established by that definition. Not sensor height or WGS 84 ellipsoidal height; do not automatically copy to GeoJSON z. Negative elevations are permitted.",
+          "$comment": "Source: https://meta.icos-cp.eu/ontologies/cpmeta/hasElevation . CF ground_level_altitude is only equivalent after confirming a ground-level station reference point and geoid reference.",
+          "examples": [565.0, -10.0]
+        },
+        "in_situ:station_altitude_vertical_datum": {
+          "type": "string",
+          "minLength": 1,
+          "title": "Station elevation vertical datum",
+          "description": "Verified vertical datum or vertical CRS identifier for station_altitude, preferably an authoritative URI. Omit when unknown; do not infer it from the phrase above sea level. This companion field is an Observatory addition, not an ICOS JSON field."
+        },
+        "in_situ:sensor_height_above_ground": {
+          "type": "number",
+          "minimum": 0,
+          "title": "Sensor or sampling inlet height above ground",
+          "description": "Vertical distance in metres above local ground to the sensor or sampling inlet represented by the observation. For ICOS gas sampling, this is the inlet, not necessarily the analyser. Map ICOS specificInfo.acquisition.samplingHeight here only after confirming its reference surface is local ground; ICOS documents sampling height in metres but leaves that reference surface implicit. Independent of station elevation and GeoJSON z.",
+          "$comment": "Source quantity: http://meta.icos-cp.eu/ontologies/cpmeta/hasSamplingHeight . Units and inlet meaning: https://github.com/ICOS-Carbon-Portal/meta#registering-the-metadata-package . Ground reference is an Observatory constraint, not asserted by the ICOS ontology. CF height is a candidate correspondence only for the same surface.",
+          "examples": [12.0]
+        },
+        "in_situ:sampling_height": {
+          "type": "number",
+          "title": "Sampling height",
+          "description": "Sampling height in metres, for example the height of gas-collection inlets, preserving ICOS specificInfo.acquisition.samplingHeight (cpmeta:hasSamplingHeight). The ICOS definition does not explicitly establish the reference surface. Use this field instead of sensor_height_above_ground when a ground reference has not been verified. Do not infer an absolute elevation from it.",
+          "$comment": "Sources: https://meta.icos-cp.eu/ontologies/cpmeta/hasSamplingHeight and https://github.com/ICOS-Carbon-Portal/meta#registering-the-metadata-package .",
+          "examples": [12.0]
+        }
+      },
+      "dependencies": {
+        "in_situ:station_altitude_vertical_datum": ["in_situ:station_altitude"]
+      },
+      "patternProperties": { "^(?!in_situ:)": {} },
+      "additionalProperties": false
+    }
+  }
+}

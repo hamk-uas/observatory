@@ -3,6 +3,22 @@ import { describe, expect, it } from 'vitest';
 import CatalogValue from '../src/components/CatalogValue.vue';
 
 describe('CatalogValue', () => {
+  it('renders nested descriptions as CommonMark while retaining literal identifiers and warned values', () => {
+    const value = [{ name: '*literal_name*', description: '**Flux** [guide](guide.md)' },
+      { name: 'other', description: '*Second* description' }];
+    const props = { value, baseHref: 'https://example.com/catalog/collection.json' };
+    const wrapper = mount(CatalogValue, { props });
+    expect(wrapper.find('td[data-key="name"]').text()).toBe('*literal_name*');
+    expect(wrapper.find('td[data-key="name"] em').exists()).toBe(false);
+    expect(wrapper.find('td[data-key="description"] strong').text()).toBe('Flux');
+    expect(wrapper.find('a').attributes('href')).toBe('https://example.com/catalog/guide.md');
+    const raw = mount(CatalogValue, { props: { ...props, allowMarkdown: false } });
+    expect(raw.find('strong').exists()).toBe(false);
+    expect(raw.text()).toContain('**Flux** [guide](guide.md)');
+    const nested = mount(CatalogValue, { props: { value: { variables: { flux: { description: '**Nested**' } } } } });
+    expect(nested.find('strong').text()).toBe('Nested');
+  });
+
   it('renders a uniform array of objects as a table with a union of columns and collapses long ones', async () => {
     const value = Array.from({ length: 10 }, (_, index) => ({ name: `c${index}`, type: 'double', ...(index === 3 ? { unit: 'K' } : {}) }));
     const wrapper = mount(CatalogValue, { props: { value } });
@@ -21,6 +37,24 @@ describe('CatalogValue', () => {
     expect(wrapper.text()).toContain('null');
     // A single-item list gets no counter.
     expect(wrapper.find('.value-block-list').classes()).toContain('single');
+  });
+
+  it.each(['coordinates', 'cards'])('uses zero-based indices for %s before and after expansion', async kind => {
+    const value = Array.from({ length: 10 }, (_, index) => kind === 'coordinates'
+      ? [[index, 60], [index + 1, 61]]
+      : { name: `row${index}`, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6 });
+    const wrapper = mount(CatalogValue, { props: { value } });
+    expect(wrapper.attributes('start')).toBe('0');
+    const indices = () => wrapper.findAll(':scope > li[data-index]').map(row => row.attributes('data-index'));
+    expect(indices()).toEqual(['0', '1', '2', '3', '4', '5', '6', '7']);
+    if (kind === 'coordinates') {
+      const nested = wrapper.find('li > ol');
+      expect(nested.attributes('start')).toBe('0');
+      expect(nested.findAll(':scope > li[data-index]').map(row => row.attributes('data-index'))).toEqual(['0', '1']);
+    }
+    expect(wrapper.find('.value-toggle-row').attributes('data-index')).toBeUndefined();
+    await wrapper.find('.value-toggle').trigger('click');
+    expect(indices()).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
   });
 
   it('links http(s) strings, marks empty values, and never renders JSON dumps', () => {

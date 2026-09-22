@@ -2,29 +2,28 @@
 import { CircleAlert, Info, TriangleAlert } from '@lucide/vue';
 import type { DisplayField } from '../catalog/display-fields';
 import { messages } from '../i18n';
+import CatalogFindingList from './CatalogFindingList.vue';
 import CatalogValue from './CatalogValue.vue';
+import CatalogMarkdown from './CatalogMarkdown.vue';
 
-defineProps<{ fields: readonly DisplayField[] }>();
+withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; showDiagnostics?: boolean }>(), { showDiagnostics: true });
 </script>
 
 <template>
   <dl class="field-list">
-    <div v-for="field of fields" :key="field.key" class="field-row" :class="{ 'non-standard': !field.standard }">
+    <div v-for="field of fields" :key="field.key" class="field-row" :class="{ 'non-standard': showDiagnostics && !field.standard }">
       <dt>
-        <details v-if="field.description" class="field-definition"><summary>{{ field.label }}<Info :size="13" aria-hidden="true" /></summary><p>{{ field.description }}</p></details>
+        <details v-if="field.description" class="field-definition"><summary>{{ field.label }}<Info :size="13" aria-hidden="true" /></summary><CatalogMarkdown :text="field.description" class="field-description" /></details>
         <span v-else>{{ field.label }}</span>
-        <span v-if="!field.standard" class="non-standard-badge" :title="messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.nonStandard }}</span>
-        <p v-if="field.candidates.length" class="candidate-hint">
-          {{ messages.browser.undeclaredExtension }}
-          <template v-for="(candidate, index) of field.candidates" :key="candidate.uri"><template v-if="index > 0">, </template><a :href="candidate.uri" rel="noreferrer" target="_blank">{{ candidate.title }}</a></template>
-        </p>
-        <ul v-if="field.warnings.length" class="warning-list">
+        <span v-if="showDiagnostics && !field.standard" class="non-standard-badge" :title="messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.nonStandard }}</span>
+        <ul v-if="showDiagnostics && field.warnings.length" class="warning-list">
           <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
         </ul>
+        <CatalogFindingList v-if="showDiagnostics" :findings="field.findings" />
       </dt>
       <dd>
         <a v-if="field.href" :href="field.href" rel="noreferrer" target="_blank">{{ field.value }}</a>
-        <CatalogValue v-else :value="field.value" />
+        <CatalogValue v-else :value="field.value" :markdown="field.key === 'description'" :allow-markdown="!field.warnings.length" :base-href="baseHref" />
       </dd>
     </div>
   </dl>
@@ -40,7 +39,7 @@ defineProps<{ fields: readonly DisplayField[] }>();
 }
 
 .field-definition summary::-webkit-details-marker { display: none; }
-.field-definition p {
+.field-definition .field-description {
   margin: 0.6rem 0 0;
   color: var(--muted);
   font-size: var(--font-size-ui);
@@ -83,14 +82,6 @@ defineProps<{ fields: readonly DisplayField[] }>();
   font-size: var(--font-size-label);
   font-weight: 500;
 }
-.candidate-hint {
-  margin: 0.35rem 0 0;
-  color: var(--muted);
-  font-size: var(--font-size-label);
-  font-weight: 400;
-  line-height: 1.5;
-}
-.candidate-hint a { color: var(--link); text-underline-offset: 3px; }
 svg { flex-shrink: 0; stroke-width: 1.7; }
 @media (max-width: 48rem) {
   .field-row { grid-template-columns: 1fr; gap: 0.5rem; }

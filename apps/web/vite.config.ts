@@ -58,7 +58,7 @@ export default defineConfig({
   resolve: {
     // Point workspace packages directly at source during dev so dist builds are not required.
     alias: [
-      { find: /^@observatory\/data\/metadata$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/schema-metadata.ts') },
+      { find: /^@observatory\/data\/metadata$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/metadata.ts') },
       { find: /^@observatory\/data\/ndarray$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/ndarray/index.ts') },
       { find: /^@observatory\/data$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/index.ts') },
     ],

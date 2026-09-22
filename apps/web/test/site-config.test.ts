@@ -31,6 +31,11 @@ describe('deployment configuration', () => {
     const wrapper = mount(App, { global: { plugins: [router] } });
     const labels = wrapper.findAll('.partner-logo').map(image => image.attributes('alt'));
     expect(labels).toEqual(['University of Helsinki', 'Luke', 'Finnish Meteorological Institute', 'Website: HAMK']);
+    const catalogLinks = wrapper.findAll('.dropdown-link').filter(link => link.text().startsWith('HIKET STAC catalog'));
+    expect(catalogLinks.map(link => [link.text(), link.attributes('href')])).toEqual([
+      ['HIKET STAC catalog', '/catalog/'],
+      ['HIKET STAC catalog (debug)', '/catalog/?debug=true'],
+    ]);
     wrapper.unmount();
   });
 });

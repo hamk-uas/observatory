@@ -56,6 +56,11 @@ function getNodeChain(node: BrowserNode): BrowserNode[] {
   return path;
 }
 
+/** Hrefs of the loaded documents above `node`, tree root first. */
+export function getAncestorHrefs(node: BrowserNode): string[] {
+  return getNodeChain(node).slice(0, -1).map(ancestor => ancestor.component?.href ?? ancestor.href);
+}
+
 function getDuplicateSiblingId(node: BrowserNode): string {
   const id = node.component?.id;
   if (!id || !node.parent) return '';
@@ -186,10 +191,14 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     await hydrateChildren(node, generation);
   }
 
-  async function search(predicate: (node: BrowserNode) => boolean, startNode: BrowserNode | null = rootNode.value): Promise<BrowserSearchResult[]> {
-    const generation = ++searchGeneration;
+  async function search(predicate: (node: BrowserNode) => boolean, startNode: BrowserNode | null = rootNode.value, onProgress?: (visited: number) => void,
+    scan?: { signal: AbortSignal; onError: (node: BrowserNode) => void }): Promise<BrowserSearchResult[]> {
+    const generation = scan ? searchGeneration : ++searchGeneration;
+    const cancelled = () => disposed || (scan ? scan.signal.aborted : generation !== searchGeneration);
     if (!startNode) return [];
     const results: BrowserSearchResult[] = [];
+    const seen = new Set<string>();
+    let visited = 0;
     const initialAncestors = new Set(
       getNodeChain(startNode)
         .slice(0, -1)
@@ -198,19 +207,33 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
 
     const queue: { ancestors: Set<string>; node: BrowserNode }[] = [{ ancestors: initialAncestors, node: startNode }];
     for (let index = 0; index < queue.length; index += 1) {
-      if (generation !== searchGeneration || disposed) break;
+      if (cancelled()) break;
       const entry = queue[index]!;
       const href = entry.node.component?.href ?? entry.node.href;
-      if (entry.ancestors.has(href)) continue;
+      if (entry.ancestors.has(href) || (scan && seen.has(href))) continue;
+      seen.add(href);
       await entry.node.load();
-      if (generation !== searchGeneration || disposed || entry.node.state !== 'ready' || !entry.node.component) continue;
+      if (cancelled()) continue;
+      onProgress?.(++visited);
+      if (entry.node.state !== 'ready' || !entry.node.component) {
+        scan?.onError(entry.node);
+        continue;
+      }
+      const resolvedHref = entry.node.component.href;
+      if (entry.ancestors.has(resolvedHref) || (scan && resolvedHref !== href && seen.has(resolvedHref))) continue;
+      seen.add(resolvedHref);
       const nextAncestors = new Set(entry.ancestors);
       nextAncestors.add(entry.node.component.href);
       if (predicate(entry.node)) results.push({ node: entry.node, path: getNodeChain(entry.node) });
       for (const child of entry.node.children) queue.push({ ancestors: nextAncestors, node: child });
     }
 
-    return generation === searchGeneration && !disposed ? results : [];
+    return !cancelled() ? results : [];
+  }
+
+  /** Abandons a running `search`; its promise resolves with an empty result. */
+  function cancelSearch() {
+    ++searchGeneration;
   }
 
   async function loadRoot(value?: unknown) {
@@ -254,5 +277,5 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
   onScopeDispose(() => { disposed = true; ++navigationGeneration; ++searchGeneration; ++rootGeneration; });
   return { rootNode, selectedNode, selectedNodeKey: computed(() => selectedNode.value?.key ?? ''),
     selectedComponent: computed(() => selectedNode.value?.component ?? null), browserState, browserError, pathWarning,
-    treeRows, loadRoot, openNode, search, selectPath, toggleExpanded };
+    treeRows, loadRoot, openNode, search, cancelSearch, selectPath, toggleExpanded };
 }

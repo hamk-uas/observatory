@@ -139,6 +139,7 @@ const navItems: NavItem[] = [
         to: { name: 'data-viewer', params: { thematicId: thematic.id } },
       })),
       { key: 'catalog', label: messages.nav.catalog, to: { name: 'catalog' } },
+      { key: 'catalog-debug', label: `${messages.nav.catalog} (debug)`, to: { name: 'catalog', query: { debug: 'true' } } },
     ],
     key: 'data',
     label: messages.nav.data,

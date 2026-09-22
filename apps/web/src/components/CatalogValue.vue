@@ -3,8 +3,9 @@ import { ChevronDown } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import { browserHref, isRecord } from '../catalog/display-fields';
 import { messages } from '../i18n';
+import CatalogMarkdown from './CatalogMarkdown.vue';
 
-const props = withDefaults(defineProps<{ value: unknown; depth?: number }>(), { depth: 0 });
+const props = withDefaults(defineProps<{ value: unknown; depth?: number; markdown?: boolean; allowMarkdown?: boolean; baseHref?: string }>(), { depth: 0, allowMarkdown: true });
 
 type Kind = 'empty' | 'link' | 'text' | 'scalar' | 'inline-list' | 'link-list' | 'block-list' | 'table' | 'cards' | 'object';
 
@@ -61,7 +62,8 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
 </script>
 
 <template>
-  <span v-if="kind === 'empty'" class="value-empty">{{ Array.isArray(value) ? '[]' : isRecord(value) ? '{}' : scalarText(value) }}</span>
+  <CatalogMarkdown v-if="markdown && allowMarkdown && typeof value === 'string' && value" :text="value" :base-href="baseHref" />
+  <span v-else-if="kind === 'empty'" class="value-empty">{{ Array.isArray(value) ? '[]' : isRecord(value) ? '{}' : scalarText(value) }}</span>
   <a v-else-if="kind === 'link'" :href="asLink(value)" rel="noreferrer" target="_blank">{{ value }}</a>
   <span v-else-if="kind === 'text'" class="value-text">{{ value }}</span>
   <span v-else-if="kind === 'scalar'" class="value-scalar">{{ scalarText(value) }}</span>
@@ -72,8 +74,8 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
     <li v-for="(item, index) of (visibleItems as string[])" :key="index"><a :href="asLink(item)" rel="noreferrer" target="_blank">{{ item }}</a></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ul>
-  <ol v-else-if="kind === 'block-list'" class="value-list value-block-list" :class="{ single: total === 1 }">
-    <li v-for="(item, index) of visibleItems" :key="index"><CatalogValue :value="item" :depth="depth + 1" /></li>
+  <ol v-else-if="kind === 'block-list'" start="0" class="value-list value-block-list" :class="{ single: total === 1 }">
+    <li v-for="(item, index) of visibleItems" :key="index" :data-index="index"><CatalogValue :value="item" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ol>
   <div v-else-if="kind === 'table'" class="value-table-wrap">
@@ -82,7 +84,7 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
       <tbody>
         <tr v-for="(row, index) of visibleRows" :key="index">
           <td v-for="column of columns" :key="column" :data-key="column">
-            <CatalogValue v-if="column in row" :value="row[column]" :depth="depth + 1" />
+            <CatalogValue v-if="column in row" :value="row[column]" :depth="depth + 1" :markdown="column === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" />
             <span v-else class="value-empty">–</span>
           </td>
         </tr>
@@ -90,14 +92,14 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
     </table>
     <button v-if="collapsible" type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button>
   </div>
-  <ol v-else-if="kind === 'cards'" class="value-list value-cards" :class="{ single: total === 1 }">
-    <li v-for="(row, index) of visibleRows" :key="index"><CatalogValue :value="row" :depth="depth + 1" /></li>
+  <ol v-else-if="kind === 'cards'" start="0" class="value-list value-cards" :class="{ single: total === 1 }">
+    <li v-for="(row, index) of visibleRows" :key="index" :data-index="index"><CatalogValue :value="row" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ol>
   <dl v-else class="value-object" :class="{ nested: depth > 0 }">
     <div v-for="(item, key) of (value as Record<string, unknown>)" :key="key" class="value-entry">
       <dt>{{ key }}</dt>
-      <dd><CatalogValue :value="item" :depth="depth + 1" /></dd>
+      <dd><CatalogValue :value="item" :depth="depth + 1" :markdown="key === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" /></dd>
     </div>
   </dl>
 </template>
@@ -109,14 +111,12 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
 a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
 
 .value-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.35rem; }
-.value-block-list, .value-cards { counter-reset: item; }
 .value-block-list > li, .value-cards > li {
   position: relative;
   padding-left: 1.75rem;
 }
 .value-block-list > li::before, .value-cards > li::before {
-  counter-increment: item;
-  content: counter(item);
+  content: attr(data-index);
   position: absolute;
   left: 0;
   top: 0.15rem;

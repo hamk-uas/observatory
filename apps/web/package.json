@@ -15,6 +15,7 @@
     "@lucide/vue": "^1.41.0",
     "@observatory/blur-halo": "workspace:*",
     "@observatory/data": "workspace:*",
+    "markdown-it": "^15.0.2",
     "naive-ui": "^2.45.3",
     "ol": "^10.10.0",
     "proj4": "^2.22.0",
@@ -22,6 +23,7 @@
     "vue-router": "^5.3.0"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vue/test-utils": "^2.5.0",
     "jsdom": "^30.0.1",

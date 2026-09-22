@@ -36,7 +36,24 @@ export interface UiMessages {
     nonStandard: string;
     nonStandardField: string;
     nonStandardFields: string;
-    undeclaredExtension: string;
+    hint: string;
+    hints: string;
+    hintsCopy: string;
+    recommendations: string;
+    scan: string;
+    scanByRule: string;
+    scanClean: string;
+    scanDescription: string;
+    scanDocuments: string;
+    scanLoadErrors: string;
+    scanProgress: string;
+    scanStart: string;
+    scanStartRoot: string;
+    scanStop: string;
+    scanSummary: string;
+    scanDocumentCount: string;
+    scanOccurrences: string;
+    scanWarnings: string;
     openTreeNode: string;
     openJson: string;
     properties: string;
@@ -127,7 +144,24 @@ const uiMessages: Record<Locale, UiMessages> = {
       nonStandard: 'Non-standard',
       nonStandardField: 'Neither STAC core nor an extension declared in stac_extensions defines this field. It is shown with its raw key.',
       nonStandardFields: 'Non-standard fields',
-      undeclaredExtension: 'A field of this name is defined by an extension that is not declared in stac_extensions:',
+      hint: 'Hint',
+      hints: 'Hints',
+      hintsCopy: 'Interoperability checks and suggestions; these do not establish document validity.',
+      recommendations: 'Recommendations',
+      scan: 'Scan',
+      scanByRule: 'Findings by rule',
+      scanClean: 'No warnings or hints were found.',
+      scanDescription: 'Scope: linked child/item documents. External API contents and asset files excluded. Session-cached documents included.',
+      scanDocuments: 'Documents with findings',
+      scanLoadErrors: 'Documents that failed to load',
+      scanProgress: 'Scanning… {count} documents visited',
+      scanStart: 'Scan from here',
+      scanStartRoot: 'Scan whole catalog',
+      scanStop: 'Stop',
+      scanSummary: '{documents} documents scanned, {flagged} with findings',
+      scanDocumentCount: 'Documents',
+      scanOccurrences: 'Occurrences',
+      scanWarnings: 'Warnings',
       openTreeNode: 'Open STAC node',
       openJson: 'Open JSON',
       properties: 'Properties',
@@ -222,7 +256,24 @@ const uiMessages: Record<Locale, UiMessages> = {
       nonStandard: 'Ei-standardi',
       nonStandardField: 'Tätä kenttää ei määrittele STAC-ydin eikä mikään stac_extensions-kentässä ilmoitettu laajennus. Se näytetään raakana avaimena.',
       nonStandardFields: 'Ei-standardit kentät',
-      undeclaredExtension: 'Tämännimisen kentän määrittelee laajennus, jota ei ole ilmoitettu stac_extensions-kentässä:',
+      hint: 'Vihje',
+      hints: 'Vihjeet',
+      hintsCopy: 'Yhteentoimivuuden tarkistuksia ja ehdotuksia; nämä eivät takaa dokumentin kelvollisuutta.',
+      recommendations: 'Suositukset',
+      scan: 'Tarkistus',
+      scanByRule: 'Havainnot säännön mukaan',
+      scanClean: 'Varoituksia tai vihjeitä ei löytynyt.',
+      scanDescription: 'Rajaus: child/item-linkitetyt dokumentit. Ei ulkoisten rajapintojen sisältöjä tai datatiedostoja. Mukana istunnon välimuistissa olevat dokumentit.',
+      scanDocuments: 'Dokumentit, joissa on havaintoja',
+      scanLoadErrors: 'Dokumentit, joiden lataus epäonnistui',
+      scanProgress: 'Tarkistetaan… {count} dokumenttia käsitelty',
+      scanStart: 'Tarkista tästä alkaen',
+      scanStartRoot: 'Tarkista koko katalogi',
+      scanStop: 'Pysäytä',
+      scanSummary: '{documents} dokumenttia tarkistettu, {flagged} sisältää havaintoja',
+      scanDocumentCount: 'Dokumentit',
+      scanOccurrences: 'Esiintymät',
+      scanWarnings: 'Varoitukset',
       openTreeNode: 'Avaa STAC-solmu',
       openJson: 'Avaa JSON',
       properties: 'Properties',
@@ -317,7 +368,24 @@ const uiMessages: Record<Locale, UiMessages> = {
       nonStandard: 'Icke-standard',
       nonStandardField: 'Varken STAC-kärnan eller något tillägg som deklarerats i stac_extensions definierar det här fältet. Det visas med sin råa nyckel.',
       nonStandardFields: 'Icke-standardfält',
-      undeclaredExtension: 'Ett fält med det här namnet definieras av ett tillägg som inte deklarerats i stac_extensions:',
+      hint: 'Tips',
+      hints: 'Tips',
+      hintsCopy: 'Kontroller och förslag för interoperabilitet; dessa garanterar inte dokumentets giltighet.',
+      recommendations: 'Rekommendationer',
+      scan: 'Granskning',
+      scanByRule: 'Fynd per regel',
+      scanClean: 'Inga varningar eller tips hittades.',
+      scanDescription: 'Omfattning: child/item-länkade dokument. Externa API-innehåll och datafiler ingår inte. Sessionslagrade dokument ingår.',
+      scanDocuments: 'Dokument med fynd',
+      scanLoadErrors: 'Dokument som inte kunde läsas in',
+      scanProgress: 'Granskar… {count} dokument behandlade',
+      scanStart: 'Granska härifrån',
+      scanStartRoot: 'Granska hela katalogen',
+      scanStop: 'Stoppa',
+      scanSummary: '{documents} dokument granskade, {flagged} med fynd',
+      scanDocumentCount: 'Dokument',
+      scanOccurrences: 'Förekomster',
+      scanWarnings: 'Varningar',
       openTreeNode: 'Öppna STAC-nod',
       openJson: 'Öppna JSON',
       properties: 'Properties',

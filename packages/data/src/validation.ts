@@ -3,6 +3,7 @@ import type { AnySchemaObject, ErrorObject, ValidateFunction } from 'ajv';
 import { getComponentSchemaUri, getRegisteredSchema, isRegisteredSchemaUri, normalizeSchemaUri, resolveSchemaUri } from './schema-registry.js';
 import { getAjv } from './validator.js';
 import { isRecord, resolveSTACHref } from './document-fields.js';
+import { getDatacubeDiagnostics } from './datacube-diagnostics.js';
 import type { STACComponentType } from './types.js';
 
 type STACDocument = Record<string, unknown> & {
@@ -27,9 +28,49 @@ function formatValidationErrors(errors: ErrorObject[] | null | undefined): strin
         .join('; ');
 }
 
-function toValidationWarnings(errors: ErrorObject[] | null | undefined): readonly STACValidationWarning[] {
-    return (errors ?? []).map((error) => ({
-        message: error.message ?? 'is invalid',
+function extensionErrorMessage(error: ErrorObject, schemaUri: string): string {
+    const schema = getRegisteredSchema(schemaUri);
+    const name = isRecord(schema) && typeof schema.title === 'string' ? schema.title : schemaUri;
+    switch (error.keyword) {
+        case 'anyOf':
+            return `None of the allowed alternatives in ${name} matches here. The alternatives are choices, not cumulative requirements.`;
+        case 'oneOf':
+            return Array.isArray(error.params.passingSchemas) && error.params.passingSchemas.length > 1
+                ? `More than one alternative in ${name} matches here, but exactly one is allowed.`
+                : `None of the allowed alternatives in ${name} matches here; exactly one must match. Do not add every field mentioned by the alternative branches.`;
+        case 'not':
+            return `This value fails an exclusion check in ${name}. If the check belongs to an alternative branch, another branch may be used instead; this does not by itself mean the entire field is forbidden.`;
+        case 'required':
+            if (/\/(?:anyOf|oneOf)\/\d+(?:\/|$)/.test(error.schemaPath)) {
+                return `One alternative in ${name} requires "${error.params.missingProperty}" here. Other alternatives may not require it.`;
+            }
+            break;
+        case 'const':
+            if (/\/(?:anyOf|oneOf)\/\d+(?:\/|$)/.test(error.schemaPath)) {
+                return `One alternative in ${name} expects ${JSON.stringify(error.params.allowedValue)} here. This may be a branch for a different document type.`;
+            }
+            break;
+    }
+    return error.message ?? 'is invalid';
+}
+
+function toValidationWarnings(errors: ErrorObject[], data: STACDocument, schemaUri?: string): readonly STACValidationWarning[] {
+    const datacubeWarnings = schemaUri ? getDatacubeDiagnostics(data, schemaUri) : undefined;
+    if (datacubeWarnings) return datacubeWarnings;
+    const selfLinkErrors = new Set(errors.filter(error => {
+        const match = /^\/links\/(\d+)\/href$/.exec(error.instancePath);
+        const link = match && Array.isArray(data.links) ? data.links[Number(match[1])] : undefined;
+        return error.keyword === 'format' && error.params.format === 'iri' && isRecord(link) && link.rel === 'self';
+    }));
+    return errors.filter(error => {
+        if (error.keyword !== 'if' || error.params.failingKeyword !== 'then') return true;
+        const branchPath = error.schemaPath.replace(/\/if$/, '/then/');
+        const causes = errors.filter(cause => cause.schemaPath.startsWith(branchPath)
+            && cause.instancePath.startsWith(`${error.instancePath}/`));
+        return !causes.length || !causes.every(cause => selfLinkErrors.has(cause));
+    }).map((error) => ({
+        message: selfLinkErrors.has(error) ? 'The self link must use an absolute URL.'
+            : schemaUri ? extensionErrorMessage(error, schemaUri) : error.message ?? 'is invalid',
         path: error.instancePath || '/',
     }));
 }
@@ -136,26 +177,32 @@ export async function validateLoadedSTACDocument(data: unknown, sourceHref: stri
     }
 
     const extensions = await resolveDeclaredExtensions(data);
+    let validatedExtensionUris = extensions.uris;
     let validator: ValidateFunction;
     try {
         validator = await getValidator(baseSchemaUri, extensions.uris);
     } catch (error) {
         // A fetched schema that fails to compile must not block the document; validate against core alone.
         extensions.warnings.push({ path: '/stac_extensions', message: `extension schemas could not be compiled (${error instanceof Error ? error.message : String(error)}); validated against STAC core only` });
+        validatedExtensionUris = [];
         validator = await getValidator(baseSchemaUri, []);
     }
     if (!validator(data)) {
-        const errors = validator.errors ?? [];
         // Only STAC core decides whether a document is structurally unusable; extension schemas report
         // `required` from inside their anyOf/oneOf placement branches and those are mere warnings.
         const base = await getValidator(baseSchemaUri, []);
-        const fatalErrors = base(data) ? [] : (base.errors ?? []).filter((error) => error.keyword === 'required');
+        const baseErrors = base(data) ? [] : base.errors ?? [];
+        const fatalErrors = baseErrors.filter((error) => error.keyword === 'required');
 
         if (fatalErrors.length > 0) {
             throw new Error(`STAC component from ${sourceHref} failed schema validation: ${formatValidationErrors(fatalErrors)}`);
         }
 
-        return [...toValidationWarnings(errors), ...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
+        const extensionWarnings = await Promise.all(validatedExtensionUris.map(async uri => {
+            const extensionValidator = await getValidator(uri, []);
+            return extensionValidator(data) ? [] : toValidationWarnings(extensionValidator.errors ?? [], data as STACDocument, uri);
+        }));
+        return [...toValidationWarnings(baseErrors, data as STACDocument), ...extensionWarnings.flat(), ...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
     }
 
     return [...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
