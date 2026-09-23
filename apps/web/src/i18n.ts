@@ -100,6 +100,13 @@ export interface UiMessages {
   placeholderBody: string;
   previousThematic: string;
   resizeMap: string;
+  overlay: {
+    move: string;
+    keyboard: string;
+    attribution: string;
+    regions: Record<'top' | 'left' | 'charts' | 'right' | 'bottom', string>;
+    alignments: Record<'start' | 'center' | 'end', string>;
+  };
   siteName: string;
   yearSelectorLabel: string;
   timelineLabel: string;
@@ -209,6 +216,13 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Content for this page is under construction.',
     previousThematic: 'Previous thematic view',
     resizeMap: 'Resize the map',
+    overlay: {
+      move: 'Move',
+      keyboard: 'Enter or Space starts and confirms a move. Up and Down choose a region; Left and Right choose alignment. Home and End choose start and end. Escape cancels.',
+      attribution: 'Attribution',
+      regions: { top: 'Top', left: 'Left', charts: 'Charts', right: 'Right', bottom: 'Bottom' },
+      alignments: { start: 'Start', center: 'Center', end: 'End' },
+    },
     siteName: 'HIKET',
     yearSelectorLabel: 'Year selector',
     timelineLabel: 'Time',
@@ -321,6 +335,13 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Tämän sivun sisältö on rakenteilla.',
     previousThematic: 'Edellinen teemanäkymä',
     resizeMap: 'Muuta kartan korkeutta',
+    overlay: {
+      move: 'Siirrä',
+      keyboard: 'Enter tai välilyönti aloittaa ja vahvistaa siirron. Ylös ja alas valitsevat alueen, vasen ja oikea tasauksen. Home ja End valitsevat alun ja lopun. Escape peruuttaa.',
+      attribution: 'Lähdetiedot',
+      regions: { top: 'Yläreuna', left: 'Vasen', charts: 'Kaaviot', right: 'Oikea', bottom: 'Alareuna' },
+      alignments: { start: 'Alku', center: 'Keskikohta', end: 'Loppu' },
+    },
     siteName: 'HIKET',
     yearSelectorLabel: 'Vuoden valinta',
     timelineLabel: 'Aika',
@@ -433,6 +454,13 @@ const uiMessages: Record<Locale, UiMessages> = {
     placeholderBody: 'Innehållet på denna sida är under uppbyggnad.',
     previousThematic: 'Föregående tematiska vy',
     resizeMap: 'Ändra kartans höjd',
+    overlay: {
+      move: 'Flytta',
+      keyboard: 'Enter eller mellanslag startar och bekräftar flytten. Upp och ned väljer område, vänster och höger väljer justering. Home och End väljer början och slutet. Escape avbryter.',
+      attribution: 'Källuppgifter',
+      regions: { top: 'Överkant', left: 'Vänster', charts: 'Diagram', right: 'Höger', bottom: 'Underkant' },
+      alignments: { start: 'Början', center: 'Mitten', end: 'Slutet' },
+    },
     siteName: 'HIKET',
     yearSelectorLabel: 'Val av år',
     timelineLabel: 'Tid',

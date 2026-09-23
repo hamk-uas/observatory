@@ -44,7 +44,4 @@ function close() {
 .is-expanded .selector-caption { grid-column: 1; grid-row: 1; }
 .is-expanded .selector-chevron { grid-row: 1; }
 .selector-content { margin-top: 0.75rem; }
-@media (max-width: 56.5rem) {
-  .selector-content { position: absolute; bottom: calc(100% + 1rem); inset-inline: 0; margin: 0; }
-}
 </style>

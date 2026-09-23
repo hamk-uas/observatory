@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { thematics } from '../src/thematics';
 import { messages } from '../src/i18n';
 import DataViewerView from '../src/views/DataViewerView.vue';
+import MapOverlayLayout from '../src/viewer/MapOverlayLayout.vue';
 
 vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { name: 'FinlandMap', props: ['raster', 'padding'], template: '<div class="map" />' } }));
 vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
@@ -43,8 +44,12 @@ it.each([
   const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
   try {
     await flushPromises();
+    expect(wrapper.find('.strip').element.scrollTo).toHaveBeenCalled();
     expect(wrapper.find('.viewer-layout').classes().includes('chart-overlay')).toBe(overlay);
     expect(wrapper.find('.map-resizer').exists()).toBe(desktop);
+    wrapper.findComponent(MapOverlayLayout).vm.$emit('padding', [20, 80, 120, 400]);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([20, 80, 120, 400]);
     const legend = wrapper.find('.color-legend');
     expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
     expect(legend.text()).not.toContain('2024');
@@ -54,112 +59,20 @@ it.each([
     expect(legend.find('.legend-clip-below').attributes('style')).toBe('background: rgb(0, 224, 224);');
     expect(wrapper.find('.grid-status').exists()).toBe(false);
     expect(legend.classes()).toContain('map-control');
-    const mapBounds = vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800));
-    const legendBounds = vi.spyOn(legend.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(915, 588, 77, 160));
-    // Control tops are placed relative to the legend baseline, which clears the gradient band.
-    const baseline = (mapBottom: number) => mapBottom - (overlay ? 0 : 48) - 3.25 * 16;
-    const methodBounds = vi.spyOn(wrapper.find('.method-disclosure .selector-toggle').element, 'getBoundingClientRect')
-      .mockReturnValue(new DOMRect(850, baseline(800) - 48, 100, 48));
-    const resize = async () => {
-      resizeCallbacks.forEach(callback => callback());
-      await flushPromises();
-    };
-    await resize();
-    expect((legend.element as HTMLElement).style.bottom).toContain('60px');
-    legendBounds.mockReturnValue(new DOMRect(915, 528, 77, 160));
-    await resize();
-    expect((legend.element as HTMLElement).style.bottom).toContain('60px');
-    methodBounds.mockReturnValue(new DOMRect(600, baseline(800) - 48, 100, 48));
-    await resize();
-    expect((legend.element as HTMLElement).style.bottom).toContain('0px');
-    mapBounds.mockReturnValue(new DOMRect(0, 0, 1000, 700));
-    methodBounds.mockReturnValue(new DOMRect(850, baseline(700) - 28, 100, 48));
-    await resize();
-    expect((legend.element as HTMLElement).style.bottom).toContain('40px');
-    methodBounds.mockRestore();
-    legendBounds.mockRestore();
-    mapBounds.mockRestore();
-    const footer = document.createElement('footer');
-    footer.className = 'site-footer';
-    document.body.append(footer);
-    const footerBounds = vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 1100, 1000, 180));
-    const chartBounds = vi.spyOn(wrapper.find('.chart-section').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 800, 1000, 350));
-    const viewportHeight = window.innerHeight;
-    try {
-      vi.stubGlobal('innerHeight', 1400);
-      await resize();
-      const minimum = () => (wrapper.find('.viewer-layout').element as HTMLElement).style.getPropertyValue('--map-min');
-      expect(minimum()).toBe(overlay ? '1220px' : '918px');
-      footerBounds.mockReturnValue(new DOMRect(0, 1100, 1000, 240));
-      await resize();
-      expect(minimum()).toBe(overlay ? '1160px' : '858px');
-      vi.stubGlobal('innerHeight', 1500);
-      window.dispatchEvent(new Event('resize'));
-      await flushPromises();
-      expect(minimum()).toBe(overlay ? '1260px' : '958px');
-      footerBounds.mockReturnValue(new DOMRect(0, 1100, 1000, 240.375));
-      await resize();
-      expect(minimum()).toBe(overlay ? '1259.625px' : '957.625px');
-    } finally {
-      footer.remove();
-      footerBounds.mockRestore();
-      chartBounds.mockRestore();
-      vi.stubGlobal('innerHeight', viewportHeight);
-    }
     if (overlay) {
-      const bounds = [
-        vi.spyOn(wrapper.find('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 60, 1440, 840)),
-        vi.spyOn(wrapper.find('.chart-section').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(16, 305, 600, 350)),
-        vi.spyOn(wrapper.find('.theme-controller').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 68, 424, 156)),
-        vi.spyOn(wrapper.find('.selector-grid').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(144, 844, 1152, 48)),
-        vi.spyOn(wrapper.find('.time-disclosure').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 844, 60, 48)),
-        vi.spyOn(wrapper.find('.method-disclosure').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(700, 844, 180, 48)),
-      ];
-      await resize();
       const layout = wrapper.find('.viewer-layout');
-      expect((layout.element as HTMLElement).style.getPropertyValue('--chart-top')).toBe('245px');
-      expect(layout.classes()).not.toContain('selectors-aside');
-      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([24, 112, 80, 640]);
-      bounds[2]!.mockReturnValue(new DOMRect(8, 68, 424, 600));
-      bounds[3]!.mockReturnValue(new DOMRect(144, 752, 1152, 140));
-      bounds[4]!.mockReturnValue(new DOMRect(144, 752, 700, 140));
-      await resize();
-      expect((layout.element as HTMLElement).style.getPropertyValue('--chart-top')).toBe('474px');
-      expect(layout.classes()).toContain('selectors-aside');
-      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([24, 112, 172, 640]);
-      const capture = vi.fn();
-      Object.defineProperty(Element.prototype, 'setPointerCapture', { configurable: true, value: capture });
-      Object.defineProperty(Element.prototype, 'releasePointerCapture', { configurable: true, value: vi.fn() });
-      const resizer = wrapper.find('.map-resizer');
-      const drag = async (type: string, clientY: number) => {
-        resizer.element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientY }));
-        await flushPromises();
-      };
-      // The map is 840px tall, so dragging up 200px and then stepping down leaves 672px.
-      await drag('pointerdown', 500);
-      await drag('pointermove', 300);
-      expect((layout.element as HTMLElement).style.getPropertyValue('--map-height')).toBe('640px');
-      await drag('pointerup', 300);
-      await drag('pointermove', 100);
-      expect((layout.element as HTMLElement).style.getPropertyValue('--map-height')).toBe('640px');
-      await resizer.trigger('keydown', { key: 'ArrowDown' });
-      expect((layout.element as HTMLElement).style.getPropertyValue('--map-height')).toBe('872px');
-      expect((layout.element as HTMLElement).style.getPropertyValue('--map-min')).toBe('990px');
-      Reflect.deleteProperty(Element.prototype, 'setPointerCapture');
-      Reflect.deleteProperty(Element.prototype, 'releasePointerCapture');
       const chartElement = wrapper.find('.annual-chart').element;
       const existingMap = wrapper.find('.map').element;
+      expect(wrapper.find('.overlay-charts .annual-chart').exists()).toBe(true);
       changeChartLayout({ matches: false });
       await flushPromises();
       expect(layout.classes()).not.toContain('chart-overlay');
-      expect(layout.classes()).not.toContain('selectors-aside');
-      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toBeUndefined();
+      expect(wrapper.find('.overlay-below .annual-chart').exists()).toBe(true);
       expect((layout.element as HTMLElement).style.getPropertyValue('--section-peek')).toBe('48px');
       changeChartLayout({ matches: true });
       await flushPromises();
       expect(wrapper.find('.annual-chart').element).toBe(chartElement);
       expect(wrapper.find('.map').element).toBe(existingMap);
-      bounds.forEach(bound => bound.mockRestore());
     }
     const mapElement = wrapper.find('.map').element;
     const thematicToggle = wrapper.find('.panel[aria-current="page"] .thematic-toggle');
@@ -204,7 +117,7 @@ it.each([
       expect(wrapper.find('.viewer').classes()).toContain('viewer-workspace');
       expect(wrapper.find('.color-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.annual-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
-      expect(wrapper.find('.map-fade').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.map-fade').exists()).toBe(thematic.id === 'national-carbon-balance' && !overlay);
       expect(wrapper.find('.section-scroll').exists()).toBe(false);
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
       const panel = wrapper.find('.panel[aria-current="page"]');

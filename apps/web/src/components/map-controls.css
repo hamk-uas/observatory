@@ -23,3 +23,10 @@
 .map-control .control-button:disabled { opacity: 0.4; cursor: default; }
 .map-control :focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
 .map-control legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.8125rem; font-weight: 700; }
+
+.ol-attribution.map-control { position: relative; inset: auto; max-width: 100%; padding: 0; background: transparent; }
+.ol-attribution.map-control button { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--control-ink); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; cursor: pointer; }
+.ol-attribution.map-control button:hover, .ol-attribution.map-control button:focus { outline: none; color: var(--control-active); }
+.ol-attribution.map-control button:focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
+.ol-attribution.map-control ul { max-width: calc(100% - 3rem); padding: 0.25rem 0.5rem; color: var(--control-ink); font-size: 0.75rem; text-shadow: none; white-space: normal; vertical-align: middle; }
+.ol-attribution.map-control a { color: var(--control-active); }
