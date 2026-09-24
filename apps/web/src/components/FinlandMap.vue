@@ -20,12 +20,14 @@ import { mountBlurHalo, type BlurHalo } from '@observatory/blur-halo';
 import { assetHref } from '../site-links';
 import type { GridRaster } from '../viewer/useCarbonBalanceGrid';
 import './map-controls.css';
+import { observeAttributionLayout } from './attribution-layout';
 
 const props = defineProps<{ raster?: GridRaster | null; padding?: number[]; attributionTarget?: HTMLElement }>();
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
 let attributionHalo: BlurHalo | undefined;
+let stopAttributionLayout: (() => void) | undefined;
 let attributionControl: Attribution | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let fitBorders: (() => void) | undefined;
@@ -84,7 +86,10 @@ onMounted(async () => {
   const attribution = (props.attributionTarget ?? mapTarget.value)?.querySelector<HTMLElement>('.ol-attribution');
   if (attribution) {
     attribution.classList.add('map-control');
-    attributionHalo = mountBlurHalo(attribution);
+    attribution.querySelector('ul')?.setAttribute('data-blur-halo', 'ignore');
+    const button = attribution.querySelector('button');
+    if (button) attributionHalo = mountBlurHalo(button, { host: attribution });
+    stopAttributionLayout = observeAttributionLayout(attribution);
   }
 
   fitBorders = () => {
@@ -114,6 +119,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   attributionHalo?.destroy();
+  stopAttributionLayout?.();
   map?.setTarget(undefined);
 });
 </script>

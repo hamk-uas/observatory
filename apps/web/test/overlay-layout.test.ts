@@ -1,9 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapOverlayLayout from '../src/viewer/MapOverlayLayout.vue';
-import { allowedOverlayRegions, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayCrossAlignment, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
+import { observeAttributionLayout } from '../src/components/attribution-layout';
+import { observeHalo } from '../../../packages/blur-halo/src/halo';
+import { allowedOverlayRegions, centeredGroupSpacing, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
 
 describe('overlay geometry', () => {
+  it('centers side groups on the map rather than the remaining middle row', () => {
+    const column = { left: 8, top: 220, width: 120, height: 500 };
+    expect(centeredGroupSpacing(column, 100, undefined, undefined, 12, 400)).toEqual([130, 270]);
+    expect(centeredGroupSpacing(column, 100, 60, 120, 12, 400)).toEqual([58, 138]);
+    expect(centeredGroupSpacing({ ...column, top: -80 }, 100, 60, 120, 12, 100)).toEqual([58, 138]);
+  });
+  it('clamps side centering to keep clear of the start and end groups', () => {
+    const column = { left: 8, top: 220, width: 120, height: 500 };
+    expect(centeredGroupSpacing(column, 100, 200, 20, 12, 400)).toEqual([0, 156]);
+    expect(centeredGroupSpacing(column, 100, 20, 200, 12, 680)).toEqual([156, 0]);
+    expect(centeredGroupSpacing(column, 400, 100, 100, 12, 400)).toEqual([0, 0]);
+  });
   it('inserts beside neighbors along row and column axes, including wrapped rows', () => {
     const neighbor: OverlayNeighbor = { id: 'method', region: 'bottom', alignment: 'center', bounds: { left: 100, top: 200, width: 80, height: 40 } };
     expect(findOverlayInsertion([neighbor], 105, 220)).toEqual({ id: 'method', after: false });
@@ -15,23 +29,19 @@ describe('overlay geometry', () => {
     expect(reorderOverlayIds(['time', 'method', 'legend'], 'legend', { id: 'time', after: false })).toEqual(['legend', 'time', 'method']);
   });
   it.each([
-    ['top', ['top', 'center', 'bottom']],
-    ['bottom', ['top', 'center', 'bottom']],
-    ['left', ['left', 'center', 'right']],
-    ['right', ['left', 'center', 'right']],
-  ] as const)('resolves independent cross-axis preferences in the %s region', (region, alignments) => {
-    const item: OverlayItem = { id: 'control', label: 'Control', region: 'top', alignment: 'end' };
-    expect(resolveOverlayCrossAlignment(item, region)).toBe('auto');
-    alignments.forEach((alignment, index) => {
-      const crossAlignment = { [region]: alignment } as OverlayCrossAlignment;
-      expect(resolveOverlayCrossAlignment({ ...item, crossAlignment }, region)).toBe(['flex-start', 'center', 'flex-end'][index]);
-      expect(resolveOverlayCrossAlignment({ ...item, crossAlignment }, 'charts')).toBe('auto');
-    });
+    ['top', 'flex-start'],
+    ['bottom', 'flex-end'],
+    ['left', 'flex-start'],
+    ['right', 'flex-end'],
+    ['charts', 'auto'],
+    ['charts-right', 'auto'],
+  ] as const)('aligns the %s region toward its map edge', (region, alignment) => {
+    expect(resolveOverlayCrossAlignment(region)).toBe(alignment);
   });
-  it('reserves border regions for controls and the central chart region for charts', () => {
+  it('reserves border regions for controls and both sides of the ROI for charts', () => {
     expect(allowedOverlayRegions({})).toEqual(['top', 'left', 'right', 'bottom']);
     expect(allowedOverlayRegions({ kind: 'control' })).toEqual(['top', 'left', 'right', 'bottom']);
-    expect(allowedOverlayRegions({ kind: 'chart' })).toEqual(['charts']);
+    expect(allowedOverlayRegions({ kind: 'chart' })).toEqual(['charts', 'charts-right', 'below']);
   });
   it('derives framing only from the measured ROI, including a scrolled map', () => {
     const map = { left: 10, top: -100, width: 1200, height: 800 };
@@ -45,6 +55,30 @@ describe('overlay geometry', () => {
     const padding = roiPadding(map, { left: 200, top: 200, width: 50, height: 50 })!;
     expect(padding[0]! + padding[2]!).toBeLessThan(100);
     expect(padding[1]! + padding[3]!).toBeLessThan(100);
+  });
+  it('expands tiny fit areas proportionally until one map dimension reaches fifty percent', () => {
+    const map = { left: 10, top: -100, width: 1000, height: 800 };
+    const padding = roiPadding(map, { left: 510, top: 200, width: 200, height: 80 })!;
+    [240, 150, 360, 350].forEach((value, index) => expect(padding[index]).toBeCloseTo(value));
+    expect(map.width - padding[1]! - padding[3]!).toBeCloseTo(500);
+    expect(map.height - padding[0]! - padding[2]!).toBeCloseTo(200);
+    const tallPadding = roiPadding(map, { left: 460, top: 220, width: 100, height: 160 })!;
+    [200, 375, 200, 375].forEach((value, index) => expect(tallPadding[index]).toBeCloseTo(value));
+  });
+  it('keeps narrow-only and short-only fit areas unchanged, including the threshold', () => {
+    const map = { left: 0, top: 0, width: 1000, height: 800 };
+    expect(roiPadding(map, { left: 450, top: 200, width: 100, height: 400 })).toEqual([200, 450, 200, 450]);
+    expect(roiPadding(map, { left: 200, top: 350, width: 600, height: 100 })).toEqual([350, 200, 350, 200]);
+    expect(roiPadding(map, { left: 250, top: 350, width: 500, height: 100 })).toEqual([350, 250, 350, 250]);
+  });
+  it('keeps enlarged fit areas inside the map at every corner', () => {
+    const map = { left: 0, top: 0, width: 1000, height: 800 };
+    for (const left of [0, 900]) for (const top of [0, 720]) {
+      const padding = roiPadding(map, { left, top, width: 100, height: 80 })!;
+      expect(padding.every(value => value >= 0)).toBe(true);
+      expect(map.width - padding[1]! - padding[3]!).toBeCloseTo(500);
+      expect(map.height - padding[0]! - padding[2]!).toBeCloseTo(400);
+    }
   });
   it('snaps along each region main axis', () => {
     const bounds = { left: 10, top: 20, width: 300, height: 600 };
@@ -61,10 +95,134 @@ describe('overlay geometry', () => {
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it('refreshes the halo after docking and observes its new ancestors until cleanup', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = document.createElement('div');
+  const left = document.createElement('div');
+  const right = document.createElement('div');
+  const source = document.createElement('div');
+  const halo = document.createElement('span');
+  halo.setAttribute('data-blur-halo', 'host');
+  source.append(halo);
+  left.append(source);
+  root.append(left, right);
+  document.body.append(root);
+  const refresh = vi.fn();
+  const stop = observeHalo(source, source, refresh);
+  try {
+    right.append(source);
+    await flushPromises();
+    expect(refresh).toHaveBeenCalledOnce();
+    refresh.mockClear();
+    right.className = 'align-start';
+    await flushPromises();
+    expect(refresh).toHaveBeenCalledOnce();
+    refresh.mockClear();
+    halo.textContent = 'mask update';
+    await flushPromises();
+    expect(refresh).not.toHaveBeenCalled();
+    stop();
+    left.append(source);
+    await flushPromises();
+    expect(refresh).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    root.remove();
+  }
+});
+
+it('settles attribution wrapping and resets sizing on content, width and collapse changes', async () => {
+  const animationFrame = vi.fn();
+  vi.stubGlobal('requestAnimationFrame', animationFrame);
+  let notifyResize = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect = disconnect;
+  });
+  const panel = document.createElement('div');
+  panel.innerHTML = '<ul style="padding-bottom: 12px"><li>Credits</li></ul>';
+  const list = panel.querySelector('ul')!;
+  let width = 352;
+  let textBottom = 75;
+  Object.defineProperty(panel, 'clientWidth', { get: () => width });
+  const bounds = () => new DOMRect(0, 0, width, parseFloat(panel.style.getPropertyValue('--credit-min-height')) || 66);
+  vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(bounds);
+  vi.spyOn(list, 'getBoundingClientRect').mockImplementation(bounds);
+  vi.spyOn(document, 'createRange').mockReturnValue({ selectNodeContents: vi.fn(), getClientRects: () => [new DOMRect(0, textBottom - 14, 80, 14)] } as unknown as Range);
+  const stop = observeAttributionLayout(panel);
+  const settle = () => flushPromises();
+  try {
+    await settle();
+    expect(panel.style.getPropertyValue('--credit-min-height')).toBe('88px');
+    textBottom = 96;
+    list.textContent = 'Longer credits';
+    await settle();
+    expect(panel.style.getPropertyValue('--credit-min-height')).toBe('109px');
+    width = 500;
+    textBottom = 54;
+    notifyResize();
+    await settle();
+    expect(panel.style.getPropertyValue('--credit-min-height')).toBe('');
+    width = 200;
+    textBottom = 75;
+    notifyResize();
+    await settle();
+    expect(panel.style.getPropertyValue('--credit-min-height')).toBe('88px');
+    panel.classList.add('ol-collapsed');
+    await settle();
+    expect(panel.style.getPropertyValue('--credit-min-height')).toBe('');
+  } finally {
+    stop();
+  }
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(animationFrame).not.toHaveBeenCalled();
+  panel.classList.remove('ol-collapsed');
+  notifyResize();
+  await settle();
+  expect(panel.style.getPropertyValue('--credit-min-height')).toBe('');
+});
+
+it.each(['left', 'right', 'charts', 'charts-right'] as const)('measures map-centered spacing for the %s column', async region => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const callbacks: Array<() => void> = [];
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { callbacks.push(callback); }
+    observe() {} disconnect() {}
+  });
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const wrapper = mount(MapOverlayLayout, { props: { items: [
+    { id: 'centered', label: 'Centered', region, alignment: 'center', kind: region.startsWith('charts') ? 'chart' : 'control' },
+  ] }, slots: { centered: '<div>Centered content</div>' } });
+  try {
+    await flushPromises();
+    const column = wrapper.get(`.overlay-${region}`).element as HTMLElement;
+    const map = vi.spyOn(wrapper.get('.viewer').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 60, 1400, 840));
+    const bounds = vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 220, 200, 500));
+    vi.spyOn(wrapper.get(`.overlay-${region} > .align-center`).element, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 420, 200, 100));
+    callbacks.forEach(callback => callback());
+    frames.splice(0).forEach(callback => callback(0));
+    await flushPromises();
+    expect(column.style.getPropertyValue('--center-leading')).toBe('210px');
+    expect(column.style.getPropertyValue('--center-trailing')).toBe('190px');
+    map.mockReturnValue(new DOMRect(0, 60, 1400, 1000));
+    bounds.mockReturnValue(new DOMRect(8, 220, 200, 660));
+    callbacks.forEach(callback => callback());
+    frames.splice(0).forEach(callback => callback(0));
+    await flushPromises();
+    expect(column.style.getPropertyValue('--center-leading')).toBe('290px');
+    expect(column.style.getPropertyValue('--center-trailing')).toBe('270px');
+  } finally { wrapper.unmount(); }
+});
+
 it.each([
   { kind: 'control', region: 'bottom', wide: true },
   { kind: 'control', region: 'right', wide: true },
   { kind: 'chart', region: 'charts', wide: true },
+  { kind: 'chart', region: 'charts-right', wide: true },
   { kind: 'chart', region: 'charts', wide: false },
 ] as const)('reorders $kind siblings in $region with wide=$wide without remounting', async ({ kind, region, wide }) => {
   vi.stubGlobal('matchMedia', () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }));
@@ -144,16 +302,16 @@ it.each(['control', 'chart'] as const)('rejects forbidden %s destinations and li
   const forbidden = kind === 'chart' ? 'top' : 'charts';
   const home = kind === 'chart' ? 'charts' : 'top';
   const wrapper = mount(MapOverlayLayout, { props: { items: [
-    { id: 'item', label: 'Item', kind, region: forbidden, alignment: 'center', crossAlignment: { top: 'bottom', right: 'left' } },
+    { id: 'item', label: 'Item', kind, region: forbidden, alignment: 'center' },
   ] }, slots: { item: '<button class="content">Content</button>' } });
   try {
     await flushPromises();
     const content = wrapper.find('.content').element;
     expect(wrapper.find(`.overlay-${home} .content`).element).toBe(content);
-    expect(wrapper.find('.overlay-item').attributes('style')).toContain(`align-self: ${kind === 'chart' ? 'auto' : 'flex-end'}`);
+    expect(wrapper.find('.overlay-item').attributes('style')).toContain(`align-self: ${kind === 'chart' ? 'auto' : 'flex-start'}`);
     const grip = wrapper.find('.overlay-grip');
     await grip.trigger('keydown', { key: 'Enter' });
-    expect(wrapper.findAll('[data-drop-region]').map(region => region.attributes('data-drop-region'))).toEqual(allowedOverlayRegions({ kind }));
+    expect([...new Set(wrapper.findAll('[data-drop-region]').map(region => region.attributes('data-drop-region')))]).toEqual(allowedOverlayRegions({ kind }));
     const forbiddenTarget = document.createElement('div');
     forbiddenTarget.dataset.dropRegion = forbidden;
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: vi.fn(() => forbiddenTarget) });
@@ -166,12 +324,200 @@ it.each(['control', 'chart'] as const)('rejects forbidden %s destinations and li
     await grip.trigger('keydown', { key: 'ArrowDown' });
     await grip.trigger('keydown', { key: 'End' });
     await grip.trigger('keydown', { key: 'Enter' });
-    expect(wrapper.find(`.overlay-${kind === 'chart' ? 'charts' : 'right'} .align-end .content`).element).toBe(content);
-    expect(wrapper.find('.overlay-item').attributes('style')).toContain(`align-self: ${kind === 'chart' ? 'auto' : 'flex-start'}`);
+    expect(wrapper.find(kind === 'chart' ? '.overlay-below .content' : '.overlay-right .align-end .content').element).toBe(content);
+    expect(wrapper.find('.overlay-item').attributes('style')).toContain(`align-self: ${kind === 'chart' ? 'auto' : 'flex-end'}`);
   } finally {
     wrapper.unmount();
     Reflect.deleteProperty(document, 'elementFromPoint');
   }
+});
+
+it('moves charts to either side of the ROI without remounting through responsive stacking', async () => {
+  let updateWide: (event: { matches: boolean }) => void = () => {};
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
+    addEventListener: (_name: string, callback: typeof updateWide) => { if (query.includes('72rem')) updateWide = callback; }, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(MapOverlayLayout, { props: { items: [
+    { id: 'first', label: 'First', region: 'charts', alignment: 'center', kind: 'chart' },
+    { id: 'second', label: 'Second', region: 'charts-right', alignment: 'center', kind: 'chart' },
+  ] }, slots: { first: '<input value="first">', second: '<input value="second">' } });
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  try {
+    await flushPromises();
+    const inputs = wrapper.findAll('input').map(input => input.element);
+    const roi = wrapper.find('.overlay-roi').element;
+    expect(wrapper.find('.overlay-charts').element.compareDocumentPosition(roi) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(roi.compareDocumentPosition(wrapper.find('.overlay-charts-right').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(wrapper.find('.overlay-charts .align-center input').element).toBe(inputs[0]);
+    expect(wrapper.find('.overlay-charts-right .align-center input').element).toBe(inputs[1]);
+    const grip = wrapper.find('[data-overlay-id="first"] .overlay-grip');
+    await grip.trigger('pointerdown');
+    expect(wrapper.findAll('[data-drop-region]').map(region => region.attributes('data-drop-region'))).toEqual(['charts', 'charts-right', 'below', 'below']);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.find('[data-drop-region="charts-right"]').element });
+    await grip.trigger('pointermove');
+    await grip.trigger('pointerup');
+    await flushPromises();
+    expect(new Set(wrapper.findAll('.overlay-charts-right .align-center input').map(input => input.element))).toEqual(new Set(inputs));
+    await grip.trigger('keydown', { key: 'Enter' });
+    await grip.trigger('keydown', { key: 'ArrowUp' });
+    await grip.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.find('.overlay-charts .align-center input').element).toBe(inputs[0]);
+    updateWide({ matches: false });
+    await flushPromises();
+    expect(new Set(wrapper.findAll('.overlay-below input').map(input => input.element))).toEqual(new Set(inputs));
+    updateWide({ matches: true });
+    await flushPromises();
+    expect(wrapper.find('.overlay-charts-right input').element).toBe(inputs[1]);
+    expect(wrapper.find('.overlay-charts input').element).toBe(inputs[0]);
+  } finally {
+    wrapper.unmount();
+    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+});
+
+it('docks charts below the map explicitly and restores overlays without losing chart state', async () => {
+  let updateWide: (event: { matches: boolean }) => void = () => {};
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
+    addEventListener: (_name: string, callback: typeof updateWide) => { if (query.includes('72rem')) updateWide = callback; }, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(MapOverlayLayout, { props: { items: [
+    { id: 'chart', label: 'Chart', kind: 'chart', region: 'charts', alignment: 'center', maxWidth: '64rem' },
+    { id: 'other', label: 'Other', kind: 'chart', region: 'charts-right', alignment: 'center' },
+  ] }, slots: { chart: '<input value="retained">', other: '<button>Other chart</button>' } });
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  try {
+    await flushPromises();
+    const input = wrapper.get('input').element;
+    const grip = wrapper.get('[data-overlay-id="chart"] .overlay-grip');
+    await grip.trigger('pointerdown');
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.get('.overlay-below-drop').element });
+    await grip.trigger('pointermove');
+    await grip.trigger('pointerup');
+    await flushPromises();
+    expect(wrapper.get('.overlay-below.has-content input').element).toBe(input);
+    expect(wrapper.find('.map-fade').exists()).toBe(true);
+    expect(wrapper.find('.overlay-charts-right button').exists()).toBe(true);
+    for (const matches of [false, true]) {
+      updateWide({ matches });
+      await flushPromises();
+      expect(wrapper.get('.overlay-below input').element).toBe(input);
+    }
+    await grip.trigger('keydown', { key: 'Enter' });
+    await grip.trigger('keydown', { key: 'ArrowDown' });
+    await grip.trigger('keydown', { key: 'Escape' });
+    expect(wrapper.get('.overlay-below input').element).toBe(input);
+    await grip.trigger('pointerdown');
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.get('[data-drop-region="charts-right"]').element });
+    await grip.trigger('pointermove');
+    await grip.trigger('pointerup');
+    await flushPromises();
+    expect(wrapper.get('.overlay-charts-right input').element).toBe(input);
+    expect(wrapper.find('.overlay-below.has-content').exists()).toBe(false);
+    expect(wrapper.find('.map-fade').exists()).toBe(false);
+    await grip.trigger('keydown', { key: 'Enter' });
+    await grip.trigger('keydown', { key: 'ArrowDown' });
+    await grip.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.get('.overlay-below input').element).toBe(input);
+    await grip.trigger('keydown', { key: 'Enter' });
+    await grip.trigger('keydown', { key: 'ArrowDown' });
+    await grip.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.get('.overlay-charts input').element).toBe(input);
+  } finally {
+    wrapper.unmount();
+    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+});
+
+it('propagates control minimum widths to row groups through docking and configuration updates', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const items: OverlayItem[] = [
+    { id: 'first', label: 'First', region: 'top', alignment: 'start', minWidth: '20rem' },
+    { id: 'second', label: 'Second', region: 'top', alignment: 'start', minWidth: '24rem' },
+  ];
+  const wrapper = mount(MapOverlayLayout, { props: { items }, slots: { first: '<input value="retained">', second: '<button>Second</button>' } });
+  const groupMinimum = (selector: string) => (wrapper.get(selector).element as HTMLElement).style.minWidth;
+  try {
+    await flushPromises();
+    const input = wrapper.get('input').element;
+    expect(groupMinimum('.overlay-top > .align-start')).toBe('min(100%, 24rem)');
+    expect(groupMinimum('[data-overlay-id="first"]')).toBe('min(100%, 20rem)');
+    const grip = wrapper.get('[data-overlay-id="first"] .overlay-grip');
+    await grip.trigger('keydown', { key: 'Enter' });
+    for (let step = 0; step < 3; step++) await grip.trigger('keydown', { key: 'ArrowDown' });
+    await grip.trigger('keydown', { key: 'Enter' });
+    expect(groupMinimum('.overlay-top > .align-start')).toBe('min(100%, 24rem)');
+    expect(groupMinimum('.overlay-bottom > .align-start')).toBe('min(100%, 20rem)');
+    expect(wrapper.get('.overlay-bottom input').element).toBe(input);
+    await wrapper.setProps({ items: items.map(item => item.id === 'first' ? { ...item, minWidth: '28rem' } : item) });
+    expect(groupMinimum('.overlay-bottom > .align-start')).toBe('min(100%, 28rem)');
+    await wrapper.setProps({ items: items.map(item => ({ ...item, minWidth: undefined })) });
+    expect(groupMinimum('.overlay-top > .align-start')).toBe('');
+    expect(groupMinimum('.overlay-bottom > .align-start')).toBe('');
+    expect(groupMinimum('[data-overlay-id="first"]')).toBe('');
+    expect(wrapper.get('input').element).toBe(input);
+  } finally { wrapper.unmount(); }
+});
+
+it('applies control-owned maximum sizes to flex items and updates them without remounting', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const items: OverlayItem[] = [
+    { id: 'bounded', label: 'Bounded', region: 'bottom', alignment: 'center', grow: true, maxWidth: '48rem', maxHeight: '20rem' },
+    { id: 'natural', label: 'Natural', region: 'top', alignment: 'start' },
+  ];
+  const wrapper = mount(MapOverlayLayout, { props: { items }, slots: { bounded: '<input value="retained">', natural: '<button>Natural</button>' } });
+  try {
+    await flushPromises();
+    const element = wrapper.get('[data-overlay-id="bounded"]').element as HTMLElement;
+    const input = element.querySelector('input');
+    expect(element.style.maxWidth).toBe('min(100%, 48rem)');
+    expect(element.style.maxHeight).toBe('20rem');
+    expect((wrapper.get('[data-overlay-id="natural"]').element as HTMLElement).style.maxWidth).toBe('');
+    const grip = wrapper.get('[data-overlay-id="bounded"] .overlay-grip');
+    await grip.trigger('keydown', { key: 'Enter' });
+    await grip.trigger('keydown', { key: 'ArrowDown' });
+    await grip.trigger('keydown', { key: 'End' });
+    await grip.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.get('.overlay-top > .align-end input').element).toBe(input);
+    expect(element.style.maxWidth).toBe('min(100%, 48rem)');
+    await wrapper.setProps({ items: items.map(item => item.id === 'bounded' ? { ...item, maxWidth: '32rem', maxHeight: '12rem' } : item) });
+    expect(element.style.maxWidth).toBe('min(100%, 32rem)');
+    expect(element.style.maxHeight).toBe('12rem');
+    await wrapper.setProps({ items: items.map(item => ({ ...item, maxWidth: undefined, maxHeight: undefined })) });
+    expect(element.style.maxWidth).toBe('');
+    expect(element.style.maxHeight).toBe('');
+    expect(element.querySelector('input')).toBe(input);
+  } finally { wrapper.unmount(); }
+});
+
+it('retains independently configured chart widths when moving below the map', async () => {
+  let changeWide: (event: { matches: boolean }) => void = () => {};
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
+    addEventListener: (_name: string, callback: typeof changeWide) => { if (query.includes('72rem')) changeWide = callback; }, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const items: OverlayItem[] = [
+    { id: 'compact', label: 'Compact', kind: 'chart', region: 'charts', alignment: 'center', maxWidth: '32rem' },
+    { id: 'wide', label: 'Wide', kind: 'chart', region: 'charts-right', alignment: 'center', maxWidth: '80rem' },
+    { id: 'fluid', label: 'Fluid', kind: 'chart', region: 'charts', alignment: 'end' },
+  ];
+  const wrapper = mount(MapOverlayLayout, { props: { items }, slots: Object.fromEntries(items.map(item => [item.id, `<input value="${item.id}">`])) });
+  try {
+    await flushPromises();
+    const inputs = items.map(item => wrapper.get(`[data-overlay-id="${item.id}"] input`).element);
+    for (const matches of [false, true]) {
+      changeWide({ matches });
+      await flushPromises();
+      for (const [index, item] of items.entries()) {
+        const element = wrapper.get(`[data-overlay-id="${item.id}"]`).element as HTMLElement;
+        expect(element.style.maxWidth).toBe(item.maxWidth ? `min(100%, ${item.maxWidth})` : '');
+        expect(element.querySelector('input')).toBe(inputs[index]);
+        expect(element.closest(matches ? `[data-region="${item.region}"]` : '.overlay-below')).not.toBeNull();
+      }
+    }
+  } finally { wrapper.unmount(); }
 });
 
 it('keeps touch handles hidden until a hold, preserves taps and scrolling, and cancels pending holds', async () => {
@@ -262,6 +608,10 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
     const roi = vi.spyOn(wrapper.find('.overlay-roi').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(610, 220, 700, 500));
     await resize();
     expect(wrapper.emitted('padding')?.at(-1)).toEqual([[160, 100, 180, 600]]);
+    roi.mockReturnValue(new DOMRect(610, 220, 140, 84));
+    await resize();
+    const guardedPadding = wrapper.emitted('padding')?.at(-1)?.[0] as number[];
+    [0, 380, 420, 320].forEach((value, index) => expect(guardedPadding[index]).toBeCloseTo(value));
     roi.mockReturnValue(new DOMRect(110, 160, 1100, 600));
     await resize();
     expect(wrapper.emitted('padding')?.at(-1)).toEqual([[100, 200, 140, 100]]);

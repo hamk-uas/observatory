@@ -24,9 +24,35 @@
 .map-control :focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
 .map-control legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.8125rem; font-weight: 700; }
 
-.ol-attribution.map-control { position: relative; inset: auto; max-width: 100%; padding: 0; background: transparent; }
+.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed) {
+  border-radius: 8px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .thematic-content.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed) { border: 1px solid var(--border); }
+  .thematic-content.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed) { box-shadow: 0 4px 12px rgb(0 0 0 / 50%), 0 16px 40px rgb(0 0 0 / 60%); }
+}
+
+.ol-attribution.map-control { --credit-inline: end; --credit-block: start; --credit-float: right; --credit-exclusion-width: 2.25rem; --credit-shape-x: calc(100% - 0.875rem); --credit-shape-y: 0.875rem; position: relative; inset: auto; width: 2.25rem; max-width: none; height: 2.25rem; padding: 0; }
+.ol-attribution.map-control.ol-collapsed { background: transparent; }
+.ol-attribution.map-control:not(.ol-collapsed) { display: grid; grid-template-columns: minmax(0, 1fr); box-sizing: border-box; width: 22rem; max-width: 100%; min-height: var(--credit-min-height, 0px); height: auto; }
 .ol-attribution.map-control button { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--control-ink); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; cursor: pointer; }
+.ol-attribution.map-control:not(.ol-collapsed) button { grid-area: 1 / 1; align-self: var(--credit-block); justify-self: var(--credit-inline); margin: 0.75rem; z-index: 1; }
+.ol-attribution.map-control:not(.ol-collapsed) > .blur-halo { display: none; }
+@media (prefers-color-scheme: light) {
+  .ol-attribution.map-control:not(.ol-collapsed) { --control-ink: var(--text); --control-active: var(--text); }
+}
 .ol-attribution.map-control button:hover, .ol-attribution.map-control button:focus { outline: none; color: var(--control-active); }
 .ol-attribution.map-control button:focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
-.ol-attribution.map-control ul { max-width: calc(100% - 3rem); padding: 0.25rem 0.5rem; color: var(--control-ink); font-size: 0.75rem; text-shadow: none; white-space: normal; vertical-align: middle; }
-.ol-attribution.map-control a { color: var(--control-active); }
+.ol-attribution.map-control ul { position: static; grid-area: 1 / 1; box-sizing: border-box; min-height: 3.25rem; width: 100%; height: 100%; margin: 0; padding: 0.75rem; color: var(--text-muted); font-size: 0.875rem; line-height: 1.5; text-align: left; text-shadow: none; white-space: normal; overflow-wrap: anywhere; }
+.ol-attribution.map-control ul::before { content: ''; float: var(--credit-float); width: var(--credit-exclusion-width); height: 100%; min-height: 2.25rem; shape-outside: circle(var(--credit-shape-radius, 1.125rem) at var(--credit-shape-x) var(--credit-shape-y)); }
+.ol-attribution.map-control li { display: inline; }
+.ol-attribution.map-control a { color: var(--link); text-decoration: underline; }
+.overlay-left .ol-attribution.map-control,
+:is(.overlay-top, .overlay-bottom) > .align-start .ol-attribution.map-control { --credit-inline: start; --credit-float: left; --credit-shape-x: 0.875rem; --credit-exclusion-width: 2.5rem; --credit-shape-radius: 1.375rem; }
+.overlay-bottom .ol-attribution.map-control,
+:is(.overlay-left, .overlay-right) > .align-end .ol-attribution.map-control { --credit-block: end; --credit-shape-y: calc(100% - 0.875rem); }

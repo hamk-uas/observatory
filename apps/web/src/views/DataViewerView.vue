@@ -15,7 +15,7 @@ import { useAnnualCO2Series } from '../viewer/useAnnualCO2Series';
 import { createLocalCatalog } from '../viewer/local-catalog';
 import { clipColor, divergingColor } from '../viewer/colormap';
 import MapOverlayLayout from '../viewer/MapOverlayLayout.vue';
-import type { OverlayCrossAlignment, OverlayItem } from '../viewer/overlay-layout';
+import type { OverlayItem } from '../viewer/overlay-layout';
 
 const route = useRoute();
 const router = useRouter();
@@ -52,16 +52,14 @@ const activeThematic = computed(() => thematics[activeIndex.value]);
 const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
 const showGrid = computed(() => activeThematic.value?.id === 'national-carbon-balance');
 const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
-const topLeftAlignment: OverlayCrossAlignment = { top: 'top', bottom: 'top', left: 'left', right: 'left' };
-const mapEdgeAlignment: OverlayCrossAlignment = { top: 'top', bottom: 'bottom', left: 'left', right: 'right' };
 const overlays = computed<OverlayItem[]>(() => [
-  { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', crossAlignment: topLeftAlignment },
-  { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, crossAlignment: topLeftAlignment },
-  { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center', crossAlignment: topLeftAlignment },
-  { id: 'attribution', label: messages.overlay.attribution, region: 'bottom', alignment: 'end', crossAlignment: mapEdgeAlignment },
+  { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
+  { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
+  { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
+  { id: 'attribution', label: messages.overlay.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
   ...(showGrid.value ? [
-    { id: 'annual', label: messages.chart.title, region: 'charts', alignment: 'center', kind: 'chart' } as OverlayItem,
-    ...(grid.raster ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end', crossAlignment: mapEdgeAlignment } as OverlayItem] : []),
+    { id: 'annual', label: messages.chart.title, region: 'charts', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
+    ...(grid.raster ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end' } as OverlayItem] : []),
   ] : []),
 ]);
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
@@ -159,44 +157,44 @@ onBeforeUnmount(() => {
       <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" :attribution-target="attributionTarget" />
     </template>
     <template #theme>
-      <section ref="themeController" class="theme-controller map-control" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
+      <section ref="themeController" class="theme-controller map-control" :class="{ 'has-floating-content': thematicExpanded }" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
         <BlurHalo :source="themeController" />
-        <div class="theme-card" data-blur-halo="ignore">
-        <div
-          ref="strip"
-          class="strip"
-          tabindex="0"
-          :aria-label="messages.thematicsLabel"
-          @scroll.passive="onScroll"
-          @pointerdown="pendingIndex = undefined"
-          @wheel.passive="pendingIndex = undefined"
-          @keydown.left.prevent="goTo(activeIndex - 1)"
-          @keydown.right.prevent="goTo(activeIndex + 1)"
-        >
-          <article
-            v-for="(thematic, index) of thematics"
-            :key="thematic.id"
-            class="panel"
-            :aria-current="index === activeIndex ? 'page' : undefined"
-            :aria-hidden="index !== activeIndex"
+        <div class="theme-card map-control-surface" data-blur-halo="ignore">
+          <div
+            ref="strip"
+            class="strip"
+            tabindex="0"
+            :aria-label="messages.thematicsLabel"
+            @scroll.passive="onScroll"
+            @pointerdown="pendingIndex = undefined"
+            @wheel.passive="pendingIndex = undefined"
+            @keydown.left.prevent="goTo(activeIndex - 1)"
+            @keydown.right.prevent="goTo(activeIndex + 1)"
           >
-            <img :src="assetHref(thematic.image)" alt="" class="panel-image" />
-            <span class="ai-watermark" aria-hidden="true">AI</span>
-            <div class="panel-overlay" />
-            <h1 class="panel-title">
-              <span v-if="!thematic.featured" class="case-chip">{{ messages.caseLabel }}</span>
-              <button class="thematic-toggle" type="button" :tabindex="index === activeIndex ? 0 : -1" :aria-expanded="thematicExpanded" :aria-controls="thematicContentId" :title="thematicExpanded ? messages.browser.showLess : messages.browser.showMore" @click="thematicExpanded = !thematicExpanded">
-                <span>{{ thematic.title[locale] }}</span>
-                <ChevronDown :size="20" :class="{ 'is-expanded': thematicExpanded }" aria-hidden="true" />
-              </button>
-            </h1>
-          </article>
+            <article
+              v-for="(thematic, index) of thematics"
+              :key="thematic.id"
+              class="panel"
+              :aria-current="index === activeIndex ? 'page' : undefined"
+              :aria-hidden="index !== activeIndex"
+            >
+              <img :src="assetHref(thematic.image)" alt="" class="panel-image" />
+              <span class="ai-watermark" aria-hidden="true">AI</span>
+              <div class="panel-overlay" />
+              <h1 class="panel-title">
+                <span v-if="!thematic.featured" class="case-chip">{{ messages.caseLabel }}</span>
+                <button class="thematic-toggle" type="button" :tabindex="index === activeIndex ? 0 : -1" :aria-expanded="thematicExpanded" :aria-controls="thematicContentId" :title="thematicExpanded ? messages.browser.showLess : messages.browser.showMore" @click="thematicExpanded = !thematicExpanded">
+                  <span>{{ thematic.title[locale] }}</span>
+                  <ChevronDown :size="20" :class="{ 'is-expanded': thematicExpanded }" aria-hidden="true" />
+                </button>
+              </h1>
+            </article>
+          </div>
         </div>
-        <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
+        <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content map-control-surface" data-blur-halo="ignore" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
           <h2>{{ activeThematic?.title[locale] }}</h2>
           <p>{{ activeThematic?.description[locale] }}</p>
           <p>{{ messages.intro.body }}</p>
-        </div>
         </div>
         <nav class="theme-navigation" :aria-label="messages.thematicsLabel">
           <button class="control-button arrow-prev" type="button" :disabled="activeIndex <= 0" :aria-label="messages.previousThematic" :title="messages.previousThematic" @click="goTo(activeIndex - 1)">
@@ -253,6 +251,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .chart-section { min-width: 0; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }
+.viewer-layout:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; }
 
 .theme-controller {
   position: relative;
@@ -270,11 +269,6 @@ onBeforeUnmount(() => {
   grid-row: 1;
   min-width: 0;
   overflow: hidden;
-  border-radius: 8px;
-  background: var(--surface-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%);
 }
 
 .strip {
@@ -345,8 +339,9 @@ onBeforeUnmount(() => {
 .thematic-toggle span { min-width: 0; }
 .thematic-toggle svg { flex-shrink: 0; }
 .thematic-toggle .is-expanded { transform: rotate(180deg); }
-.thematic-content { min-width: 0; padding: 0.75rem; color: var(--text); text-shadow: none; font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
-.thematic-content h2 { margin: 0 0 0.5rem; font-size: 0.95rem; line-height: 1.35; }
+.thematic-content { position: absolute; top: calc(100% + 0.25rem); left: 2.75rem; right: 2.75rem; z-index: 5; min-width: 0; padding: 0.75rem; color: var(--text-muted); text-shadow: none; font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
+:global(.overlay-bottom) .thematic-content { top: auto; bottom: calc(100% + 0.25rem); }
+.thematic-content h2 { margin: 0 0 0.5rem; color: var(--heading); font-size: 0.95rem; line-height: 1.35; }
 .thematic-content p { margin: 0 0 0.75rem; }
 .thematic-content p:last-child { margin-bottom: 0; }
 .arrow-prev { grid-column: 1; grid-row: 1; }
@@ -372,12 +367,22 @@ onBeforeUnmount(() => {
 .legend-variable, .legend-unit { display: block; overflow-wrap: anywhere; }
 .legend-variable { font-weight: 600; }
 .legend-scale { position: relative; height: 5rem; margin-top: 0.5rem; }
-.legend-bar { width: 1rem; height: 100%; margin-left: auto; }
-.legend-clip { position: absolute; right: 0; width: 1rem; height: 0.375rem; }
+.legend-bar { width: 1rem; height: 100%; margin-left: var(--legend-bar-margin, auto); }
+.legend-clip { position: absolute; left: var(--legend-left, auto); right: var(--legend-right, 0); width: 1rem; height: 0.375rem; }
 .legend-clip-above { top: -0.5rem; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .legend-clip-below { bottom: -0.5rem; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.legend-tick { position: absolute; right: 1rem; padding-right: 0.625rem; transform: translateY(-50%); font-variant-numeric: tabular-nums; }
-.legend-tick::before { content: ''; position: absolute; right: 0; top: 50%; width: 0.375rem; border-top: 1px solid currentColor; }
+.legend-tick { position: absolute; left: var(--legend-label-left, auto); right: var(--legend-label-right, 1rem); padding: var(--legend-label-padding, 0 0.625rem 0 0); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+.legend-tick::before { content: ''; position: absolute; left: var(--legend-left, auto); right: var(--legend-right, 0); top: 50%; width: 0.375rem; border-top: 1px solid currentColor; }
+:global(.overlay-left .color-legend),
+:global(:is(.overlay-top, .overlay-bottom) > .align-start .color-legend) {
+  --legend-bar-margin: 0;
+  --legend-left: 0;
+  --legend-right: auto;
+  --legend-label-left: 1rem;
+  --legend-label-right: auto;
+  --legend-label-padding: 0 0 0 0.625rem;
+  text-align: left;
+}
 .not-found { padding: 2rem; }
 
 @media (max-width: 56.5rem) {

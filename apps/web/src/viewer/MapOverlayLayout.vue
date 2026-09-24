@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
 import { GripVertical } from '@lucide/vue';
-import { allowedOverlayRegions, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
+import { allowedOverlayRegions, centeredGroupSpacing, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
 import '../components/map-controls.css';
 
 const props = defineProps<{ items: OverlayItem[]; resizable?: boolean; resizeLabel?: string; labels?: OverlayLabels }>();
@@ -25,7 +25,8 @@ const wide = ref(chartQuery.matches);
 const desktop = ref(desktopQuery.matches);
 const hasCharts = computed(() => props.items.some(item => item.kind === 'chart'));
 const chartOverlay = computed(() => hasCharts.value && wide.value);
-const peek = computed(() => hasCharts.value && !wide.value ? 48 : 0);
+const hasBelowCharts = computed(() => props.items.some(item => item.kind === 'chart' && (!wide.value || placement(item).region === 'below')));
+const peek = computed(() => hasBelowCharts.value ? 48 : 0);
 const viewerTop = ref(0);
 const mapHeight = ref<number>();
 const mapMinimum = ref(352);
@@ -61,13 +62,18 @@ function placement(item: OverlayItem): OverlayPlacement {
 }
 function describePlacement(dock: OverlayPlacement) { return `${labels.value.regions[dock.region]}, ${labels.value.alignments[dock.alignment]}`; }
 function target(item: OverlayItem) {
-  if (item.kind === 'chart' && !wide.value) return below.value;
+  if (item.kind === 'chart' && (!wide.value || placement(item).region === 'below')) return below.value;
   const dock = placement(item);
   return targets[`${dock.region}-${dock.alignment}`];
 }
 function bindTarget(key: string, element: unknown) {
   if (element instanceof HTMLElement) targets[key] = element;
   else delete targets[key];
+}
+function groupMinWidth(region: OverlayRegion, alignment: OverlayPlacement['alignment']) {
+  const widths = props.items.filter(item => item.minWidth && placement(item).region === region && placement(item).alignment === alignment)
+    .map(item => item.minWidth);
+  return widths.length ? `min(100%, max(${widths.join(', ')}))` : undefined;
 }
 function measure() {
   if (disposed) return;
@@ -83,11 +89,22 @@ function measure() {
   }
   const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const footerHeight = document.querySelector('.site-footer')?.getBoundingClientRect().height ?? 0;
-  const chartBelow = wide.value ? 0 : Math.max(0, (below.value?.getBoundingClientRect().height ?? 0) - peek.value);
+  const chartBelow = hasBelowCharts.value ? Math.max(0, (below.value?.getBoundingClientRect().height ?? 0) - peek.value) : 0;
   const rows = Array.from(board.value?.querySelectorAll<HTMLElement>(':scope > .overlay-region') ?? []);
   const rowHeight = rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
   const gap = board.value ? parseFloat(getComputedStyle(board.value).gap) || 0 : 0;
   const columns = Array.from(board.value?.querySelectorAll<HTMLElement>('.overlay-middle > .overlay-region') ?? []);
+  for (const column of columns) {
+    const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
+    const center = groups.find(group => group.classList.contains('align-center'));
+    if (!center) continue;
+    const start = groups.find(group => group.classList.contains('align-start'));
+    const end = groups.find(group => group.classList.contains('align-end'));
+    const [leading, trailing] = centeredGroupSpacing(column.getBoundingClientRect(), center.getBoundingClientRect().height,
+      start?.getBoundingClientRect().height, end?.getBoundingClientRect().height, gap, map.top + map.height / 2);
+    column.style.setProperty('--center-leading', `${leading}px`);
+    column.style.setProperty('--center-trailing', `${trailing}px`);
+  }
   const middleHeight = Math.max(8 * rootSize, ...columns.map(column => {
     const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
     return groups.reduce((height, group) => height + group.getBoundingClientRect().height, 0) + Math.max(0, groups.length - 1) * gap;
@@ -280,7 +297,7 @@ function nudgeResize(delta: number) { mapHeight.value = (viewport.value?.getBoun
 function cancelMove(event: KeyboardEvent) { if (event.key === 'Escape') finishMove(true); }
 
 onMounted(() => {
-  observer = new ResizeObserver(scheduleMeasure);
+  observer = new ResizeObserver(measure);
   mutationObserver = new MutationObserver(records => {
     if (records.some(record => !(record.target instanceof Element) || !record.target.closest('.blur-halo, .blur-halo-mask'))) observeLayout();
   });
@@ -314,40 +331,46 @@ onBeforeUnmount(() => {
     :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${peek}px`, '--map-height': mapHeight === undefined ? '100svh' : `${mapHeight}px`, '--map-min': `${mapMinimum}px` }">
     <section ref="viewport" class="viewer viewer-workspace" :class="{ 'has-chart': hasCharts }" tabindex="-1">
       <div class="overlay-map"><slot name="map" /></div>
-      <div v-if="hasCharts && !wide" class="map-fade" aria-hidden="true"></div>
+      <div v-if="hasBelowCharts" class="map-fade" aria-hidden="true"></div>
       <div ref="board" class="overlay-board">
         <div class="overlay-region overlay-top" data-region="top">
-          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`top-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`"></div>
+          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`top-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('top', alignment) }"></div>
         </div>
         <div class="overlay-middle">
-          <template v-for="region in ['left', 'charts', 'right']" :key="region">
-            <div v-if="region === 'right'" :ref="element => { roi = element as HTMLElement; }" class="overlay-roi" aria-hidden="true"></div>
+          <template v-for="region in ['left', 'charts', 'charts-right', 'right']" :key="region">
+            <div v-if="region === 'charts-right'" :ref="element => { roi = element as HTMLElement; }" class="overlay-roi" aria-hidden="true"></div>
             <div class="overlay-region" :class="`overlay-${region}`" :data-region="region">
               <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`${region}-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`"></div>
+              <div v-if="movingItem?.kind === 'chart' && (region === 'charts' || region === 'charts-right')" :data-drop-region="region" class="overlay-drop-region overlay-chart-drop">
+                <div v-for="alignment in overlayAlignments" :key="alignment" class="overlay-drop-alignment" :class="{ 'is-candidate': candidate?.region === region && candidate.alignment === alignment }"></div>
+              </div>
             </div>
           </template>
         </div>
         <div class="overlay-region overlay-bottom" data-region="bottom">
-          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`bottom-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`"></div>
+          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`bottom-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('bottom', alignment) }"></div>
         </div>
       </div>
       <div v-if="moving" class="overlay-drop-surface">
-        <div v-for="region in dropRegions" :key="region" :data-drop-region="region" class="overlay-drop-region" :class="`drop-${region}`">
+        <div v-for="region in dropRegions.filter(region => region !== 'charts' && region !== 'charts-right' && region !== 'below')" :key="region" :data-drop-region="region" class="overlay-drop-region" :class="`drop-${region}`">
           <div v-for="alignment in overlayAlignments" :key="alignment" class="overlay-drop-alignment" :class="{ 'is-candidate': candidate?.region === region && candidate.alignment === alignment }"></div>
         </div>
       </div>
+      <div v-if="movingItem?.kind === 'chart'" data-drop-region="below" class="overlay-below-drop" :class="{ 'is-candidate': candidate?.region === 'below' }" :aria-label="labels.regions.below"></div>
       <div v-if="resizable && hasCharts && desktop" class="map-resizer map-control" :class="{ 'is-resizing': resizing }"
         role="separator" aria-orientation="horizontal" tabindex="0" :aria-label="resizeLabel" :title="resizeLabel"
         @pointerdown.prevent="startResize" @pointermove="trackResize" @pointerup="resizing = false" @pointercancel="resizing = false"
         @keydown.up.prevent="nudgeResize(-32)" @keydown.down.prevent="nudgeResize(32)"></div>
     </section>
-    <div ref="below" class="overlay-below" :class="{ 'has-content': hasCharts && !wide }"></div>
+    <div ref="below" class="overlay-below" :class="{ 'has-content': hasBelowCharts }" :data-drop-region="movingItem?.kind === 'chart' ? 'below' : undefined"></div>
     <div v-if="insertionMarker" class="overlay-insertion-marker" :style="insertionMarker" aria-hidden="true"></div>
     <template v-for="item in items" :key="item.id">
       <Teleport v-if="target(item)" :to="target(item)!">
         <div class="overlay-item" :class="{ 'item-grow': item.grow, 'item-moving': moving === item.id }" :data-overlay-id="item.id" :data-kind="item.kind ?? 'control'"
           :ref="element => { if (element) itemElements[item.id] = element as HTMLElement; else delete itemElements[item.id]; }"
-          :style="{ alignSelf: resolveOverlayCrossAlignment(item, placement(item).region), order: orderedIds.indexOf(item.id) }"
+          :style="{ alignSelf: resolveOverlayCrossAlignment(placement(item).region), order: orderedIds.indexOf(item.id),
+            minWidth: item.minWidth ? `min(100%, ${item.minWidth})` : undefined,
+            maxWidth: item.maxWidth ? `min(100%, ${item.maxWidth})` : undefined, maxHeight: item.maxHeight }"
           @pointerenter="$event.pointerType === 'mouse' && !moving && showGrip(item, $event.currentTarget as HTMLElement)" @pointerleave="deferHideGrip"
           @pointerdown.capture="holdToMove(item, $event)" @pointermove="trackTouch" @pointerup="endTouch()" @pointercancel="endTouch(true)"
           @click.capture="preventHeldClick" @contextmenu="(touchOrigin || touchDragging) && $event.preventDefault()">
@@ -370,9 +393,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .overlay-layout { --overlay-gap: 0.75rem; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .viewer-workspace { position: relative; flex: 1; min-width: 0; min-height: var(--map-min, 22rem); overflow: clip; background: #020615; }
+.viewer-workspace:has(.has-floating-content) { overflow-y: visible; }
 .viewer-workspace.has-chart { flex: none; height: clamp(min(var(--map-min), calc(100svh - var(--viewer-top))), var(--map-height), calc(100svh - var(--viewer-top))); }
 .overlay-map { position: absolute; inset: 0; }
 .overlay-board { position: absolute; inset: 0 0 var(--section-peek); display: flex; flex-direction: column; gap: var(--overlay-gap); padding: 0.5rem; pointer-events: none; z-index: 2; }
+.overlay-board:has(.has-floating-content) { z-index: 5; }
 .overlay-region, .overlay-group { display: flex; gap: var(--overlay-gap); min-width: 0; }
 .overlay-region { flex: 0 0 auto; }
 .overlay-top, .overlay-bottom { flex-wrap: wrap; }
@@ -384,18 +409,21 @@ onBeforeUnmount(() => {
 .overlay-top > .align-end, .overlay-bottom > .align-end { margin-left: auto; justify-content: flex-end; }
 .overlay-top > .align-start, .overlay-bottom > .align-start { justify-content: flex-start; }
 .overlay-top > .overlay-group:has(.item-grow), .overlay-bottom > .overlay-group:has(.item-grow) { flex: 1 1 20rem; }
-.overlay-top:has(> .align-center > .overlay-item) > .align-start,
-.overlay-top:has(> .align-center > .overlay-item) > .align-end,
-.overlay-bottom:has(> .align-center > .overlay-item) > .align-start,
-.overlay-bottom:has(> .align-center > .overlay-item) > .align-end { display: flex; flex: 1 1 0; margin-inline: 0; }
+.overlay-top:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-start,
+.overlay-top:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-end,
+.overlay-bottom:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-start,
+.overlay-bottom:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-end { display: flex; flex: 1 1 0; margin-inline: 0; }
 .overlay-top:has(> .align-center > .overlay-item) > .align-center,
 .overlay-bottom:has(> .align-center > .overlay-item) > .align-center { margin-inline: 0; }
 .overlay-middle { display: flex; flex: 1 1 0; min-height: 8rem; min-width: 0; gap: var(--overlay-gap); }
-.overlay-middle > .overlay-region { flex-direction: column; max-width: 28%; }
-.overlay-middle > .overlay-charts { flex: 0 1 42%; max-width: 40rem; }
+.overlay-middle > .overlay-region { position: relative; flex-direction: column; max-width: 28%; }
+.overlay-middle > .overlay-charts, .overlay-middle > .overlay-charts-right { flex: 0 1 42%; max-width: 40rem; }
+.chart-overlay .overlay-middle > .overlay-charts:not(:has(.overlay-item)),
+.chart-overlay .overlay-middle > .overlay-charts-right:not(:has(.overlay-item)) { display: flex; flex: 0 0 16%; }
 .overlay-middle .overlay-group { flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex-shrink: 0; }
-.overlay-middle .align-center { margin-block: auto; }
+.overlay-middle .align-center { margin-block: var(--center-leading, auto) var(--center-trailing, auto); }
 .overlay-middle .align-end { margin-top: auto; }
+.overlay-middle > .overlay-region:has(> .align-center > .overlay-item) > .align-end { margin-top: 0; }
 .overlay-roi { flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
 .overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
 .overlay-item.item-grow { flex: 1 1 20rem; }
@@ -404,18 +432,22 @@ onBeforeUnmount(() => {
 .overlay-grip[data-visible="true"] { opacity: 1; pointer-events: auto; }
 .overlay-grip::backdrop { background: transparent; pointer-events: none; }
 .overlay-grip:active { cursor: grabbing; }
-.overlay-below { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 1rem; background: #020615; }
+.overlay-below { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 1rem; background: #020615; }
 .overlay-below.has-content { margin-top: calc(-1 * var(--section-peek)); padding: 0 0.75rem 1rem; background: linear-gradient(to bottom, transparent var(--section-peek), #020615 var(--section-peek)); }
-.overlay-below > .overlay-item { width: min(100%, 64rem); align-self: center; }
+.overlay-below > .overlay-item { width: 100%; }
+.overlay-below-drop { position: absolute; inset: auto 0.5rem 0; height: 48px; z-index: 7; box-sizing: border-box; border: 1px dashed rgb(209 245 167 / 60%); background: rgb(2 6 21 / 25%); }
+.overlay-below-drop.is-candidate { background: rgb(209 245 167 / 35%); outline: 2px solid #d1f5a7; outline-offset: -2px; }
 .map-fade { position: absolute; inset: auto 0 0; z-index: 1; height: var(--section-peek); background: linear-gradient(to bottom, transparent, #020615); pointer-events: none; }
 .map-resizer { position: absolute; inset: auto 0 var(--section-peek); z-index: 4; height: 0.5rem; cursor: ns-resize; touch-action: none; }
 .map-resizer::after { content: ''; position: absolute; top: 50%; left: 50%; width: 3rem; height: 0.25rem; border-radius: var(--radius-pill); background: transparent; transform: translate(-50%, -50%); }
 .map-resizer:hover::after, .map-resizer:focus-visible::after, .map-resizer.is-resizing::after { background: var(--control-active); }
-.overlay-drop-surface { position: absolute; inset: 0 0 var(--section-peek); z-index: 6; display: grid; grid-template: 'top top top top' 20% 'left charts roi right' 60% 'bottom bottom bottom bottom' 20% / 20% 30% 30% 20%; }
+.overlay-drop-surface { position: absolute; inset: 0 0 var(--section-peek); z-index: 6; display: grid; grid-template: 'top top top' 20% 'left roi right' 60% 'bottom bottom bottom' 20% / 20% 60% 20%; pointer-events: none; }
 .overlay-drop-region { display: flex; min-width: 0; min-height: 0; background: rgb(2 6 21 / 25%); }
 .drop-top { grid-area: top; } .drop-bottom { grid-area: bottom; }
-.drop-left { grid-area: left; } .drop-charts { grid-area: charts; } .drop-right { grid-area: right; }
-.drop-left, .drop-charts, .drop-right { flex-direction: column; }
+.drop-left { grid-area: left; } .drop-right { grid-area: right; }
+.drop-left, .drop-right, .overlay-chart-drop { flex-direction: column; }
+.overlay-drop-surface > .overlay-drop-region { pointer-events: auto; }
+.overlay-chart-drop { position: absolute; inset: 0; z-index: 6; pointer-events: auto; }
 .overlay-drop-alignment { flex: 1; border: 1px dashed rgb(209 245 167 / 60%); pointer-events: none; }
 .overlay-drop-alignment.is-candidate { background: rgb(209 245 167 / 35%); outline: 2px solid #d1f5a7; outline-offset: -2px; }
 .overlay-insertion-marker { position: fixed; z-index: 7; background: #d1f5a7; box-shadow: 0 0 0 1px rgb(2 6 21 / 80%); pointer-events: none; }

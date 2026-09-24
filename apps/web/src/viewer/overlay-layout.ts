@@ -1,4 +1,4 @@
-export const overlayRegions = ['top', 'left', 'charts', 'right', 'bottom'] as const;
+export const overlayRegions = ['top', 'left', 'charts', 'charts-right', 'right', 'bottom', 'below'] as const;
 export const overlayAlignments = ['start', 'center', 'end'] as const;
 export type OverlayRegion = typeof overlayRegions[number];
 export type OverlayAlignment = typeof overlayAlignments[number];
@@ -6,35 +6,35 @@ export interface OverlayPlacement {
   region: OverlayRegion;
   alignment: OverlayAlignment;
 }
-export interface OverlayCrossAlignment {
-  top?: 'top' | 'center' | 'bottom';
-  bottom?: 'top' | 'center' | 'bottom';
-  left?: 'left' | 'center' | 'right';
-  right?: 'left' | 'center' | 'right';
-}
 export interface OverlayItem extends OverlayPlacement {
   id: string;
   label: string;
   kind?: 'control' | 'chart';
   grow?: boolean;
-  crossAlignment?: OverlayCrossAlignment;
+  minWidth?: string;
+  maxWidth?: string;
+  maxHeight?: string;
 }
-export function resolveOverlayCrossAlignment(item: OverlayItem, region: OverlayRegion): 'auto' | 'flex-start' | 'center' | 'flex-end' {
-  if (region === 'charts') return 'auto';
-  const alignment = item.crossAlignment?.[region];
-  if (!alignment) return 'auto';
-  if (alignment === 'center') return 'center';
-  return alignment === 'top' || alignment === 'left' ? 'flex-start' : 'flex-end';
+export function resolveOverlayCrossAlignment(region: OverlayRegion): 'auto' | 'flex-start' | 'flex-end' {
+  if (region === 'charts' || region === 'charts-right' || region === 'below') return 'auto';
+  return region === 'top' || region === 'left' ? 'flex-start' : 'flex-end';
 }
 
-const controlRegions = overlayRegions.filter(region => region !== 'charts');
-const chartRegions: readonly OverlayRegion[] = ['charts'];
+const controlRegions = overlayRegions.filter(region => region !== 'charts' && region !== 'charts-right' && region !== 'below');
+const chartRegions: readonly OverlayRegion[] = ['charts', 'charts-right', 'below'];
 
 export function allowedOverlayRegions(item: Pick<OverlayItem, 'kind'>): readonly OverlayRegion[] {
   return item.kind === 'chart' ? chartRegions : controlRegions;
 }
 
 export interface LayoutRect { left: number; top: number; width: number; height: number }
+export function centeredGroupSpacing(column: LayoutRect, centerHeight: number, startHeight: number | undefined, endHeight: number | undefined, gap: number, centerY: number): [number, number] {
+  const before = startHeight === undefined ? 0 : startHeight + gap;
+  const after = endHeight === undefined ? 0 : endHeight + gap;
+  const free = Math.max(0, column.height - before - centerHeight - after);
+  const leading = Math.max(0, Math.min(free, centerY - column.top - before - centerHeight / 2));
+  return [leading, free - leading];
+}
 export interface OverlayNeighbor extends OverlayPlacement {
   id: string;
   bounds: LayoutRect;
@@ -75,7 +75,7 @@ export interface OverlayLabels {
 export const defaultOverlayLabels: OverlayLabels = {
   move: 'Move',
   keyboard: 'Enter or Space starts and confirms a move. Up and Down choose a region; Left and Right choose alignment. Home and End choose start and end. Escape cancels.',
-  regions: { top: 'Top', left: 'Left', charts: 'Charts', right: 'Right', bottom: 'Bottom' },
+  regions: { top: 'Top', left: 'Left', charts: 'Left charts', 'charts-right': 'Right charts', right: 'Right', bottom: 'Bottom', below: 'Below map' },
   alignments: { start: 'Start', center: 'Center', end: 'End' },
 };
 
@@ -85,6 +85,17 @@ export function roiPadding(map: LayoutRect, roi: LayoutRect): number[] | undefin
   const top = Math.max(0, Math.min(map.height - 1, roi.top - map.top));
   const right = Math.max(0, Math.min(map.width - left - 1, map.left + map.width - roi.left - roi.width));
   const bottom = Math.max(0, Math.min(map.height - top - 1, map.top + map.height - roi.top - roi.height));
+  const width = map.width - left - right;
+  const height = map.height - top - bottom;
+  const largestFraction = Math.max(width / map.width, height / map.height);
+  if (largestFraction < 0.5) {
+    const scale = 0.5 / largestFraction;
+    const fitWidth = width * scale;
+    const fitHeight = height * scale;
+    const fitLeft = Math.max(0, Math.min(map.width - fitWidth, left + (width - fitWidth) / 2));
+    const fitTop = Math.max(0, Math.min(map.height - fitHeight, top + (height - fitHeight) / 2));
+    return [fitTop, map.width - fitLeft - fitWidth, map.height - fitTop - fitHeight, fitLeft];
+  }
   return [top, right, bottom, left];
 }
 

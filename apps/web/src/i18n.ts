@@ -104,7 +104,7 @@ export interface UiMessages {
     move: string;
     keyboard: string;
     attribution: string;
-    regions: Record<'top' | 'left' | 'charts' | 'right' | 'bottom', string>;
+    regions: Record<'top' | 'left' | 'charts' | 'charts-right' | 'right' | 'bottom' | 'below', string>;
     alignments: Record<'start' | 'center' | 'end', string>;
   };
   siteName: string;
@@ -220,7 +220,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       move: 'Move',
       keyboard: 'Enter or Space starts and confirms a move. Up and Down choose a region; Left and Right choose alignment. Home and End choose start and end. Escape cancels.',
       attribution: 'Attribution',
-      regions: { top: 'Top', left: 'Left', charts: 'Charts', right: 'Right', bottom: 'Bottom' },
+      regions: { top: 'Top', left: 'Left', charts: 'Left charts', 'charts-right': 'Right charts', right: 'Right', bottom: 'Bottom', below: 'Below map' },
       alignments: { start: 'Start', center: 'Center', end: 'End' },
     },
     siteName: 'HIKET',
@@ -339,7 +339,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       move: 'Siirrä',
       keyboard: 'Enter tai välilyönti aloittaa ja vahvistaa siirron. Ylös ja alas valitsevat alueen, vasen ja oikea tasauksen. Home ja End valitsevat alun ja lopun. Escape peruuttaa.',
       attribution: 'Lähdetiedot',
-      regions: { top: 'Yläreuna', left: 'Vasen', charts: 'Kaaviot', right: 'Oikea', bottom: 'Alareuna' },
+      regions: { top: 'Yläreuna', left: 'Vasen', charts: 'Vasemmat kaaviot', 'charts-right': 'Oikeat kaaviot', right: 'Oikea', bottom: 'Alareuna', below: 'Kartan alla' },
       alignments: { start: 'Alku', center: 'Keskikohta', end: 'Loppu' },
     },
     siteName: 'HIKET',
@@ -458,7 +458,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       move: 'Flytta',
       keyboard: 'Enter eller mellanslag startar och bekräftar flytten. Upp och ned väljer område, vänster och höger väljer justering. Home och End väljer början och slutet. Escape avbryter.',
       attribution: 'Källuppgifter',
-      regions: { top: 'Överkant', left: 'Vänster', charts: 'Diagram', right: 'Höger', bottom: 'Underkant' },
+      regions: { top: 'Överkant', left: 'Vänster', charts: 'Vänster diagram', 'charts-right': 'Höger diagram', right: 'Höger', bottom: 'Underkant', below: 'Under kartan' },
       alignments: { start: 'Början', center: 'Mitten', end: 'Slutet' },
     },
     siteName: 'HIKET',

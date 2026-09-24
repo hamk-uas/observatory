@@ -205,6 +205,17 @@ export function observeHalo(source: Element, surface: Element | null, refresh: (
     if (records.some(record => !(record.target instanceof Element ? record.target : record.target.parentElement)?.closest(`[${HALO_ATTRIBUTE}]`))) refresh();
   });
   mutations.observe(source, { subtree: true, childList: true, characterData: true, attributes: true });
+  const ancestors = new MutationObserver(() => {
+    observeAncestors();
+    refresh();
+  });
+  function observeAncestors() {
+    ancestors.disconnect();
+    for (let ancestor = source.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      ancestors.observe(ancestor, { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+    }
+  }
+  observeAncestors();
   const sizes = new ResizeObserver(refresh);
   sizes.observe(source);
   if (surface) sizes.observe(surface);
@@ -212,6 +223,7 @@ export function observeHalo(source: Element, surface: Element | null, refresh: (
   for (const type of events) source.addEventListener(type, refresh, { capture: true, passive: true });
   return () => {
     mutations.disconnect();
+    ancestors.disconnect();
     sizes.disconnect();
     for (const type of events) source.removeEventListener(type, refresh, true);
   };

@@ -133,7 +133,7 @@ it.each([
       expect(wrapper.findAll('.theme-controller .dot')).toHaveLength(thematics.length);
       expect(wrapper.find('.back-link').exists()).toBe(false);
       expect(panel.find('.panel-title .thematic-toggle').exists()).toBe(true);
-      expect(wrapper.find('.theme-card .thematic-content').exists()).toBe(true);
+      expect(wrapper.find('.theme-controller > .thematic-content.map-control-surface').exists()).toBe(true);
       expect(panel.find('.thematic-toggle').attributes('tabindex')).toBe('0');
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'upscaling');
     }

@@ -10,6 +10,10 @@ import { assetHref } from './site-links';
 const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastructure-land-use-sector-carbon-sinks';
 
 const route = useRoute();
+const dismissedMenu = ref<string>();
+function dismissMenu(key: string, event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('a')) dismissedMenu.value = key;
+}
 const friezeRef = ref<HTMLElement | null>(null);
 const friezeTileCount = ref(1);
 const friezeTileHeightPx = ref(40);
@@ -133,7 +137,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   {
     children: [
-      ...thematics.map((thematic) => ({
+      ...thematics.filter((thematic) => thematic.id === 'national-carbon-balance').map((thematic) => ({
         key: thematic.id,
         label: thematic.title[locale],
         to: { name: 'data-viewer', params: { thematicId: thematic.id } },
@@ -158,7 +162,8 @@ const navItems: NavItem[] = [
         <img class="brand-wordmark" :src="assetHref('/images/hiket.png')" :alt="messages.siteName" />
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
-        <div v-for="item of navItems" :key="item.key" class="nav-item">
+        <div v-for="item of navItems" :key="item.key" class="nav-item" :class="{ 'menu-dismissed': dismissedMenu === item.key }"
+          @click="dismissMenu(item.key, $event)" @pointerenter="dismissedMenu = undefined" @focusin="dismissedMenu = undefined">
           <RouterLink v-if="item.to" class="site-nav-link" :class="{ 'section-active': item.key === 'data' && (route.name === 'catalog' || route.name === 'data-viewer') }" :to="item.to">
             {{ item.label }}
           </RouterLink>
@@ -362,13 +367,13 @@ const navItems: NavItem[] = [
 
 /* Hover-driven dropdown is desktop-only; touch users tap through to the grid page. */
 @media (hover: hover) {
-  .nav-item:hover .dropdown,
-  .nav-item:focus-within .dropdown {
+  .nav-item:not(.menu-dismissed):hover .dropdown,
+  .nav-item:not(.menu-dismissed):focus-within .dropdown {
     display: flex;
   }
 
   /* Bridges the hover gap between trigger and menu. */
-  .nav-item:hover::after {
+  .nav-item:not(.menu-dismissed):hover::after {
     content: '';
     position: absolute;
     inset: 100% 0 -0.4rem;
