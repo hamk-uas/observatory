@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChevronDown, Play } from '@lucide/vue';
+import { ChevronDown, Play, X } from '@lucide/vue';
 import MapSelector from '../components/MapSelector.vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import YearTimeline from '../components/YearTimeline.vue';
@@ -25,7 +25,7 @@ const colorLegend = ref<HTMLElement | null>(null);
 const themeController = ref<HTMLElement | null>(null);
 const attributionTarget = ref<HTMLElement>();
 const mapPadding = ref<number[]>();
-const thematicExpanded = ref(false);
+const thematicExpanded = ref(true);
 const thematicContentId = useId();
 const selectedDate = ref('2024-01-01T00:00:00.000Z');
 const selectedMethod = ref<CarbonMethod>('inventory');
@@ -192,6 +192,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content map-control-surface" data-blur-halo="ignore" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
+          <button class="control-button thematic-close" type="button" :aria-label="messages.closeThematic" :title="messages.closeThematic" @click="closeThematic">
+            <X :size="20" aria-hidden="true" />
+          </button>
           <h2>{{ activeThematic?.title[locale] }}</h2>
           <p>{{ activeThematic?.description[locale] }}</p>
           <p>{{ messages.intro.body }}</p>
@@ -341,7 +344,10 @@ onBeforeUnmount(() => {
 .thematic-toggle .is-expanded { transform: rotate(180deg); }
 .thematic-content { position: absolute; top: calc(100% + 0.25rem); left: 2.75rem; right: 2.75rem; z-index: 5; min-width: 0; padding: 0.75rem; color: var(--text-muted); text-shadow: none; font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
 :global(.overlay-bottom) .thematic-content { top: auto; bottom: calc(100% + 0.25rem); }
-.thematic-content h2 { margin: 0 0 0.5rem; color: var(--heading); font-size: 0.95rem; line-height: 1.35; }
+.thematic-content h2 { margin: 0 0 0.5rem; padding-right: 2.5rem; color: var(--heading); font-size: 0.95rem; line-height: 1.35; }
+.thematic-content .thematic-close { position: absolute; top: 0.375rem; right: 0.375rem; color: var(--text-muted); }
+.thematic-content .thematic-close:hover { color: var(--text); }
+.thematic-content .thematic-close:focus-visible { outline-color: var(--link); }
 .thematic-content p { margin: 0 0 0.75rem; }
 .thematic-content p:last-child { margin-bottom: 0; }
 .arrow-prev { grid-column: 1; grid-row: 1; }

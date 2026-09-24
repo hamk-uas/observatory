@@ -95,6 +95,7 @@ export interface UiMessages {
     project: string;
   };
   nextThematic: string;
+  closeThematic: string;
   notFound: string;
   partners: string;
   placeholderBody: string;
@@ -211,6 +212,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       project: 'Project ↗',
     },
     nextThematic: 'Next thematic view',
+    closeThematic: 'Close thematic description',
     notFound: 'The requested thematic view was not found.',
     partners: 'Partners',
     placeholderBody: 'Content for this page is under construction.',
@@ -330,6 +332,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       project: 'Hanke ↗',
     },
     nextThematic: 'Seuraava teemanäkymä',
+    closeThematic: 'Sulje teeman kuvaus',
     notFound: 'Pyydettyä teemanäkymää ei löytynyt.',
     partners: 'Yhteistyökumppanit',
     placeholderBody: 'Tämän sivun sisältö on rakenteilla.',
@@ -449,6 +452,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       project: 'Projekt ↗',
     },
     nextThematic: 'Nästa tematiska vy',
+    closeThematic: 'Stäng temabeskrivningen',
     notFound: 'Den begärda tematiska vyn hittades inte.',
     partners: 'Partner',
     placeholderBody: 'Innehållet på denna sida är under uppbyggnad.',

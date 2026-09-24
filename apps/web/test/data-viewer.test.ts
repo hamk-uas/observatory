@@ -76,6 +76,14 @@ it.each([
     }
     const mapElement = wrapper.find('.map').element;
     const thematicToggle = wrapper.find('.panel[aria-current="page"] .thematic-toggle');
+    expect(thematicToggle.attributes('aria-expanded')).toBe('true');
+    expect((wrapper.find('.thematic-content').element as HTMLElement).style.display).not.toBe('none');
+    const closeThematic = wrapper.find('.thematic-close');
+    expect(closeThematic.attributes('aria-label')).toBe(messages.closeThematic);
+    expect(closeThematic.attributes('title')).toBe(messages.closeThematic);
+    const restoreFocus = vi.spyOn(thematicToggle.element as HTMLButtonElement, 'focus');
+    await closeThematic.trigger('click');
+    expect(restoreFocus).toHaveBeenCalledOnce();
     expect(thematicToggle.attributes('aria-expanded')).toBe('false');
     expect(wrapper.find('.thematic-content').isVisible()).toBe(false);
     await thematicToggle.trigger('click');
