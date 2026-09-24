@@ -63,7 +63,7 @@ it.each([
       const layout = wrapper.find('.viewer-layout');
       const chartElement = wrapper.find('.annual-chart').element;
       const existingMap = wrapper.find('.map').element;
-      expect(wrapper.find('.overlay-charts .annual-chart').exists()).toBe(true);
+      expect(wrapper.find('.overlay-charts-right > .align-center .annual-chart').exists()).toBe(true);
       changeChartLayout({ matches: false });
       await flushPromises();
       expect(layout.classes()).not.toContain('chart-overlay');
@@ -71,6 +71,7 @@ it.each([
       expect((layout.element as HTMLElement).style.getPropertyValue('--section-peek')).toBe('48px');
       changeChartLayout({ matches: true });
       await flushPromises();
+      expect(wrapper.find('.overlay-charts-right > .align-center .annual-chart').exists()).toBe(true);
       expect(wrapper.find('.annual-chart').element).toBe(chartElement);
       expect(wrapper.find('.map').element).toBe(existingMap);
     }

@@ -58,7 +58,7 @@ const overlays = computed<OverlayItem[]>(() => [
   { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
   { id: 'attribution', label: messages.overlay.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
   ...(showGrid.value ? [
-    { id: 'annual', label: messages.chart.title, region: 'charts', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
+    { id: 'annual', label: messages.chart.title, region: 'charts-right', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
     ...(grid.raster ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end' } as OverlayItem] : []),
   ] : []),
 ]);
