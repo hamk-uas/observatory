@@ -1,6 +1,6 @@
 import { isSTACLink, resolveSTACHref, type DataComponent } from '@observatory/data';
 import { getSTACDocumentFieldSchemaInfo, lintSTACDocument, type STACFieldScope, type STACLintContext, type STACLintFinding } from '@observatory/data/metadata';
-import inSituDraftHref from '../../../../schemas/in-situ/v0.1.0/schema.json?url&no-inline';
+import observatorySchemaHref from '../../../../packages/data/src/schemas/observatory/schema.json?url&no-inline';
 
 export interface DisplayWarning { key: string; message: string; path: string }
 export interface DisplayField {
@@ -43,7 +43,7 @@ export function getLintFindings(component: DataComponent, position: LintPosition
     const doc = { ...component.stac.raw, type: component.type, stac_version: component.stac_version };
     findings = lintSTACDocument(doc, { ...position, sourceHref: component.href, validationWarnings: component.validationWarnings }).map(finding =>
       finding.code === 'non-standard-field' && ['/properties/in_situ:station_altitude', '/properties/in_situ:sensor_height_above_ground'].includes(finding.path)
-        ? { ...finding, links: [{ title: 'Observatory in situ schema (draft 0.1.0, not for declaration)', href: inSituDraftHref }, ...finding.links ?? []] }
+        ? { ...finding, links: [{ title: 'Observatory schema (local copy, not a declaration URL)', href: observatorySchemaHref }, ...finding.links ?? []] }
         : finding);
     cache.set(key, findings);
     lintCache.set(component, cache);

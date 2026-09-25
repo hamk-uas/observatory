@@ -1,4 +1,4 @@
 [submodule "schemas/observatory"]
 	path = schemas/observatory
 	url = https://github.com/sklvarjo/observatory-stac-extension.git
-	branch = olli
+	branch = main

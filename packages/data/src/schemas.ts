@@ -2,7 +2,7 @@
 
 import schema0 from './schemas/geojson/Feature.json';
 import schema1 from './schemas/geojson/Geometry.json';
-import schema2 from './schemas/observatory/v0.1.0/schema.json';
+import schema2 from './schemas/observatory/schema.json';
 import schema3 from './schemas/proj/v0.7/projjson.schema.json';
 import schema4 from './schemas/stac-extensions/cf/v1.0.0/schema.json';
 import schema5 from './schemas/stac-extensions/classification/v2.0.0/schema.json';

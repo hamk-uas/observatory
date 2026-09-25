@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { XMLParser } from 'fast-xml-parser';
+import './generate-schemas.mjs';
 
 const root = new URL('../../../', import.meta.url);
 const xml = readFileSync(new URL('temp/cf-standard-name-table-v95.xml', root), 'utf8');
@@ -202,11 +203,8 @@ for (const file of readdirSync(mirror, { recursive: true }).filter(file => file.
   visit(JSON.parse(readFileSync(new URL(file.replaceAll('\\', '/'), mirror), 'utf8')), file.replaceAll('\\', '/'));
 }
 const source = { cfVersion: 95, cfSource, modifierSource, sha256: createHash('sha256').update(xml).digest('hex') };
-const output = new URL('temp/observatory-stac-extension/', root);
+const output = new URL('apps/web/audits/stac/', root);
 mkdirSync(output, { recursive: true });
-mkdirSync(new URL('v0.1.0/', output), { recursive: true });
-copyFileSync(new URL('../src/schemas/observatory/v0.1.0/schema.json', import.meta.url), new URL('v0.1.0/schema.json', output));
-writeFileSync(new URL('.nojekyll', output), '');
 writeFileSync(new URL('../src/observatory-variable-hints.json', import.meta.url), `${JSON.stringify({ ...source, containers: [...containers.values()] }, null, 2)}\n`);
 writeFileSync(new URL('variable-audit.json', output), `${JSON.stringify({ ...source, documents, distinctVariables: inventory.size, modifiers, vocabulary: [...used.values()], variables: [...inventory.values()] }, null, 2)}\n`);
 const cell = value => String(value ?? '').replaceAll('|', '\\|').replaceAll('\n', ' ');
@@ -218,7 +216,7 @@ if (process.argv.includes('--check-hints')) {
   const { default: Ajv } = await import('ajv');
   const { default: addFormats } = await import('ajv-formats');
   const { lintSTACDocument } = await import('../dist/metadata.js');
-  const schema = JSON.parse(readFileSync(new URL('v0.1.0/schema.json', output), 'utf8'));
+  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/schema.json', import.meta.url), 'utf8'));
   const cfSchema = JSON.parse(readFileSync(new URL('../src/schemas/stac-extensions/cf/v1.0.0/schema.json', import.meta.url), 'utf8'));
   const ajv = new Ajv({ strict: false, allErrors: true });
   addFormats(ajv);
@@ -247,6 +245,6 @@ if (process.argv.includes('--check-hints')) {
     if (doc.stac_extensions?.includes(schema.$id)) assert(validate(doc), `${file}: ${JSON.stringify(validate.errors)}`);
     assert.equal(getPatches(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata')).length, 0, `${file}: repeated patches`);
   }
-  writeFileSync(new URL('scan-hints.json', output), `${JSON.stringify({ warning: 'Replace the unpublished schema URL placeholder before upstream adoption. Conditional candidates are not patches. No input document was modified.', documents: handoff }, null, 2)}\n`);
+  writeFileSync(new URL('scan-hints.json', output), `${JSON.stringify({ warning: 'Observatory uses a mutable development schema, not a versioned release. Verify deployment before adoption and retain a commit-pinned snapshot. Conditional candidates are not patches. No input document was modified.', documents: handoff }, null, 2)}\n`);
   console.log(JSON.stringify({ documentsWithHints: handoff.length, unconditionalPatches: patchCount, checks: 'Schema-valid; patch-idempotent; no input changes.' }));
 }

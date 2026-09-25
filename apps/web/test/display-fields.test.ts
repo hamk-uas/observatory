@@ -7,7 +7,7 @@ import CatalogFindingList from '../src/components/CatalogFindingList.vue';
 import CatalogMarkdown from '../src/components/CatalogMarkdown.vue';
 import { markdownText } from '../src/catalog/markdown';
 import type { DisplayFinding } from '../src/catalog/display-fields';
-import inSituDraftHref from '../../../schemas/in-situ/v0.1.0/schema.json?url&no-inline';
+import observatorySchemaHref from '../../../packages/data/src/schemas/observatory/schema.json?url&no-inline';
 
 describe('raw metadata rendering', () => {
   it('renders safe CommonMark and resolves links and images against the source document', async () => {
@@ -177,18 +177,18 @@ describe('raw metadata rendering', () => {
     expect(links.filter(link => link.attributes('href').includes('github.com')).every(link => link.attributes('href').includes('#'))).toBe(true);
   });
 
-  it('links ICOS height hints to the bundled draft without changing field conformance or unrelated hints', () => {
+  it('links ICOS height hints to the combined schema without changing field conformance or unrelated hints', () => {
     const properties = { 'in_situ:station_altitude': 565, 'in_situ:sensor_height_above_ground': 12, dataset: 'n2o' };
     const feature = new DataFeature(new STACFeature({ sourceHref: 'https://example.com/item.json', properties }));
     const fields = createDisplayFields('en').toDisplayFields(feature, properties, 'properties', [], '/properties');
     const wrapper = mount(CatalogFieldList, { props: { fields } });
-    const draftLinks = wrapper.findAll('.finding-links a').filter(link => link.attributes('href') === inSituDraftHref);
-    expect(draftLinks).toHaveLength(2);
-    expect(draftLinks.every(link => link.text().includes('draft 0.1.0, not for declaration'))).toBe(true);
+    const schemaLinks = wrapper.findAll('.finding-links a').filter(link => link.attributes('href') === observatorySchemaHref);
+    expect(schemaLinks).toHaveLength(2);
+    expect(schemaLinks.every(link => link.text().includes('local copy, not a declaration URL'))).toBe(true);
     expect(fields.filter(field => field.key.startsWith('in_situ:')).every(field => !field.standard)).toBe(true);
-    expect(fields.find(field => field.key === 'dataset')!.findings.every(finding => !finding.links?.some(link => link.href === inSituDraftHref))).toBe(true);
+    expect(fields.find(field => field.key === 'dataset')!.findings.every(finding => !finding.links?.some(link => link.href === observatorySchemaHref))).toBe(true);
     const report = mount(CatalogFindingList, { props: { findings: getLintFindings(feature), showPath: true } });
-    expect(report.findAll('.finding-links a').filter(link => link.attributes('href') === inSituDraftHref)).toHaveLength(2);
+    expect(report.findAll('.finding-links a').filter(link => link.attributes('href') === observatorySchemaHref)).toHaveLength(2);
   });
 
   it('does not make executable or malformed URLs clickable', () => {

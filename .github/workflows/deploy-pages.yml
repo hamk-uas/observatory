@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -32,6 +34,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Check vendored schemas
+        run: pnpm --filter @observatory/data schemas:check
+
       - name: Build
         run: pnpm build:web
 
@@ -39,7 +44,6 @@ jobs:
         run: |
           pnpm typecheck
           pnpm test
-          pnpm --filter @observatory/data schemas:check
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

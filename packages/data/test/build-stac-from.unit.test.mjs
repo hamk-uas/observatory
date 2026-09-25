@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import test, { afterEach, beforeEach } from 'node:test';
 import Ajv from 'ajv';
 
@@ -108,9 +111,57 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-test('Observatory in situ draft validates separate ICOS quantities and Item-only placement', () => {
-  const schema = JSON.parse(readFileSync(new URL('../../../schemas/in-situ/v0.1.0/schema.json', import.meta.url), 'utf8'));
-  const validate = new Ajv({ strict: false, allErrors: true }).compile(schema);
+test('Observatory schema generation synchronizes the submodule and checks drift without writes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'observatory-schemas-'));
+  try {
+    const scripts = join(root, 'packages/data/scripts');
+    const sourceDir = join(root, 'schemas/observatory');
+    const targetDir = join(root, 'packages/data/src/schemas/observatory');
+    for (const dir of [scripts, sourceDir, targetDir]) mkdirSync(dir, { recursive: true });
+    const script = join(scripts, 'generate-schemas.mjs');
+    copyFileSync(new URL('../scripts/generate-schemas.mjs', import.meta.url), script);
+    const source = join(sourceDir, 'schema.json');
+    const target = join(targetDir, 'schema.json');
+    const registry = join(root, 'packages/data/src/schemas.ts');
+    const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: tmpdir(), encoding: 'utf8' });
+    const missing = run('--check');
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /git submodule update --init --recursive/);
+    writeFileSync(source, '{"$id":"https://example.org/schema.json","title":"Local edit"}\r\n');
+    writeFileSync(target, '{"$id":"https://example.org/schema.json","title":"Old copy"}\n');
+    writeFileSync(registry, 'old registry');
+    const oldCopy = readFileSync(target, 'utf8');
+    const stale = run('--check');
+    assert.equal(stale.status, 1);
+    assert.match(stale.stdout, /Observatory schema copy is out of date/);
+    assert.equal(readFileSync(target, 'utf8'), oldCopy);
+    assert.equal(readFileSync(registry, 'utf8'), 'old registry');
+    const generated = run();
+    assert.equal(generated.status, 0, generated.stderr);
+    assert.equal(readFileSync(target, 'utf8'), readFileSync(source, 'utf8').replaceAll('\r\n', '\n'));
+    const checked = run('--check');
+    assert.equal(checked.status, 0, checked.stderr);
+    const currentRegistry = readFileSync(registry, 'utf8');
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(registry, 'utf8'), currentRegistry);
+    writeFileSync(source, '{"$id":"https://example.org/schema.json","title":"Another local edit"}\n');
+    assert.equal(run('--check').status, 1);
+    assert.equal(run().status, 0);
+    assert.equal(JSON.parse(readFileSync(target, 'utf8')).title, 'Another local edit');
+    assert.equal(run('--check').status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Observatory combined schema validates separate ICOS quantities and Item-only placement', async () => {
+  const { default: addFormats } = await import('ajv-formats');
+  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/schema.json', import.meta.url), 'utf8'));
+  const cf = JSON.parse(readFileSync(new URL('../src/schemas/stac-extensions/cf/v1.0.0/schema.json', import.meta.url), 'utf8'));
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  addFormats(ajv);
+  ajv.addSchema(cf);
+  const validate = ajv.compile(schema);
   const item = validFeature({
     stac_extensions: [schema.$id],
     properties: {
@@ -122,13 +173,13 @@ test('Observatory in situ draft validates separate ICOS quantities and Item-only
   });
   assert.equal(validate(item), true, JSON.stringify(validate.errors));
   for (const properties of [
+    {},
     { 'in_situ:station_altitude': -10 },
     { 'in_situ:sensor_height_above_ground': 0 },
     { 'in_situ:sampling_height': 12 },
     { 'in_situ:station_altitude': 565, 'in_situ:station_altitude_vertical_datum': 'https://example.org/verified-datum' },
   ]) assert.equal(validate({ ...item, properties }), true, JSON.stringify(validate.errors));
   for (const properties of [
-    {},
     { 'in_situ:station_altitude': '565' },
     { 'in_situ:station_altitude': null },
     { 'in_situ:sensor_height_above_ground': -1 },
@@ -139,7 +190,7 @@ test('Observatory in situ draft validates separate ICOS quantities and Item-only
     { 'in_situ:station_altitude': 565, 'in_situ:station_altitude_vertical_datum': '' },
   ]) assert.equal(validate({ ...item, properties }), false, JSON.stringify(properties));
   for (const overrides of [
-    { type: 'Collection' },
+    { type: 'Collection', 'in_situ:station_altitude': 565 },
     { type: 'Catalog' },
     { stac_extensions: [] },
     { stac_extensions: ['urn:unrelated:extension'] },
@@ -152,9 +203,9 @@ test('Observatory in situ draft validates separate ICOS quantities and Item-only
   assert.equal(validate(omitKey(item, 'properties')), false);
 });
 
-test('Observatory draft validates column metadata, CF modifiers and in-situ placement', async () => {
+test('Observatory development schema validates column metadata, CF modifiers and in-situ placement', async () => {
   const { default: addFormats } = await import('ajv-formats');
-  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/v0.1.0/schema.json', import.meta.url), 'utf8'));
+  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/schema.json', import.meta.url), 'utf8'));
   const cf = JSON.parse(readFileSync(new URL('../src/schemas/stac-extensions/cf/v1.0.0/schema.json', import.meta.url), 'utf8'));
   const ajv = new Ajv({ strict: false, allErrors: true });
   addFormats(ajv);
@@ -218,7 +269,7 @@ test('Observatory scan emits literal, idempotent, unit-guarded metadata patches'
   assert.deepEqual(related('av_u'), []);
   assert.ok(!patches.some(patch => patch.path === `${at('F_c')}/cf:standard_name`));
   assert.equal(patches.find(patch => patch.path === `${at('av_t')}/cf:standard_name`).value, 'air_temperature');
-  assert.match(findings.find(finding => finding.path === '/stac_extensions').recommendation, /UNPUBLISHED PLACEHOLDER/);
+  assert.match(findings.find(finding => finding.path === '/stac_extensions').recommendation, /mutable work in progress, not a versioned release/);
   assert.ok(findings.some(finding => finding.recommendation.includes('standard_error modifier')));
   assert.ok(findings.some(finding => finding.recommendation.includes('18.01528e-6')));
   const changed = structuredClone(doc);
@@ -236,9 +287,48 @@ test('Observatory scan emits literal, idempotent, unit-guarded metadata patches'
   assert.deepEqual(patchesFrom(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata')), []);
 });
 
+test('Observatory reviewed suggestions conform to the current source schema', async () => {
+  const { default: addFormats } = await import('ajv-formats');
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const schema = JSON.parse(readFileSync(new URL('../../../schemas/observatory/schema.json', import.meta.url), 'utf8'));
+  const vendored = JSON.parse(readFileSync(new URL('../src/schemas/observatory/schema.json', import.meta.url), 'utf8'));
+  assert.deepEqual(vendored, schema);
+  const hints = JSON.parse(readFileSync(new URL('../src/observatory-variable-hints.json', import.meta.url), 'utf8'));
+  const cf = JSON.parse(readFileSync(new URL('../src/schemas/stac-extensions/cf/v1.0.0/schema.json', import.meta.url), 'utf8'));
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  addFormats(ajv);
+  ajv.addSchema(cf);
+  ajv.addSchema(schema);
+  const validate = ajv.compile({ $ref: `${schema.$id}#/definitions/column` });
+  for (const container of hints.containers.filter(container => container.kind === 'table:columns')) {
+    for (const hint of container.columns) {
+      const column = { name: hint.signature[0], ...hint.add, ...hint.candidate };
+      assert(validate(column), `${column.name}: ${JSON.stringify(validate.errors)}`);
+    }
+    const doc = validCollection({ stac_extensions: [schema.$id],
+      'table:columns': container.columns.map(hint => ({ name: hint.signature[0], ...hint.add })) });
+    assert.deepEqual(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata-invalid'), []);
+  }
+});
+
+test('Observatory temporal hints withhold schema-incompatible legacy coverage', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  for (const extent of ['2021-02-29/2021-03-01', '2020-01-01/2020-13-01', '2021-01-01/2020-01-01']) {
+    const doc = validCollection({ 'table:columns': [{ name: 'value', temporal_extent: extent }] });
+    const findings = lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata');
+    assert.ok(findings.some(finding => finding.recommendation.includes('Review temporal_extent manually')), extent);
+    assert.ok(!findings.some(finding => finding.recommendation.includes('```json')), extent);
+    assert.equal(doc['table:columns'][0].temporal_extent, extent);
+  }
+  for (const extent of ['2020-02-29/2020-03-01', '2020-01-01/2020-01-01']) {
+    const findings = lintSTACDocument(validCollection({ 'table:columns': [{ name: 'value', temporal_extent: extent }] }));
+    assert.ok(findings.some(finding => finding.recommendation?.includes('/obs:temporal_extent')), extent);
+  }
+});
+
 test('Observatory scan checks references, category uniqueness, temporal ordering and declaration help', async () => {
   const { lintSTACDocument, getSTACDocumentFieldSchemaInfo } = await import('../dist/metadata.js');
-  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/v0.1.0/schema.json', import.meta.url), 'utf8'));
+  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/schema.json', import.meta.url), 'utf8'));
   const doc = validCollection({ stac_extensions: [schema.$id], assets: { 'a/b': { href: 'data.csv', 'table:columns': [
     { name: 'flux', 'obs:related': [{ column: 'missing', relation: 'quality_flag' }] },
     { name: 'flag', 'obs:categories': [{ value: 0, meaning: 'good' }, { value: 0, meaning: 'bad' }] },

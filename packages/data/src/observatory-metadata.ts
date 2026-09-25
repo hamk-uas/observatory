@@ -1,6 +1,6 @@
 import { isRecord } from './document-fields.js';
 import hints from './observatory-variable-hints.json';
-import schema from './schemas/observatory/v0.1.0/schema.json';
+import schema from './schemas/observatory/schema.json';
 import type { STACLintFinding } from './stac-lint.js';
 
 export const OBSERVATORY_SCHEMA_URI = schema.$id;
@@ -41,9 +41,7 @@ const references = [
 const json = (value: unknown) => `\n\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
 
 export function observatoryDeclarationNote(): string {
-    return new URL(OBSERVATORY_SCHEMA_URI).hostname === 'example.org'
-        ? `Observatory draft schema: \`${OBSERVATORY_SCHEMA_URI}\`. This is an UNPUBLISHED PLACEHOLDER, not a live schema URL. Replace it with the versioned GitHub Pages schema URL before upstream use. Append that published URL to \`stac_extensions\`, preserving existing declarations.`
-        : `Append the Observatory schema URL \`${OBSERVATORY_SCHEMA_URI}\` to \`stac_extensions\`, preserving existing declarations.`;
+    return `Observatory development schema: \`${OBSERVATORY_SCHEMA_URI}\`. This is a mutable work in progress, not a versioned release or an immutable production contract. Confirm the schema is deployed before adoption; record the source commit and retain a local snapshot for reproducible validation. For development adoption, append this URL to \`stac_extensions\`, preserving existing declarations.`;
 }
 
 export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintFinding[] {
@@ -147,14 +145,19 @@ export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintF
                     } else if (!column['cf:standard_name'] && !table && hint.note) notes.push(`${hint.unitCheck} ${hint.note}`);
                 }
                 if (table && column.temporal_extent !== undefined && column['obs:temporal_extent'] === undefined) {
+                    const coverage = typeof column.temporal_extent === 'string' && /^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/.test(column.temporal_extent)
+                        ? column.temporal_extent.split('/') : undefined;
                     if (column.temporal_extent === null) {
                         patches.push({ op: 'remove', path: `${path}/temporal_extent` });
                         notes.push('Omit unknown column coverage; do not manufacture dates.');
-                    } else if (typeof column.temporal_extent === 'string' && /^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/.test(column.temporal_extent)) {
-                        patches.push({ op: 'add', path: `${path}/obs:temporal_extent`, value: column.temporal_extent.split('/') },
+                    } else if (coverage && coverage[0]! <= coverage[1]! && coverage.every(date => {
+                        const timestamp = Date.parse(date);
+                        return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;
+                    })) {
+                        patches.push({ op: 'add', path: `${path}/obs:temporal_extent`, value: coverage },
                             { op: 'remove', path: `${path}/temporal_extent` });
                         notes.push('Preserve date precision: inclusive calendar dates, not invented UTC instants.');
-                    } else notes.push('Review temporal_extent manually; use obs:temporal_extent as [start, end], retaining known date precision or timestamp offsets.');
+                    } else notes.push('Review temporal_extent manually; use obs:temporal_extent as [start, end] with valid dates in chronological order, retaining known date precision or timestamp offsets.');
                 }
                 if (patches.some(patch => patch.path.includes('/obs:')) || (table && ((hint?.candidate && matchesUnit(index)) || patches.some(patch => patch.path.endsWith('/cf:standard_name'))))) {
                     needed.add(OBSERVATORY_SCHEMA_URI);

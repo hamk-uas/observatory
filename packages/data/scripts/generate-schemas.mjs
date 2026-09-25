@@ -1,5 +1,22 @@
-import { globSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+const observatorySource = new URL('../../../schemas/observatory/schema.json', import.meta.url);
+const observatoryTarget = new URL('../src/schemas/observatory/schema.json', import.meta.url);
+if (!existsSync(observatorySource)) {
+  console.error('Observatory schema submodule is missing. Run: git submodule update --init --recursive');
+  process.exit(1);
+}
+const normalize = text => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+const observatoryContent = normalize(readFileSync(observatorySource, 'utf8'));
+JSON.parse(observatoryContent);
+const observatoryChanged = !existsSync(observatoryTarget) || normalize(readFileSync(observatoryTarget, 'utf8')) !== observatoryContent;
+if (process.argv.includes('--check')) {
+  console.log('Observatory schema copy is', observatoryChanged ? 'out of date; run schemas:generate' : 'up to date');
+  if (observatoryChanged) process.exitCode = 1;
+} else if (observatoryChanged) {
+  writeFileSync(observatoryTarget, observatoryContent);
+}
 
 const root = fileURLToPath(new URL('../src/schemas/', import.meta.url));
 const target = new URL('../src/schemas.ts', import.meta.url);

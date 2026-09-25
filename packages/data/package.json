@@ -25,8 +25,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup",
-    "dev": "tsup --watch",
+    "build": "pnpm run schemas:generate && tsup",
+    "dev": "pnpm run schemas:generate && tsup --watch",
     "docs": "typedoc",
     "schemas:generate": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs",
     "schemas:check": "node scripts/inject-schema-i18n.mjs --check && node scripts/generate-schemas.mjs --check",

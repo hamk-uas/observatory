@@ -15,6 +15,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 ## Getting started
 
 ```sh
+git submodule update --init --recursive
 pnpm install
 pnpm build
 ```
@@ -120,7 +121,57 @@ Cross-axis alignment is automatic: all controls align toward their region's oute
 
 ## Maintenance
 
-Run `pnpm --filter @observatory/data schemas:generate` after updating vendored schemas or their translation map. Paths resolve relative to the scripts, not the working directory. `schemas:check` verifies translations and the generated registry without writing files.
+The Observatory extension source lives in the [schemas/observatory](schemas/observatory)
+submodule of
+[observatory-stac-extension](https://github.com/sklvarjo/observatory-stac-extension).
+Edit [schemas/observatory/schema.json](schemas/observatory/schema.json),
+not its generated copy under [packages/data/src/schemas/observatory/schema.json](packages/data/src/schemas/observatory/schema.json).
+It is an unreleased, continuously developing schema: its unversioned URL may change
+incompatibly without a version bump. Pages deployment follows `main`; the local
+submodule remains pinned to the commit recorded by this repository.
+Data-package and web dev/build commands synchronize the copy at startup, without
+fetching remote schemas or advancing the submodule commit.
+
+After editing the schema during a running dev session, run
+`pnpm --filter @observatory/data schemas:generate`; Vite reloads the changed copy.
+This command also updates other vendored schemas' translations and the registry.
+Paths resolve relative to the scripts, not the working directory. `schemas:check`
+verifies submodule/copy consistency, translations and the registry without writes;
+CI checks this before building. Initialize a missing checkout with
+`git submodule update --init --recursive`.
+
+Commit schema changes in the extension repository, then commit the updated
+submodule pointer and generated copy in this repository. Ordinary submodule
+initialization uses the pinned commit; `git submodule update --remote schemas/observatory`
+explicitly advances to the configured branch. The standalone in-situ schema is
+retired; its fields are part of the combined Observatory extension.
+
+### Demo STAC Scan Audit
+
+Dataset-specific CF reviews and scan suggestions belong to this demo, not the
+Observatory extension. The reports live in [apps/web/audits/stac](apps/web/audits/stac):
+[variable-audit.md](apps/web/audits/stac/variable-audit.md) is the human-readable review,
+[variable-audit.json](apps/web/audits/stac/variable-audit.json) retains source occurrences
+and reviewed CF definitions, and [scan-hints.json](apps/web/audits/stac/scan-hints.json)
+contains validated patch suggestions. They are not public web assets or schema files.
+The browser consumes the compact generated
+[observatory-variable-hints.json](packages/data/src/observatory-variable-hints.json)
+through the metadata linter; these reviews currently affect scan hints only.
+
+To regenerate, prepare the local catalog mirror under `temp/hiket-stac/` and the
+CF v95 XML at `temp/cf-standard-name-table-v95.xml`, then run:
+
+```sh
+node packages/data/scripts/audit-observatory.mjs
+pnpm --filter @observatory/data build
+node packages/data/scripts/audit-observatory.mjs --check-hints
+```
+
+The build refreshes the compiled linter before validating the new hints. The final
+command writes the patch report and checks schema validity and patch idempotence.
+Conditional CF assignments still require provider confirmation. A CF standard name
+does not prescribe a provider's column title or description; dataset-specific reviews
+are not embedded as conditional rules in the generic extension schema.
 
 `@hamk-uas/jax-js-nonconsuming` is installed from a vendored tarball in `packages/data/vendor/`; see the README there for why the GitHub tag cannot be installed directly on Windows yet and how to switch back.
 

@@ -210,8 +210,8 @@ Curated recommendations for the orphans found in HIKET STAC (2026-09-22 census; 
 | `alternate` (asset) | 36 | Declare Alternate Assets v1.2.0 |
 | `storage:platform` (asset) | 36 | Storage v1 field → Storage v2.0.0 `storage:schemes` on the Item + `storage:refs` on the asset (`legacy-field`) |
 | `storage:endpoint_url` (asset) | 36 | Defined by no release → `storage:schemes.<name>.platform` |
-| `in_situ:station_altitude` (Item properties) | 18 | Preserve separately using the [Observatory in situ draft](#icos-metadata-and-the-observatory-in-situ-schema). ICOS defines station elevation above sea level in metres; confirm the precise vertical datum. The HIKET example has station altitude 565, height 12 and geometry z 577; this does not establish that z is valid ellipsoidal height |
-| `in_situ:sensor_height_above_ground` | 18 | Use the [in situ draft](#icos-metadata-and-the-observatory-in-situ-schema) only for a verified ground reference; otherwise preserve ICOS sampling height as `in_situ:sampling_height`. Neither quantity is GeoJSON ellipsoidal height |
+| `in_situ:station_altitude` (Item properties) | 18 | Preserve separately using the [combined Observatory extension](#icos-metadata-and-the-observatory-in-situ-schema). ICOS defines station elevation above sea level in metres; confirm the precise vertical datum. The HIKET example has station altitude 565, height 12 and geometry z 577; this does not establish that z is valid ellipsoidal height |
+| `in_situ:sensor_height_above_ground` | 18 | Use the [combined Observatory extension](#icos-metadata-and-the-observatory-in-situ-schema) only for a verified ground reference; otherwise preserve ICOS sampling height as `in_situ:sampling_height`. Neither quantity is GeoJSON ellipsoidal height |
 | `contacts` (Collection) | 17 | Preserve dataset creator attribution, other source roles, affiliations and contact details in Contacts; declare Contacts v0.1.1. Creator credit does not imply enquiry or field-measurement responsibility, and email addresses are optional. Use `providers` separately for verified responsibilities |
 | `file:size` without declaration | 9 assets in 2 Items | Declare File Info v2.1.0 |
 | `access_restriction` (Collection) | 3 | Authentication `auth:schemes` (+ `auth:refs` on assets) and `license` + `license` link |
@@ -278,27 +278,43 @@ Regression tests cover placements, valid sibling alternatives, summaries, partia
 
 ## Observatory variable metadata extension
 
-The combined Observatory draft v0.1.0 is implemented in
-[packages/data/src/schemas/observatory/v0.1.0/schema.json](packages/data/src/schemas/observatory/v0.1.0/schema.json).
-The temporary GitHub Pages distribution and full specification are in
-[temp/observatory-stac-extension/README.md](temp/observatory-stac-extension/README.md).
-Its `example.org` identity is an **unpublished placeholder**: replace both schema
-identity/declaration constants with the chosen versioned Pages URL before producer
-adoption, regenerate the pinned registry, and rebuild. No new fetch host is allowlisted.
+The unreleased Observatory development schema is maintained in the
+[schemas/observatory](schemas/observatory) Git submodule.
+The source schema and specification are
+[schemas/observatory/schema.json](schemas/observatory/schema.json) and
+[schemas/observatory/README.md](schemas/observatory/README.md).
+`pnpm --filter @observatory/data schemas:generate` synchronizes the source to
+[packages/data/src/schemas/observatory/schema.json](packages/data/src/schemas/observatory/schema.json)
+and regenerates the registry; do not edit the generated copy. Dev/build commands
+synchronize at startup. During a running dev session, rerun generation after schema
+edits; Vite reloads the copy. `schemas:check` rejects drift without writing files.
+Initialize checkouts with `git submodule update --init --recursive`; builds use the
+pinned local commit and never update the remote branch automatically.
+Its identity is `https://sklvarjo.github.io/observatory-stac-extension/schema.json`.
+This mutable development URL follows Pages deployments from `main`, not a versioned
+release. Confirm deployment before adoption and retain a commit-pinned snapshot
+for reproducible validation. Breaking changes may occur without version bumps.
+The extension README covers Pages enablement, wildcard CORS verification and the
+future immutable-release process. No new fetch host is allowlisted.
 
 The extension defines `obs:role`, `obs:related`, `obs:categories` and
 `obs:temporal_extent` on `table:columns`, adds Table placement for `cf:standard_name`
 and the released CF `cf:cell_methods` shape, and incorporates all four in-situ
-properties from the standalone draft below. Table v1.2.0 and CF v1.0.0 retain their
+properties documented below. The standalone in-situ schema has been removed.
+Table v1.2.0 and CF v1.0.0 retain their
 own meanings. Standard deviation is a cell method, not a standard-name modifier;
 quality and processing flags are not interchangeable. Coverage preserves date-only
 precision. Existing `temporal_extent` column metadata can migrate to the namespaced
 field; unknown coverage is omitted.
 
-`packages/data/scripts/audit-observatory.mjs` parses the requested CF v95 XML with
+[packages/data/scripts/audit-observatory.mjs](packages/data/scripts/audit-observatory.mjs) parses the requested CF v95 XML with
 `fast-xml-parser`, checks proposed names/canonical units, and generates a bounded
-browser hint subset plus complete Markdown/JSON inventories under the temporary
-distribution. The 541-document mirror contains 151 distinct variable metadata
+browser hint subset plus complete Markdown/JSON inventories under
+[apps/web/audits/stac](apps/web/audits/stac). These dataset-specific reports belong
+to the demo and currently support scan hints only, not the generic extension schema.
+It synchronizes the vendored schema from the submodule first so validation uses local
+edits; it does not export a schema or Pages bundle alongside the reports.
+The 541-document mirror contains 151 distinct variable metadata
 signatures; the reviewed subset uses 23 CF entries. It covers table columns and
 cube variables, not data-file values. Ambiguous names/signs/references and incompatible
 units remain explicit review cases. Notable cases are molar versus mass flux,
@@ -314,15 +330,14 @@ Applying unconditional additions and rescanning does not repeat the same patches
 
 ## ICOS metadata and the Observatory in situ schema
 
-**Historical standalone draft:** the combined Observatory extension above now
-includes these fields for new adoption. Keep the following source rationale and
-regression fixture, but publish the combined extension instead of declaring both.
+The combined Observatory extension above owns these fields. There is no separate
+in-situ schema or declaration; the following retains their source rationale.
 
 A STAC Item is a GeoJSON **Feature**. A **field** is a general term for a named JSON member; **Item properties** specifically means the members inside the Feature's `properties` object. Station elevation and sampling height here are metadata properties, not necessarily variables or columns in the attached measurement file.
 
 Some properties of HIKET's ICOS-derived Items originate in ICOS Carbon Portal metadata. They cannot be directly expressed with equivalent fields in the existing STAC schemas reviewed here. CF supplies quantity semantics but no mapping from a standard name to arbitrary sibling Item properties. Datacube + CF can describe actual data coordinates or variables, but must not be used to invent variables merely to hold station attributes. Projection describes native-CRS geometry, not independent station and inlet heights. Instruments and Altimetry do not supply these two properties. This is a finding about the reviewed releases, not a claim that no future or external extension can cover them.
 
-For these retained properties, Observatory must define and publish a custom STAC extension. The initial implementation is [schemas/in-situ/v0.1.0/schema.json](schemas/in-situ/v0.1.0/schema.json), an **unpublished Observatory-owned draft**, not an official ICOS or community STAC extension. Choose the focused `in_situ` namespace: it preserves existing HIKET keys, describes scientific acquisition metadata independently of this dashboard, and can serve other observation networks. Do not introduce an all-encompassing `observatory` or `observatories` namespace for unrelated concepts. A future umbrella profile can compose this extension with standard extensions without renaming these fields.
+These properties are defined by the combined [Observatory schema](schemas/observatory/schema.json), an **unreleased Observatory-owned development schema**, not an official ICOS or community STAC extension. The focused `in_situ` namespace preserves existing HIKET keys and describes scientific acquisition metadata independently of this dashboard. Column relationships use the separate `obs` namespace within the same extension.
 
 ### Finding ICOS definitions
 
@@ -346,7 +361,7 @@ curl.exe -H "Accept: text/turtle" "https://meta.icos-cp.eu/ontologies/cpmeta/"
 
 ### Field definitions and mapping
 
-All extension fields belong in **Item `properties` only** in this draft. The schema descriptions and `$comment` annotations retain the ICOS definitions, source links and limits of the mapping. Units are fixed to metres, so values must be JSON numbers, not strings such as `"12 m"`. Omit missing values rather than using null or a sentinel. At least one of the three quantity fields is required; unrelated STAC and extension properties remain allowed, while unknown `in_situ:*` keys are rejected.
+All `in_situ:*` fields belong in **Item `properties` only**. Schema descriptions and the extension specification retain the ICOS definitions, source links and limits of the mapping. Units are fixed to metres, so values must be JSON numbers, not strings such as `"12 m"`. Omit missing values rather than using null or a sentinel. In-situ fields are optional in the combined extension, which can be used solely for column metadata; unrelated STAC and extension properties remain allowed, while unknown `in_situ:*` keys are rejected.
 
 | Observatory property | ICOS source and definition | Mapping constraints |
 |---|---|---|
@@ -361,7 +376,7 @@ For the supplied ICOS record, the conservative **extension fragment** is:
 
 ```json
 {
-  "stac_extensions": ["urn:observatory:stac:in-situ:0.1.0"],
+  "stac_extensions": ["https://sklvarjo.github.io/observatory-stac-extension/schema.json"],
   "properties": {
     "in_situ:station_altitude": 565.0,
     "in_situ:sampling_height": 12.0
@@ -369,19 +384,19 @@ For the supplied ICOS record, the conservative **extension fragment** is:
 }
 ```
 
-Merge it into a complete Item, preserving its core properties and other declarations. After ground-reference verification, `in_situ:sensor_height_above_ground: 12.0` can replace `in_situ:sampling_height`. Keep a core `via` link to the exact ICOS metadata object. Neither `565` nor `565 + 12` is thereby established as WGS 84 ellipsoidal height. Do not copy either into GeoJSON z or overwrite a sensor location with a station location. JSON Schema validates shape and numeric constraints; it cannot verify source provenance, datum, ground reference or scientific equivalence.
+This declaration opts into mutable development metadata, not a released compatibility contract. Confirm deployment and retain the source commit when adopting it. Merge the fragment into a complete Item, preserving its core properties and other declarations. After ground-reference verification, `in_situ:sensor_height_above_ground: 12.0` can replace `in_situ:sampling_height`. Keep a core `via` link to the exact ICOS metadata object. Neither `565` nor `565 + 12` is thereby established as WGS 84 ellipsoidal height. Do not copy either into GeoJSON z or overwrite a sensor location with a station location. JSON Schema validates shape and numeric constraints; it cannot verify source provenance, datum, ground reference or scientific equivalence.
 
 ### Publication and validation
 
-The browser bundles this same draft JSON as a downloadable asset and links it from the station-altitude and above-ground-height Metadata hints and scan findings. This is an inspection link, not a stable extension declaration URL; production asset filenames may change between builds.
+The browser bundles the combined schema as a downloadable asset and links it from the station-altitude and above-ground-height Metadata hints and scan findings. This is an inspection link, not a stable extension declaration URL; production asset filenames may change between builds.
 
-The draft uses `urn:observatory:stac:in-situ:0.1.0` as a local schema identity, not a remotely fetchable declaration. For offline validation, register the local schema under that identity and validate the Item against both STAC core and this extension. The regression test in [packages/data/test/build-stac-from.unit.test.mjs](packages/data/test/build-stac-from.unit.test.mjs) checks the extension independently:
+The combined development schema is pinned in the vendored registry for offline validation. Its unversioned identity does not imply release stability or prove remote availability. The regression test in [packages/data/test/build-stac-from.unit.test.mjs](packages/data/test/build-stac-from.unit.test.mjs) checks the retained ICOS constraints against this combined schema:
 
 ```powershell
-node --test --test-name-pattern="Observatory in situ draft" packages/data/test/build-stac-from.unit.test.mjs
+node --test --test-name-pattern="Observatory combined" packages/data/test/build-stac-from.unit.test.mjs
 ```
 
-Before producer adoption, choose a stable versioned HTTPS publication URL under an Observatory-controlled host; replace both the schema `$id` and its `stac_extensions` constant with that URL, publish it, and use that exact URL in Items. Freeze published versions and issue a new version for incompatible changes. Serve the schema with browser-accessible CORS headers. The browser's schema-loader host allowlist must explicitly permit the chosen host, or the released schema must be vendored through the existing registry process. This draft is deliberately outside the vendored registry: it is not yet published, fetched by the browser, or declared by the remote HIKET Items. Creating it alone does not clear their current warnings, and ICOS's OWL URI must not be placed in `stac_extensions` as though it were a STAC JSON Schema.
+During development, edit and publish the root schema without version bumps. When ready for a compatibility commitment, follow the extension README's release checklist: create an immutable versioned copy with its own matching identity/declaration constant and opt providers into it explicitly. Keep the root schema available for ongoing development. Serve schemas with browser-accessible CORS headers. The vendored schema works without adding a fetch host; unvendored future versions require the browser's schema-loader allowlist to explicitly permit the chosen host. Remote HIKET Items still need to declare the extension: adding it locally alone does not clear their current warnings. ICOS's OWL URI must not be placed in `stac_extensions` as though it were a STAC JSON Schema.
 
 ## Hard-coded field interpretation in the dashboard
 
