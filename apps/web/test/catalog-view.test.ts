@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 
-vi.mock('../src/components/CatalogMap.vue', () => ({ default: { props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
+vi.mock('../src/components/CatalogMap.vue', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
 
 it('maps catalog children beyond the prefetch limit and clears them when selecting an Item', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -21,10 +21,10 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
   await router.push('/catalog/');
   const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
   try {
-    await vi.waitFor(() => expect(wrapper.findComponent('.map-stub').props('records')).toHaveLength(14));
-    expect(wrapper.findComponent('.map-stub').props('record').id).toBe('root');
-    expect(wrapper.findComponent('.map-stub').props('records')[13].record.geometry).toEqual(items[13]!.geometry);
-    const preview = wrapper.findComponent('.map-stub');
+    await vi.waitFor(() => expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')).toHaveLength(14));
+    expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('root');
+    expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')[13].record.geometry).toEqual(items[13]!.geometry);
+    const preview = wrapper.getComponent({ name: 'CatalogMapStub' });
     const records = preview.props('records');
     const scroll = vi.fn();
     for (const row of wrapper.findAll('.link-item')) Object.defineProperty(row.element, 'scrollIntoView', { value: scroll });
@@ -44,8 +44,8 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
     expect(scroll).toHaveBeenCalledTimes(2);
     await wrapper.findAll('.link-button')[13]!.trigger('click');
     await flushPromises();
-    expect(wrapper.findComponent('.map-stub').props('records')).toEqual([]);
-    expect(wrapper.findComponent('.map-stub').props('record').id).toBe('station-13');
+    expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')).toEqual([]);
+    expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('station-13');
     expect(router.currentRoute.value.query.node).toBe('station-13');
   } finally { wrapper.unmount(); }
 });
@@ -140,7 +140,7 @@ it('opens the exact duplicate-ID entry selected by the user', async () => {
     await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('duplicate'));
     expect(wrapper.find('.path-warning').text()).toContain('multiple entries have the ID "duplicate"');
     expect(wrapper.find('.tree-row.is-selected .tree-node').attributes('title')).toBe('duplicate');
-    expect(wrapper.findComponent('.map-stub').props('record')).toBeDefined();
+    expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record')).toBeDefined();
     expect(wrapper.find('.utility-button[href="https://lake.fmi.fi/hiket-stac/second.json"]').exists()).toBe(true);
   } finally { wrapper.unmount(); }
 });
