@@ -35,18 +35,32 @@ it('streams a first curve while another asset is pending, inherits companions an
     expect([...viewer.chunks.value[0]!.values.get('flux')!]).toEqual([1, NaN, 3, NaN]);
     expect(viewer.chunks.value[0]!.related.get('flux')).toEqual(['flag']);
     expect(viewer.warnings.value.filter(value => value.includes('UTC is assumed'))).toHaveLength(1);
+    const otherScope = effectScope();
+    const other = otherScope.run(() => useFeatureViewer(() => 'https://other.example/item.json', () => ['flux'], () => undefined))!;
+    try {
+      await vi.waitFor(() => expect(other.chunks.value).toHaveLength(1));
+      expect(viewer.status.value).toBe('loading');
+    } finally { otherScope.stop(); }
     selection.value = { node: href, variable: ['flux', 'flag'] };
     await vi.waitFor(() => expect(viewer.selected.value).toEqual(['flux', 'flag']));
     second.resolve(new Response('TIMESTAMP_START,TIMESTAMP_END,flux,flag\n202002010000,202002010030,5,1\n'));
     await vi.waitFor(() => expect(viewer.status.value).toBe('ready'));
     expect(viewer.chunks.value.map(chunk => chunk.id)).toEqual(['jan', 'feb']);
-    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('.csv')).map(([url]) => String(url))).toEqual(['https://example.org/jan.csv', 'https://example.org/feb.csv']);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).startsWith('https://example.org/') && String(url).endsWith('.csv')).map(([url]) => String(url))).toEqual(['https://example.org/jan.csv', 'https://example.org/feb.csv']);
     await viewer.retry();
     expect(viewer.chunks.value).toHaveLength(2);
     viewer.settings.offset = '0';
     await viewer.apply();
     expect(viewer.warnings.value.some(message => message.includes('UTC is assumed'))).toBe(false);
-    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('.csv'))).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).startsWith('https://example.org/') && String(url).endsWith('.csv'))).toHaveLength(2);
+    viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2)];
+    await vi.waitFor(() => expect(viewer.expected.value).toBe(1));
+    await vi.waitFor(() => expect(viewer.status.value).toBe('ready'));
+    expect(viewer.chunks.value.map(chunk => chunk.id)).toEqual(['jan']);
+    viewer.timeRange.value = viewer.timeBounds.value;
+    viewer.cancel();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(viewer.expected.value).toBe(1);
     selection.value = { node: href, variable: ['missing'] };
     await vi.waitFor(() => expect(viewer.selected.value).toEqual([]));
     expect(viewer.warnings.value.some(message => message.includes('absent from the CSV'))).toBe(true);

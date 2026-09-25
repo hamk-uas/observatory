@@ -17,16 +17,26 @@ import Style from 'ol/style/Style';
 import Fill from 'ol/style/Fill';
 import View from 'ol/View';
 import proj4 from 'proj4';
-import { mountBlurHalo, type BlurHalo } from '@observatory/blur-halo';
+import { mountAttribution } from '@observatory/map-viewer/components/attribution';
 import { assetHref } from '../site-links';
 import type { GridRaster } from '../viewer/useCarbonBalanceGrid';
 import './map-controls.css';
 
-const props = defineProps<{ raster?: GridRaster | null; padding?: number[]; fitRaster?: boolean; label?: string }>();
+const props = defineProps<{ raster?: GridRaster | null; padding?: number[]; fitRaster?: boolean; label?: string; attributionTarget?: HTMLElement }>();
 
 const mapTarget = ref<HTMLDivElement>();
 let map: Map | undefined;
-let attributionHalo: BlurHalo | undefined;
+let attributionHalo: ReturnType<typeof mountAttribution> | undefined;
+let attributionControl: Attribution | undefined;
+function placeAttribution() {
+  if (!map || !attributionControl) return;
+  attributionHalo?.destroy();
+  attributionControl.setMap(null);
+  if (props.attributionTarget) attributionControl.setTarget(props.attributionTarget);
+  attributionControl.setMap(map);
+  const element = (props.attributionTarget ?? mapTarget.value)?.querySelector<HTMLElement>('.ol-attribution');
+  if (element) attributionHalo = mountAttribution(element);
+}
 let resizeObserver: ResizeObserver | undefined;
 let fitBorders: (() => void) | undefined;
 const rasterLayer = new ImageLayer({ opacity: 1.0 });
@@ -43,6 +53,7 @@ function applyRaster(raster: GridRaster | null | undefined) {
 
 watch(() => props.raster, applyRaster, { immediate: true });
 watch(() => props.padding, () => fitBorders?.());
+watch(() => props.attributionTarget, placeAttribution, { flush: 'post' });
 
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
@@ -55,8 +66,9 @@ onMounted(async () => {
     zoom: 1,
   });
 
+  attributionControl = new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' });
   map = new Map({
-    controls: [new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' })],
+    controls: [attributionControl],
     layers: [
       new TileLayer({
         source: createBlueMarbleSource(),
@@ -75,11 +87,7 @@ onMounted(async () => {
     view,
   });
 
-  const attribution = mapTarget.value?.querySelector<HTMLElement>('.ol-attribution');
-  if (attribution) {
-    attribution.classList.add('map-control');
-    attributionHalo = mountBlurHalo(attribution);
-  }
+  placeAttribution();
 
   fitBorders = () => {
     if (props.fitRaster && props.raster) {
@@ -129,10 +137,4 @@ onBeforeUnmount(() => {
   min-height: 20rem;
 }
 .map :deep(.vector-layer) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 50%)); }
-.map :deep(.ol-attribution) { right: 0.5rem; bottom: calc(var(--section-peek, 0px) + 0.25rem); max-width: calc(100% - 1rem); padding: 0; background: transparent; }
-.map :deep(.ol-attribution button) { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--control-ink); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; cursor: pointer; }
-.map :deep(.ol-attribution button:hover), .map :deep(.ol-attribution button:focus) { outline: none; color: var(--control-active); }
-.map :deep(.ol-attribution button:focus-visible) { outline: 2px solid var(--control-active); outline-offset: 2px; }
-.map :deep(.ol-attribution ul) { max-width: calc(100% - 3rem); padding: 0.25rem 0.5rem; color: var(--control-ink); font-size: 0.75rem; text-shadow: none; white-space: normal; vertical-align: middle; }
-.map :deep(.ol-attribution a) { color: var(--control-active); }
 </style>

@@ -4,6 +4,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 
 ## Packages
 
+- **[`@observatory/map-viewer`](packages/map-viewer)** - reusable Vue map viewer, synchronized charts, timeline and responsive overlay layout.
 - **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items.
 - **[`@observatory/web`](apps/web)** — a Vue 3 + Vite web app that currently serves as a demo for HIKET data visualization and may be repurposed in the future.
 
@@ -90,6 +91,8 @@ pnpm build:web      # produce a production build in apps/web/dist
 ```
 
 ### Map overlay layout
+
+The implementation now lives in [`packages/map-viewer`](packages/map-viewer/README.md). Existing web imports below are compatibility re-exports. The generic `/viewer/` route supplies only navigation, locale and the demo asset URL resolver. Both viewers share the layout engine, mobile chart preview, map-control styling and attribution measurement.
 
 Expanded map attribution is in normal layout flow: opening it enlarges its overlay item and, as needed, its row or column and map-fit padding. One panel uses the thematic description's surface style, with credits wrapping around the circled information button. The button stays in a corner without its halo: centered top/bottom docks use the right corner, and centered left/right docks use the top corner. Other docks use the corresponding corner. Wrapped text is measured to keep long credits inside the panel. Collapsing restores the icon-sized footprint and halo. The thematic description remains a floating disclosure.
 

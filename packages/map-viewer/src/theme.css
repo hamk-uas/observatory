@@ -1,0 +1,13 @@
+:where(:root) {
+  --text: #243028;
+  --text-muted: #59645e;
+  --heading: #20372e;
+  --border: #cbd5cf;
+  --surface-raised: #fff;
+  --surface-glass: rgb(255 255 255 / 88%);
+  --accent: #226c4b;
+  --link: #2166ac;
+}
+@media (prefers-color-scheme: dark) {
+  :where(:root) { --text: #e3ece6; --text-muted: #b7c4bc; --heading: #f0f5f1; --border: #4b5850; --surface-raised: #202823; --surface-glass: rgb(32 40 35 / 88%); --accent: #a8d4b3; --link: #90c8ff; }
+}

@@ -1,0 +1,462 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
+import { GripVertical } from '@lucide/vue';
+import { allowedOverlayRegions, centeredGroupSpacing, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
+import '../components/map-controls.css';
+
+const props = defineProps<{ items: OverlayItem[]; resizable?: boolean; resizeLabel?: string; labels?: OverlayLabels }>();
+const labels = computed(() => props.labels ?? defaultOverlayLabels);
+const emit = defineEmits<{ padding: [value: number[] | undefined] }>();
+const viewport = ref<HTMLElement>();
+const roi = ref<HTMLElement>();
+const board = ref<HTMLElement>();
+const below = ref<HTMLElement>();
+const targets = shallowReactive<Record<string, HTMLElement>>({});
+const placements = ref<Record<string, OverlayPlacement>>({});
+const itemElements = shallowReactive<Record<string, HTMLElement>>({});
+const itemOrder = ref<string[]>([]);
+const orderedIds = computed(() => [
+  ...itemOrder.value.filter(id => props.items.some(item => item.id === id)),
+  ...props.items.filter(item => !itemOrder.value.includes(item.id)).map(item => item.id),
+]);
+const chartQuery = window.matchMedia('(min-width: 72rem) and (min-height: 46rem) and (min-aspect-ratio: 6/5)');
+const desktopQuery = window.matchMedia('(min-width: 56.501rem)');
+const wide = ref(chartQuery.matches);
+const desktop = ref(desktopQuery.matches);
+const hasCharts = computed(() => props.items.some(item => item.kind === 'chart'));
+const chartOverlay = computed(() => hasCharts.value && wide.value);
+const hasBelowCharts = computed(() => props.items.some(item => item.kind === 'chart' && (!wide.value || placement(item).region === 'below')));
+const peek = computed(() => hasBelowCharts.value ? 48 : 0);
+const viewerTop = ref(0);
+const mapHeight = ref<number>();
+const mapMinimum = ref(352);
+const moving = ref<string>();
+const movingItem = computed(() => props.items.find(item => item.id === moving.value));
+const dropRegions = computed(() => movingItem.value ? allowedOverlayRegions(movingItem.value) : []);
+const candidate = ref<OverlayPlacement>();
+const insertion = ref<OverlayInsertion>();
+const insertionMarker = ref<{ left: string; top: string; width: string; height: string }>();
+const resizing = ref(false);
+const announcement = ref('');
+const visibleGrip = ref<string>();
+let gripElement: HTMLElement | undefined;
+let gripAnchor: HTMLElement | undefined;
+let hideGripTimer: ReturnType<typeof setTimeout> | undefined;
+let holdTimer: ReturnType<typeof setTimeout> | undefined;
+let touchOrigin: { id: number; x: number; y: number; element: HTMLElement; item: OverlayItem } | undefined;
+let touchDragging = false;
+let pointerDragging = false;
+let suppressClickUntil = 0;
+let resizeOrigin = 0;
+let resizeHeight = 0;
+let observer: ResizeObserver | undefined;
+let mutationObserver: MutationObserver | undefined;
+let frame = 0;
+let previousPadding: number[] | undefined;
+let disposed = false;
+
+function placement(item: OverlayItem): OverlayPlacement {
+  const dock = placements.value[item.id] ?? item;
+  const regions = allowedOverlayRegions(item);
+  return regions.includes(dock.region) ? dock : { region: regions[0]!, alignment: dock.alignment };
+}
+function describePlacement(dock: OverlayPlacement) { return `${labels.value.regions[dock.region]}, ${labels.value.alignments[dock.alignment]}`; }
+function target(item: OverlayItem) {
+  if (item.kind === 'chart' && (!wide.value || placement(item).region === 'below')) return below.value;
+  const dock = placement(item);
+  return targets[`${dock.region}-${dock.alignment}`];
+}
+function bindTarget(key: string, element: unknown) {
+  if (element instanceof HTMLElement) targets[key] = element;
+  else delete targets[key];
+}
+function groupMinWidth(region: OverlayRegion, alignment: OverlayPlacement['alignment']) {
+  const widths = props.items.filter(item => item.minWidth && placement(item).region === region && placement(item).alignment === alignment)
+    .map(item => item.minWidth);
+  return widths.length ? `min(100%, max(${widths.join(', ')}))` : undefined;
+}
+function measure() {
+  if (disposed) return;
+  positionGrip();
+  const map = viewport.value?.getBoundingClientRect();
+  const region = roi.value?.getBoundingClientRect();
+  if (!map || !region) return;
+  viewerTop.value = map.top + window.scrollY;
+  const padding = roiPadding(map, region);
+  if (!samePadding(previousPadding, padding)) {
+    previousPadding = padding;
+    emit('padding', padding);
+  }
+  const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const footerHeight = document.querySelector('.site-footer')?.getBoundingClientRect().height ?? 0;
+  const chartBelow = hasBelowCharts.value ? Math.max(0, (below.value?.getBoundingClientRect().height ?? 0) - peek.value) : 0;
+  const rows = Array.from(board.value?.querySelectorAll<HTMLElement>(':scope > .overlay-region') ?? []);
+  const rowHeight = rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
+  const gap = board.value ? parseFloat(getComputedStyle(board.value).gap) || 0 : 0;
+  const columns = Array.from(board.value?.querySelectorAll<HTMLElement>('.overlay-middle > .overlay-region') ?? []);
+  for (const column of columns) {
+    const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
+    const center = groups.find(group => group.classList.contains('align-center'));
+    if (!center) continue;
+    const start = groups.find(group => group.classList.contains('align-start'));
+    const end = groups.find(group => group.classList.contains('align-end'));
+    const [leading, trailing] = centeredGroupSpacing(column.getBoundingClientRect(), center.getBoundingClientRect().height,
+      start?.getBoundingClientRect().height, end?.getBoundingClientRect().height, gap, map.top + map.height / 2);
+    column.style.setProperty('--center-leading', `${leading}px`);
+    column.style.setProperty('--center-trailing', `${trailing}px`);
+  }
+  const middleHeight = Math.max(8 * rootSize, ...columns.map(column => {
+    const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
+    return groups.reduce((height, group) => height + group.getBoundingClientRect().height, 0) + Math.max(0, groups.length - 1) * gap;
+  }));
+  mapMinimum.value = Math.max(22 * rootSize, window.innerHeight - viewerTop.value - footerHeight - chartBelow,
+    rowHeight + middleHeight + 2 * gap + rootSize + peek.value);
+}
+function scheduleMeasure() {
+  if (frame || disposed) return;
+  frame = requestAnimationFrame(() => { frame = 0; measure(); });
+}
+function observeLayout() {
+  observer?.disconnect();
+  for (const element of [viewport.value, board.value, roi.value, below.value,
+    document.querySelector('.site-header'), document.querySelector('.site-footer'),
+    ...Array.from(board.value?.querySelectorAll('.overlay-item, .overlay-region') ?? [])]) {
+    if (element) observer?.observe(element);
+  }
+  scheduleMeasure();
+}
+function updateWide(event: MediaQueryListEvent) { wide.value = event.matches; }
+function updateDesktop(event: MediaQueryListEvent) { desktop.value = event.matches; }
+watch([() => props.items, wide, placements], async () => { await nextTick(); observeLayout(); }, { deep: true });
+
+function positionGrip() {
+  if (!gripElement || !gripAnchor) return;
+  const bounds = gripAnchor.getBoundingClientRect();
+  gripElement.style.left = `${Math.max(4, Math.min(window.innerWidth - 40, bounds.right - 18))}px`;
+  gripElement.style.top = `${Math.max(4, bounds.top - 38)}px`;
+}
+function showGrip(item: OverlayItem, element: HTMLElement) {
+  clearTimeout(hideGripTimer);
+  const anchor = element.closest<HTMLElement>('.overlay-item');
+  const grip = anchor?.querySelector<HTMLElement>('.overlay-grip');
+  if (!grip || !anchor) return;
+  if (gripElement !== grip) hideGrip();
+  visibleGrip.value = item.id;
+  gripElement = grip;
+  gripAnchor = anchor;
+  positionGrip();
+  if (grip.showPopover && !grip.hasAttribute('popover')) {
+    grip.setAttribute('popover', 'manual');
+    grip.showPopover();
+  }
+}
+function hideGrip() {
+  clearTimeout(hideGripTimer);
+  if (gripElement?.hasAttribute('popover')) {
+    gripElement.hidePopover?.();
+    gripElement.removeAttribute('popover');
+  }
+  visibleGrip.value = undefined;
+  gripElement = undefined;
+  gripAnchor = undefined;
+}
+function deferHideGrip() {
+  clearTimeout(hideGripTimer);
+  hideGripTimer = setTimeout(() => {
+    if (!moving.value && document.activeElement !== gripElement) hideGrip();
+  }, 180);
+}
+function keepGripVisible() { clearTimeout(hideGripTimer); }
+function cancelHold() {
+  clearTimeout(holdTimer);
+  touchOrigin = undefined;
+}
+function holdToMove(item: OverlayItem, event: PointerEvent) {
+  if (event.pointerType !== 'touch' || !event.isPrimary || moving.value) return;
+  if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
+  cancelHold();
+  const element = event.currentTarget as HTMLElement;
+  touchOrigin = { id: event.pointerId, x: event.clientX, y: event.clientY, element, item };
+  holdTimer = setTimeout(() => {
+    if (!touchOrigin) return;
+    touchDragging = true;
+    suppressClickUntil = Number.POSITIVE_INFINITY;
+    showGrip(item, element);
+    startMove(item);
+    element.setPointerCapture?.(event.pointerId);
+  }, 550);
+}
+function trackTouch(event: PointerEvent) {
+  if (event.pointerType !== 'touch' || event.pointerId !== touchOrigin?.id) return;
+  if (touchDragging) trackMove(event);
+  else if (Math.hypot(event.clientX - touchOrigin.x, event.clientY - touchOrigin.y) > 8) cancelHold();
+}
+function endTouch(cancel = false) {
+  cancelHold();
+  if (touchDragging) finishMove(cancel);
+}
+function preventTouchScroll(event: TouchEvent) {
+  if (touchDragging && event.cancelable) event.preventDefault();
+}
+function preventHeldClick(event: MouseEvent) {
+  if (Date.now() < suppressClickUntil) { event.preventDefault(); event.stopImmediatePropagation(); }
+}
+function startMove(item: OverlayItem, event?: PointerEvent) {
+  pointerDragging = !!event || touchDragging;
+  moving.value = item.id;
+  candidate.value = { ...placement(item) };
+  insertion.value = undefined;
+  insertionMarker.value = undefined;
+  if (event) (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+}
+function trackMove(event: PointerEvent) {
+  if (!moving.value) return;
+  insertion.value = undefined;
+  insertionMarker.value = undefined;
+  const neighbors = props.items.filter(item => item.id !== moving.value && dropRegions.value.includes(placement(item).region))
+    .flatMap(item => {
+      const element = itemElements[item.id];
+      if (!element || (element.closest('.overlay-below') && movingItem.value?.kind !== 'chart')) return [];
+      return [{ id: item.id, ...placement(item), bounds: element.getBoundingClientRect() }];
+    });
+  const nextInsertion = findOverlayInsertion(neighbors, event.clientX, event.clientY);
+  const neighbor = neighbors.find(item => item.id === nextInsertion?.id);
+  if (nextInsertion && neighbor) {
+    insertion.value = nextInsertion;
+    candidate.value = { region: neighbor.region, alignment: neighbor.alignment };
+    const horizontal = neighbor.region === 'top' || neighbor.region === 'bottom';
+    insertionMarker.value = {
+      left: `${neighbor.bounds.left + (horizontal && nextInsertion.after ? neighbor.bounds.width : 0) - (horizontal ? 1 : 0)}px`,
+      top: `${neighbor.bounds.top + (!horizontal && nextInsertion.after ? neighbor.bounds.height : 0) - (horizontal ? 0 : 1)}px`,
+      width: horizontal ? '2px' : `${neighbor.bounds.width}px`,
+      height: horizontal ? `${neighbor.bounds.height}px` : '2px',
+    };
+    return;
+  }
+  const element = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-drop-region]');
+  if (!element) { candidate.value = undefined; return; }
+  const region = element.dataset.dropRegion as OverlayRegion;
+  if (!dropRegions.value.includes(region)) { candidate.value = undefined; return; }
+  candidate.value = { region, alignment: dropAlignment(region, element.getBoundingClientRect(), event.clientX, event.clientY) };
+}
+function finishMove(cancel = false) {
+  const id = moving.value;
+  const wasPointerDrag = pointerDragging;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  if (!cancel && id && candidate.value && dropRegions.value.includes(candidate.value.region)) {
+    placements.value = { ...placements.value, [id]: { ...candidate.value } };
+    if (insertion.value) itemOrder.value = reorderOverlayIds(orderedIds.value, id, insertion.value);
+    announcement.value = `${props.items.find(item => item.id === id)?.label}: ${describePlacement(candidate.value)}`;
+  }
+  moving.value = undefined;
+  candidate.value = undefined;
+  insertion.value = undefined;
+  insertionMarker.value = undefined;
+  pointerDragging = false;
+  if (touchDragging) {
+    touchDragging = false;
+    suppressClickUntil = Date.now() + 500;
+  }
+  if (wasPointerDrag) hideGrip();
+  if (id && !wasPointerDrag && active?.classList.contains('overlay-grip')) void nextTick(() => active.focus({ preventScroll: true }));
+}
+function moveKey(item: OverlayItem, event: KeyboardEvent) {
+  if (event.key === 'Escape') { event.preventDefault(); finishMove(true); return; }
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (moving.value === item.id) finishMove();
+    else startMove(item);
+    return;
+  }
+  if (moving.value !== item.id || !candidate.value) return;
+  insertion.value = undefined;
+  insertionMarker.value = undefined;
+  const regions = allowedOverlayRegions(item);
+  const regionIndex = regions.indexOf(candidate.value.region);
+  const alignmentIndex = overlayAlignments.indexOf(candidate.value.alignment);
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    candidate.value = { ...candidate.value, region: regions[(regionIndex + (event.key === 'ArrowDown' ? 1 : regions.length - 1)) % regions.length]! };
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    candidate.value = { ...candidate.value, alignment: overlayAlignments[(alignmentIndex + (event.key === 'ArrowRight' ? 1 : 2)) % 3]! };
+  } else if (event.key === 'Home' || event.key === 'End') {
+    candidate.value = { ...candidate.value, alignment: event.key === 'Home' ? 'start' : 'end' };
+  } else return;
+  event.preventDefault();
+  announcement.value = describePlacement(candidate.value);
+}
+function startResize(event: PointerEvent) {
+  resizing.value = true;
+  resizeOrigin = event.clientY;
+  resizeHeight = viewport.value?.getBoundingClientRect().height ?? 0;
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+}
+function trackResize(event: PointerEvent) {
+  if (resizing.value) mapHeight.value = resizeHeight + event.clientY - resizeOrigin;
+}
+function nudgeResize(delta: number) { mapHeight.value = (viewport.value?.getBoundingClientRect().height ?? 0) + delta; }
+function cancelMove(event: KeyboardEvent) { if (event.key === 'Escape') finishMove(true); }
+
+onMounted(() => {
+  observer = new ResizeObserver(measure);
+  mutationObserver = new MutationObserver(records => {
+    if (records.some(record => !(record.target instanceof Element) || !record.target.closest('.blur-halo, .blur-halo-mask'))) observeLayout();
+  });
+  if (board.value) mutationObserver.observe(board.value, { childList: true, subtree: true });
+  observeLayout();
+  chartQuery.addEventListener('change', updateWide);
+  desktopQuery.addEventListener('change', updateDesktop);
+  window.addEventListener('resize', scheduleMeasure);
+  window.addEventListener('keydown', cancelMove, true);
+  window.addEventListener('scroll', positionGrip, true);
+  window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  cancelHold();
+  hideGrip();
+  cancelAnimationFrame(frame);
+  observer?.disconnect();
+  mutationObserver?.disconnect();
+  chartQuery.removeEventListener('change', updateWide);
+  desktopQuery.removeEventListener('change', updateDesktop);
+  window.removeEventListener('resize', scheduleMeasure);
+  window.removeEventListener('keydown', cancelMove, true);
+  window.removeEventListener('scroll', positionGrip, true);
+  window.removeEventListener('touchmove', preventTouchScroll);
+});
+</script>
+
+<template>
+  <div class="viewer-layout overlay-layout" :class="{ 'chart-overlay': chartOverlay, 'is-moving': moving }"
+    :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${peek}px`, '--map-height': mapHeight === undefined ? '100svh' : `${mapHeight}px`, '--map-min': `${mapMinimum}px` }">
+    <section ref="viewport" class="viewer viewer-workspace" :class="{ 'has-chart': hasCharts }" tabindex="-1">
+      <div class="overlay-map"><slot name="map" /></div>
+      <div v-if="hasBelowCharts" class="map-fade" aria-hidden="true"></div>
+      <div ref="board" class="overlay-board">
+        <div class="overlay-region overlay-top" data-region="top">
+          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`top-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('top', alignment) }"></div>
+        </div>
+        <div class="overlay-middle">
+          <template v-for="region in ['left', 'charts', 'charts-right', 'right']" :key="region">
+            <div v-if="region === 'charts-right'" :ref="element => { roi = element as HTMLElement; }" class="overlay-roi" aria-hidden="true"></div>
+            <div class="overlay-region" :class="`overlay-${region}`" :data-region="region">
+              <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`${region}-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`"></div>
+              <div v-if="movingItem?.kind === 'chart' && (region === 'charts' || region === 'charts-right')" :data-drop-region="region" class="overlay-drop-region overlay-chart-drop">
+                <div v-for="alignment in overlayAlignments" :key="alignment" class="overlay-drop-alignment" :class="{ 'is-candidate': candidate?.region === region && candidate.alignment === alignment }"></div>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="overlay-region overlay-bottom" data-region="bottom">
+          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`bottom-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('bottom', alignment) }"></div>
+        </div>
+      </div>
+      <div v-if="moving" class="overlay-drop-surface">
+        <div v-for="region in dropRegions.filter(region => region !== 'charts' && region !== 'charts-right' && region !== 'below')" :key="region" :data-drop-region="region" class="overlay-drop-region" :class="`drop-${region}`">
+          <div v-for="alignment in overlayAlignments" :key="alignment" class="overlay-drop-alignment" :class="{ 'is-candidate': candidate?.region === region && candidate.alignment === alignment }"></div>
+        </div>
+      </div>
+      <div v-if="movingItem?.kind === 'chart'" data-drop-region="below" class="overlay-below-drop" :class="{ 'is-candidate': candidate?.region === 'below' }" :aria-label="labels.regions.below"></div>
+      <div v-if="resizable && hasCharts && desktop" class="map-resizer map-control" :class="{ 'is-resizing': resizing }"
+        role="separator" aria-orientation="horizontal" tabindex="0" :aria-label="resizeLabel" :title="resizeLabel"
+        @pointerdown.prevent="startResize" @pointermove="trackResize" @pointerup="resizing = false" @pointercancel="resizing = false"
+        @keydown.up.prevent="nudgeResize(-32)" @keydown.down.prevent="nudgeResize(32)"></div>
+    </section>
+    <div ref="below" class="overlay-below" :class="{ 'has-content': hasBelowCharts }" :data-drop-region="movingItem?.kind === 'chart' ? 'below' : undefined"></div>
+    <div v-if="insertionMarker" class="overlay-insertion-marker" :style="insertionMarker" aria-hidden="true"></div>
+    <template v-for="item in items" :key="item.id">
+      <Teleport v-if="target(item)" :to="target(item)!">
+        <div class="overlay-item" :class="{ 'item-grow': item.grow, 'item-moving': moving === item.id }" :data-overlay-id="item.id" :data-kind="item.kind ?? 'control'"
+          :ref="element => { if (element) itemElements[item.id] = element as HTMLElement; else delete itemElements[item.id]; }"
+          :style="{ alignSelf: resolveOverlayCrossAlignment(placement(item).region), order: orderedIds.indexOf(item.id),
+            minWidth: item.minWidth ? `min(100%, ${item.minWidth})` : undefined,
+            maxWidth: item.maxWidth ? `min(100%, ${item.maxWidth})` : undefined, maxHeight: item.maxHeight }"
+          @pointerenter="$event.pointerType === 'mouse' && !moving && showGrip(item, $event.currentTarget as HTMLElement)" @pointerleave="deferHideGrip"
+          @pointerdown.capture="holdToMove(item, $event)" @pointermove="trackTouch" @pointerup="endTouch()" @pointercancel="endTouch(true)"
+          @click.capture="preventHeldClick" @contextmenu="(touchOrigin || touchDragging) && $event.preventDefault()">
+          <button type="button" class="overlay-grip map-control" :aria-label="`${labels.move} ${item.label}`" :title="`${labels.move} ${item.label}`" :aria-description="labels.keyboard" :aria-pressed="moving === item.id"
+            :data-visible="visibleGrip === item.id"
+            @focus="showGrip(item, $event.currentTarget as HTMLElement)" @blur="deferHideGrip"
+            @pointerenter="keepGripVisible" @pointerleave="deferHideGrip"
+            @pointerdown.stop="event => { if (event.pointerType !== 'touch') { event.preventDefault(); startMove(item, event); } }"
+            @pointermove="$event.pointerType !== 'touch' && trackMove($event)" @pointerup="$event.pointerType !== 'touch' && finishMove()" @pointercancel="finishMove(true)" @keydown="moveKey(item, $event)">
+            <GripVertical :size="16" aria-hidden="true" />
+          </button>
+          <slot :name="item.id" />
+        </div>
+      </Teleport>
+    </template>
+    <span class="overlay-announcement" aria-live="polite">{{ announcement }}</span>
+  </div>
+</template>
+
+<style scoped>
+.overlay-layout { --overlay-gap: 0.75rem; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.viewer-workspace { position: relative; flex: 1; min-width: 0; min-height: var(--map-min, 22rem); overflow: clip; background: #020615; }
+.viewer-workspace:has(.has-floating-content) { overflow-y: visible; }
+.viewer-workspace.has-chart { flex: none; height: clamp(min(var(--map-min), calc(100svh - var(--viewer-top))), var(--map-height), calc(100svh - var(--viewer-top))); }
+.overlay-map { position: absolute; inset: 0; }
+.overlay-board { position: absolute; inset: 0 0 var(--section-peek); display: flex; flex-direction: column; gap: var(--overlay-gap); padding: 0.5rem; pointer-events: none; z-index: 2; }
+.overlay-board:has(.has-floating-content) { z-index: 5; }
+.overlay-region, .overlay-group { display: flex; gap: var(--overlay-gap); min-width: 0; }
+.overlay-region { flex: 0 0 auto; }
+.overlay-top, .overlay-bottom { flex-wrap: wrap; }
+.overlay-group { flex-wrap: wrap; align-items: center; }
+.overlay-group:not(:has(> .overlay-item)) { display: none; }
+.overlay-region:not(:has(.overlay-item)) { display: none; }
+.overlay-top > .overlay-group, .overlay-bottom > .overlay-group { flex: 0 1 auto; max-width: 100%; }
+.overlay-top > .align-center, .overlay-bottom > .align-center { margin-inline: auto; justify-content: center; }
+.overlay-top > .align-end, .overlay-bottom > .align-end { margin-left: auto; justify-content: flex-end; }
+.overlay-top > .align-start, .overlay-bottom > .align-start { justify-content: flex-start; }
+.overlay-top > .overlay-group:has(.item-grow), .overlay-bottom > .overlay-group:has(.item-grow) { flex: 1 1 20rem; }
+.overlay-top:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-start,
+.overlay-top:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-end,
+.overlay-bottom:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-start,
+.overlay-bottom:has(> .align-center > .overlay-item):not(:has(.item-grow)) > .align-end { display: flex; flex: 1 1 0; margin-inline: 0; }
+.overlay-top:has(> .align-center > .overlay-item) > .align-center,
+.overlay-bottom:has(> .align-center > .overlay-item) > .align-center { margin-inline: 0; }
+.overlay-middle { display: flex; flex: 1 1 0; min-height: 8rem; min-width: 0; gap: var(--overlay-gap); }
+.overlay-middle > .overlay-region { position: relative; flex-direction: column; max-width: 28%; }
+.overlay-middle > .overlay-charts, .overlay-middle > .overlay-charts-right { flex: 0 1 42%; max-width: 40rem; }
+.chart-overlay .overlay-middle > .overlay-charts:not(:has(.overlay-item)),
+.chart-overlay .overlay-middle > .overlay-charts-right:not(:has(.overlay-item)) { display: flex; flex: 0 0 16%; }
+.overlay-middle .overlay-group { flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex-shrink: 0; }
+.overlay-middle .align-center { margin-block: var(--center-leading, auto) var(--center-trailing, auto); }
+.overlay-middle .align-end { margin-top: auto; }
+.overlay-middle > .overlay-region:has(> .align-center > .overlay-item) > .align-end { margin-top: 0; }
+.overlay-roi { flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
+.overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
+.overlay-item.item-grow { flex: 1 1 20rem; }
+.overlay-middle .overlay-item.item-grow { flex: 0 0 auto; }
+.overlay-grip { position: fixed; inset: auto; z-index: 20; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin: 0; padding: 0; overflow: visible; border: 1px solid rgb(255 255 255 / 35%); border-radius: 50%; background: rgb(2 6 21 / 92%); box-shadow: 0 3px 10px rgb(0 0 0 / 35%); cursor: grab; touch-action: none; opacity: 0; pointer-events: none; }
+.overlay-grip[data-visible="true"] { opacity: 1; pointer-events: auto; }
+.overlay-grip::backdrop { background: transparent; pointer-events: none; }
+.overlay-grip:active { cursor: grabbing; }
+.overlay-below { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 1rem; background: #020615; }
+.overlay-below.has-content { margin-top: calc(-1 * var(--section-peek)); padding: 0 0.75rem 1rem; background: linear-gradient(to bottom, transparent var(--section-peek), #020615 var(--section-peek)); }
+.overlay-below > .overlay-item { width: 100%; }
+.overlay-below-drop { position: absolute; inset: auto 0.5rem 0; height: 48px; z-index: 7; box-sizing: border-box; border: 1px dashed rgb(209 245 167 / 60%); background: rgb(2 6 21 / 25%); }
+.overlay-below-drop.is-candidate { background: rgb(209 245 167 / 35%); outline: 2px solid #d1f5a7; outline-offset: -2px; }
+.map-fade { position: absolute; inset: auto 0 0; z-index: 1; height: var(--section-peek); background: linear-gradient(to bottom, transparent, #020615); pointer-events: none; }
+.map-resizer { position: absolute; inset: auto 0 var(--section-peek); z-index: 4; height: 0.5rem; cursor: ns-resize; touch-action: none; }
+.map-resizer::after { content: ''; position: absolute; top: 50%; left: 50%; width: 3rem; height: 0.25rem; border-radius: var(--radius-pill); background: transparent; transform: translate(-50%, -50%); }
+.map-resizer:hover::after, .map-resizer:focus-visible::after, .map-resizer.is-resizing::after { background: var(--control-active); }
+.overlay-drop-surface { position: absolute; inset: 0 0 var(--section-peek); z-index: 6; display: grid; grid-template: 'top top top' 20% 'left roi right' 60% 'bottom bottom bottom' 20% / 20% 60% 20%; pointer-events: none; }
+.overlay-drop-region { display: flex; min-width: 0; min-height: 0; background: rgb(2 6 21 / 25%); }
+.drop-top { grid-area: top; } .drop-bottom { grid-area: bottom; }
+.drop-left { grid-area: left; } .drop-right { grid-area: right; }
+.drop-left, .drop-right, .overlay-chart-drop { flex-direction: column; }
+.overlay-drop-surface > .overlay-drop-region { pointer-events: auto; }
+.overlay-chart-drop { position: absolute; inset: 0; z-index: 6; pointer-events: auto; }
+.overlay-drop-alignment { flex: 1; border: 1px dashed rgb(209 245 167 / 60%); pointer-events: none; }
+.overlay-drop-alignment.is-candidate { background: rgb(209 245 167 / 35%); outline: 2px solid #d1f5a7; outline-offset: -2px; }
+.overlay-insertion-marker { position: fixed; z-index: 7; background: #d1f5a7; box-shadow: 0 0 0 1px rgb(2 6 21 / 80%); pointer-events: none; }
+.overlay-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 56.5rem) {
+  .overlay-layout { --overlay-gap: 0.5rem; }
+  .overlay-board { padding: 0.5rem; }
+  .overlay-item.item-grow { flex: 1 1 8rem; }
+  .overlay-top > .overlay-group:has(.item-grow), .overlay-bottom > .overlay-group:has(.item-grow) { flex-basis: 8rem; }
+}
+@media (max-width: 26rem) { .overlay-below.has-content { padding-inline: 0; } }
+</style>

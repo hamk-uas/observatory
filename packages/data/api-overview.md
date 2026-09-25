@@ -120,7 +120,10 @@ same draggable overlay layout as the national carbon-balance view. The STAC Brow
 inherited-variable checkboxes and an explicit CSV-column verification action. Verification
 and loading share parsed data. Direct viewer links reload collection metadata when linked.
 
-This first generic viewer is CSV-only; raster and Zarr adapters are not connected to it.
+The generic viewer now lives in the reusable `@observatory/map-viewer` package; the demo route
+is a thin navigation/locale adapter. It is CSV-only; raster and Zarr adapters are not connected to it.
+Charts share their current range and cursor. The collapsible dual-handle timeline spans all asset
+coverage and updates the view live; keyboard dates use locale formatting and calendar validation.
 Sampling settings, inclusive/exclusive coverage and explicit quality-column associations are
 editable. When a Datacube step is absent, the UI can propose the first row's start/end interval
 with a warning; every decoded row must agree. Without a usable interval it requires user input.

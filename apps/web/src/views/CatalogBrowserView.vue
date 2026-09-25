@@ -7,7 +7,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
-import { DataFeature } from '@observatory/data';
+import { DataFeature, resolveS3Href } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { csvAssets, inspectFeatureCSV, rememberFeature } from '../viewer/feature-source';
@@ -74,7 +74,7 @@ async function checkColumns() {
   if (!(feature instanceof DataFeature)) return;
   checkingColumns.value = true;
   try {
-    const inspected = await inspectFeatureCSV(feature);
+    const inspected = await inspectFeatureCSV(feature, href => resolveS3Href(href, 'https://lake.fmi.fi'));
     if (selectedComponent.value !== feature) return;
     pickerVariables.value = inspected.variables;
     pickedVariables.value = pickedVariables.value.filter(name => inspected.variables.some(variable => variable.name === name));
