@@ -1,0 +1,1 @@
+export { default } from '@observatory/map-viewer/components/MapSelector.vue';

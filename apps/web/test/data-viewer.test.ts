@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { thematics } from '../src/thematics';
 import { messages } from '../src/i18n';
 import DataViewerView from '../src/views/DataViewerView.vue';
-import MapOverlayLayout from '../src/viewer/MapOverlayLayout.vue';
+import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
 
 vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { name: 'FinlandMap', props: ['raster', 'padding'], template: '<div class="map" />' } }));
 vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ChevronDown, Play, X } from '@lucide/vue';
-import MapSelector from '../components/MapSelector.vue';
+import MapSelector from '../components/MapSelector';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import YearTimeline from '../components/YearTimeline.vue';
 import AnnualFluxChart from '../components/AnnualFluxChart.vue';
@@ -14,7 +14,7 @@ import { useCarbonBalanceGrid } from '../viewer/useCarbonBalanceGrid';
 import { useAnnualCO2Series } from '../viewer/useAnnualCO2Series';
 import { createLocalCatalog } from '../viewer/local-catalog';
 import { clipColor, divergingColor } from '../viewer/colormap';
-import MapOverlayLayout from '../viewer/MapOverlayLayout.vue';
+import MapOverlayLayout from '../viewer/MapOverlayLayout';
 import type { OverlayItem } from '../viewer/overlay-layout';
 
 const route = useRoute();

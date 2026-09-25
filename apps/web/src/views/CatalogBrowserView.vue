@@ -12,7 +12,7 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { csvAssets, inspectFeatureCSV, rememberFeature } from '../viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
-import CatalogMap from '../components/CatalogMap.vue';
+import CatalogMap from '../components/CatalogMap';
 import { componentTitle as getComponentTitle, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
 import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getString,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayWarning } from '../catalog/display-fields';

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 
-vi.mock('../src/components/CatalogMap.vue', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
+vi.mock('../src/components/CatalogMap', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
 
 it('maps catalog children beyond the prefetch limit and clears them when selecting an Item', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

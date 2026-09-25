@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import MapOverlayLayout from '../src/viewer/MapOverlayLayout.vue';
+import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
 import { observeAttributionLayout } from '../src/components/attribution-layout';
 import { observeHalo } from '../../../packages/blur-halo/src/halo';
 import { allowedOverlayRegions, centeredGroupSpacing, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';

@@ -8,7 +8,7 @@
     "build": "pnpm --filter @observatory/data schemas:generate && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "test": "node --test test/api-docs.test.mjs && vitest run"
+    "test": "node --test test/*.test.mjs && vitest run"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",
