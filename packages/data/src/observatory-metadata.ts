@@ -186,7 +186,8 @@ export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintF
             ? missing.map(value => ({ op: 'add', path: '/stac_extensions/-', value }))
             : [{ op: 'add', path: '/stac_extensions', value: missing }];
         add('/stac_extensions', 'Declare the extensions governing the suggested metadata.',
-            `${needed.has(OBSERVATORY_SCHEMA_URI) ? observatoryDeclarationNote() : ''}\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:${json(patches)}`);
+            `${needed.has(OBSERVATORY_SCHEMA_URI) ? observatoryDeclarationNote()
+                : `CF already supports \`cube:variables\`; Observatory is not required for that placement alone. If also adopting Observatory-supported \`table:columns\` or \`in_situ:*\` metadata, declare the following extension as well. ${observatoryDeclarationNote()}`}\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:${json(patches)}`);
     }
     return findings;
 }

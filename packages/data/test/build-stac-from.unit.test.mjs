@@ -287,6 +287,24 @@ test('Observatory scan emits literal, idempotent, unit-guarded metadata patches'
   assert.deepEqual(patchesFrom(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata')), []);
 });
 
+test('Datacube CF hints include conditional Observatory declaration guidance before publication', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const schema = JSON.parse(readFileSync(new URL('../../../schemas/observatory/schema.json', import.meta.url), 'utf8'));
+  const hints = JSON.parse(readFileSync(new URL('../src/observatory-variable-hints.json', import.meta.url), 'utf8'));
+  const source = hints.containers.find(container => container.kind === 'cube:variables'
+    && container.columns.some(column => column.signature[0] === 'CO2_flux_net'));
+  assert.ok(source);
+  const doc = validCollection({ stac_extensions: ['https://stac-extensions.github.io/datacube/v2.2.0/schema.json'],
+    'cube:variables': source.columns.map(column => ({ name: column.signature[0], title: column.signature[1], description: column.signature[2], unit: column.unit })) });
+  const finding = lintSTACDocument(doc).find(finding => finding.code === 'variable-metadata' && finding.path === '/stac_extensions');
+  assert.ok(finding);
+  assert.ok(finding.recommendation.includes(schema.$id));
+  assert.match(finding.recommendation, /Observatory is not required for that placement alone/);
+  assert.match(finding.recommendation, /Confirm the schema is deployed before adoption/);
+  const patches = JSON.parse([...finding.recommendation.matchAll(/```json\n([\s\S]*?)\n```/g)][0][1]);
+  assert.deepEqual(patches, [{ op: 'add', path: '/stac_extensions/-', value: 'https://stac-extensions.github.io/cf/v1.0.0/schema.json' }]);
+});
+
 test('Observatory reviewed suggestions conform to the current source schema', async () => {
   const { default: addFormats } = await import('ajv-formats');
   const { lintSTACDocument } = await import('../dist/metadata.js');

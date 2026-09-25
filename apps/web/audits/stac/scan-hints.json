@@ -466,7 +466,7 @@
           "code": "variable-metadata",
           "path": "/stac_extensions",
           "message": "Declare the extensions governing the suggested metadata.",
-          "recommendation": "\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
+          "recommendation": "CF already supports `cube:variables`; Observatory is not required for that placement alone. If also adopting Observatory-supported `table:columns` or `in_situ:*` metadata, declare the following extension as well. Observatory development schema: `https://sklvarjo.github.io/observatory-stac-extension/schema.json`. This is a mutable work in progress, not a versioned release or an immutable production contract. Confirm the schema is deployed before adoption; record the source commit and retain a local snapshot for reproducible validation. For development adoption, append this URL to `stac_extensions`, preserving existing declarations.\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
           "severity": "hint",
           "links": [
             {
@@ -8984,7 +8984,7 @@
           "code": "variable-metadata",
           "path": "/stac_extensions",
           "message": "Declare the extensions governing the suggested metadata.",
-          "recommendation": "\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
+          "recommendation": "CF already supports `cube:variables`; Observatory is not required for that placement alone. If also adopting Observatory-supported `table:columns` or `in_situ:*` metadata, declare the following extension as well. Observatory development schema: `https://sklvarjo.github.io/observatory-stac-extension/schema.json`. This is a mutable work in progress, not a versioned release or an immutable production contract. Confirm the schema is deployed before adoption; record the source commit and retain a local snapshot for reproducible validation. For development adoption, append this URL to `stac_extensions`, preserving existing declarations.\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
           "severity": "hint",
           "links": [
             {
@@ -9059,7 +9059,7 @@
           "code": "variable-metadata",
           "path": "/stac_extensions",
           "message": "Declare the extensions governing the suggested metadata.",
-          "recommendation": "\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
+          "recommendation": "CF already supports `cube:variables`; Observatory is not required for that placement alone. If also adopting Observatory-supported `table:columns` or `in_situ:*` metadata, declare the following extension as well. Observatory development schema: `https://sklvarjo.github.io/observatory-stac-extension/schema.json`. This is a mutable work in progress, not a versioned release or an immutable production contract. Confirm the schema is deployed before adoption; record the source commit and retain a local snapshot for reproducible validation. For development adoption, append this URL to `stac_extensions`, preserving existing declarations.\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
           "severity": "hint",
           "links": [
             {
@@ -9134,7 +9134,7 @@
           "code": "variable-metadata",
           "path": "/stac_extensions",
           "message": "Declare the extensions governing the suggested metadata.",
-          "recommendation": "\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
+          "recommendation": "CF already supports `cube:variables`; Observatory is not required for that placement alone. If also adopting Observatory-supported `table:columns` or `in_situ:*` metadata, declare the following extension as well. Observatory development schema: `https://sklvarjo.github.io/observatory-stac-extension/schema.json`. This is a mutable work in progress, not a versioned release or an immutable production contract. Confirm the schema is deployed before adoption; record the source commit and retain a local snapshot for reproducible validation. For development adoption, append this URL to `stac_extensions`, preserving existing declarations.\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
           "severity": "hint",
           "links": [
             {
@@ -9209,7 +9209,7 @@
           "code": "variable-metadata",
           "path": "/stac_extensions",
           "message": "Declare the extensions governing the suggested metadata.",
-          "recommendation": "\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
+          "recommendation": "CF already supports `cube:variables`; Observatory is not required for that placement alone. If also adopting Observatory-supported `table:columns` or `in_situ:*` metadata, declare the following extension as well. Observatory development schema: `https://sklvarjo.github.io/observatory-stac-extension/schema.json`. This is a mutable work in progress, not a versioned release or an immutable production contract. Confirm the schema is deployed before adoption; record the source commit and retain a local snapshot for reproducible validation. For development adoption, append this URL to `stac_extensions`, preserving existing declarations.\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:\n\n```json\n[\n  {\n    \"op\": \"add\",\n    \"path\": \"/stac_extensions/-\",\n    \"value\": \"https://stac-extensions.github.io/cf/v1.0.0/schema.json\"\n  }\n]\n```",
           "severity": "hint",
           "links": [
             {
