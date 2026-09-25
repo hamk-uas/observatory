@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import {
   ArrowDownToLine, ArrowRight, Braces, ChevronDown, ChevronRight,
-  CircleAlert, Check, Database, FileJson, Folder, FolderOpen, Info, Layers,
-  LoaderCircle, Network, PanelLeft, RefreshCw, Search, TriangleAlert, X,
+  CircleAlert, Check, Database, FileJson, Folder, FolderOpen, Info, Layers, Lightbulb,
+  LoaderCircle, Network, PanelLeft, RefreshCw, ScanSearch, Search, Square, TriangleAlert, X,
 } from '@lucide/vue';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
+import { getSTACComponentSchemaInfo, STAC_LINT_RULES, type STACLintSeverity } from '@observatory/data/metadata';
 import { DataFeature, resolveS3Href } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { csvAssets, inspectFeatureCSV, rememberFeature } from '../viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
+import CatalogFindingList from '../components/CatalogFindingList.vue';
 import CatalogMap from '../components/CatalogMap';
-import { componentTitle as getComponentTitle, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
-import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getString,
-  getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayWarning } from '../catalog/display-fields';
+import { componentTitle as getComponentTitle, getAncestorHrefs, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
+import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getLintFindings, getString,
+  getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayFinding, type DisplayWarning } from '../catalog/display-fields';
 import { useClampedText } from '../clamped-text';
 import { locale, messages } from '../i18n';
 import { routePaths } from '../site-config';
@@ -31,18 +32,40 @@ interface DisplayLink {
   warningCount: number;
 }
 
+interface ScanEntry {
+  findings: DisplayFinding[];
+  hintCount: number;
+  link: DisplayLink;
+  warningCount: number;
+}
+
+interface ScanRule {
+  code: string;
+  documents: number;
+  occurrences: number;
+  severity: STACLintSeverity;
+  title: string;
+}
+
 const contentFilter = ref('');
 const mobileTreeOpen = ref(false);
-const activeTab = ref<'contents' | 'metadata' | 'assets'>('contents');
+const activeTab = ref<'contents' | 'metadata' | 'assets' | 'scan'>('contents');
 const browserShellElement = ref<HTMLDivElement | null>(null);
 const treeWidth = ref(320);
 const isResizingTree = ref(false);
 const recursiveSearchEnabled = ref(false);
 const recursiveSearchResults = ref<DisplayLink[]>([]);
 const isSearchingCatalog = ref(false);
+const scanState = ref<'idle' | 'running' | 'done'>('idle');
+const scanVisited = ref(0);
+const scanTotal = ref(0);
+const scanResults = shallowRef<ScanEntry[]>([]);
+const scanErrors = shallowRef<BrowserNode[]>([]);
+const scanStartLabel = ref('');
 const previousDocumentTitle = document.title;
 const route = useRoute();
 const router = useRouter();
+const debugMode = computed(() => route.query.debug === 'true');
 let internallyNavigatedPath: string | undefined;
 const tree = useCatalogTree('https://lake.fmi.fi/hiket-stac/catalog.json', {
   onNavigate: async node => {
@@ -99,6 +122,75 @@ const KEYBOARD_RESIZE_STEP = 24;
 let resizeStartX = 0;
 let resizeStartWidth = treeWidth.value;
 let searchGeneration = 0;
+let scanGeneration = 0;
+let scanController: AbortController | undefined;
+
+function reportFindings(node: BrowserNode): DisplayFinding[] {
+  if (!node.component) return [];
+  return [
+    ...node.component.validationWarnings.map((warning): DisplayFinding => ({ code: 'schema', severity: 'warning', path: warning.path, message: warning.message })),
+    ...getLintFindings(node.component, { isRoot: !node.parent, ancestorHrefs: getAncestorHrefs(node) }),
+  ];
+}
+
+async function runScan() {
+  const start = selectedNode.value;
+  if (!debugMode.value || !start) return;
+  const generation = ++scanGeneration;
+  scanController?.abort();
+  scanController = new AbortController();
+  scanState.value = 'running';
+  scanVisited.value = 0;
+  scanResults.value = [];
+  scanErrors.value = [];
+  scanStartLabel.value = start.label;
+  const errors: BrowserNode[] = [];
+  const results = await tree.search(() => true, start, visited => { if (generation === scanGeneration) scanVisited.value = visited; },
+    { signal: scanController.signal, onError: node => errors.push(node) });
+  if (generation !== scanGeneration) return;
+  scanTotal.value = results.length;
+  scanResults.value = results.flatMap(({ node, path }) => {
+    const findings = reportFindings(node);
+    if (!findings.length) return [];
+    const warningCount = findings.filter(finding => finding.severity === 'warning').length;
+    return [{ link: toDisplayLink(node, path), findings, warningCount, hintCount: findings.length - warningCount }];
+  });
+  scanErrors.value = errors;
+  scanState.value = 'done';
+}
+
+function stopScan() {
+  if (scanState.value !== 'running') return;
+  ++scanGeneration;
+  scanController?.abort();
+  scanState.value = 'idle';
+}
+
+const scanRules = computed<ScanRule[]>(() => {
+  const rules = new Map<string, ScanRule>();
+  for (const entry of scanResults.value) {
+    const seen = new Set<string>();
+    for (const finding of entry.findings) {
+      const rule = rules.get(finding.code) ?? {
+        code: finding.code, documents: 0, occurrences: 0, severity: finding.severity,
+        title: finding.code in STAC_LINT_RULES ? STAC_LINT_RULES[finding.code as keyof typeof STAC_LINT_RULES].title : messages.browser.schemaWarning,
+      };
+      rule.occurrences += 1;
+      if (!seen.has(finding.code)) { seen.add(finding.code); rule.documents += 1; }
+      rules.set(finding.code, rule);
+    }
+  }
+  return [...rules.values()].sort((left, right) => Number(right.severity === 'warning') - Number(left.severity === 'warning') || right.documents - left.documents || right.occurrences - left.occurrences);
+});
+const scanSummaryText = computed(() => messages.browser.scanSummary.replace('{documents}', String(scanTotal.value)).replace('{flagged}', String(scanResults.value.length)));
+const scanProgressText = computed(() => messages.browser.scanProgress.replace('{count}', String(scanVisited.value)));
+
+watch(debugMode, enabled => {
+  if (!enabled) {
+    stopScan();
+    if (activeTab.value === 'scan') activeTab.value = 'metadata';
+  }
+});
 
 function getMaxTreeWidth() {
   const shellWidth = browserShellElement.value?.clientWidth ?? window.innerWidth;
@@ -373,6 +465,7 @@ const tabs = computed(() => [
   { key: 'contents' as const, label: messages.browser.children, count: visibleContents.value.length, icon: Folder },
   ...(selectedAssets.value.length ? [{ key: 'assets' as const, label: messages.browser.assets, count: selectedAssets.value.length, icon: ArrowDownToLine }] : []),
   { key: 'metadata' as const, label: messages.browser.metadata, count: null, icon: Info },
+  ...(debugMode.value ? [{ key: 'scan' as const, label: messages.browser.scan, count: scanState.value === 'done' ? scanResults.value.length : null, icon: ScanSearch }] : []),
 ]);
 
 function moveTab(event: KeyboardEvent) {
@@ -437,6 +530,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopScan();
   stopTreeResize();
   window.removeEventListener('resize', onWindowResize);
   document.title = previousDocumentTitle;
@@ -685,6 +779,38 @@ watch(() => route.query.node, value => {
               </article>
             </div>
           </div>
+          <div v-if="debugMode" v-show="activeTab === 'scan'" id="panel-scan" class="tab-panel" role="tabpanel" aria-labelledby="tab-scan" tabindex="0">
+            <p class="scan-description">{{ messages.browser.scanDescription }}</p>
+            <div class="scan-toolbar">
+              <button class="utility-button" type="button" :disabled="scanState === 'running'" @click="runScan"><ScanSearch :size="16" aria-hidden="true" />{{ selectedNode?.parent ? messages.browser.scanStart : messages.browser.scanStartRoot }}</button>
+              <button v-if="scanState === 'running'" class="utility-button" type="button" @click="stopScan"><Square :size="14" aria-hidden="true" />{{ messages.browser.scanStop }}</button>
+              <span v-if="scanState === 'running'" class="result-count scan-status" role="status" aria-live="polite" aria-busy="true"><LoaderCircle class="spinning" :size="16" aria-hidden="true" />{{ scanProgressText }}</span>
+              <span v-else-if="scanState === 'done'" class="result-count scan-status" role="status" aria-live="polite">{{ scanStartLabel }}: {{ scanSummaryText }}</span>
+            </div>
+            <template v-if="scanState === 'done'">
+              <div v-if="!scanResults.length && !scanErrors.length" class="empty-state"><Check :size="24" aria-hidden="true" /><p>{{ messages.browser.scanClean }}</p></div>
+              <section v-if="scanRules.length" class="detail-section">
+                <h3>{{ messages.browser.scanByRule }}</h3>
+                <table class="rule-table">
+                  <thead><tr><th scope="col">{{ messages.browser.scan }}</th><th scope="col" class="numeric">{{ messages.browser.scanDocumentCount }}</th><th scope="col" class="numeric">{{ messages.browser.scanOccurrences }}</th></tr></thead>
+                  <tbody><tr v-for="rule of scanRules" :key="rule.code" :class="`rule-${rule.severity}`"><td><span class="rule-title"><Lightbulb v-if="rule.severity === 'hint'" :size="14" aria-hidden="true" /><TriangleAlert v-else :size="14" aria-hidden="true" />{{ rule.title }}</span><code class="rule-code">{{ rule.code }}</code></td><td class="numeric">{{ rule.documents }}</td><td class="numeric">{{ rule.occurrences }}</td></tr></tbody>
+                </table>
+              </section>
+              <section v-if="scanErrors.length" class="detail-section"><h3>{{ messages.browser.scanLoadErrors }}</h3><ul class="scan-error-list"><li v-for="node of scanErrors" :key="node.key"><CircleAlert :size="14" aria-hidden="true" /><a :href="node.href" rel="noreferrer" target="_blank">{{ node.href }}</a><span>{{ node.error }}</span></li></ul></section>
+              <section v-if="scanResults.length" class="detail-section">
+                <h3>{{ messages.browser.scanDocuments }}</h3>
+                <ul class="scan-list"><li v-for="entry of scanResults" :key="entry.link.key" class="scan-entry"><details>
+                  <summary>
+                    <span class="entry-icon entry-title-icon" :class="{ 'entry-collection': entry.link.typeLabel === 'Collection', 'entry-item': entry.link.node.kind === 'item' }"><FileJson v-if="entry.link.node.kind === 'item'" :size="18" aria-hidden="true" /><Layers v-else-if="entry.link.typeLabel === 'Collection'" :size="18" aria-hidden="true" /><Folder v-else :size="18" aria-hidden="true" /></span>
+                    <span class="scan-entry-copy"><span class="link-title">{{ entry.link.title }}</span><span v-if="entry.link.pathLabel" class="link-path">{{ entry.link.pathLabel }}</span></span>
+                    <span class="scan-counts"><span v-if="entry.warningCount" class="scan-count scan-count-warning" :title="messages.browser.scanWarnings"><TriangleAlert :size="13" aria-hidden="true" />{{ entry.warningCount }}</span><span v-if="entry.hintCount" class="scan-count scan-count-hint" :title="messages.browser.hints"><Lightbulb :size="13" aria-hidden="true" />{{ entry.hintCount }}</span></span>
+                    <ChevronDown class="scan-chevron" :size="16" aria-hidden="true" />
+                  </summary>
+                  <div class="scan-entry-body"><div class="scan-entry-actions"><button class="utility-button" type="button" @click="openNode(entry.link.node)"><ArrowRight :size="14" aria-hidden="true" />{{ messages.browser.openTreeNode }}</button><a v-if="entry.link.node.component" class="utility-button" :href="entry.link.node.component.href" rel="noreferrer" target="_blank"><Braces :size="14" aria-hidden="true" />{{ messages.browser.openJson }}</a></div><CatalogFindingList :findings="entry.findings" show-path /></div>
+                </details></li></ul>
+              </section>
+            </template>
+          </div>
         </template>
 
         <div v-else-if="selectedNode?.state === 'error'" class="browser-status browser-status-error" role="alert"><CircleAlert :size="24" aria-hidden="true" /><p>{{ selectedNode.error }}</p><button class="utility-button" type="button" @click="openNode(selectedNode)"><RefreshCw :size="16" aria-hidden="true" />{{ messages.browser.retry }}</button></div>
@@ -696,6 +822,39 @@ watch(() => route.query.node, value => {
 </template>
 
 <style scoped>
+.scan-description { margin: 0 0 1rem; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
+.scan-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.scan-status { display: inline-flex; flex-shrink: 1; max-width: 100%; align-items: center; gap: 0.4rem; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.utility-button:disabled { opacity: 0.6; cursor: default; }
+.rule-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--font-size-ui); }
+.rule-table th, .rule-table td { padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.rule-table th { color: var(--muted); font-size: var(--font-size-label); font-weight: 600; overflow-wrap: anywhere; }
+.rule-table th:first-child { width: 54%; }
+.rule-table td { overflow-wrap: anywhere; }
+.rule-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.rule-table td.numeric { white-space: nowrap; }
+.rule-title { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; }
+.rule-title svg { flex: 0 0 auto; }
+.rule-warning .rule-title svg { color: var(--warning); }
+.rule-hint .rule-title svg { color: var(--link); }
+.rule-code { display: block; margin-top: 0.15rem; color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-label); }
+.scan-error-list { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; font-size: var(--font-size-label); color: var(--warning); }
+.scan-error-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; overflow-wrap: anywhere; }
+.scan-error-list a { color: var(--link); }
+.scan-list { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.scan-entry { border: 1px solid var(--line); border-radius: 0.5rem; background: var(--surface-raised); }
+.scan-entry summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 1rem; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; cursor: pointer; list-style: none; }
+.scan-entry summary::-webkit-details-marker { display: none; }
+.scan-entry-copy { display: grid; gap: 0.15rem; min-width: 0; }
+.scan-entry-copy .link-path { margin: 0; }
+.scan-counts { display: inline-flex; gap: 0.6rem; font-size: var(--font-size-label); font-weight: 600; font-variant-numeric: tabular-nums; }
+.scan-count { display: inline-flex; align-items: center; gap: 0.25rem; }
+.scan-count-warning { color: var(--warning); }
+.scan-count-hint { color: var(--link); }
+.scan-chevron { color: var(--muted); transition: transform 140ms ease; }
+.scan-entry details[open] .scan-chevron { transform: rotate(180deg); }
+.scan-entry-body { padding: 0 1rem 1rem; border-top: 1px solid var(--line); }
+.scan-entry-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.85rem 0 0.25rem; }
 .variable-picker { padding: 0.75rem 0; border-block: 1px solid var(--border); margin-bottom: 1rem; }
 .variable-picker summary { cursor: pointer; font-weight: 700; margin-bottom: 0.5rem; }
 .variable-picker fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0.5rem; padding: 0.75rem 0; margin: 0; border: 0; }
@@ -1021,6 +1180,7 @@ watch(() => route.query.node, value => {
 
 .detail-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;

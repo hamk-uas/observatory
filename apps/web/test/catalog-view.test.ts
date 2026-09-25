@@ -52,6 +52,49 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it('exposes scans only in debug mode and supports stopping, restarting and opening report nodes', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
+  const childHref = 'https://lake.fmi.fi/hiket-stac/scan-child.json';
+  const pending = Promise.withResolvers<Response>();
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'scan-root', description: 'Scan fixture', links: [{ rel: 'child', href: childHref }] };
+  const child = { stac_version: '1.1.0', type: 'Catalog', id: 'scan-child', description: 'Child fixture', links: [] };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => input === rootHref ? new Response(JSON.stringify(root)) : pending.promise));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const response = () => new Response(JSON.stringify(child));
+  try {
+    await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('scan-root'));
+    expect(wrapper.find('#tab-scan').exists()).toBe(false);
+    await router.replace({ query: { ...router.currentRoute.value.query, debug: 'true' } });
+    await flushPromises();
+    await wrapper.get('#tab-scan').trigger('click');
+    const start = () => wrapper.get('.scan-toolbar button');
+    await start().trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.scan-status[aria-busy="true"]').exists()).toBe(true));
+    await wrapper.findAll('.scan-toolbar button')[1]!.trigger('click');
+    expect(wrapper.find('.scan-status').exists()).toBe(false);
+    await start().trigger('click');
+    pending.resolve(response());
+    await vi.waitFor(() => expect(wrapper.find('.scan-status:not([aria-busy])').text()).toContain('2 documents scanned'));
+    expect(wrapper.findAll('.rule-table tbody tr').length).toBeGreaterThan(0);
+    const entry = wrapper.findAll('.scan-entry').find(candidate => candidate.find('.link-title').text() === 'scan-child')!;
+    expect(entry.find('.finding-list').exists()).toBe(true);
+    await entry.get('.scan-entry-actions button').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('scan-child'));
+    expect(router.currentRoute.value.query.debug).toBe('true');
+    await wrapper.get('#tab-scan').trigger('click');
+    await start().trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.scan-status:not([aria-busy])').text()).toContain('1 documents scanned'));
+    await router.replace({ query: { ...router.currentRoute.value.query, debug: undefined } });
+    await flushPromises();
+    expect(wrapper.find('#tab-scan').exists()).toBe(false);
+    expect(wrapper.find('#panel-scan').exists()).toBe(false);
+    expect(wrapper.get('#tab-metadata').attributes('aria-selected')).toBe('true');
+  } finally { pending.resolve(response()); wrapper.unmount(); }
+});
+
 it('opens an item, preserves a compact bookmark, and renders malformed assets', async () => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
