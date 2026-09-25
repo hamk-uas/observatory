@@ -152,6 +152,107 @@ test('Observatory in situ draft validates separate ICOS quantities and Item-only
   assert.equal(validate(omitKey(item, 'properties')), false);
 });
 
+test('Observatory draft validates column metadata, CF modifiers and in-situ placement', async () => {
+  const { default: addFormats } = await import('ajv-formats');
+  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/v0.1.0/schema.json', import.meta.url), 'utf8'));
+  const cf = JSON.parse(readFileSync(new URL('../src/schemas/stac-extensions/cf/v1.0.0/schema.json', import.meta.url), 'utf8'));
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  addFormats(ajv);
+  ajv.addSchema(cf);
+  const validate = ajv.compile(schema);
+  const columns = [{ name: 'AT', unit: 'K', 'cf:standard_name': 'air_temperature', 'obs:role': 'measurement',
+    'obs:related': [{ column: 'AT-SE', relation: 'standard_error', uncertainty_type: 'absolute', multiplier: 1 }] },
+  { name: 'AT-SE', 'cf:standard_name': 'air_temperature standard_error', 'obs:role': 'ancillary' }];
+  const declaration = { stac_extensions: [schema.$id] };
+  for (const doc of [
+    validCollection({ ...declaration, 'table:columns': columns }),
+    validFeature({ ...declaration, properties: { datetime: null, 'table:columns': columns, 'in_situ:station_altitude': -10 } }),
+    validCollection({ ...declaration, assets: { data: { href: 'data.csv', 'table:columns': columns } } }),
+    validCollection({ ...declaration, item_assets: { data: { 'table:columns': columns } } }),
+  ]) assert.equal(validate(doc), true, JSON.stringify(validate.errors));
+  for (const extra of [
+    { 'cf:cell_methods': ['time: standard_deviation'] },
+    { 'obs:categories': [{ value: 0, meaning: 'good' }] },
+    { 'obs:temporal_extent': ['2020-01-01T00:00:00Z', null] },
+    { 'obs:temporal_extent': ['2020-01-01', '2020-12-31'] },
+    { 'cf:standard_name': 'air_temperature number_of_observations' },
+  ]) assert.equal(validate(validCollection({ ...declaration, 'table:columns': [{ name: 'x', ...extra }] })), true, JSON.stringify(validate.errors));
+  for (const extra of [
+    { 'obs:role': 'error' }, { 'obs:typo': true }, { 'cf:typo': true },
+    { 'cf:standard_name': 'air_temperature standard_deviation' }, { 'cf:standard_name': '' },
+    { 'cf:cell_methods': 'time: mean' },
+    { 'obs:related': [{ column: 'x', relation: 'standard_error' }] },
+    { 'obs:related': [{ column: 'x', relation: 'confidence_interval_lower', confidence_level: 95, uncertainty_type: 'absolute' }] },
+    { 'obs:related': [{ column: 'x', relation: 'quality_flag', multiplier: 2 }] },
+    { 'obs:categories': [{ value: 0, meaning: 'not good' }] },
+    { 'obs:temporal_extent': [null, null] }, { 'obs:temporal_extent': ['2020-99-99', null] },
+  ]) assert.equal(validate(validCollection({ ...declaration, 'table:columns': [{ name: 'x', ...extra }] })), false, JSON.stringify(extra));
+  for (const doc of [
+    validCollection({ ...declaration, 'in_situ:sampling_height': 12 }),
+    validFeature({ ...declaration, 'table:columns': columns }),
+    validFeature({ ...declaration, properties: { 'obs:role': 'measurement' } }),
+    validFeature({ ...declaration, properties: { 'in_situ:station_altitude_vertical_datum': 'datum' } }),
+    validCollection({ stac_extensions: [], 'table:columns': columns }),
+  ]) assert.equal(validate(doc), false, JSON.stringify(doc));
+});
+
+test('Observatory scan emits literal, idempotent, unit-guarded metadata patches', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const hints = JSON.parse(readFileSync(new URL('../src/observatory-variable-hints.json', import.meta.url), 'utf8'));
+  const source = hints.containers.find(container => container.columns.some(column => column.signature[0] === 'std_c'));
+  const columns = source.columns.map(column => ({ name: column.signature[0], title: column.signature[1], description: column.signature[2], unit: column.unit }));
+  const doc = validCollection({ stac_extensions: ['https://stac-extensions.github.io/table/v1.2.0/schema.json'], 'table:columns': columns });
+  const before = JSON.stringify(doc);
+  const findings = lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata');
+  assert.equal(JSON.stringify(doc), before);
+  function patchesFrom(findings) {
+    return findings.flatMap(finding => [...finding.recommendation.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      .flatMap(match => { const value = JSON.parse(match[1]); return Array.isArray(value) ? value : []; }));
+  }
+  const patches = patchesFrom(findings);
+  const at = name => `/table:columns/${columns.findIndex(column => column.name === name)}`;
+  const related = name => patches.find(patch => patch.path === `${at(name)}/obs:related`)?.value ?? [];
+  assert.deepEqual(related('F_c'), [{ column: 'Qc_F_c', relation: 'quality_flag' }]);
+  assert.deepEqual(related('NEE'), [{ column: 'Qc_gapf_NEE', relation: 'processing_flag' }]);
+  assert.deepEqual(related('av_c'), [{ column: 'std_c', relation: 'standard_deviation' }]);
+  assert.deepEqual(related('av_u'), []);
+  assert.ok(!patches.some(patch => patch.path === `${at('F_c')}/cf:standard_name`));
+  assert.equal(patches.find(patch => patch.path === `${at('av_t')}/cf:standard_name`).value, 'air_temperature');
+  assert.match(findings.find(finding => finding.path === '/stac_extensions').recommendation, /UNPUBLISHED PLACEHOLDER/);
+  assert.ok(findings.some(finding => finding.recommendation.includes('standard_error modifier')));
+  assert.ok(findings.some(finding => finding.recommendation.includes('18.01528e-6')));
+  const changed = structuredClone(doc);
+  changed['table:columns'][columns.findIndex(column => column.name === 'av_t')].unit = 'kg';
+  assert.ok(!patchesFrom(lintSTACDocument(changed).filter(finding => finding.code === 'variable-metadata'))
+    .some(patch => patch.path === `${at('av_t')}/cf:standard_name`));
+  for (const patch of patches) {
+    const parts = patch.path.slice(1).split('/').map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'));
+    const key = parts.pop();
+    const target = parts.reduce((value, part) => value[part], doc);
+    if (patch.op === 'remove') delete target[key];
+    else if (key === '-') target.push(patch.value);
+    else target[key] = patch.value;
+  }
+  assert.deepEqual(patchesFrom(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata')), []);
+});
+
+test('Observatory scan checks references, category uniqueness, temporal ordering and declaration help', async () => {
+  const { lintSTACDocument, getSTACDocumentFieldSchemaInfo } = await import('../dist/metadata.js');
+  const schema = JSON.parse(readFileSync(new URL('../src/schemas/observatory/v0.1.0/schema.json', import.meta.url), 'utf8'));
+  const doc = validCollection({ stac_extensions: [schema.$id], assets: { 'a/b': { href: 'data.csv', 'table:columns': [
+    { name: 'flux', 'obs:related': [{ column: 'missing', relation: 'quality_flag' }] },
+    { name: 'flag', 'obs:categories': [{ value: 0, meaning: 'good' }, { value: 0, meaning: 'bad' }] },
+    { name: 'x', 'obs:temporal_extent': ['2021-01-01', '2020-01-01'] },
+  ] } } });
+  const invalid = lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata-invalid');
+  assert.equal(invalid.length, 3);
+  assert.ok(invalid.every(finding => finding.path.startsWith('/assets/a~1b/table:columns/')));
+  assert.equal(getSTACDocumentFieldSchemaInfo({ type: 'Feature', stacVersion: '1.1.0', stacExtensions: [schema.$id] }, 'properties', 'in_situ:sampling_height').defined, true);
+  const temporal = lintSTACDocument(validCollection({ 'table:columns': [{ name: 'x', temporal_extent: '2000-01-01/2021-12-31' }] }));
+  assert.ok(temporal.some(finding => finding.recommendation?.includes('"obs:temporal_extent"') || finding.recommendation?.includes('/obs:temporal_extent')));
+  assert.ok(temporal.some(finding => finding.path === '/stac_extensions' && finding.recommendation.includes(schema.$id)));
+});
+
 test('Datacube variable arrays produce an actionable warning without alternative-branch noise', async () => {
   const href = 'https://example.com/datacube-collection.json';
   stubFetch({ [href]: validCollection({
@@ -778,7 +879,7 @@ test('lint recommends standard counterparts for orphan fields and hints at bette
   assert.deepEqual(codes('/stac_version'), ['stac-version-outdated']);
   assert.ok(findings.every(finding => STAC_LINT_RULES[finding.code].severity === finding.severity));
   const allRules = [...findings, ...lintSTACDocument({ ...doc, links: [] })];
-  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).sort());
+  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).filter(code => !code.startsWith('variable-metadata')).sort());
   assert.ok(allRules.every(finding => finding.links?.length));
   assert.ok(byPath['/stac_extensions/0 extension-uri-invalid'].recommendation.includes('/schema.json'));
 

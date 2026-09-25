@@ -1,4 +1,5 @@
 import { isRecord, resolveSTACHref } from './document-fields.js';
+import { lintObservatoryMetadata, observatoryDeclarationNote } from './observatory-metadata.js';
 import { getSTACDocumentFieldSchemaInfo, type STACFieldScope, type STACSchemaContext } from './schema-metadata.js';
 import { getVendoredExtensionUris, isRegisteredSchemaUri } from './schema-registry.js';
 import type { STACComponentType } from './types.js';
@@ -62,6 +63,8 @@ export const STAC_LINT_RULES = {
     'text-encoding': { severity: 'hint', title: 'Text encoding or whitespace problem' },
     'timestamp-without-offset': { severity: 'hint', title: 'Timestamp without time zone' },
     'undeclared-extension': { severity: 'warning', title: 'Extension field without declaration' },
+    'variable-metadata': { severity: 'hint', title: 'Reviewed variable metadata' },
+    'variable-metadata-invalid': { severity: 'warning', title: 'Ambiguous variable metadata' },
 } as const satisfies Record<string, { severity: STACLintSeverity; title: string }>;
 
 export type STACLintRuleCode = keyof typeof STAC_LINT_RULES;
@@ -192,7 +195,7 @@ const PRODUCT_TYPE: FieldRecommendation = {
 const MEDIA_TYPE: FieldRecommendation = { recommendation: 'The media type of an asset or link goes in its core `type` field (IANA media type, e.g. `application/netcdf`).', links: [ASSETS_LINK, MEDIA_TYPES_LINK, IANA_MEDIA_LINK] };
 const FILE_SIZE: FieldRecommendation = { recommendation: 'Use File Info `file:size` (bytes) and declare the extension.', extensions: ['file'] };
 const SCI_DOI: FieldRecommendation = { recommendation: 'Use Scientific Citation `sci:doi` (bare DOI, no URL prefix) with a `cite-as` link, and declare the extension.', extensions: ['scientific'], links: [IANA_RELATIONS_LINK] };
-const CF_STANDARD_NAME: FieldRecommendation = { recommendation: 'Use CF `cf:standard_name` inside the Band Object or `cube:variables` entry, and declare the CF Extension.', links: [CF_LINK, BANDS_LINK, DATACUBE_VARIABLES_LINK] };
+const CF_STANDARD_NAME: FieldRecommendation = { recommendation: `Use CF \`cf:standard_name\` inside the Band Object or \`cube:variables\` entry, and declare the CF Extension. For \`table:columns\`, also declare the Observatory extension, which adds CF column placement. ${observatoryDeclarationNote()}`, links: [CF_LINK, BANDS_LINK, DATACUBE_VARIABLES_LINK] };
 const PROJ_CODE: FieldRecommendation = {
     recommendation: 'Projection v2.0.0 identifies the CRS with `proj:code` (e.g. `"EPSG:3067"`), or `proj:wkt2` / `proj:projjson` when no authority code exists; declare the extension.',
     extensions: ['projection'],
@@ -245,11 +248,11 @@ const FIELD_RECOMMENDATIONS: Readonly<Record<string, FieldRecommendation>> = {
     'gtk:purpose': { recommendation: 'The intended use of a dataset is prose: fold it into `description` (CommonMark). STAC has no dedicated field.', links: [BASICS_LINK, COMMONMARK_LINK] },
     'gtk:use_limitation': { recommendation: 'Preserve fitness-for-use, scale and scientific limitations in `description`. Only actual legal licence terms belong in `license` and a `license` link; these meanings are not interchangeable.', links: [COMMON_METADATA_LINK] },
     'in_situ:sensor_height_above_ground': {
-        recommendation: 'Preserve height above ground separately from absolute altitude, with units and its reference surface, in a documented `in_situ` extension declared in `stac_extensions`. GeoJSON z is WGS 84 ellipsoidal height in metres, not height above local ground.',
+        recommendation: `Preserve height above ground separately from absolute altitude, with units and its reference surface. Keep the numeric metre value as \`in_situ:sensor_height_above_ground\` only after verifying the ground reference; otherwise rename it to \`in_situ:sampling_height\`. GeoJSON z is WGS 84 ellipsoidal height in metres, not height above local ground. ${observatoryDeclarationNote()}`,
         links: [GEOJSON_HEIGHT_LINK, EXTENSIONS_GUIDE_LINK],
     },
     'in_situ:station_altitude': {
-        recommendation: 'Preserve station altitude independently of sensor height and existing geometry z; document units and vertical datum in an `in_situ` extension and declare its schema. Do not overwrite a sensor location with station altitude. GeoJSON z requires WGS 84 ellipsoidal height in metres, which may differ from altitude above sea level.',
+        recommendation: `Preserve the numeric metre value in \`in_situ:station_altitude\` independently of sensor height and existing geometry z. Add \`in_situ:station_altitude_vertical_datum\` only with a verified datum/CRS identifier; omit it when unknown. Do not overwrite a sensor location with station altitude. GeoJSON z requires WGS 84 ellipsoidal height in metres, which may differ from altitude above sea level. ${observatoryDeclarationNote()}`,
         links: [GEOJSON_HEIGHT_LINK, EXTENSIONS_GUIDE_LINK],
     },
     'storage:endpoint_url': {
@@ -772,6 +775,7 @@ export function lintSTACDocument(doc: Record<string, unknown>, context: STACLint
 
     checkLinks(findings, doc, context);
     checkExtensions(findings, doc, prefixedKeys, plainKeys);
+    findings.list.push(...lintObservatoryMetadata(doc));
     findings.list.sort((left, right) => left.path.localeCompare(right.path, 'en', { numeric: true }));
     return findings.list;
 }

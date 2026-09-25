@@ -276,7 +276,47 @@ For other extensions, union warnings explain alternatives, `oneOf` distinguishes
 
 Regression tests cover placements, valid sibling alternatives, summaries, partial definitions, all dimension families, escaped JSON Pointers, simultaneous errors, and unrelated extension failures. The full-tree counts above predate this diagnostic audit and should not be treated as current totals.
 
+## Observatory variable metadata extension
+
+The combined Observatory draft v0.1.0 is implemented in
+[packages/data/src/schemas/observatory/v0.1.0/schema.json](packages/data/src/schemas/observatory/v0.1.0/schema.json).
+The temporary GitHub Pages distribution and full specification are in
+[temp/observatory-stac-extension/README.md](temp/observatory-stac-extension/README.md).
+Its `example.org` identity is an **unpublished placeholder**: replace both schema
+identity/declaration constants with the chosen versioned Pages URL before producer
+adoption, regenerate the pinned registry, and rebuild. No new fetch host is allowlisted.
+
+The extension defines `obs:role`, `obs:related`, `obs:categories` and
+`obs:temporal_extent` on `table:columns`, adds Table placement for `cf:standard_name`
+and the released CF `cf:cell_methods` shape, and incorporates all four in-situ
+properties from the standalone draft below. Table v1.2.0 and CF v1.0.0 retain their
+own meanings. Standard deviation is a cell method, not a standard-name modifier;
+quality and processing flags are not interchangeable. Coverage preserves date-only
+precision. Existing `temporal_extent` column metadata can migrate to the namespaced
+field; unknown coverage is omitted.
+
+`packages/data/scripts/audit-observatory.mjs` parses the requested CF v95 XML with
+`fast-xml-parser`, checks proposed names/canonical units, and generates a bounded
+browser hint subset plus complete Markdown/JSON inventories under the temporary
+distribution. The 541-document mirror contains 151 distinct variable metadata
+signatures; the reviewed subset uses 23 CF entries. It covers table columns and
+cube variables, not data-file values. Ambiguous names/signs/references and incompatible
+units remain explicit review cases. Notable cases are molar versus mass flux,
+area-integrated ML estimates, and the TROPOMI NO2 value/uncertainty P/E unit difference.
+
+Scan rules `variable-metadata` and `variable-metadata-invalid` provide literal JSON
+Patch additions/declarations, conditional CF candidates, and semantic checks for
+references, category uniqueness, paired confidence bounds and temporal ordering.
+They preserve other fields and do not edit the catalog. The reviewed hints are
+guarded by exact source names/titles/descriptions and units, distinguish concentration
+spread from flux uncertainty, and keep SMEAR gapfill codes as processing metadata.
+Applying unconditional additions and rescanning does not repeat the same patches.
+
 ## ICOS metadata and the Observatory in situ schema
+
+**Historical standalone draft:** the combined Observatory extension above now
+includes these fields for new adoption. Keep the following source rationale and
+regression fixture, but publish the combined extension instead of declaring both.
 
 A STAC Item is a GeoJSON **Feature**. A **field** is a general term for a named JSON member; **Item properties** specifically means the members inside the Feature's `properties` object. Station elevation and sampling height here are metadata properties, not necessarily variables or columns in the attached measurement file.
 

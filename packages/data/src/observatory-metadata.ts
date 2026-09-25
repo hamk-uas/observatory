@@ -1,0 +1,189 @@
+import { isRecord } from './document-fields.js';
+import hints from './observatory-variable-hints.json';
+import schema from './schemas/observatory/v0.1.0/schema.json';
+import type { STACLintFinding } from './stac-lint.js';
+
+export const OBSERVATORY_SCHEMA_URI = schema.$id;
+const CF_URI = 'https://stac-extensions.github.io/cf/v1.0.0/schema.json';
+const TABLE_URI = 'https://stac-extensions.github.io/table/v1.2.0/schema.json';
+const pointer = (value: string) => value.replaceAll('~', '~0').replaceAll('/', '~1');
+const signature = (variable: Record<string, unknown>) => [variable.name, variable.title ?? '', variable.description ?? ''];
+const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+interface VariableHint {
+    signature: string[];
+    unit: string;
+    add: Record<string, unknown>;
+    candidate?: Record<string, unknown>;
+    note: string;
+    unitCheck: string;
+}
+
+interface HintContainer {
+    kind: string;
+    columns: VariableHint[];
+}
+
+interface Patch {
+    op: 'add' | 'remove';
+    path: string;
+    value?: unknown;
+}
+
+const reviewed = new Map((hints.containers as HintContainer[]).map(container => [
+    JSON.stringify([container.kind, container.columns.map(column => column.signature)]), container,
+]));
+const references = [
+    { title: 'CF standard names v95 (audit source)', href: hints.cfSource },
+    { title: 'CF standard-name modifiers', href: hints.modifierSource },
+    { title: 'STAC CF Extension v1.0.0', href: 'https://github.com/stac-extensions/cf/blob/v1.0.0/README.md' },
+];
+const json = (value: unknown) => `\n\n\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
+
+export function observatoryDeclarationNote(): string {
+    return new URL(OBSERVATORY_SCHEMA_URI).hostname === 'example.org'
+        ? `Observatory draft schema: \`${OBSERVATORY_SCHEMA_URI}\`. This is an UNPUBLISHED PLACEHOLDER, not a live schema URL. Replace it with the versioned GitHub Pages schema URL before upstream use. Append that published URL to \`stac_extensions\`, preserving existing declarations.`
+        : `Append the Observatory schema URL \`${OBSERVATORY_SCHEMA_URI}\` to \`stac_extensions\`, preserving existing declarations.`;
+}
+
+export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintFinding[] {
+    const findings: STACLintFinding[] = [];
+    const needed = new Set<string>();
+    function add(path: string, message: string, recommendation: string, invalid = false): void {
+        findings.push({ code: invalid ? 'variable-metadata-invalid' : 'variable-metadata', path, message, recommendation,
+            severity: invalid ? 'warning' : 'hint', links: references });
+    }
+    function checkRelations(columns: Record<string, unknown>[], basePath: string): void {
+        const counts = new Map<unknown, number>();
+        for (const column of columns) counts.set(column.name, (counts.get(column.name) ?? 0) + 1);
+        columns.forEach((column, index) => {
+            const path = `${basePath}/${index}`;
+            if (counts.get(column.name)! > 1) add(`${path}/name`, 'Duplicate column name makes relationships ambiguous.', 'Give columns unique names and update every obs:related reference.', true);
+            if (Array.isArray(column['obs:related'])) {
+                for (const [relatedIndex, relation] of column['obs:related'].entries()) {
+                    if (!isRecord(relation)) continue;
+                    if (relation.column === column.name || counts.get(relation.column) !== 1) {
+                        add(`${path}/obs:related/${relatedIndex}/column`, 'Related column must identify one different column in this table.', 'Correct the target name; references cannot cross assets, tables or coordinate systems.', true);
+                    }
+                    if (relation.relation === 'confidence_interval_lower' || relation.relation === 'confidence_interval_upper') {
+                        const opposite = relation.relation === 'confidence_interval_lower' ? 'confidence_interval_upper' : 'confidence_interval_lower';
+                        if (!column['obs:related'].some(other => isRecord(other) && other.relation === opposite
+                            && other.confidence_level === relation.confidence_level && other.uncertainty_type === relation.uncertainty_type)) {
+                            add(`${path}/obs:related/${relatedIndex}`, 'Confidence interval has no matching opposite bound.', 'Publish both bounds with the same confidence_level and uncertainty_type, or document a one-sided statistic outside this paired-interval relationship.', true);
+                        }
+                    }
+                }
+            }
+            if (Array.isArray(column['obs:categories'])) {
+                const values = new Set<string>();
+                const meanings = new Set<unknown>();
+                for (const category of column['obs:categories']) {
+                    if (!isRecord(category)) continue;
+                    const value = JSON.stringify(category.value);
+                    if (values.has(value) || meanings.has(category.meaning)) {
+                        add(`${path}/obs:categories`, 'Category values and meanings must each be unique.', 'Keep one unambiguous meaning for every typed category value.', true);
+                        break;
+                    }
+                    values.add(value);
+                    meanings.add(category.meaning);
+                }
+            }
+            const extent = column['obs:temporal_extent'];
+            if (Array.isArray(extent) && typeof extent[0] === 'string' && typeof extent[1] === 'string'
+                && Date.parse(extent[0]) > Date.parse(extent[1])) {
+                add(`${path}/obs:temporal_extent`, 'Column temporal coverage ends before it starts.', 'Correct the interval bounds without inferring a missing timezone.', true);
+            }
+        });
+    }
+    function checkContainer(container: Record<string, unknown>, basePath: string): void {
+        for (const kind of ['table:columns', 'cube:variables']) {
+            const raw = container[kind];
+            if (!Array.isArray(raw) && !isRecord(raw)) continue;
+            const entries = Object.entries(raw).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]));
+            const columns: Record<string, unknown>[] = entries.map(([key, variable]) => ({ ...variable, name: variable.name ?? key }));
+            const base = `${basePath}/${kind}`;
+            const table = kind === 'table:columns';
+            if (table && Array.isArray(raw)) checkRelations(columns, base);
+            const match = reviewed.get(JSON.stringify([kind, columns.map(signature)]));
+            const matchesUnit = (index: number) => {
+                const column = columns[index];
+                const hint = match?.columns[index];
+                return column && hint && ((column.unit ?? '') === hint.unit || (hint.add.unit !== undefined && column.unit === hint.add.unit));
+            };
+            columns.forEach((column, index) => {
+                const path = `${base}/${pointer(entries[index]![0])}`;
+                const hint = match?.columns[index];
+                const patches: Patch[] = [];
+                const notes: string[] = [];
+                const keys = Object.keys(column);
+                if (table && keys.some(key => key.startsWith('obs:') || key.startsWith('cf:'))) {
+                    needed.add(OBSERVATORY_SCHEMA_URI);
+                    needed.add(TABLE_URI);
+                }
+                if (keys.some(key => key.startsWith('cf:'))) needed.add(CF_URI);
+                if (hint && matchesUnit(index)) {
+                    for (const [key, proposed] of Object.entries(hint.add)) {
+                        const value = key === 'obs:related' && Array.isArray(proposed)
+                            ? proposed.filter(relation => isRecord(relation) && matchesUnit(columns.findIndex(target => target.name === relation.column))) : proposed;
+                        if (Array.isArray(value) && value.length === 0) continue;
+                        const existing = column[key];
+                        if (equal(existing, value)) continue;
+                        if (existing !== undefined && key !== 'unit') {
+                            if (key === 'obs:related' && Array.isArray(existing) && Array.isArray(value)) {
+                                for (const relation of value) {
+                                    if (isRecord(relation) && !existing.some(other => isRecord(other) && other.column === relation.column && other.relation === relation.relation)) {
+                                        patches.push({ op: 'add', path: `${path}/${key}/-`, value: relation });
+                                    }
+                                }
+                            } else notes.push(`Existing \`${key}\` differs from the reviewed suggestion; preserve it until verified. Reviewed value: ${JSON.stringify(value)}.`);
+                        } else patches.push({ op: 'add', path: `${path}/${key}`, value });
+                    }
+                    if (hint.candidate && column['cf:standard_name'] === undefined) {
+                        notes.push(`Provider confirmation required, NOT an unconditional patch. ${hint.note} Candidate fields after confirmation:${json(hint.candidate)}`);
+                    }
+                    if (patches.length || notes.length) {
+                        notes.unshift(hint.unitCheck);
+                        if (!hint.candidate && hint.note) notes.push(hint.note);
+                    } else if (!column['cf:standard_name'] && !table && hint.note) notes.push(`${hint.unitCheck} ${hint.note}`);
+                }
+                if (table && column.temporal_extent !== undefined && column['obs:temporal_extent'] === undefined) {
+                    if (column.temporal_extent === null) {
+                        patches.push({ op: 'remove', path: `${path}/temporal_extent` });
+                        notes.push('Omit unknown column coverage; do not manufacture dates.');
+                    } else if (typeof column.temporal_extent === 'string' && /^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/.test(column.temporal_extent)) {
+                        patches.push({ op: 'add', path: `${path}/obs:temporal_extent`, value: column.temporal_extent.split('/') },
+                            { op: 'remove', path: `${path}/temporal_extent` });
+                        notes.push('Preserve date precision: inclusive calendar dates, not invented UTC instants.');
+                    } else notes.push('Review temporal_extent manually; use obs:temporal_extent as [start, end], retaining known date precision or timestamp offsets.');
+                }
+                if (patches.some(patch => patch.path.includes('/obs:')) || (table && ((hint?.candidate && matchesUnit(index)) || patches.some(patch => patch.path.endsWith('/cf:standard_name'))))) {
+                    needed.add(OBSERVATORY_SCHEMA_URI);
+                    needed.add(TABLE_URI);
+                }
+                if (patches.some(patch => patch.path.endsWith('/cf:standard_name')) || (hint?.candidate && matchesUnit(index))) needed.add(CF_URI);
+                if (patches.length || notes.length) add(path, `Reviewed metadata for column/variable \`${String(column.name)}\`.`,
+                    `${notes.join('\n\n')}${patches.length ? `\n\nLiteral JSON Patch additions/removals; retain all other metadata:${json(patches)}` : ''}`);
+            });
+        }
+    }
+    if (doc.type === 'Collection') checkContainer(doc, '');
+    if (doc.type === 'Feature' && isRecord(doc.properties)) {
+        checkContainer(doc.properties, '/properties');
+        if (Object.keys(doc.properties).some(key => key.startsWith('in_situ:'))) needed.add(OBSERVATORY_SCHEMA_URI);
+    }
+    for (const group of ['assets', 'item_assets']) {
+        if (!isRecord(doc[group])) continue;
+        for (const [key, asset] of Object.entries(doc[group])) if (isRecord(asset)) checkContainer(asset, `/${group}/${pointer(key)}`);
+    }
+    const declarations = Array.isArray(doc.stac_extensions) ? doc.stac_extensions : [];
+    const missing = [...needed].filter(uri => !declarations.some(value => typeof value === 'string' && value.replace(/#$/, '') === uri))
+        .filter(uri => uri !== TABLE_URI || !declarations.some(value => typeof value === 'string' && /^https:\/\/stac-extensions\.github\.io\/table\//.test(value)));
+    if (missing.length) {
+        const patches: Patch[] = Array.isArray(doc.stac_extensions)
+            ? missing.map(value => ({ op: 'add', path: '/stac_extensions/-', value }))
+            : [{ op: 'add', path: '/stac_extensions', value: missing }];
+        add('/stac_extensions', 'Declare the extensions governing the suggested metadata.',
+            `${needed.has(OBSERVATORY_SCHEMA_URI) ? observatoryDeclarationNote() : ''}\n\nCF v1.0.0 does not traverse table:columns; Observatory adds that placement. CF candidates remain conditional. Append only the extensions for metadata actually adopted:${json(patches)}`);
+    }
+    return findings;
+}
