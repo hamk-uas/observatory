@@ -1,6 +1,7 @@
 import { isSTACLink, resolveSTACHref, type DataComponent } from '@observatory/data';
 import { getSTACDocumentFieldSchemaInfo, lintSTACDocument, type STACFieldScope, type STACLintContext, type STACLintFinding } from '@observatory/data/metadata';
 import observatorySchemaHref from '../../../../packages/data/src/schemas/observatory/schema.json?url&no-inline';
+import { previewFinding } from './finding-preview';
 
 export interface DisplayWarning { key: string; message: string; path: string }
 export interface DisplayField {
@@ -41,7 +42,8 @@ export function getLintFindings(component: DataComponent, position: LintPosition
   if (!findings) {
     // Typed components always know their type/version even when the raw copy was built without them.
     const doc = { ...component.stac.raw, type: component.type, stac_version: component.stac_version };
-    findings = lintSTACDocument(doc, { ...position, sourceHref: component.href, validationWarnings: component.validationWarnings }).map(finding =>
+    findings = lintSTACDocument(doc, { ...position, sourceHref: component.href, validationWarnings: component.validationWarnings })
+      .map(finding => previewFinding(finding, doc)).map(finding =>
       finding.code === 'non-standard-field' && ['/properties/in_situ:station_altitude', '/properties/in_situ:sensor_height_above_ground'].includes(finding.path)
         ? { ...finding, links: [{ title: 'Observatory schema (local copy, not a declaration URL)', href: observatorySchemaHref }, ...finding.links ?? []] }
         : finding);

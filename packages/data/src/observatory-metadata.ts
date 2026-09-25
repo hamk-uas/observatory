@@ -133,7 +133,7 @@ export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintF
                                         patches.push({ op: 'add', path: `${path}/${key}/-`, value: relation });
                                     }
                                 }
-                            } else notes.push(`Existing \`${key}\` differs from the reviewed suggestion; preserve it until verified. Reviewed value: ${JSON.stringify(value)}.`);
+                            } else notes.push(`Existing \`${key}\` differs from the reviewed suggestion; preserve it until verified. Alternative only after provider confirmation:${json({ [key]: value })}`);
                         } else patches.push({ op: 'add', path: `${path}/${key}`, value });
                     }
                     if (hint.candidate && column['cf:standard_name'] === undefined) {

@@ -8,8 +8,50 @@ import CatalogMarkdown from '../src/components/CatalogMarkdown.vue';
 import { markdownText } from '../src/catalog/markdown';
 import type { DisplayFinding } from '../src/catalog/display-fields';
 import observatorySchemaHref from '../../../packages/data/src/schemas/observatory/schema.json?url&no-inline';
+import { previewFinding } from '../src/catalog/finding-preview';
 
 describe('raw metadata rendering', () => {
+  it('previews patches and conditional fields against source JSON without modifying it', () => {
+    const document = { assets: { 'a/b': { name: 'temperature', unit: 'degC', description: 'Observed temperature' } }, stac_extensions: ['existing'] };
+    const original = JSON.stringify(document);
+    const finding = { code: 'variable-metadata' as const, severity: 'hint' as const, path: '/assets/a~1b', message: 'Review',
+      recommendation: 'Literal JSON Patch additions/removals; retain all other metadata:\n\n```json\n[{"op":"add","path":"/assets/a~1b/unit","value":"degree_Celsius"}]\n```' };
+    const preview = previewFinding(finding, document).recommendation!;
+    expect(preview).toContain('```diff');
+    expect(preview).toContain('-  "unit": "degC",');
+    expect(preview).toContain('+  "unit": "degree_Celsius",');
+    expect(preview).toContain('   "name": "temperature",');
+    expect(preview).not.toContain('"op":');
+    const conditional = previewFinding({ ...finding, recommendation: 'Provider confirmation required.\n\n```json\n{"cf:standard_name":"air_temperature"}\n```' }, document);
+    expect(conditional.recommendation).toContain('Provider confirmation required.');
+    expect(conditional.recommendation).toContain('+  "cf:standard_name": "air_temperature"');
+    const declaration = previewFinding({ ...finding, path: '/stac_extensions', recommendation: '```json\n[{"op":"add","path":"/stac_extensions/-","value":"new-schema"}]\n```' }, document);
+    expect(declaration.recommendation).toContain('"stac_extensions": [');
+    expect(declaration.recommendation).toContain('+    "new-schema"');
+    expect(JSON.stringify(document)).toBe(original);
+    const removal = previewFinding({ ...finding, recommendation: '```json\n[{"op":"remove","path":"/assets/a~1b/unit"}]\n```' }, document);
+    expect(removal.recommendation).toContain('-  "unit": "degC",');
+    expect(removal.recommendation).toContain('"description": "Observed temperature"');
+    const multiple = previewFinding({ ...finding, recommendation: `${finding.recommendation}\n\nOnly after confirmation:\n\n\`\`\`json\n{"cf:standard_name":"air_temperature"}\n\`\`\`` }, document);
+    expect(multiple.recommendation?.match(/```diff/g)).toHaveLength(2);
+    expect(multiple.recommendation).toContain('Only after confirmation:');
+    expect(previewFinding({ ...finding, recommendation: '```json\nnot JSON\n```' }, document).recommendation).toContain('not JSON');
+  });
+
+  it('renders accessible editor-style diffs with line numbers and escaped JSON syntax', () => {
+    const wrapper = mount(CatalogMarkdown, { props: { text: '```diff\n@@ -1,3 +1,3 @@\n {\n-  "unit": "degC"\n+  "unit": "<script>alert(1)</script>"\n }\n```' } });
+    expect(wrapper.find('.change-preview').attributes()).toMatchObject({ role: 'region', tabindex: '0', 'aria-label': 'Suggested JSON changes' });
+    expect(wrapper.find('.diff-removed .diff-marker').text()).toBe('-');
+    expect(wrapper.find('.diff-added .diff-marker').text()).toBe('+');
+    expect(wrapper.find('.diff-removed .diff-sr').text()).toBe('Removed:');
+    expect(wrapper.find('.diff-added .diff-sr').text()).toBe('Added:');
+    expect(wrapper.findAll('.diff-added .diff-number').map(number => number.text())).toEqual(['', '2']);
+    expect(wrapper.findAll('.diff-removed .diff-number').map(number => number.text())).toEqual(['2', '']);
+    expect(wrapper.find('.diff-added .json-key').text()).toBe('"unit":');
+    expect(wrapper.find('script').exists()).toBe(false);
+    expect(wrapper.find('.diff-added .json-string').text()).toContain('<script>');
+  });
+
   it('renders safe CommonMark and resolves links and images against the source document', async () => {
     const wrapper = mount(CatalogMarkdown, { props: { baseHref: 'https://example.com/data/collection.json',
       text: '# Heading\n\n**Strong** and *emphasis* with `code`.\n\n- First\n- Second\n\n> Quoted\n\n```json\n{"data": true}\n```\n\n[Guide](../guide.md) ![Map](map.png)\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) ![bad](data:image/png;base64,AAAA)' } });

@@ -15,6 +15,8 @@
     "@lucide/vue": "^1.41.0",
     "@observatory/blur-halo": "workspace:*",
     "@observatory/data": "workspace:*",
+    "diff": "^9.0.0",
+    "fast-json-patch": "^3.1.1",
     "markdown-it": "^15.0.2",
     "naive-ui": "^2.45.3",
     "ol": "^10.10.0",

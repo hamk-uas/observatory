@@ -158,6 +158,12 @@ The browser consumes the compact generated
 [observatory-variable-hints.json](packages/data/src/observatory-variable-hints.json)
 through the metadata linter; these reviews currently affect scan hints only.
 
+The browser presents proposed metadata edits as contextual JSON diffs with line
+numbers, syntax highlighting, `+`/`-` indicators, and distinct addition/removal
+colors and border styles. Conditional alternatives retain their provider-confirmation
+warnings. Previews never modify catalog data. Audit exports retain machine-readable
+JSON Patch operations; only their browser presentation changes.
+
 To regenerate, prepare the local catalog mirror under `temp/hiket-stac/` and the
 CF v95 XML at `temp/cf-standard-name-table-v95.xml`, then run:
 
