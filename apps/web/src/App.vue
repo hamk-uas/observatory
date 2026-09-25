@@ -155,7 +155,7 @@ const navItems: NavItem[] = [
 </script>
 
 <template>
-  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer', 'app-series': route.name === 'data-viewer' && route.params.thematicId === 'national-carbon-balance' }">
+  <div class="app" :class="{ 'app-viewer': route.name === 'data-viewer' || route.name === 'viewer', 'app-series': route.name === 'viewer' || route.name === 'data-viewer' && route.params.thematicId === 'national-carbon-balance' }">
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">
         <img class="brand-mark" :src="assetHref('/images/hiket-frieze-with-baseline.svg')" alt="" aria-hidden="true" />

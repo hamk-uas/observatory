@@ -345,7 +345,9 @@ export class DataCollection extends DataCatalogLike<STACCollection> {
     readonly #properties: DataProperties;
 
     constructor(stac: STACCollection) {
-        const properties = inheritProperties(stac.properties);
+        const defaults = Object.fromEntries(['table:columns', 'cube:variables', 'cube:dimensions', 'item_assets']
+            .filter(key => stac.raw[key] !== undefined).map(key => [key, stac.raw[key]]));
+        const properties = inheritProperties(stac.properties, defaults);
         super(stac, properties);
         this.#properties = properties;
     }

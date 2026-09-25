@@ -2,7 +2,7 @@ export const locales = ['en', 'fi', 'sv'] as const;
 export type Locale = (typeof locales)[number];
 
 export const routePaths = {
-  home: '/', catalog: '/catalog/', data: '/data/', 'data-viewer': '/data/:thematicId/',
+  home: '/', catalog: '/catalog/', data: '/data/', 'data-viewer': '/data/:thematicId/', viewer: '/viewer/',
 } as const;
 export const routeRoots = [...new Set(Object.values(routePaths).map(path => path.split('/')[1]).filter(Boolean))];
 

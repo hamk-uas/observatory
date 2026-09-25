@@ -1,0 +1,107 @@
+import { buildDataFrom, DataCollection, DataFeature, resolveS3Href } from '@observatory/data';
+import type { ChunkVariable, CSVDocument, CSVSampling } from '@observatory/data/ndarray';
+import { ndarray } from './ndarray';
+
+export interface InspectedCSV {
+  key: string;
+  document: CSVDocument;
+  loadDocument: typeof import('@observatory/data/ndarray').readCSVDocument;
+  variables: readonly ChunkVariable[];
+  sampling: CSVSampling;
+  warnings: string[];
+}
+
+let remembered: { feature: DataFeature; inspection?: Promise<InspectedCSV>; controller: AbortController } | undefined;
+
+export function rememberFeature(feature: DataFeature) {
+  if (remembered?.feature.href === feature.href) return;
+  remembered?.controller.abort();
+  remembered = { feature, controller: new AbortController() };
+}
+
+export function forgetFeature(href: string) {
+  if (remembered?.feature.href !== href) return;
+  remembered.controller.abort();
+  remembered = undefined;
+}
+
+export async function loadViewerFeature(href: string, collectionHref?: string, signal?: AbortSignal): Promise<DataFeature> {
+  if (remembered?.feature.href === href) return remembered.feature;
+  const component = await buildDataFrom(href);
+  if (!(component instanceof DataFeature)) throw new Error('Select a STAC Item to open the data viewer.');
+  let feature = component;
+  const links = feature.stac.raw.links;
+  const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
+  const parent = collectionHref ?? parentLink?.href;
+  if (parent) {
+    const collection = await buildDataFrom(new URL(parent, feature.href).href);
+    if (collection instanceof DataCollection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
+  }
+  signal?.throwIfAborted();
+  rememberFeature(feature);
+  return feature;
+}
+
+export function assetMetadata(feature: DataFeature, key: string) {
+  const templates = feature.effectiveProperties.item_assets as Record<string, Record<string, unknown>> | undefined;
+  const asset = feature.dataAssets.find(candidate => candidate.key === key);
+  return { ...feature.effectiveProperties, ...templates?.[key], ...asset?.ownProperties };
+}
+
+export function csvAssets(feature: DataFeature) {
+  return feature.dataAssets.filter(asset => /^text\/csv(?:;|$)/i.test(String(assetMetadata(feature, asset.key).type ?? '')))
+    .sort((left, right) => String(assetMetadata(feature, left.key).start_datetime).localeCompare(String(assetMetadata(feature, right.key).start_datetime)));
+}
+
+export function inspectFeatureCSV(feature: DataFeature): Promise<InspectedCSV> {
+  rememberFeature(feature);
+  const entry = remembered!;
+  if (entry.inspection) return entry.inspection;
+  entry.inspection = (async (): Promise<InspectedCSV> => {
+    const api = await ndarray();
+    const asset = csvAssets(feature)[0];
+    if (!asset) throw new Error('This viewer currently supports time-chunked CSV assets. Zarr and raster adapters are not connected yet.');
+    const documents = new Map<string, Promise<CSVDocument>>();
+    const loadDocument: InspectedCSV['loadDocument'] = (href, options) => {
+      let pending = documents.get(href);
+      if (!pending) {
+        pending = api.readCSVDocument(href, { ...options, signal: entry.controller.signal }).catch(error => { documents.delete(href); throw error; });
+        documents.set(href, pending);
+      }
+      return pending;
+    };
+    const document = await loadDocument(resolveS3Href(asset.href, 'https://lake.fmi.fi'), { signal: entry.controller.signal });
+    const advertised = api.listFeatureVariables(feature);
+    const warnings: string[] = [];
+    const startColumn = document.header.find(name => name === 'TIMESTAMP_START')
+      ?? advertised.find(variable => variable.metadata?.['obs:role'] === 'time' && document.header.includes(variable.name))?.name
+      ?? document.header.find(name => /^(time|timestamp|datetime)$/i.test(name)) ?? document.header[0]!;
+    const endColumn = document.header.includes('TIMESTAMP_END') ? 'TIMESTAMP_END' : undefined;
+    const first = document.rows.find(row => row[document.header.indexOf(startColumn)]?.trim());
+    const stamp = first?.[document.header.indexOf(startColumn)]?.trim() ?? '';
+    const timestampFormat = /^\d{12}$/.test(stamp) ? 'yyyyMMddHHmm' : 'iso8601';
+    const dimensions = assetMetadata(feature, asset.key)['cube:dimensions'];
+    const temporal = dimensions && typeof dimensions === 'object' ? Object.values(dimensions).find(value => value?.type === 'temporal') : undefined;
+    const duration = typeof temporal?.step === 'string' ? /^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(temporal.step) : null;
+    let periodMilliseconds = duration ? (Number(duration[1] ?? 0) * 3600 + Number(duration[2] ?? 0) * 60 + Number(duration[3] ?? 0)) * 1000 : 0;
+    if (!periodMilliseconds && endColumn && first) {
+      const parse = (value: string) => timestampFormat === 'yyyyMMddHHmm'
+        ? Date.parse(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T${value.slice(8, 10)}:${value.slice(10, 12)}:00Z`)
+        : Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : `${value}Z`);
+      periodMilliseconds = parse(first[document.header.indexOf(endColumn)]!) - parse(stamp);
+      if (periodMilliseconds > 0) warnings.push('Sampling period is taken from the first timestamp interval; every loaded row is checked against it. Verify the sampling settings.');
+    }
+    if (!Number.isSafeInteger(periodMilliseconds) || periodMilliseconds <= 0) {
+      periodMilliseconds = 0;
+      warnings.push('Sampling period is not defined. Enter the period before loading data.');
+    }
+    if (timestampFormat === 'yyyyMMddHHmm' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(stamp)) warnings.push('CSV timestamps have no timezone; UTC is assumed. Confirm the source timezone before interpreting results.');
+    if (advertised.some(variable => !document.header.includes(variable.name))) warnings.push('CSV headers differ from the catalog metadata. Actual column names are shown; no aliases or quality-code meanings have been inferred.');
+    const variables = document.header.filter(name => name !== startColumn && name !== endColumn).map(name => {
+      const metadata = advertised.find(variable => variable.name === name);
+      return metadata ?? { name };
+    });
+    return { key: asset.key, document, loadDocument, variables, sampling: { startColumn, endColumn, timestampFormat, periodMilliseconds }, warnings };
+  })().catch(error => { if (remembered === entry) entry.inspection = undefined; throw error; });
+  return entry.inspection;
+}

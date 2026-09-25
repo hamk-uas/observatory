@@ -7,5 +7,9 @@ export function resolveS3Href(href: string, endpoint: string): string {
     if (!match) return href;
     const [, bucket, key] = match;
     const base = endpoint.endsWith('/') ? endpoint : `${endpoint}/`;
-    return new URL(`${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`, base).toString();
+    const encodedKey = key.split('/').map(segment => {
+        try { return encodeURIComponent(decodeURIComponent(segment)); }
+        catch { return encodeURIComponent(segment); }
+    }).join('/');
+    return new URL(`${bucket}/${encodedKey}`, base).toString();
 }

@@ -22,7 +22,7 @@ describe('deployment configuration', () => {
   });
 
   it('only emits active static routes', () => {
-    expect(staticRouteDirs(thematics.map(thematic => thematic.id))).toEqual(['catalog', 'data', ...thematics.map(thematic => `data/${thematic.id}`)]);
+    expect(staticRouteDirs(thematics.map(thematic => thematic.id))).toEqual(['catalog', 'data', 'viewer', ...thematics.map(thematic => `data/${thematic.id}`)]);
   });
 
   it('renders partner labels and dismisses the filtered header menu after selection', async () => {

@@ -5,6 +5,8 @@ import Map from 'ol/Map';
 import View from 'ol/View';
 import Feature from 'ol/Feature';
 import Attribution from 'ol/control/Attribution';
+import Zoom from 'ol/control/Zoom';
+import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
@@ -13,7 +15,7 @@ import { Circle, Fill, Stroke, Style } from 'ol/style';
 import { mapGeometryKey, spatialFrame, spatialGeometries } from '../catalog/spatial';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 
-const props = defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown }[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string }>();
+const props = defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown }[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[] }>();
 const emit = defineEmits<{ select: [keys: string[]] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -61,8 +63,8 @@ function update() {
       target: target.value,
       view: new View({ projection: 'EPSG:4326', constrainResolution: true, maxZoom: 10 }),
       pixelRatio: 1,
-      interactions: [],
-      controls: [new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' })],
+      interactions: props.interactive ? defaultInteractions() : [],
+      controls: [new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' }), ...(props.interactive ? [new Zoom()] : [])],
       layers: [
         new TileLayer({ source: basemap, preload: 0 }),
         new VectorLayer({
@@ -101,11 +103,12 @@ function update() {
   })));
   target.value.style.cursor = '';
   const extent = transformExtent(frame.extent, 'EPSG:4326', frame.projection, 16);
-  if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: [18, 24, 18, 24], maxZoom: 8, nearest: false });
+  if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
   dirty = false;
 }
 
 watch(() => props.selectedKeys, () => vectors.changed());
+watch(() => props.padding, () => { dirty = true; update(); });
 
 watch(shapes, () => {
   dirty = true;
@@ -133,11 +136,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-show="shapes.length" ref="target" class="catalog-map" role="group" :aria-label="label" />
+  <div v-show="shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" />
 </template>
 
 <style scoped>
 .catalog-map { width: 100%; max-width: 24rem; height: 16rem; min-width: 0; overflow: hidden; border-radius: var(--radius-sm, 4px); background: #020615; }
+.interactive-map { max-width: none; height: 100%; border-radius: 0; }
+.interactive-map :deep(.ol-zoom) { top: auto; bottom: 4rem; }
 .catalog-map :deep(.catalog-footprints) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 65%)); }
 .catalog-map :deep(.ol-attribution) { max-width: calc(100% - 1rem); background: rgb(2 6 21 / 75%); border-radius: 4px; }
 .catalog-map :deep(.ol-attribution button) { color: #d7f0c7; background: transparent; cursor: pointer; }

@@ -36,6 +36,7 @@
     "clean": "rimraf dist"
   },
   "devDependencies": {
+    "@types/papaparse": "^5.5.2",
     "fast-xml-parser": "^5.11.1",
     "typedoc": "^0.28.20"
   },
@@ -46,6 +47,7 @@
     "ajv-formats-draft2019": "^1.6.1",
     "geotiff": "^3.0.5",
     "h5wasm": "^0.10.3",
-    "jsonpointer": "^5.0.1"
+    "jsonpointer": "^5.0.1",
+    "papaparse": "^5.7.0"
   }
 }

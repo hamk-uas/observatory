@@ -59,6 +59,7 @@ export const STAC_LINT_RULES = {
     'providers-host-order': { severity: 'hint', title: 'Provider host role misplaced' },
     'root-link-mismatch': { severity: 'hint', title: 'root link leaves the catalog tree' },
     'root-link-missing': { severity: 'hint', title: 'No root link' },
+    'sampling-metadata': { severity: 'hint', title: 'CSV sampling grid is not explicit' },
     'stac-version-outdated': { severity: 'hint', title: 'Older STAC version' },
     'text-encoding': { severity: 'hint', title: 'Text encoding or whitespace problem' },
     'timestamp-without-offset': { severity: 'hint', title: 'Timestamp without time zone' },

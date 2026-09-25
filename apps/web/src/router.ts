@@ -9,6 +9,7 @@ export const router = createRouter({
     { component: () => import('./views/CatalogBrowserView.vue'), name: 'catalog', path: routePaths.catalog },
     { component: () => import('./views/DataView.vue'), name: 'data', path: routePaths.data },
     { component: () => import('./views/DataViewerView.vue'), name: 'data-viewer', path: routePaths['data-viewer'] },
+    { component: () => import('./views/FeatureViewerView.vue'), name: 'viewer', path: routePaths.viewer },
     { path: '/:pathMatch(.*)*', redirect: { name: 'data' } },
   ],
   scrollBehavior() {

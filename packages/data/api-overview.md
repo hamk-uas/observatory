@@ -1,6 +1,134 @@
 # @observatory/data at a glance
 
-This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The [`@observatory/data/ndarray`](modules/ndarray.html) subpath adds in-memory N-dimensional array loading (NetCDF4) backed by jax-js wasm buffers.
+This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The [`@observatory/data/ndarray`](modules/ndarray.html) subpath adds N-dimensional array loading and lazy, time-chunked CSV cubes backed by jax-js-nonconsuming wasm buffers.
+
+## Lazy Feature Data
+
+`listFeatureVariables(feature)` discovers variables without fetching data. Collection-level
+`table:columns`, `cube:variables`, `cube:dimensions` and `item_assets` defaults flow to Items
+loaded through `DataCollection.itemNodes`. Item values override defaults; asset definitions
+and asset-local metadata override feature defaults. Loading an Item directly does not fetch
+its collection automatically: navigate through the collection or supply reviewed metadata.
+Raw STAC documents and extension declarations are never rewritten by this inheritance.
+
+`createCSVFeatureCube(feature, options)` creates a lazy session. Its `sources` are sorted,
+non-overlapping, half-open time chunks; monthly chunks can have different sample counts.
+Sampling period and timestamp column/format are explicit decoder settings. Missing timezones
+default to UTC with a warning through `onWarning` (or `console.warn` when no callback is supplied).
+The caller must confirm that asset coverage
+starts at the intended sampling-grid origin, or supply an `interval` override. `assetEnd`
+distinguishes inclusive sample coverage from an exclusive interval boundary. With inclusive
+coverage, a month ending at 23:59:59 includes the last half-hour slot, not a sample at 23:59:59.
+
+```ts
+import type { DataFeature } from '@observatory/data';
+import { resolveS3Href } from '@observatory/data';
+import {
+	createCSVFeatureCube,
+	type CSVFeatureCubeOptions,
+	type LoadedDataChunk,
+} from '@observatory/data/ndarray';
+
+async function readSeries(
+	feature: DataFeature,
+	names: readonly string[],
+	reviewedOptions: CSVFeatureCubeOptions,
+	onChunk: (chunk: LoadedDataChunk) => Promise<void>,
+	signal?: AbortSignal,
+) {
+	const cube = createCSVFeatureCube(feature, {
+		...reviewedOptions,
+		resolveHref: href => resolveS3Href(href, 'https://lake.fmi.fi'),
+		concurrency: 3,
+	});
+	try {
+		for await (const event of cube.stream({ variables: names, signal })) {
+			if (event.status === 'error') throw event.error;
+			await onChunk(event.chunk);
+		}
+	} finally {
+		cube.dispose();
+	}
+}
+```
+
+For a verified half-hourly compact timestamp source, settings can be
+`{ startColumn: 'TIMESTAMP_START', endColumn: 'TIMESTAMP_END', timestampFormat: 'yyyyMMddHHmm',
+periodMilliseconds: 1800000 }`. The missing offset assumes UTC and emits a warning. Supply
+`timezoneOffsetMinutes: 0` for confirmed UTC. Fixed offsets are minutes east of UTC; local
+timestamps with DST ambiguities need normalization or a different decoder. Explicit offsets
+in ISO timestamps take precedence; offset-free ISO timestamps use the configured offset or UTC.
+Offset-free asset coverage also assumes UTC with a warning.
+
+`readCSVDocument(href, options)` exposes a parsed header and rows for column inspection. Pass
+an inspected document via the feature cube's `documents` map (asset key to document), or supply
+`loadDocument` to share parsed documents across cube configurations. A custom document loader
+owns its cache and cancellation policy; clear it when the feature session ends. Array creation
+remains lazy even when the document has already been inspected.
+
+### Loading And Ownership
+
+- `readChunk(id, names, signal?)` returns the selected arrays and explicitly linked companions.
+	`chunk.measurements.get(name).related` keeps each companion's relationship metadata alongside
+	its array. Links come from `obs:related` or reviewed `variables` overrides, never suffix guesses.
+	Category meanings remain in the cube's variable metadata; quality filtering is not automatic.
+- Concurrent readers share one fetch/parse per source and one jax array per requested variable.
+	Other numeric columns are not uploaded. The CSV parser handles quoted fields; invalid row widths,
+	duplicate headers/timestamps, off-grid samples and invalid numeric values are explicit errors.
+- Regular time slots absent from a CSV, empty numeric cells and declared `nodata`/`_FillValue`
+	values become `NaN`. A row with no timestamp cannot be placed; it is skipped and counted in
+	`missing_timestamp_rows`. Blank or absent quality values become `NaN` too, not a valid flag.
+- `stream` yields complete chunks in completion order for incremental chart updates. Range filters
+	select overlapping chunks; they do not crop arrays. Sort by `source.start` or time coordinates
+	when joining results. Asset failures yield explicit error events and are retryable; they must
+	not be confused with missing samples. There is no row-by-row streaming within a file yet.
+- Each chunk has a `time` coordinate in Unix milliseconds. CSV variables have shape `[time]`:
+	point-location spatial dimensions are collapsed, and geometry stays on the source feature.
+	Missing entire asset intervals remain manifest gaps; no nonexistent files are synthesized.
+- Returned arrays are borrowed from the cube. Do not dispose them individually. Use
+	`releaseChunk(id)` after all consumers release their references to evict a completed month;
+	in-flight eviction is rejected and the next access deliberately reloads it. Session caches
+	otherwise persist until `dispose()`, which aborts work and releases arrays and parsed data.
+- Cancelling a caller stops that caller's wait/iteration, not a fetch shared with another caller.
+	Already-started work can populate the session cache. Dispose the session to cancel all work.
+	Breaking an iterator stops new scheduling. Default concurrency is three asset opens; adapters
+	that perform additional requests while materializing variables must bound those requests too.
+- CSV limits default to 32 MiB per file and one million samples per chunk. Override deliberately.
+	The parser currently runs on the calling thread and supports numeric variables on regular,
+	fixed-duration Gregorian time grids. Categorical strings, irregular grids and calendar-month
+	periods require further adapters. Missing data roles, headers or coverage produce errors.
+
+### Metadata And Viewer
+
+The `sampling-metadata` STAC scan rule recommends Datacube temporal `extent` and ISO-duration
+`step` (`PT30M` for confirmed half-hourly data), with explicit timestamp encoding, timezone and
+interval-label semantics. This is a conditional recommendation, not a fabricated Observatory
+field. Decoder options remain explicit; metadata descriptions are not executable configuration.
+
+The downloaded January Hyytiälä CSV has `TIMESTAMP_START`, `TIMESTAMP_END`, `NEE` and `NEE_QC`,
+among other fields; its headers differ from the collection's advertised column set. The engine
+does not silently alias them. Use reviewed variable overrides until the provider metadata matches
+the file. A mechanical check loaded 1,488 samples and shared NEE/NEE_QC arrays from one read;
+it does not establish the timezone or the scientific meaning of the quality codes.
+
+`LazyDataCube` and `ChunkDecoder` are format-independent. Future NetCDF/Zarr adapters can return
+the same labelled arrays, keep internal range/chunk caches, and share the session's selection,
+companion, cancellation and ownership contracts. Existing NetCDF/GeoTIFF loaders remain available;
+Zarr support is not implemented. The demo's `/viewer/` route now uses feature geometry,
+`listFeatureVariables` and `stream` to populate per-variable charts as months arrive, in the
+same draggable overlay layout as the national carbon-balance view. The STAC Browser offers
+inherited-variable checkboxes and an explicit CSV-column verification action. Verification
+and loading share parsed data. Direct viewer links reload collection metadata when linked.
+
+This first generic viewer is CSV-only; raster and Zarr adapters are not connected to it.
+Sampling settings, inclusive/exclusive coverage and explicit quality-column associations are
+editable. When a Datacube step is absent, the UI can propose the first row's start/end interval
+with a warning; every decoded row must agree. Without a usable interval it requires user input.
+The default range is the first three months. Date ranges, variable selections and retries share
+the active cube; changing sampling/quality settings rebuilds arrays but reuses parsed documents.
+Leaving the viewer disposes arrays and releases its document cache. Quality codes remain raw:
+no quality filtering or scientific interpretation is silently applied. CSV downloads contain
+loaded samples, not an assertion that the selected period is complete.
 
 ## Functions
 

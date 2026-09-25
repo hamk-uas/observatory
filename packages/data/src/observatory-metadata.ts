@@ -178,6 +178,33 @@ export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintF
         if (!isRecord(doc[group])) continue;
         for (const [key, asset] of Object.entries(doc[group])) if (isRecord(asset)) checkContainer(asset, `/${group}/${pointer(key)}`);
     }
+    if (isRecord(doc.assets)) {
+        const incomplete = Object.entries(doc.assets).filter(([, asset]) => {
+            if (!isRecord(asset) || typeof asset.type !== 'string' || !/^text\/csv(?:;|$)/i.test(asset.type)) return false;
+            const dimensions = asset['cube:dimensions'];
+            return !isRecord(dimensions) || !Object.values(dimensions).some(dimension => isRecord(dimension) && dimension.type === 'temporal'
+                && Array.isArray(dimension.extent) && typeof dimension.extent[0] === 'string'
+                && (typeof dimension.step === 'string' || dimension.step === null));
+        });
+        const first = incomplete[0];
+        if (first && isRecord(first[1])) {
+            const [key, asset] = first;
+            const start = asset.start_datetime;
+            const knownHalfHourly = doc.id === 'Hyytiala_2_flux';
+            const candidate = knownHalfHourly && typeof start === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(start)
+                && Number.isFinite(Date.parse(start)) && asset['cube:dimensions'] === undefined
+                ? ` Conditional example for this half-hourly source, only after confirming that asset coverage starts at the first sample and compact TIMESTAMP_START values use UTC. Replace the open upper bound with the last sample-start coordinate when known:${json({
+                    'cube:dimensions': { time: { type: 'temporal', extent: [start, null], step: 'PT30M',
+                        description: 'Sample interval starts in UTC, decoded from TIMESTAMP_START (yyyyMMddHHmm). TIMESTAMP_END marks the exclusive end of each half-hour interval.' } },
+                })}` : '';
+            findings.push({ code: 'sampling-metadata', severity: 'hint', path: `/assets/${pointer(key)}`,
+                message: `${incomplete.length} CSV asset(s) lack an explicit sampling start or period.`,
+                recommendation: 'Describe the time grid for each asset with `cube:dimensions`: a temporal dimension whose `extent` contains the first and last sample coordinates and whose `step` is the sampling period as an ISO 8601 duration (for verified half-hourly data, `PT30M`). Use `step: null` for genuinely irregular sampling, not merely missing rows. Declare `https://stac-extensions.github.io/datacube/v2.3.0/schema.json` when adopting these fields, or retain an already applicable Datacube declaration. Preserve existing dimensions. '
+                    + 'Confirm the source timestamp column, encoding, timezone, and whether timestamps label interval starts or ends; record these in the dimension description and supply the same explicit decoder settings. Do not derive cadence from monthly filenames. The viewer assumes UTC with a warning when no timezone is specified; this fallback does not establish the source timezone. Asset `start_datetime`/`end_datetime` describe coverage, not necessarily first/last sample coordinates. An inclusive month-end at 23:59:59 is not a half-hour sample. For a declared regular grid, missing timestamps become NaN for measurements and companions; failed files remain errors. Declare Table column roles and `obs:related` quality/processing companions separately, using the Observatory extension only for its supported fields. Confirm actual CSV headers against inherited column metadata before loading.' + candidate,
+                links: [{ title: 'Datacube temporal dimensions', href: 'https://github.com/stac-extensions/datacube/blob/v2.3.0/README.md#temporal-dimension-object' }],
+            });
+        }
+    }
     const declarations = Array.isArray(doc.stac_extensions) ? doc.stac_extensions : [];
     const missing = [...needed].filter(uri => !declarations.some(value => typeof value === 'string' && value.replace(/#$/, '') === uri))
         .filter(uri => uri !== TABLE_URI || !declarations.some(value => typeof value === 'string' && /^https:\/\/stac-extensions\.github\.io\/table\//.test(value)));

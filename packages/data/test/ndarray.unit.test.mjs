@@ -1,3 +1,220 @@
+test('S3 resolution accepts already-encoded asset URLs without double encoding', async () => {
+  const { resolveS3Href } = await import('../dist/index.js');
+  const raw = 's3://bucket/Hyyti\u00e4l\u00e4/flux data.csv';
+  const expected = 'https://lake.fmi.fi/bucket/Hyyti%C3%A4l%C3%A4/flux%20data.csv';
+  assert.equal(resolveS3Href(raw, 'https://lake.fmi.fi'), expected);
+  assert.equal(resolveS3Href(new URL(raw).href, 'https://lake.fmi.fi'), expected);
+});
+
+test('CSV timestamps default to UTC with one warning, while explicit offsets remain authoritative', async () => {
+  const { createCSVDecoder } = await import('../dist/ndarray.js');
+  for (const [timestampFormat, labels, expectedWarnings] of [
+    ['yyyyMMddHHmm', ['202001010000', '202001010030'], 1],
+    ['iso8601', ['2020-01-01T00:00:00', '2020-01-01T00:30:00'], 1],
+    ['iso8601', ['2020-01-01T02:00:00+02:00', '2020-01-01T02:30:00+02:00'], 0],
+  ]) {
+    const warnings = [];
+    const decoder = createCSVDecoder({ variables: [{ name: 'flux' }], onWarning: message => warnings.push(message),
+      sampling: { startColumn: 'time', timestampFormat, periodMilliseconds: 1800000 } });
+    const start = Date.parse('2020-01-01T00:00:00Z');
+    const chunk = await decoder.open({ id: 'month', href: 'https://example.org/data.csv', start, end: start + 3600000 },
+      { signal: new AbortController().signal, fetch: async () => new Response(`time,flux\n${labels[0]},1\n${labels[1]},2`) });
+    const array = await chunk.readVariable('flux');
+    assert.deepEqual([...await array.toTypedArray()], [1, 2]);
+    assert.equal(warnings.length, expectedWarnings);
+    if (expectedWarnings) assert.match(warnings[0], /UTC is assumed/);
+    array.dispose(); chunk.dispose();
+  }
+});
+
+test('lazy cube cancellation is per caller and disposal releases arrays after shared work', async () => {
+  const { LazyDataCube, createDataArray } = await import('../dist/ndarray.js');
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let sharedSignal;
+  let opens = 0;
+  let releases = 0;
+  const cube = new LazyDataCube({ sources: [{ id: 'one', href: 'https://example.org/one.csv', start: 0, end: 1 }], variables: [{ name: 'value' }],
+    decoder: { async open(source, { signal }) { opens++; sharedSignal = signal; started.resolve(); await finish.promise;
+      return { async readVariable(name) { return createDataArray({ name, dims: ['time'], shape: [1], values: new Float64Array([7]) }); }, dispose() { releases++; } }; } },
+  });
+  const controller = new AbortController();
+  const cancelled = cube.readChunk('one', ['value'], controller.signal);
+  const survivor = cube.readChunk('one', ['value']);
+  await started.promise;
+  await assert.rejects(cube.releaseChunk('one'), /still loading/);
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.equal(sharedSignal.aborted, false);
+  finish.resolve();
+  assert.deepEqual([...await (await survivor).variables.get('value').toTypedArray()], [7]);
+  assert.equal(opens, 1);
+  await cube.releaseChunk('one');
+  assert.equal(releases, 1);
+  await cube.readChunk('one', ['value']);
+  assert.equal(opens, 2);
+  cube.dispose(); cube.dispose();
+  await Promise.resolve();
+  assert.equal(releases, 2);
+  assert.equal(sharedSignal.aborted, true);
+});
+
+test('lazy chunk streams yield completion order, share work and retry failed opens', async () => {
+  const { LazyDataCube, createDataArray } = await import('../dist/ndarray.js');
+  const slowStarted = Promise.withResolvers();
+  const releaseSlow = Promise.withResolvers();
+  const attempts = new Map();
+  let active = 0;
+  let peak = 0;
+  const cube = new LazyDataCube({ concurrency: 2,
+    sources: ['slow', 'fast', 'retry'].map((id, index) => ({ id, href: `https://example.org/${id}`, start: index, end: index + 1 })),
+    variables: [{ name: 'value' }], decoder: { async open(source) {
+      const attempt = (attempts.get(source.id) ?? 0) + 1;
+      attempts.set(source.id, attempt);
+      active++; peak = Math.max(peak, active);
+      try {
+        if (source.id === 'slow') { slowStarted.resolve(); await releaseSlow.promise; }
+        if (source.id === 'retry' && attempt === 1) throw new Error('temporary fetch failure');
+        return { readVariable: name => createDataArray({ name, dims: ['time'], shape: [1], values: new Float64Array([source.start]) }) };
+      } finally { active--; }
+    } },
+  });
+  try {
+    const stream = cube.stream({ variables: ['value'] });
+    const first = await stream.next();
+    await slowStarted.promise;
+    assert.equal(first.value.chunk.source.id, 'fast');
+    assert.equal(attempts.has('retry'), false);
+    const failed = await stream.next();
+    assert.equal(failed.value.status, 'error');
+    assert.equal(failed.value.source.id, 'retry');
+    const recovered = await cube.readChunk('retry', ['value']);
+    assert.equal(recovered.source.id, 'retry');
+    releaseSlow.resolve();
+    assert.equal((await stream.next()).value.chunk.source.id, 'slow');
+    assert.equal((await stream.next()).done, true);
+    assert.equal(attempts.get('slow'), 1);
+    assert.equal(attempts.get('fast'), 1);
+    assert.equal(attempts.get('retry'), 2);
+    assert.ok(peak <= 2);
+  } finally { releaseSlow.resolve(); cube.dispose(); }
+});
+
+test('disposing a cube during decoding rejects readers and closes late decoded resources', async () => {
+  const { LazyDataCube } = await import('../dist/ndarray.js');
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const cube = new LazyDataCube({ sources: [{ id: 'one', href: 'https://example.org/one', start: 0, end: 1 }], variables: [{ name: 'value' }],
+    decoder: { async open() { started.resolve(); await finish.promise; return { readVariable() { throw new Error('must not allocate'); }, dispose() { closed.resolve(); } }; } },
+  });
+  const pending = cube.readChunk('one', ['value']);
+  await started.promise;
+  cube.dispose();
+  await assert.rejects(pending, { name: 'AbortError' });
+  finish.resolve();
+  await closed.promise;
+});
+
+test('CSV chunk failures are explicit and do not poison retries', async () => {
+  const { LazyDataCube, createCSVDecoder } = await import('../dist/ndarray.js');
+  const start = Date.parse('2020-01-01T00:00:00Z');
+  const variables = [{ name: 'value', metadata: { nodata: -9999 } }];
+  const invalid = [
+    ['time,value\n202001010000,1\n202001010000,2', /Duplicate timestamp/],
+    ['time,value\n202001010015,1', /off sampling grid/],
+    ['time,value\n202002300000,1', /Invalid calendar/],
+    ['time,value,value\n202001010000,1,2', /duplicate CSV headers/],
+    ['other,value\n202001010000,1', /Missing timestamp/],
+    ['time,value\n202001010000,1,extra', /row width/],
+    ['time,value\n202001010000,"unfinished', /Malformed CSV/],
+  ];
+  for (const [csv, error] of invalid) {
+    let calls = 0;
+    const cube = new LazyDataCube({ sources: [{ id: 'one', href: 'https://example.org/one.csv', start, end: start + 3600000 }], variables,
+      decoder: createCSVDecoder({ variables, sampling: { startColumn: 'time', timestampFormat: 'yyyyMMddHHmm', timezoneOffsetMinutes: 0, periodMilliseconds: 1800000 } }),
+      fetch: async () => new Response(++calls === 1 ? csv : 'time,value\n202001010000,-9999\n,123\n202001010030,2'),
+    });
+    try {
+      await assert.rejects(cube.readChunk('one', ['value']), error);
+      const result = await cube.readChunk('one', ['value']);
+      assert.equal(calls, 2);
+      assert.deepEqual([...await result.variables.get('value').toTypedArray()], [NaN, 2]);
+      assert.equal(result.variables.get('value').attrs.missing_timestamp_rows, 1);
+    } finally { cube.dispose(); }
+  }
+});
+
+test('feature CSV cubes use inherited metadata, variable-sized months and explicit coverage semantics', async () => {
+  const { DataFeature, STACFeature } = await import('../dist/index.js');
+  const { createCSVFeatureCube, listFeatureVariables } = await import('../dist/ndarray.js');
+  const feature = new DataFeature(new STACFeature({ id: 'station', sourceHref: 'https://example.org/item.json', properties: {}, assets: {
+    jan: { href: 'jan.csv', type: 'text/csv', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-31T23:59:59Z' },
+    feb: { href: 'feb.csv', roles: ['data'], start_datetime: '2020-02-01T00:00:00Z', end_datetime: '2020-02-29T23:59:59Z' },
+  } }), { 'table:columns': [{ name: 'flux', unit: 'mol', 'obs:related': [{ column: 'flag', relation: 'quality_flag' }] }, { name: 'flag' }],
+    item_assets: { feb: { type: 'text/csv' } } });
+  assert.deepEqual(listFeatureVariables(feature).map(variable => variable.name), ['flux', 'flag']);
+  const fetched = [];
+  const cube = createCSVFeatureCube(feature, { assetEnd: 'inclusive', concurrency: 1,
+    sampling: { startColumn: 'start', timestampFormat: 'iso8601', periodMilliseconds: 1800000 },
+    fetch: async href => { fetched.push(href); return new Response('start,flux,flag\n2020-02-01T00:00:00Z,5,0\n'); },
+  });
+  assert.equal(fetched.length, 0);
+  assert.equal((cube.sources[0].end - cube.sources[0].start) / 1800000, 31 * 48);
+  assert.equal((cube.sources[1].end - cube.sources[1].start) / 1800000, 29 * 48);
+  try {
+    const events = [];
+    for await (const event of cube.stream({ variables: ['flux'], start: Date.parse('2020-02-01T00:00:00Z') })) events.push(event);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].status, 'loaded');
+    assert.deepEqual(fetched, ['https://example.org/feb.csv']);
+    assert.equal(events[0].chunk.variables.get('flux').shape[0], 29 * 48);
+    assert.equal(events[0].chunk.measurements.get('flux').related[0].data.name, 'flag');
+  } finally { cube.dispose(); }
+});
+
+test('CSV chunks regularize gaps and construct requested measurement and quality arrays together', async () => {
+  const { LazyDataCube, createCSVDecoder } = await import('../dist/ndarray.js');
+  const start = Date.parse('2020-01-01T00:00:00Z');
+  const variables = [{ name: 'NEE', related: [{ column: 'NEE_QC', relation: 'quality_flag' }] }, { name: 'NEE_QC' }, { name: 'unused' }];
+  let fetches = 0;
+  const sampling = { startColumn: 'TIMESTAMP_START', endColumn: 'TIMESTAMP_END', timestampFormat: 'yyyyMMddHHmm', periodMilliseconds: 1800000, timezoneOffsetMinutes: 0 };
+  assert.throws(() => createCSVDecoder({ sampling: { ...sampling, timezoneOffsetMinutes: 900 }, variables }), /timezoneOffsetMinutes/);
+  const cube = new LazyDataCube({ variables, sources: [{ id: 'jan', href: 'https://example.org/jan.csv', start, end: start + 4 * 1800000 }],
+    decoder: createCSVDecoder({ sampling, variables }), fetch: async () => { fetches++; return new Response('TIMESTAMP_START,TIMESTAMP_END,NEE,NEE_QC,unused\n202001010000,202001010030,1,0,"unparsed,text"\n202001010100,202001010130,,2,no\n202001010130,202001010200,4,,no\n'); } });
+  try {
+    const [first, second] = await Promise.all([cube.readChunk('jan', ['NEE']), cube.readChunk('jan', ['NEE_QC'])]);
+    assert.equal(fetches, 1);
+    assert.deepEqual([...await first.variables.get('NEE').toTypedArray()], [1, NaN, NaN, 4]);
+    assert.deepEqual([...await second.variables.get('NEE_QC').toTypedArray()], [0, NaN, 2, NaN]);
+    assert.equal(first.variables.size, 2);
+    assert.equal(first.measurements.get('NEE').related[0].data, second.variables.get('NEE_QC'));
+    assert.deepEqual([...first.variables.get('NEE').coords.get('time').values], [start, start + 1800000, start + 3600000, start + 5400000]);
+    await assert.rejects(cube.readChunk('jan', ['unused']), /Non-numeric/);
+    assert.equal(fetches, 1);
+  } finally { cube.dispose(); }
+});
+
+test('lazy cubes share chunk decoding and companion arrays between concurrent readers', async () => {
+  const { LazyDataCube, createDataArray } = await import('../dist/ndarray.js');
+  let opens = 0;
+  const reads = [];
+  const cube = new LazyDataCube({ sources: [{ id: 'month', href: 'https://example.org/month.csv', start: 0, end: 3600000 }],
+    variables: [{ name: 'flux', related: [{ column: 'qc', relation: 'quality_flag' }] }, { name: 'qc' }],
+    decoder: { async open() { opens++; return { async readVariable(name) { reads.push(name); return createDataArray({ name, dims: ['time'], shape: [2], values: new Float64Array([1, 2]) }); } }; } },
+  });
+  assert.equal(opens, 0);
+  try {
+    const [first, second] = await Promise.all([cube.readChunk('month', ['flux']), cube.readChunk('month', ['qc'])]);
+    assert.equal(opens, 1);
+    assert.deepEqual(reads.sort(), ['flux', 'qc']);
+    assert.equal(first.measurements.get('flux').related[0].data, second.variables.get('qc'));
+    assert.deepEqual([...await first.variables.get('flux').toTypedArray()], [1, 2]);
+    await assert.rejects(cube.readChunk('month', ['missing']), /Unknown variable/);
+  } finally { cube.dispose(); }
+  await assert.rejects(cube.readChunk('month', ['flux']), /disposed/);
+});
+
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';

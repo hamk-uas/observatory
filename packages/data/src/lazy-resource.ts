@@ -5,6 +5,7 @@ export class LazyResource<T> {
     constructor(private readonly loader: () => Promise<T>) {}
 
     get loaded() { return this.#loaded; }
+    get loading() { return this.#promise !== undefined && !this.#loaded; }
 
     get(): Promise<T> {
         this.#promise ??= Promise.resolve().then(this.loader).then(value => {

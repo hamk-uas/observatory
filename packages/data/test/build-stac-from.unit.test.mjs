@@ -287,6 +287,38 @@ test('Observatory scan emits literal, idempotent, unit-guarded metadata patches'
   assert.deepEqual(patchesFrom(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata')), []);
 });
 
+test('data features inherit top-level collection column and dimension metadata without changing raw documents', async () => {
+  const { DataCollection, STACCollection } = await import('../dist/index.js');
+  const columns = [{ name: 'value', unit: 'K' }];
+  const dimensions = { time: { type: 'temporal', extent: [null, null], step: 'PT30M' } };
+  const collection = new DataCollection(new STACCollection(validCollection({ sourceHref: 'https://example.com/collection.json',
+    'table:columns': columns, 'cube:dimensions': dimensions, links: [{ rel: 'item', href: './item.json' }] })));
+  stubFetch({ 'https://example.com/item.json': validFeature() });
+  const feature = await collection.itemNodes[0].get();
+  assert.deepEqual(feature.effectiveProperties['table:columns'], columns);
+  assert.deepEqual(feature.effectiveProperties['cube:dimensions'], dimensions);
+  assert.equal(feature.ownProperties['table:columns'], undefined);
+  assert.equal(feature.stac.raw.properties['table:columns'], undefined);
+});
+
+test('CSV sampling hints describe start coordinates and period without inventing timezone metadata', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const doc = validFeature({ id: 'Hyytiala_2_flux', assets: { january: { href: 'data.csv', type: 'text/csv',
+    start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-31T23:59:59Z' } } });
+  const before = JSON.stringify(doc);
+  const hint = lintSTACDocument(doc).find(finding => finding.code === 'sampling-metadata');
+  assert.equal(hint.path, '/assets/january');
+  assert.match(hint.recommendation, /PT30M/);
+  assert.match(hint.recommendation, /only after confirming/);
+  assert.match(hint.recommendation, /TIMESTAMP_START/);
+  assert.match(hint.recommendation, /missing timestamps become NaN/);
+  assert.equal(JSON.stringify(doc), before);
+  doc.assets.january['cube:dimensions'] = { time: { type: 'temporal', extent: ['2020-01-01T00:00:00Z', null], step: 'PT30M' } };
+  assert.ok(!lintSTACDocument(doc).some(finding => finding.code === 'sampling-metadata'));
+  const unrelated = validFeature({ assets: { csv: { href: 'data.csv', type: 'text/csv' } } });
+  assert.ok(!lintSTACDocument(unrelated).find(finding => finding.code === 'sampling-metadata').recommendation.includes('```json'));
+});
+
 test('Datacube CF hints include conditional Observatory declaration guidance before publication', async () => {
   const { lintSTACDocument } = await import('../dist/metadata.js');
   const schema = JSON.parse(readFileSync(new URL('../../../schemas/observatory/schema.json', import.meta.url), 'utf8'));
@@ -987,7 +1019,7 @@ test('lint recommends standard counterparts for orphan fields and hints at bette
   assert.deepEqual(codes('/stac_version'), ['stac-version-outdated']);
   assert.ok(findings.every(finding => STAC_LINT_RULES[finding.code].severity === finding.severity));
   const allRules = [...findings, ...lintSTACDocument({ ...doc, links: [] })];
-  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).filter(code => !code.startsWith('variable-metadata')).sort());
+  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).filter(code => !code.startsWith('variable-metadata') && code !== 'sampling-metadata').sort());
   assert.ok(allRules.every(finding => finding.links?.length));
   assert.ok(byPath['/stac_extensions/0 extension-uri-invalid'].recommendation.includes('/schema.json'));
 
