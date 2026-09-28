@@ -58,15 +58,22 @@ it('plots signed totals, preserves gaps, and marks the selected year', async () 
   expect(Number(bars[1]!.attributes('y'))).toBeLessThan(140);
   expect(wrapper.find('[aria-pressed="true"]').text()).toContain('2024');
   expect(wrapper.findAll('[role="button"]')[2]!.attributes('aria-label')).toContain(messages.chart.missing);
-  expect(wrapper.find('svg').html()).not.toMatch(/(?:NaN|Infinity)/);
+  expect(wrapper.find('.chart-body svg').html()).not.toMatch(/(?:NaN|Infinity)/);
   expect(wrapper.find('.chart-description').text()).toBe(messages.chart.description);
-  expect(wrapper.find('svg').attributes('aria-describedby')).toBe(wrapper.find('.chart-description').attributes('id'));
+  expect(wrapper.find('.chart-body svg').attributes('aria-describedby')).toBe(wrapper.find('.chart-description').attributes('id'));
   await wrapper.setProps({ description: 'Description supplied by the dataset.' });
   expect(wrapper.find('.chart-description').text()).toBe('Description supplied by the dataset.');
   await wrapper.findAll('[role="button"]')[0]!.trigger('pointerenter');
   expect(wrapper.find('output').text()).toContain('-80');
-  await wrapper.find('svg').trigger('pointerleave');
+  await wrapper.find('.chart-body svg').trigger('pointerleave');
   expect(wrapper.find('output').text()).toContain('2024');
+  const plot = wrapper.get('.chart-body svg').element;
+  await wrapper.get('.chart-toggle').trigger('click');
+  expect(wrapper.get('.chart-toggle').attributes('aria-expanded')).toBe('false');
+  expect((wrapper.get('.chart-content').element as HTMLElement).style.display).toBe('none');
+  await wrapper.get('.chart-toggle').trigger('click');
+  expect(wrapper.get('.chart-toggle').attributes('aria-expanded')).toBe('true');
+  expect(wrapper.get('.chart-body svg').element).toBe(plot);
   wrapper.unmount();
 });
 
@@ -87,9 +94,9 @@ it('handles loading, retry, and an all-zero or missing series', async () => {
   const wrapper = mount(AnnualFluxChart, { props: { series: { ...series, status: 'loading' }, modelValue: '2024-01-01T00:00:00.000Z' } });
   expect(wrapper.find('[role="status"]').text()).toBe(messages.chart.loading);
   await wrapper.setProps({ series: { ...series, status: 'error' } });
-  await wrapper.find('button').trigger('click');
+  await wrapper.find('[role="alert"] button').trigger('click');
   expect(wrapper.emitted('retry')).toHaveLength(1);
   await wrapper.setProps({ series: { ...series, values: [0, NaN, 0, NaN] } });
-  expect(wrapper.find('svg').html()).not.toMatch(/(?:NaN|Infinity)/);
+  expect(wrapper.find('.chart-body svg').html()).not.toMatch(/(?:NaN|Infinity)/);
   wrapper.unmount();
 });

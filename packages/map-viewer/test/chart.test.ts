@@ -18,7 +18,7 @@ vi.mock('uplot', () => ({ default: class {
   posToVal(position: number) { return this.scales.x.min + position; }
   valToPos(value: number) { return value - this.scales.x.min; }
   valToIdx() { return 0; }
-  setData() {}
+  setData(data: uPlot.AlignedData) { if (data.length !== this.options.series.length) throw new Error('Series/data count mismatch'); }
   setSize() {}
   destroy() {}
 } }));
@@ -40,14 +40,43 @@ it('preserves the initial range through deferred scale hooks and synchronizes us
     await flushPromises();
     expect(plots).toHaveLength(2);
     for (const chart of wrapper.findAll('.series-chart')) expect(chart.attributes('data-range-end')).toBe(String(initial[1]));
+    const toggle = wrapper.get('.chart-toggle');
+    const host = wrapper.get('.plot').element;
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect((wrapper.get('.chart-content').element as HTMLElement).style.display).toBe('none');
+    expect(wrapper.findAll('.chart-toggle')[1]!.attributes('aria-expanded')).toBe('true');
     plots[0]!.setScale('x', { min: initial[0] / 1000 + 86400, max: initial[1] / 1000 - 86400 });
     await flushPromises();
     expect(plots[1]!.scales.x!.min).toBe(initial[0] / 1000 + 86400);
     expect(plots[1]!.scales.x!.max).toBe(initial[1] / 1000 - 86400);
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('.plot').element).toBe(host);
+    expect(plots).toHaveLength(2);
     plots[0]!.setCursor({ left: 100, top: 50 });
     await flushPromises();
     const charts = wrapper.findAll('.series-chart');
     expect(charts[0]!.attributes('data-cursor-time')).toBe(String(initial[0] + 86500000));
     expect(charts[1]!.attributes('data-cursor-time')).toBe(charts[0]!.attributes('data-cursor-time'));
+  } finally { wrapper.unmount(); }
+});
+
+it('rebuilds grouped series before setting data when a layer is removed or added', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const bounds = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2)] as const;
+  const chunks = [{ id: 'sample', start: bounds[0], end: bounds[1], time: new Float64Array([bounds[0]]), values: new Map([['flux', new Float64Array([1])]]), related: new Map<string, string[]>() }];
+  const series = ['first', 'second'].map((id, order) => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit: order ? 'mmol' : 'mol' } }, sourceTitle: id, chunks, order }));
+  const wrapper = mount(TimeSeriesChart, { props: { variable: series[0]!.definition, chunks, series, bounds, range: bounds } });
+  try {
+    await flushPromises();
+    await wrapper.setProps({ series: series.slice(0, 1) });
+    await flushPromises();
+    expect(wrapper.find('.series-legend').exists()).toBe(false);
+    await wrapper.setProps({ series: [...series].reverse() });
+    await flushPromises();
+    expect(wrapper.find('.series-legend li').text()).toContain('second');
+    expect(plots).toHaveLength(3);
   } finally { wrapper.unmount(); }
 });

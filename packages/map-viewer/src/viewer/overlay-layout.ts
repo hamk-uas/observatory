@@ -14,6 +14,7 @@ export interface OverlayItem extends OverlayPlacement {
   minWidth?: string;
   maxWidth?: string;
   maxHeight?: string;
+  order?: number;
 }
 export function resolveOverlayCrossAlignment(region: OverlayRegion): 'auto' | 'flex-start' | 'flex-end' {
   if (region === 'charts' || region === 'charts-right' || region === 'below') return 'auto';

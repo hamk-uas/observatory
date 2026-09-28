@@ -4,7 +4,7 @@ import { ChevronRight } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import './map-controls.css';
 
-defineProps<{ label: string; value: string }>();
+defineProps<{ label: string; value: string; floating?: boolean }>();
 const expanded = defineModel<boolean>('expanded', { default: false });
 const contentId = useId();
 const toggle = ref<HTMLButtonElement>();
@@ -17,12 +17,12 @@ function close() {
 </script>
 
 <template>
-  <section class="map-selector map-control" :class="{ 'is-expanded': expanded }" @keydown.esc.capture.stop.prevent="close">
+  <section class="map-selector map-control" :class="{ 'is-expanded': expanded, 'is-floating': floating, 'has-floating-content': floating && expanded }" @keydown.esc.capture.stop.prevent="close">
     <BlurHalo :source="body" />
     <div ref="body" class="selector-body">
       <button ref="toggle" type="button" class="selector-toggle" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">
         <span class="selector-caption">{{ label }}</span>
-        <span v-if="!expanded" class="selector-value">{{ value }}</span>
+        <span v-if="!expanded || floating" class="selector-value">{{ value }}</span>
         <ChevronRight class="selector-chevron" :class="{ expanded }" :size="20" aria-hidden="true" />
       </button>
       <div v-show="expanded" :id="contentId" class="selector-content">
@@ -40,8 +40,9 @@ function close() {
 .selector-value { grid-column: 1; font-size: 0.875rem; font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }
 .selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; }
 .selector-chevron.expanded { transform: rotate(-90deg); }
-.is-expanded .selector-toggle { align-items: center; }
-.is-expanded .selector-caption { grid-column: 1; grid-row: 1; }
-.is-expanded .selector-chevron { grid-row: 1; }
+.is-expanded:not(.is-floating) .selector-toggle { align-items: center; }
+.is-expanded:not(.is-floating) .selector-caption { grid-column: 1; grid-row: 1; }
+.is-expanded:not(.is-floating) .selector-chevron { grid-row: 1; }
 .selector-content { margin-top: 0.75rem; }
+.is-floating .selector-content { margin-top: 0; }
 </style>

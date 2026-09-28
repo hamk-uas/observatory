@@ -37,6 +37,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const sampling = reactive<CSVSampling>({ startColumn: '', periodMilliseconds: 0, timestampFormat: 'iso8601' });
   const settings = reactive({ minutes: 0, offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
   let inspection: InspectedCSV | undefined;
+  let rangeInitialized = false;
   let cube: LazyDataCube | undefined;
   let controller: AbortController | undefined;
   let generation = 0;
@@ -109,7 +110,8 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
         documents: new Map([[inspection.key, inspection.document]]), loadDocument: inspection.loadDocument,
         resolveHref, onWarning: warn });
       timeBounds.value = cube.sources.reduce<TimeRange>((bounds, source) => [Math.min(bounds[0], source.start), Math.max(bounds[1], source.end)], [Infinity, -Infinity]);
-      timeRange.value = clampRange(timeRange.value, timeBounds.value);
+      timeRange.value = rangeInitialized ? clampRange(timeRange.value, timeBounds.value) : timeBounds.value;
+      rangeInitialized = true;
       clearTimeout(rangeTimer);
       await load();
     } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); status.value = 'error'; }
@@ -132,6 +134,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     preparation?.abort();
     const signal = (preparation = new AbortController()).signal;
     cancel(); cube?.dispose(); cube = undefined; inspection = undefined;
+    rangeInitialized = false;
     if (feature.value && feature.value.href !== value) forgetFeature(feature.value.href);
     feature.value = undefined; chunks.value = []; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
     for (const name of Object.keys(quality)) delete quality[name];
@@ -152,9 +155,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       minimum.value = dateValue(assetMetadata(loaded, assets[0]!.key).start_datetime);
       maximum.value = dateValue(assetMetadata(loaded, assets.at(-1)!.key).end_datetime);
       start.value = minimum.value;
-      const boundary = new Date(`${minimum.value}T00:00:00Z`);
-      boundary.setUTCMonth(boundary.getUTCMonth() + 3);
-      end.value = Number.isFinite(boundary.getTime()) ? new Date(Math.min(boundary.getTime() - 86400000, Date.parse(`${maximum.value}T00:00:00Z`))).toISOString().slice(0, 10) : maximum.value;
+      end.value = maximum.value;
       timeRange.value = [Date.parse(`${start.value}T00:00:00Z`), Date.parse(`${end.value}T00:00:00Z`) + 86400000];
       cursorTime.value = undefined;
       choose(requested());

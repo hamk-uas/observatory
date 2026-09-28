@@ -12,22 +12,21 @@ export interface InspectedCSV {
 }
 
 export function createFeatureSource() {
-let remembered: { feature: DataFeature; inspection?: Promise<InspectedCSV>; controller: AbortController } | undefined;
+const remembered = new Map<string, { feature: DataFeature; inspection?: Promise<InspectedCSV>; controller: AbortController }>();
 
 function rememberFeature(feature: DataFeature) {
-  if (remembered?.feature.href === feature.href) return;
-  remembered?.controller.abort();
-  remembered = { feature, controller: new AbortController() };
+  if (remembered.has(feature.href)) return;
+  remembered.set(feature.href, { feature, controller: new AbortController() });
 }
 
 function forgetFeature(href: string) {
-  if (remembered?.feature.href !== href) return;
-  remembered.controller.abort();
-  remembered = undefined;
+  remembered.get(href)?.controller.abort();
+  remembered.delete(href);
 }
 
 async function loadViewerFeature(href: string, collectionHref?: string, signal?: AbortSignal): Promise<DataFeature> {
-  if (remembered?.feature.href === href) return remembered.feature;
+  const existing = remembered.get(href);
+  if (existing) return existing.feature;
   const component = await buildDataFrom(href);
   if (!(component instanceof DataFeature)) throw new Error('Select a STAC Item to open the data viewer.');
   let feature = component;
@@ -45,7 +44,7 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
 
 function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => string = href => href): Promise<InspectedCSV> {
   rememberFeature(feature);
-  const entry = remembered!;
+  const entry = remembered.get(feature.href)!;
   if (entry.inspection) return entry.inspection;
   entry.inspection = (async (): Promise<InspectedCSV> => {
     const api = await ndarray();
@@ -92,7 +91,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
       return metadata ?? { name };
     });
     return { key: asset.key, document, loadDocument, variables, sampling: { startColumn, endColumn, timestampFormat, periodMilliseconds }, warnings };
-  })().catch(error => { if (remembered === entry) entry.inspection = undefined; throw error; });
+  })().catch(error => { if (remembered.get(feature.href) === entry) entry.inspection = undefined; throw error; });
   return entry.inspection;
 }
 

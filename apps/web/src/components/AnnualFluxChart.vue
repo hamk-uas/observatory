@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
-import { ChevronDown, RotateCw } from '@lucide/vue';
+import { ChevronDown, ChevronRight, RotateCw } from '@lucide/vue';
 import { locale, messages } from '../i18n';
 import { useClampedText } from '../clamped-text';
 import type { AnnualSeriesState } from '../viewer/useAnnualCO2Series';
@@ -9,6 +9,8 @@ const props = defineProps<{ series: AnnualSeriesState; description?: string }>()
 const selectedDate = defineModel<string>({ required: true });
 const emit = defineEmits<{ retry: [] }>();
 const titleId = useId();
+const contentId = useId();
+const expanded = ref(true);
 const descriptionId = useId();
 const descriptionText = computed(() => props.description ?? messages.chart.description);
 const {
@@ -47,9 +49,10 @@ function navigate(event: KeyboardEvent, index: number) {
   <section class="annual-chart" :aria-labelledby="titleId" :aria-busy="series.status === 'loading'">
     <div class="chart-inner">
       <header>
-        <div><h2 :id="titleId">{{ messages.chart.title }}</h2><span class="chart-unit">Mt CO₂/a</span></div>
-        <output v-if="series.status === 'ready' && active"><strong>{{ active.year }}</strong><span>{{ format(active.value) }} Mt CO₂/a</span></output>
+        <div><h2 :id="titleId"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">{{ messages.chart.title }}<ChevronRight :size="18" :class="{ expanded }" aria-hidden="true" /></button></h2><span v-show="expanded" class="chart-unit">Mt CO₂/a</span></div>
+        <output v-if="series.status === 'ready' && active" v-show="expanded"><strong>{{ active.year }}</strong><span>{{ format(active.value) }} Mt CO₂/a</span></output>
       </header>
+      <div v-show="expanded" :id="contentId" class="chart-content">
       <div class="chart-body">
         <p v-if="series.status === 'error'" role="alert">{{ messages.chart.error }} <button type="button" :title="messages.browser.retry" :aria-label="messages.browser.retry" @click="emit('retry')"><RotateCw :size="18" /></button></p>
         <p v-else-if="series.status !== 'ready'" role="status">{{ messages.chart.loading }}</p>
@@ -76,6 +79,7 @@ function navigate(event: KeyboardEvent, index: number) {
       <button v-if="descriptionClamps" ref="descriptionToggle" class="description-toggle" type="button" :aria-expanded="descriptionExpanded" :aria-controls="descriptionId" @click="descriptionExpanded = !descriptionExpanded">
         {{ descriptionExpanded ? messages.browser.showLess : messages.browser.showMore }}<ChevronDown :size="14" :class="{ rotated: descriptionExpanded }" aria-hidden="true" />
       </button>
+      </div>
     </div>
   </section>
 </template>
@@ -108,6 +112,10 @@ text { fill: var(--text-muted); font-size: 12px; font-family: inherit; }
 .selected text { fill: var(--text); font-weight: 700; }
 circle { fill: var(--text); }
 button { display: inline-grid; place-items: center; width: 2.5rem; height: 2.5rem; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; vertical-align: middle; }
+.chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.chart-toggle svg { flex: none; width: 18px; height: 18px; min-height: 0; }
+.chart-toggle .expanded { transform: rotate(90deg); }
+.annual-chart:has(.chart-toggle[aria-expanded="false"]) header { min-height: 0; }
 @container (max-width: 40rem) {
   .chart-inner { padding-inline: 0.75rem; }
   h2 { font-size: 0.875rem; }

@@ -116,10 +116,10 @@ it('opens an item, preserves a compact bookmark, and renders malformed assets', 
     await wrapper.find('.link-button').trigger('click');
     await flushPromises();
     expect(wrapper.find('.detail-header h2').text()).toBe('item/name');
-    expect(new URL(wrapper.find('.detail-toolbar a[href^="/viewer/"]').attributes('href')!, 'https://example.com').searchParams.get('node')).toBe(href);
+    expect(new URL(wrapper.find('.detail-toolbar a[href^="/viewer/"]').attributes('href')!, 'https://example.com').searchParams.get('a')).toBe('item%2Fname');
     await vi.waitFor(() => expect(wrapper.find('.variable-picker input[value="flux"]').exists()).toBe(true));
     await wrapper.find('.variable-picker input[value="flux"]').setValue(true);
-    expect(new URL(wrapper.find('.detail-toolbar a[href^="/viewer/"]').attributes('href')!, 'https://example.com').searchParams.getAll('variable')).toEqual(['flux']);
+    expect(new URL(wrapper.find('.detail-toolbar a[href^="/viewer/"]').attributes('href')!, 'https://example.com').searchParams.get('b')).toBe('a.flux');
     const bookmark = router.currentRoute.value.query.node;
     expect(bookmark).toBe('item%2Fname');
     expect(wrapper.find('#tab-assets').text()).toContain('2');

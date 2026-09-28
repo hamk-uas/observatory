@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
+import MapSelector from '../../../packages/map-viewer/src/components/MapSelector.vue';
 import { observeAttributionLayout } from '../src/components/attribution-layout';
 import { observeHalo } from '../../../packages/blur-halo/src/halo';
 import { allowedOverlayRegions, centeredGroupSpacing, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
@@ -94,6 +95,177 @@ describe('overlay geometry', () => {
 });
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it('shows chart scrollbars only for meaningful overflow and removes them when charts fit again', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  let notifyResize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const wrapper = mount(MapOverlayLayout, { props: { items: [{ id: 'chart', label: 'Chart', kind: 'chart', region: 'charts-right', alignment: 'center' }] } });
+  try {
+    await flushPromises();
+    const group = wrapper.get<HTMLElement>('.overlay-charts-right > .align-center').element;
+    vi.spyOn(group, 'clientHeight', 'get').mockReturnValue(300);
+    const scrollHeight = vi.spyOn(group, 'scrollHeight', 'get');
+    for (const [height, scrollbar] of [[300, 'none'], [301, 'none'], [500, 'thin'], [300, 'none']] as const) {
+      scrollHeight.mockReturnValue(height);
+      notifyResize();
+      expect(group.style.getPropertyValue('--chart-scrollbar')).toBe(scrollbar);
+    }
+  } finally { wrapper.unmount(); }
+});
+
+it('retains chart layout order when incoming items reorder and appends new charts', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const items: OverlayItem[] = ['first', 'second', 'third'].map(id => ({ id, label: id, kind: 'chart', region: 'charts-right', alignment: 'center' }));
+  const wrapper = mount(MapOverlayLayout, { props: { items: items.slice(0, 2) } });
+  try {
+    await flushPromises();
+    await wrapper.setProps({ items: [items[1]!, items[0]!, items[2]!] });
+    expect(items.map(item => (wrapper.get(`[data-overlay-id="${item.id}"]`).element as HTMLElement).style.order)).toEqual(['0', '1', '2']);
+  } finally { wrapper.unmount(); }
+});
+
+it.each([
+  ['charts', 'start'], ['charts', 'center'], ['charts', 'end'],
+  ['charts-right', 'start'], ['charts-right', 'center'], ['charts-right', 'end'],
+] as const)('keeps %s/%s chart stacks from growing the map and falls back below the first-chart preview threshold', async (region, alignment) => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  let notifyResize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('innerHeight', 800);
+  const items: OverlayItem[] = ['first', 'second', 'third'].map(id => ({ id, label: id, kind: 'chart', region, alignment }));
+  const wrapper = mount(MapOverlayLayout, { props: { items }, slots: { first: '<div>First</div>', second: '<div>Second</div>', third: '<div>Third</div>' } });
+  try {
+    await flushPromises();
+    vi.spyOn(wrapper.get('.viewer-workspace').element, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 100, 1400, window.innerHeight - 100));
+    const first = wrapper.get('[data-overlay-id="first"]').element;
+    for (const item of wrapper.findAll('.overlay-item')) vi.spyOn(item.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 260));
+    vi.spyOn(wrapper.get(`.overlay-${region} > .align-${alignment}`).element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 900));
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.classes()).toContain('chart-overlay');
+    expect(parseFloat((wrapper.element as HTMLElement).style.getPropertyValue('--map-min'))).toBeLessThanOrEqual(700);
+    expect((wrapper.get(`.overlay-${region} > .align-${alignment}`).element as HTMLElement).style.getPropertyValue('--chart-group-min')).toBe('308px');
+    vi.stubGlobal('innerHeight', 400);
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.get('.overlay-below [data-overlay-id="first"]').element).toBe(first);
+    await wrapper.setProps({ items: items.slice(0, 1) });
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.get(`.overlay-${region} [data-overlay-id="first"]`).element).toBe(first);
+    expect((wrapper.get(`.overlay-${region} > .align-${alignment}`).element as HTMLElement).style.getPropertyValue('--chart-group-min')).toBe('260px');
+    await wrapper.setProps({ items });
+    vi.stubGlobal('innerHeight', 600);
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.get(`.overlay-${region} [data-overlay-id="first"]`).element).toBe(first);
+  } finally { wrapper.unmount(); }
+});
+
+it.each(['charts', 'charts-right'] as const)('shares height across %s groups without forcing split charts below the map', async region => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  let notifyResize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('innerHeight', 800);
+  const wrapper = mount(MapOverlayLayout, { props: { items: [
+    { id: 'first', label: 'First', kind: 'chart', region, alignment: 'center' },
+    { id: 'second', label: 'Second', kind: 'chart', region, alignment: 'center' },
+  ] } });
+  try {
+    await flushPromises();
+    vi.spyOn(wrapper.get('.viewer-workspace').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 1400, 700));
+    for (const item of wrapper.findAll('.overlay-item')) vi.spyOn(item.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 400));
+    notifyResize();
+    await flushPromises();
+    const grip = wrapper.get('[data-overlay-id="second"] .overlay-grip');
+    await grip.trigger('keydown', { key: 'Enter' });
+    await grip.trigger('keydown', { key: 'End' });
+    await grip.trigger('keydown', { key: 'Enter' });
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.classes()).toContain('chart-overlay');
+    expect(wrapper.findAll(`.overlay-${region} .overlay-item`)).toHaveLength(2);
+    const minima = ['center', 'end'].map(alignment => parseFloat(wrapper.get<HTMLElement>(`.overlay-${region} > .align-${alignment}`).element.style.getPropertyValue('--chart-group-min')));
+    expect(minima).toEqual([342, 342]);
+    vi.stubGlobal('innerHeight', 500);
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.findAll('.overlay-below .overlay-item')).toHaveLength(2);
+    vi.stubGlobal('innerHeight', 800);
+    notifyResize();
+    await flushPromises();
+    expect(wrapper.findAll(`.overlay-${region} .overlay-item`)).toHaveLength(2);
+  } finally { wrapper.unmount(); }
+});
+
+it('retains the source value and floating state when opening and closing a floating selector', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(MapSelector, { props: { label: 'Source', value: 'Long source title', floating: true }, slots: { default: '<section class="map-floating-panel">Details</section>' } });
+  try {
+    await wrapper.find('button').trigger('click');
+    expect(wrapper.classes()).toContain('has-floating-content');
+    expect(wrapper.find('.selector-value').text()).toBe('Long source title');
+    expect(wrapper.find('button').attributes('aria-expanded')).toBe('true');
+    await wrapper.trigger('keydown', { key: 'Escape' });
+    expect(wrapper.classes()).not.toContain('has-floating-content');
+    expect(wrapper.find('.selector-value').text()).toBe('Long source title');
+  } finally { wrapper.unmount(); }
+});
+
+it.each(['top', 'bottom'] as const)('caps floating panels to the visible space at the %s dock without changing map padding', async region => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  let notifyResize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('innerHeight', 800);
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800);
+  const wrapper = mount(MapOverlayLayout, {
+    props: { items: [{ id: 'source', label: 'Source', region, alignment: 'start' }] },
+    slots: { source: '<div class="has-floating-content"><section class="map-floating-panel">Details</section></div>' },
+  });
+  try {
+    await flushPromises();
+    const panel = wrapper.find<HTMLElement>('.map-floating-panel');
+    let panelHeight = 100;
+    let panelLeft = 8;
+    vi.spyOn(panel.element, 'getBoundingClientRect').mockImplementation(() => new DOMRect(panelLeft + (parseFloat(panel.element.style.getPropertyValue('--map-floating-shift')) || 0), region === 'top' ? 200 : 700 - panelHeight, 300, panelHeight));
+    notifyResize();
+    expect(panel.element.style.getPropertyValue('--map-floating-max-height')).toBe(region === 'top' ? '592px' : '692px');
+    const paddingEvents = wrapper.emitted('padding')?.length ?? 0;
+    panelHeight = 2000;
+    notifyResize();
+    expect(panel.element.style.getPropertyValue('--map-floating-max-height')).toBe(region === 'top' ? '592px' : '692px');
+    expect(wrapper.emitted('padding')?.length ?? 0).toBe(paddingEvents);
+    vi.stubGlobal('innerHeight', 600);
+    notifyResize();
+    expect(panel.element.style.getPropertyValue('--map-floating-max-height')).toBe(region === 'top' ? '392px' : '584px');
+    panelLeft = 700;
+    notifyResize();
+    expect(panel.element.style.getPropertyValue('--map-floating-shift')).toBe('-208px');
+    notifyResize();
+    expect(panel.element.style.getPropertyValue('--map-floating-shift')).toBe('-208px');
+    panelLeft = 8;
+    notifyResize();
+    expect(panel.element.style.getPropertyValue('--map-floating-shift')).toBe('0px');
+  } finally { wrapper.unmount(); }
+});
 
 it('refreshes the halo after docking and observes its new ancestors until cleanup', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -646,10 +818,10 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
       vi.stubGlobal('innerHeight', 500);
       Object.defineProperty(wrapper.find('[data-overlay-id="chart"]').element, 'scrollHeight', { configurable: true, value: 9999 });
       await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 756px');
+      expect(wrapper.attributes('style')).toContain('--map-min: 440px');
       naturalBounds[2]!.mockReturnValue(new DOMRect(0, 0, 500, 150));
       await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 606px');
+      expect(wrapper.attributes('style')).toContain('--map-min: 440px');
     } finally {
       naturalBounds.forEach(bounds => bounds.mockRestore());
       vi.stubGlobal('innerHeight', 1500);

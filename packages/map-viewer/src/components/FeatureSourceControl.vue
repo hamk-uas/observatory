@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import { computed, ref, type UnwrapNestedRefs } from 'vue';
+import { ArrowLeft, Check, RotateCw, Settings2, Square, TriangleAlert } from '@lucide/vue';
+import type { ViewerLabels } from '../labels';
+import type { useFeatureViewer } from '../viewer/useFeatureViewer';
+import MapSelector from './MapSelector.vue';
+import DescriptionText from './DescriptionText.vue';
+
+const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels }>();
+const emit = defineEmits<{ back: []; choose: [names: string[]] }>();
+const expanded = ref(false);
+const settingsOpen = ref(false);
+const selectedVariables = computed(() => props.viewer.variables.filter(variable => props.viewer.selected.includes(variable.name)));
+const timezoneWarning = computed(() => props.viewer.warnings.find(message => message.includes('UTC is assumed')));
+const otherWarnings = computed(() => props.viewer.warnings.filter(message => message !== timezoneWarning.value));
+function choose(name: string, checked: boolean) {
+  emit('choose', checked ? [...props.viewer.selected, name] : props.viewer.selected.filter(value => value !== name));
+}
+</script>
+
+<template>
+  <div class="source-control">
+    <MapSelector v-model:expanded="expanded" :label="labels.source" :value="viewer.title" floating>
+      <section class="source-details map-floating-panel map-control-surface" data-blur-halo="ignore" tabindex="0" :aria-label="labels.source">
+        <header><button type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
+        <DescriptionText :text="typeof viewer.feature?.effectiveProperties.description === 'string' ? viewer.feature.effectiveProperties.description : undefined" :more="labels.readMore" :less="labels.readLess" />
+        <p v-if="viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
+        <p v-if="timezoneWarning" class="warning" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ timezoneWarning }}</p>
+        <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ otherWarnings.length }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
+        <details v-if="viewer.variables.length" class="variables"><summary>{{ labels.variables }} ({{ viewer.selected.length }}/{{ viewer.variables.length }})</summary><fieldset><div v-for="variable in viewer.variables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.name }}</span><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
+        <form v-if="settingsOpen" class="sampling" @submit.prevent="viewer.apply()">
+          <label>Timestamp column<input v-model="viewer.settings.startColumn" required /></label>
+          <label>Interval end column<input v-model="viewer.settings.endColumn" /></label>
+          <label>Timestamp format<select v-model="viewer.settings.timestampFormat"><option value="yyyyMMddHHmm">yyyyMMddHHmm</option><option value="iso8601">ISO 8601</option></select></label>
+          <label>Sampling period (minutes)<input v-model.number="viewer.settings.minutes" type="number" min="0.001" step="any" required /></label>
+          <label>UTC offset (minutes east)<input v-model="viewer.settings.offset" type="number" min="-840" max="840" placeholder="UTC (assumed)" /></label>
+          <label>Asset coverage end<select v-model="viewer.settings.assetEnd"><option value="inclusive">Inclusive</option><option value="exclusive">Exclusive</option></select></label>
+          <label v-for="variable in selectedVariables" :key="variable.name">{{ variable.name }}: quality column<select v-model="viewer.quality[variable.name]"><option value="">Catalog metadata only</option><option v-for="companion in viewer.variables.filter(value => value.name !== variable.name)" :key="companion.name" :value="companion.name">{{ companion.name }}</option></select></label>
+          <button type="submit" class="apply-button"><Check :size="16" />Apply</button>
+        </form>
+        <p v-if="viewer.error" role="alert" class="warning">{{ viewer.error }}</p>
+        <details v-if="viewer.failures.length" open><summary>{{ viewer.failures.length }} failed assets</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
+        <div class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ viewer.chunks.length }}/{{ viewer.expected }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
+      </section>
+    </MapSelector>
+    <p v-if="timezoneWarning || viewer.error" class="collapsed-warning map-control" :style="{ visibility: expanded ? 'hidden' : undefined }" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ viewer.error || timezoneWarning }}</p>
+  </div>
+</template>
+
+<style scoped>
+.source-control { min-width: 0; overflow-wrap: anywhere; }
+.source-details { width: min(27rem, calc(100vw - 2rem)); padding: 0.8rem; color: var(--text); }
+.collapsed-warning { display: flex; align-items: start; gap: 0.4rem; max-width: 23rem; font-size: 0.75rem; line-height: 1.5; margin: 0.4rem 0 0; text-shadow: 0 1px 4px #000; }
+.collapsed-warning svg { flex-shrink: 0; margin-top: 0.2rem; }
+header { display: flex; align-items: center; gap: 0.5rem; }
+h1 { margin: 0; flex: 1; min-width: 0; font-size: 1.05rem; color: var(--heading); }
+.icon-button { display: inline-grid; place-items: center; flex-shrink: 0; width: 2.5rem; height: 2.5rem; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
+.warning { display: flex; gap: 0.4rem; font-size: 0.8125rem; line-height: 1.5; color: var(--text); }
+.warning svg { flex-shrink: 0; margin-top: 0.2rem; color: #bd7400; }
+summary { cursor: pointer; font-size: 0.875rem; padding: 0.5rem 0; }
+fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; border: 0; margin: 0; padding: 0.4rem 0; }
+.variable-option { padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+fieldset label { display: flex; align-items: start; gap: 0.3rem; font-size: 0.8125rem; min-width: 0; flex-wrap: wrap; }
+fieldset small { color: var(--text-muted); }
+fieldset input { margin-top: 0.2rem; accent-color: var(--accent); }
+.sampling { display: grid; gap: 0.65rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+.sampling label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.75rem; min-width: 0; }
+.sampling input, .sampling select { box-sizing: border-box; min-width: 0; width: 100%; padding: 0.45rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-size: 0.875rem; }
+.apply-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.6rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; cursor: pointer; }
+.load-status { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.75rem; }
+</style>

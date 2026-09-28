@@ -92,7 +92,9 @@ pnpm build:web      # produce a production build in apps/web/dist
 
 ### Map overlay layout
 
-The implementation now lives in [`packages/map-viewer`](packages/map-viewer/README.md). Existing web imports below are compatibility re-exports. The generic `/viewer/` route supplies only navigation, locale and the demo asset URL resolver. Both viewers share the layout engine, mobile chart preview, map-control styling and attribution measurement.
+The implementation now lives in [`packages/map-viewer`](packages/map-viewer/README.md). Existing web imports below are compatibility re-exports. The generic `/viewer/` route supplies navigation, locale, root-relative STAC ID resolution and the demo asset URL resolver. Both viewers share the layout engine, mobile chart preview, map-control styling and attribution measurement.
+
+Viewer URLs use compact feature/layer aliases, for example `/en/viewer/?a=in-situ-observations.uh-inar-data.smear-data.Hyytiala_2_flux&b=a.NEE&c=a.CO2`. The root catalog is implicit; dots separate real IDs, not directory names. Layer query order drives geometry/series drawing and chart order. Matching explicit CF definitions share charts across features. The draggable Layers control lives at the top of the outer-right map-control region, including on mobile. See the package's Ordered Layers and Demo URLs sections for embedding, escaping and raster-adapter integration.
 
 Expanded map attribution is in normal layout flow: opening it enlarges its overlay item and, as needed, its row or column and map-fit padding. One panel uses the thematic description's surface style, with credits wrapping around the circled information button. The button stays in a corner without its halo: centered top/bottom docks use the right corner, and centered left/right docks use the top corner. Other docks use the corresponding corner. Wrapped text is measured to keep long credits inside the panel. Collapsing restores the icon-sized footprint and halo. The thematic description remains a floating disclosure.
 

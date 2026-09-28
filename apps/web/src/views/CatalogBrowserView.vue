@@ -14,7 +14,8 @@ import { csvAssets, inspectFeatureCSV, rememberFeature } from '../viewer/feature
 import CatalogFieldList from '../components/CatalogFieldList.vue';
 import CatalogFindingList from '../components/CatalogFindingList.vue';
 import CatalogMap from '../components/CatalogMap';
-import { componentTitle as getComponentTitle, getAncestorHrefs, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
+import { componentTitle as getComponentTitle, getAncestorHrefs, getNodePath, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
+import { defaultCatalogHref, featureViewerQuery } from '../viewer/layer-query';
 import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getLintFindings, getString,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayFinding, type DisplayWarning } from '../catalog/display-fields';
 import { useClampedText } from '../clamped-text';
@@ -67,7 +68,7 @@ const route = useRoute();
 const router = useRouter();
 const debugMode = computed(() => route.query.debug === 'true');
 let internallyNavigatedPath: string | undefined;
-const tree = useCatalogTree('https://lake.fmi.fi/hiket-stac/catalog.json', {
+const tree = useCatalogTree(defaultCatalogHref, {
   onNavigate: async node => {
     if (route.query.node === node) return;
     internallyNavigatedPath = node;
@@ -106,11 +107,8 @@ async function checkColumns() {
   finally { if (selectedComponent.value === feature) checkingColumns.value = false; }
 }
 const viewerLink = computed(() => {
-  let parent = selectedNode.value?.parent;
-  while (parent && parent.component?.type !== 'Collection') parent = parent.parent;
-  return { path: routePaths.viewer, query: { node: selectedComponent.value?.href, collection: parent?.href,
-    catalog: typeof route.query.node === 'string' ? route.query.node : undefined,
-    variable: pickedVariables.value.length ? pickedVariables.value : undefined } };
+  const path = selectedNode.value ? getNodePath(selectedNode.value) : [];
+  return { path: routePaths.viewer, query: path.length ? featureViewerQuery(path, pickedVariables.value.length ? pickedVariables.value : pickerVariables.value.slice(0, 1).map(variable => variable.name)) : {} };
 });
 
 const MIN_TREE_WIDTH = 240;

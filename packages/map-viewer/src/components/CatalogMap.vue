@@ -67,14 +67,14 @@ function geometryAtPixel(pixel: number[]): string | undefined {
 }
 
 function update() {
-  if (!visible || !target.value || !shapes.value.length) return;
+  if (!visible || !target.value || (!shapes.value.length && !props.interactive)) return;
   if (!map) {
     const basemap = createBlueMarbleSource();
     basemap.setTileGridForProjection('EPSG:3067', finlandTileGrid);
     attribution = new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' });
     map = new Map({
       target: target.value,
-      view: new View({ projection: 'EPSG:4326', constrainResolution: true, maxZoom: 10 }),
+      view: new View({ projection: 'EPSG:4326', center: [25, 65], zoom: 4, constrainResolution: true, maxZoom: 10 }),
       pixelRatio: 1,
       interactions: props.interactive ? defaultInteractions() : [],
       controls: [attribution],
@@ -83,6 +83,7 @@ function update() {
         new VectorLayer({
           source: vectors,
           className: 'catalog-footprints',
+          renderOrder: (left, right) => Number(left.get('layerOrder')) - Number(right.get('layerOrder')),
           style: feature => props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
             : feature.get('collection') ? collectionStyle : normalStyle,
         }),
@@ -103,16 +104,18 @@ function update() {
   if (!map.getTarget()) map.setTarget(target.value);
   map.updateSize();
   if (!dirty) return;
+  if (!shapes.value.length) { vectors.clear(); dirty = false; return; }
   const frame = spatialFrame(shapes.value.map(shape => shape.geometry));
   if (map.getView().getProjection().getCode() !== frame.projection) {
     map.setView(new View({ projection: frame.projection, constrainResolution: true, maxZoom: 10,
       resolutions: frame.projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined }));
   }
   vectors.clear();
-  vectors.addFeatures(shapes.value.map(shape => new Feature({
+  vectors.addFeatures(shapes.value.map((shape, layerOrder) => new Feature({
     geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
     nodeKey: shape.key,
     collection: shape.collection,
+    layerOrder,
     geometryKey: mapGeometryKey(shape.geometry),
   })));
   target.value.style.cursor = '';
@@ -127,7 +130,7 @@ watch(() => props.attributionTarget, placeAttribution, { flush: 'post' });
 
 watch(shapes, () => {
   dirty = true;
-  if (!shapes.value.length) map?.setTarget(undefined);
+  if (!shapes.value.length && !props.interactive) map?.setTarget(undefined);
   update();
 }, { flush: 'post' });
 
@@ -152,7 +155,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-show="shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" />
+  <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" />
 </template>
 
 <style scoped>
