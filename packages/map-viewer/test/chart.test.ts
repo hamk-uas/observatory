@@ -3,6 +3,7 @@ import { defineComponent, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import type uPlot from 'uplot';
 import TimeSeriesChart from '../src/components/TimeSeriesChart.vue';
+import { layerColor } from '../src/viewer/series-data';
 
 const plots = vi.hoisted(() => [] as uPlot[]);
 vi.mock('uplot', () => ({ default: class {
@@ -62,18 +63,25 @@ it('preserves the initial range through deferred scale hooks and synchronizes us
   } finally { wrapper.unmount(); }
 });
 
-it('rebuilds grouped series before setting data when a layer is removed or added', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+it.each([false, true])('keeps feature legends below single and grouped plots in dark mode %s', async dark => {
+  vi.stubGlobal('matchMedia', () => ({ matches: dark, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const bounds = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2)] as const;
   const chunks = [{ id: 'sample', start: bounds[0], end: bounds[1], time: new Float64Array([bounds[0]]), values: new Map([['flux', new Float64Array([1])]]), related: new Map<string, string[]>() }];
-  const series = ['first', 'second'].map((id, order) => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit: order ? 'mmol' : 'mol' } }, sourceTitle: id, chunks, order }));
+  const series = ['first', 'second'].map((id, order) => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit: order ? 'mmol' : 'mol' } }, sourceTitle: `${id} station`, chunks, order }));
   const wrapper = mount(TimeSeriesChart, { props: { variable: series[0]!.definition, chunks, series, bounds, range: bounds } });
   try {
     await flushPromises();
+    expect(wrapper.get('.plot').element.nextElementSibling).toBe(wrapper.get('.series-legend').element);
+    expect(wrapper.findAll('.series-legend li').map(entry => entry.text())).toEqual(['first station: flux (mol)', 'second station: flux (mmol)']);
+    const expectedStyle = document.createElement('span').style;
+    expectedStyle.backgroundColor = layerColor('first', dark);
+    expect((wrapper.get('.series-swatch').element as HTMLElement).style.backgroundColor).toBe(expectedStyle.backgroundColor);
     await wrapper.setProps({ series: series.slice(0, 1) });
     await flushPromises();
-    expect(wrapper.find('.series-legend').exists()).toBe(false);
+    expect(wrapper.findAll('.series-legend li').map(entry => entry.text())).toEqual(['first station']);
+    await wrapper.setProps({ series: [{ ...series[0]!, sourceTitle: '' }] });
+    expect(wrapper.get('.series-legend li').text()).toBe('first');
     await wrapper.setProps({ series: [...series].reverse() });
     await flushPromises();
     expect(wrapper.find('.series-legend li').text()).toContain('second');

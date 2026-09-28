@@ -22,6 +22,7 @@ let resize: ResizeObserver | undefined;
 let updating = false;
 let renderedSeries = '';
 const theme = window.matchMedia('(prefers-color-scheme: dark)');
+const dark = ref(theme.matches);
 const tracks = computed<readonly ChartLayer[]>(() => props.series ?? [{ id: props.variable.name, featureId: '', variable: props.variable.name, definition: props.variable, sourceTitle: '', chunks: props.chunks, order: 0 }]);
 const trackUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
 const scaleKey = (track: ChartLayer) => trackUnit(track) || `unknown:${track.id}`;
@@ -64,6 +65,7 @@ function updateCursor() {
 }
 function draw() {
   if (!host.value) return;
+  dark.value = theme.matches;
   plot?.destroy();
   const style = getComputedStyle(host.value);
   const ink = style.getPropertyValue('--text-muted').trim() || '#555';
@@ -133,8 +135,8 @@ function download() {
       <div class="chart-actions"><button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom"><Maximize2 :size="18" /></button><button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples.time.length" @click="download"><Download :size="18" /></button></div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
-    <ul v-if="tracks.length > 1" class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: layerColor(track.id) }" />{{ track.sourceTitle }}: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</li></ul>
     <div ref="host" class="plot" role="img" :aria-label="`${heading}, ${samples.time.length} samples, UTC`" />
+    <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: layerColor(track.id, dark) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
     <output><template v-if="active?.time !== undefined"><time>{{ date.format(active.time * 1000) }} UTC</time><template v-for="(series, index) in active.series" :key="tracks[index]!.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ samples.time.length.toLocaleString(locale) }} samples</span></output>
     <DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="more" :less="less" />
     </div>
@@ -149,7 +151,8 @@ h2 { margin: 0; font-size: 1rem; color: var(--heading); overflow-wrap: anywhere;
 header span { color: var(--text-muted); font-size: 0.75rem; }
 .chart-actions { display: flex; gap: 0.25rem; flex-shrink: 0; }
 .series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
-.series-legend li { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; }
+.series-legend li { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; max-width: 100%; }
+.series-legend li > span:last-child { min-width: 0; }
 .series-swatch { display: inline-block; flex: none; width: 0.75rem; height: 0.2rem; }
 button { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }

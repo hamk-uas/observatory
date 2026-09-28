@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { Copy, Share2, X } from '@lucide/vue';
 import type { RouteLocationRaw } from 'vue-router';
 
 import { thematics } from './thematics';
@@ -10,6 +11,26 @@ import { assetHref } from './site-links';
 const hiketProjectHref = 'https://www.helsinki.fi/en/projects/holistic-infrastructure-land-use-sector-carbon-sinks';
 
 const route = useRoute();
+const router = useRouter();
+const shareText = {
+  en: { share: 'Share view', link: 'Share link', copy: 'Copy link', copied: 'Link copied', failed: 'Could not copy. Select and copy the link manually.', close: 'Close' },
+  fi: { share: 'Jaa näkymä', link: 'Jakolinkki', copy: 'Kopioi linkki', copied: 'Linkki kopioitu', failed: 'Kopiointi epäonnistui. Valitse ja kopioi linkki käsin.', close: 'Sulje' },
+  sv: { share: 'Dela vyn', link: 'Delningslänk', copy: 'Kopiera länk', copied: 'Länken kopierad', failed: 'Kunde inte kopiera. Markera och kopiera länken manuellt.', close: 'Stäng' },
+}[locale];
+const shareStatus = ref('');
+const shareUrl = computed(() => {
+  const url = new URL(router.resolve(route.fullPath).href, window.location.href);
+  url.searchParams.delete('workspace');
+  return url.href;
+});
+watch(() => route.fullPath, () => { shareStatus.value = ''; });
+async function copyShareLink() {
+  try { await navigator.clipboard.writeText(shareUrl.value); shareStatus.value = shareText.copied; }
+  catch { shareStatus.value = shareText.failed; }
+}
+function selectShareLink(event: FocusEvent) {
+  if (event.target instanceof HTMLInputElement) event.target.select();
+}
 const dismissedMenu = ref<string>();
 function dismissMenu(key: string, event: MouseEvent) {
   if (event.target instanceof Element && event.target.closest('a')) dismissedMenu.value = key;
@@ -188,6 +209,18 @@ const navItems: NavItem[] = [
           </div>
         </div>
       </nav>
+      <template v-if="route.name === 'viewer'">
+        <button class="viewer-share-button" type="button" popovertarget="viewer-share" :title="shareText.share" :aria-label="shareText.share"><Share2 :size="18" aria-hidden="true" /></button>
+        <div id="viewer-share" class="share-panel" popover role="dialog" :aria-label="shareText.share">
+          <button class="share-close" type="button" popovertarget="viewer-share" popovertargetaction="hide" :title="shareText.close" :aria-label="shareText.close"><X :size="18" aria-hidden="true" /></button>
+          <label for="viewer-share-link">{{ shareText.link }}</label>
+          <div class="share-link-row">
+            <input id="viewer-share-link" type="url" :value="shareUrl" readonly autofocus @focus="selectShareLink" />
+            <button class="share-copy" type="button" :title="shareText.copy" :aria-label="shareText.copy" @click="copyShareLink"><Copy :size="18" aria-hidden="true" /></button>
+          </div>
+          <p v-if="shareStatus" role="status">{{ shareStatus }}</p>
+        </div>
+      </template>
       <nav class="language-nav" aria-label="Languages">
         <a
           v-for="item of localeLinks"
@@ -396,6 +429,17 @@ const navItems: NavItem[] = [
   background: var(--navy-soft);
 }
 
+.viewer-share-button,
+.share-panel button { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; padding: 0; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.viewer-share-button { border: 0; border-radius: 50%; }
+.viewer-share-button:hover { background: rgb(255 255 255 / 12%); }
+.share-panel { position: fixed; inset: 4.5rem 1rem auto auto; box-sizing: border-box; width: min(26rem, calc(100vw - 2rem)); margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 8px 24px rgb(0 0 0 / 25%); }
+.share-panel label { display: block; padding-right: 2.5rem; margin-bottom: 0.75rem; font-weight: 600; }
+.share-panel .share-close { position: absolute; top: 0.5rem; right: 0.5rem; border: 0; }
+.share-link-row { display: flex; gap: 0.5rem; }
+.share-link-row input { flex: 1; min-width: 0; padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem; }
+.share-panel p { margin: 0.75rem 0 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+
 .language-nav {
   display: flex;
   gap: 0.25rem;
@@ -542,6 +586,9 @@ const navItems: NavItem[] = [
     grid-row: 1;
     grid-column: 2;
   }
+
+  .viewer-share-button { grid-row: 2; grid-column: 2; justify-self: end; }
+  .site-header:has(.viewer-share-button) .site-nav { grid-column: 1; }
 
   .language-nav a {
     padding: 0.2rem 0.4rem;

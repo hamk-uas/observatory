@@ -5,22 +5,23 @@ import {
   LoaderCircle, Network, PanelLeft, RefreshCw, ScanSearch, Search, Square, TriangleAlert, X,
 } from '@lucide/vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo, STAC_LINT_RULES, type STACLintSeverity } from '@observatory/data/metadata';
 import { DataFeature, resolveS3Href } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
-import { csvAssets, inspectFeatureCSV, rememberFeature } from '../viewer/feature-source';
+import { createFeatureSource, csvAssets, rememberFeature } from '../viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
 import CatalogFindingList from '../components/CatalogFindingList.vue';
 import CatalogMap from '../components/CatalogMap';
 import { componentTitle as getComponentTitle, getAncestorHrefs, getNodePath, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
-import { defaultCatalogHref, featureViewerQuery } from '../viewer/layer-query';
+import { defaultCatalogHref } from '../viewer/layer-query';
 import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getLintFindings, getString,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayFinding, type DisplayWarning } from '../catalog/display-fields';
 import { useClampedText } from '../clamped-text';
 import { locale, messages } from '../i18n';
-import { routePaths } from '../site-config';
+import { useWorkspaceRoute } from '../viewer/data-workspace';
+import CatalogSourcePreview from '../components/CatalogSourcePreview.vue';
 
 interface DisplayLink {
   description?: string;
@@ -50,7 +51,7 @@ interface ScanRule {
 
 const contentFilter = ref('');
 const mobileTreeOpen = ref(false);
-const activeTab = ref<'contents' | 'metadata' | 'assets' | 'scan'>('contents');
+const activeTab = ref<'variables' | 'contents' | 'metadata' | 'assets' | 'scan'>('contents');
 const browserShellElement = ref<HTMLDivElement | null>(null);
 const treeWidth = ref(320);
 const isResizingTree = ref(false);
@@ -64,15 +65,15 @@ const scanResults = shallowRef<ScanEntry[]>([]);
 const scanErrors = shallowRef<BrowserNode[]>([]);
 const scanStartLabel = ref('');
 const previousDocumentTitle = document.title;
-const route = useRoute();
 const router = useRouter();
-const debugMode = computed(() => route.query.debug === 'true');
+const { query, active } = useWorkspaceRoute('catalog');
+const debugMode = computed(() => query.value.debug === 'true');
 let internallyNavigatedPath: string | undefined;
 const tree = useCatalogTree(defaultCatalogHref, {
   onNavigate: async node => {
-    if (route.query.node === node) return;
+    if (!active.value || query.value.node === node) return;
     internallyNavigatedPath = node;
-    await router.replace({ query: { ...route.query, node } });
+    await router.replace({ query: { ...query.value, node } });
     await nextTick();
     internallyNavigatedPath = undefined;
   },
@@ -80,35 +81,19 @@ const tree = useCatalogTree(defaultCatalogHref, {
 const { browserState, browserError, pathWarning, selectedNode, selectedNodeKey, selectedComponent, treeRows, toggleExpanded } = tree;
 const { toDisplayField, toDisplayFields, toDisplayAssets } = createDisplayFields(locale);
 const pickerVariables = ref<readonly ChunkVariable[]>([]);
-const pickedVariables = ref<string[]>([]);
 const pickerWarnings = ref<string[]>([]);
-const checkingColumns = ref(false);
-const canInspectCSV = computed(() => selectedComponent.value instanceof DataFeature && csvAssets(selectedComponent.value).length > 0);
+const previewFeature = computed(() => selectedComponent.value instanceof DataFeature ? selectedComponent.value : undefined);
+const previewPath = computed(() => selectedNode.value ? getNodePath(selectedNode.value) : []);
+const variablesLabel = { en: 'Variables', fi: 'Muuttujat', sv: 'Variabler' }[locale];
+const csvInspectionLabel = { en: 'CSV inspection', fi: 'CSV-tarkistus', sv: 'CSV-kontroll' }[locale];
 watch(selectedComponent, async feature => {
-  pickerVariables.value = []; pickedVariables.value = []; pickerWarnings.value = []; checkingColumns.value = false;
+  pickerVariables.value = []; pickerWarnings.value = [];
   if (!(feature instanceof DataFeature)) return;
   rememberFeature(feature);
   try {
     const api = await ndarray();
     if (selectedComponent.value === feature) pickerVariables.value = api.listFeatureVariables(feature);
   } catch (error) { if (selectedComponent.value === feature) pickerWarnings.value = [String(error)]; }
-});
-async function checkColumns() {
-  const feature = selectedComponent.value;
-  if (!(feature instanceof DataFeature)) return;
-  checkingColumns.value = true;
-  try {
-    const inspected = await inspectFeatureCSV(feature, href => resolveS3Href(href, 'https://lake.fmi.fi'));
-    if (selectedComponent.value !== feature) return;
-    pickerVariables.value = inspected.variables;
-    pickedVariables.value = pickedVariables.value.filter(name => inspected.variables.some(variable => variable.name === name));
-    pickerWarnings.value = inspected.warnings;
-  } catch (error) { if (selectedComponent.value === feature) pickerWarnings.value = [String(error)]; }
-  finally { if (selectedComponent.value === feature) checkingColumns.value = false; }
-}
-const viewerLink = computed(() => {
-  const path = selectedNode.value ? getNodePath(selectedNode.value) : [];
-  return { path: routePaths.viewer, query: path.length ? featureViewerQuery(path, pickedVariables.value.length ? pickedVariables.value : pickerVariables.value.slice(0, 1).map(variable => variable.name)) : {} };
 });
 
 const MIN_TREE_WIDTH = 240;
@@ -147,8 +132,31 @@ async function runScan() {
     { signal: scanController.signal, onError: node => errors.push(node) });
   if (generation !== scanGeneration) return;
   scanTotal.value = results.length;
+  const csvFindings = new Map<string, DisplayFinding[]>();
+  const signal = scanController.signal;
+  const candidates = results.filter(({ node }) => node.component instanceof DataFeature && csvAssets(node.component).length > 0);
+  const queue = candidates.values();
+  await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => {
+    for (const { node } of queue) {
+      if (signal.aborted) return;
+      const feature = node.component as DataFeature;
+      const source = createFeatureSource();
+      const release = () => source.forgetFeature(feature.href);
+      signal.addEventListener('abort', release, { once: true });
+      try {
+        const inspected = await source.inspectFeatureCSV(feature, href => resolveS3Href(href, 'https://lake.fmi.fi'));
+        csvFindings.set(node.key, inspected.warnings.map(message => ({ code: 'csv-inspection', severity: 'warning', path: '/assets', message })));
+      } catch (error) {
+        if (!signal.aborted) csvFindings.set(node.key, [{ code: 'csv-inspection', severity: 'warning', path: '/assets', message: `${csvInspectionLabel}: ${error instanceof Error ? error.message : String(error)}` }]);
+      } finally {
+        signal.removeEventListener('abort', release);
+        release();
+      }
+    }
+  }));
+  if (generation !== scanGeneration) return;
   scanResults.value = results.flatMap(({ node, path }) => {
-    const findings = reportFindings(node);
+    const findings = [...reportFindings(node), ...(csvFindings.get(node.key) ?? [])];
     if (!findings.length) return [];
     const warningCount = findings.filter(finding => finding.severity === 'warning').length;
     return [{ link: toDisplayLink(node, path), findings, warningCount, hintCount: findings.length - warningCount }];
@@ -171,7 +179,7 @@ const scanRules = computed<ScanRule[]>(() => {
     for (const finding of entry.findings) {
       const rule = rules.get(finding.code) ?? {
         code: finding.code, documents: 0, occurrences: 0, severity: finding.severity,
-        title: finding.code in STAC_LINT_RULES ? STAC_LINT_RULES[finding.code as keyof typeof STAC_LINT_RULES].title : messages.browser.schemaWarning,
+        title: finding.code === 'csv-inspection' ? csvInspectionLabel : finding.code in STAC_LINT_RULES ? STAC_LINT_RULES[finding.code as keyof typeof STAC_LINT_RULES].title : messages.browser.schemaWarning,
       };
       rule.occurrences += 1;
       if (!seen.has(finding.code)) { seen.add(finding.code); rule.documents += 1; }
@@ -259,8 +267,8 @@ function onWindowResize() {
 }
 
 async function loadRoot() {
-  await tree.loadRoot(route.query.node);
-  await tree.selectPath(route.query.node);
+  await tree.loadRoot(query.value.node);
+  await tree.selectPath(query.value.node);
   if (recursiveSearchEnabled.value && contentFilter.value.trim()) {
     await refreshRecursiveSearch();
   }
@@ -460,6 +468,7 @@ const breadcrumbs = computed(() => {
   return path;
 });
 const tabs = computed(() => [
+  ...(previewFeature.value ? [{ key: 'variables' as const, label: variablesLabel, count: null, icon: null }] : []),
   { key: 'contents' as const, label: messages.browser.children, count: visibleContents.value.length, icon: Folder },
   ...(selectedAssets.value.length ? [{ key: 'assets' as const, label: messages.browser.assets, count: selectedAssets.value.length, icon: ArrowDownToLine }] : []),
   { key: 'metadata' as const, label: messages.browser.metadata, count: null, icon: Info },
@@ -484,7 +493,7 @@ watch(selectedComponent, (_, __, onCleanup) => {
   contentFilter.value = '';
   recursiveSearchResults.value = [];
   descriptionExpanded.value = false;
-  activeTab.value = selectedChildren.value.length ? 'contents' : selectedAssets.value.length ? 'assets' : 'metadata';
+  activeTab.value = previewFeature.value ? 'variables' : selectedChildren.value.length ? 'contents' : selectedAssets.value.length ? 'assets' : 'metadata';
   let cancelled = false;
   onCleanup(() => { cancelled = true; });
   const children = selectedNode.value?.children ?? [];
@@ -534,7 +543,7 @@ onBeforeUnmount(() => {
   document.title = previousDocumentTitle;
 });
 
-watch(() => route.query.node, value => {
+watch(() => query.value.node, value => {
   if (value === internallyNavigatedPath) return;
   void tree.selectPath(value);
 });
@@ -652,7 +661,6 @@ watch(() => route.query.node, value => {
                 <FileJson v-else-if="selectedComponent.type === 'Feature'" :size="14" aria-hidden="true" />
                 <Folder v-else :size="14" aria-hidden="true" />{{ selectedComponent.type }}
               </span>
-              <RouterLink v-if="selectedComponent.type === 'Feature'" class="utility-button" :to="viewerLink"><Layers :size="16" aria-hidden="true" />Data viewer</RouterLink>
               <a class="utility-button" :href="selectedComponent.href" rel="noreferrer" target="_blank"><Braces :size="16" aria-hidden="true" />{{ messages.browser.openJson }}<ArrowRight :size="14" class="external-arrow" aria-hidden="true" /></a>
             </div>
             <div class="detail-title-row">
@@ -667,19 +675,17 @@ watch(() => route.query.node, value => {
             </div>
           </header>
 
-          <details v-if="selectedComponent.type === 'Feature'" class="variable-picker">
-            <summary>Variables <span v-if="pickedVariables.length">({{ pickedVariables.length }})</span></summary>
-            <button v-if="canInspectCSV" type="button" class="utility-button" :disabled="checkingColumns" @click="checkColumns"><RefreshCw :size="16" />{{ checkingColumns ? messages.browser.loadingNode : 'Verify CSV columns' }}</button>
-            <p v-for="warning in pickerWarnings" :key="warning" role="status">{{ warning }}</p>
-            <fieldset><label v-for="variable in pickerVariables" :key="variable.name"><input v-model="pickedVariables" type="checkbox" :value="variable.name" /><span>{{ variable.name }}</span><small v-if="variable.metadata?.unit">{{ variable.metadata.unit }}</small></label></fieldset>
-            <RouterLink class="utility-button" :to="viewerLink"><Layers :size="16" />Open data viewer</RouterLink>
-          </details>
           <CatalogMap :record="selectedRecord" :records="selectedChildRecords" :selected-keys="mapSelectedKeys" :label="selectedTitle" @select="selectMapNodes" />
 
           <div class="detail-tabs" role="tablist" :aria-label="messages.browser.details" @keydown="moveTab">
             <button v-for="tab of tabs" :id="`tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="`panel-${tab.key}`" :tabindex="activeTab === tab.key ? 0 : -1" @click="activeTab = tab.key">
-              <component :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }}<span v-if="tab.count !== null" class="count">{{ tab.count }}</span>
+              <math v-if="tab.key === 'variables'" class="variable-symbol" aria-hidden="true"><mi mathvariant="italic">x</mi></math><component v-else :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }}<span v-if="tab.count !== null" class="count">{{ tab.count }}</span>
             </button>
+          </div>
+
+          <div v-if="previewFeature" v-show="activeTab === 'variables'" id="panel-variables" class="tab-panel" role="tabpanel" aria-labelledby="tab-variables" tabindex="0">
+            <p v-for="warning in pickerWarnings" :key="warning" role="alert">{{ warning }}</p>
+            <CatalogSourcePreview :key="previewFeature.href" :feature="previewFeature" :path="previewPath" :variables="pickerVariables" :selected="[]" />
           </div>
 
           <div v-show="activeTab === 'contents'" id="panel-contents" class="tab-panel" role="tabpanel" aria-labelledby="tab-contents" tabindex="0">
@@ -823,7 +829,7 @@ watch(() => route.query.node, value => {
 .scan-description { margin: 0 0 1rem; color: var(--muted); font-size: var(--font-size-ui); line-height: 1.6; }
 .scan-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .scan-status { display: inline-flex; flex-shrink: 1; max-width: 100%; align-items: center; gap: 0.4rem; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.utility-button:disabled { opacity: 0.6; cursor: default; }
+.utility-button:disabled, :deep(.catalog-source-preview .utility-button:disabled) { opacity: 0.6; cursor: default; }
 .rule-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--font-size-ui); }
 .rule-table th, .rule-table td { padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .rule-table th { color: var(--muted); font-size: var(--font-size-label); font-weight: 600; overflow-wrap: anywhere; }
@@ -853,12 +859,6 @@ watch(() => route.query.node, value => {
 .scan-entry details[open] .scan-chevron { transform: rotate(180deg); }
 .scan-entry-body { padding: 0 1rem 1rem; border-top: 1px solid var(--line); }
 .scan-entry-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.85rem 0 0.25rem; }
-.variable-picker { padding: 0.75rem 0; border-block: 1px solid var(--border); margin-bottom: 1rem; }
-.variable-picker summary { cursor: pointer; font-weight: 700; margin-bottom: 0.5rem; }
-.variable-picker fieldset { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0.5rem; padding: 0.75rem 0; margin: 0; border: 0; }
-.variable-picker label { display: flex; align-items: start; gap: 0.4rem; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }
-.variable-picker input { margin-top: 0.25rem; accent-color: var(--accent); }
-.variable-picker small, .variable-picker p { color: var(--text-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .browser {
   --ink: var(--text);
   --muted: var(--text-muted);
@@ -1221,7 +1221,7 @@ watch(() => route.query.node, value => {
   color: var(--heading);
 }
 
-.utility-button {
+.utility-button, :deep(.catalog-source-preview .utility-button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1239,7 +1239,7 @@ watch(() => route.query.node, value => {
   transition: background 160ms ease, transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
 }
 
-.utility-button:hover {
+.utility-button:hover, :deep(.catalog-source-preview .utility-button:hover) {
   border-color: var(--muted);
   background: color-mix(in srgb, var(--navy-tint) 88%, var(--surface-raised));
   transform: translateY(-2px);
@@ -1298,6 +1298,7 @@ watch(() => route.query.node, value => {
   transform: rotate(180deg);
 }
 
+.variable-symbol { flex: 0 0 16px; font-size: 20px; }
 .detail-tabs {
   display: flex;
   gap: 1.5rem;
@@ -1850,7 +1851,8 @@ watch(() => route.query.node, value => {
     font-size: var(--font-size-ui);
   }
 
-  .detail-tabs button > svg {
+  .detail-tabs button > svg,
+  .detail-tabs button > math {
     display: none;
   }
 

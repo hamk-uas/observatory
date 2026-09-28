@@ -102,5 +102,8 @@ it.each([true, false])('docks Layers in the outer-right control region with desk
     expect(control.element.closest('.overlay-item')?.getAttribute('data-kind')).toBe('control');
     expect(wrapper.find('.overlay-below .viewer-layers').exists()).toBe(false);
     expect(wrapper.find('.overlay-charts-right .viewer-layers').exists()).toBe(false);
+    expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('source');
+    expect(wrapper.find('.source-control').exists()).toBe(false);
+    expect(wrapper.find('.sources select').exists()).toBe(false);
   } finally { wrapper.unmount(); }
 });

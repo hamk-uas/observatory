@@ -1,6 +1,6 @@
 # @observatory/map-viewer
 
-Reusable Vue 3 map-based data viewer, controls and responsive overlay layout. The package owns the OpenLayers basemap, uPlot charts, shared time range/cursor, collapsible source and timeline, attribution decoration, and the mobile 48px chart preview. The host owns navigation, locale, labels and storage URL resolution.
+Reusable Vue 3 map-based data viewer, controls and responsive overlay layout. The package owns the OpenLayers basemap, uPlot charts, shared time range/cursor, Layers control, collapsible timeline, attribution decoration, and the mobile 48px chart preview. The map has no Source control or source selector; source details remain available through the host's browser preview. The host owns navigation, locale, labels and storage URL resolution.
 
 ## Embed
 
@@ -32,7 +32,7 @@ Optional props:
 - `labels`: partial `ViewerLabels` override for controls and `OverlayLabels` for docking. Defaults are English.
 - `source`: optional `FeatureSource` from `createFeatureSource()` for a deliberate catalog-to-viewer inspection handoff. Normally each viewer creates and disposes its own session. Do not share one source between concurrently mounted viewers.
 
-The `back` event delegates catalog navigation to the host and includes the active feature ID. The demo adapter in `apps/web` adds route queries, translated labels and its own URL resolver; none are imported by this package.
+Catalog navigation belongs to the host. The demo adapter in `apps/web` adds route queries, translated labels and its own URL resolver; none are imported by this package.
 
 ## Ordered Layers
 
@@ -67,7 +67,9 @@ The demo `/viewer/` uses one- and two-letter lowercase query aliases. Feature va
 /en/viewer/?a=in-situ-observations.uh-inar-data.smear-data.Hyytiala_2_flux&b=a.NEE&c=a.CO2
 ```
 
-IDs are resolved through actual catalog child/item links, not filenames or directory paths. The root ID is omitted. Missing or ambiguous IDs are errors. Encode literal dots and percent signs inside an ID or variable before joining segments (for example `flux.mean` becomes `flux%2Emean` in the query value, then `flux%252Emean` in a serialized URL). A feature with no layer entries loads its source settings without implicitly adding a variable. The old absolute `node`/`collection`/`variable` viewer queries are replaced; the catalog browser's own bookmarks are unchanged.
+IDs are resolved through actual catalog child/item links, not filenames or directory paths. The root ID is omitted. Missing or ambiguous IDs are errors. Encode literal dots and percent signs inside an ID or variable before joining segments (for example `flux.mean` becomes `flux%2Emean` in the query value, then `flux%252Emean` in a serialized URL). A feature with no layer entries loads its source settings without implicitly adding a variable. The old absolute `node`/`collection`/`variable` viewer queries are replaced; catalog `node` bookmarks also use dot-separated IDs.
+
+The demo uses separate paired tabs for the browser and viewer, retaining each page's mounted state. The browser's first/default **Variables** tab uses `FeatureSourceControl` with `embedded` and an `actions` slot for **View data**. Embedded mode renders source details directly, with variables expanded and without a Source selector, back button, or load-status/refresh controls; warnings and errors remain visible. Standalone use still supports `inline` and `v-model:expanded`. The web app owns the acknowledged `BroadcastChannel` handoff and background favicon dot; neither is required by the reusable viewer package. Adding appends missing variables without replacing existing layers or remounting charts, and the dot clears when that tab gains focus. Navigation between pages uses the browser's tab controls.
 
 ## Time And Data
 
@@ -75,7 +77,7 @@ Currently supports time-chunked CSV Items via `@observatory/data/ndarray`. Parse
 
 All charts share a half-open Unix-millisecond range and cursor. Each chart's title chevron collapses its body without losing plot or selection state. Dragging a chart selection zooms every chart; the reset icon restores total data bounds. The collapsible timeline initially selects the full range of all available CSV assets, extending to the union as features finish preparing unless the user has narrowed the range. Its two handles update the chart view immediately; network loading is debounced by 100ms.
 
-Date fields accept ISO `YYYY-MM-DD` or numeric dates in locale order, with calendar-date validation and no calendar popup. The displayed Through date is inclusive; internal range ends are exclusive. Valid dates outside the data bounds are clamped rather than rejected. Displayed times use UTC; missing source timezone metadata produces a visible UTC-assumption warning. CSV downloads retain ISO timestamps for machine readability.
+Date fields accept ISO `YYYY-MM-DD` or numeric dates in locale order, with calendar-date validation and no calendar popup. The displayed Through date is inclusive; internal range ends are exclusive. Valid dates outside the data bounds are clamped rather than rejected. Displayed times use UTC; missing source timezone metadata produces a UTC-assumption warning in the source preview. CSV downloads retain ISO timestamps for machine readability.
 
 The `raster-time` slot receives `{ bounds, range }` and reserves a location for a future raster-time selector. No raster selector, raster adapter or Zarr adapter is implemented here.
 

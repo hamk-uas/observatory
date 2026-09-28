@@ -1,0 +1,104 @@
+import type { LocationQuery } from 'vue-router';
+
+export type WorkspaceRole = 'catalog' | 'viewer';
+type Message =
+  | { type: 'hello'; role: WorkspaceRole }
+  | { type: 'bye'; role: WorkspaceRole }
+  | { type: 'state'; role: WorkspaceRole; query: LocationQuery }
+  | { type: 'add'; role: 'catalog'; id: string; path: string[]; variables: string[] }
+  | { type: 'ack'; role: 'viewer'; id: string; query: LocationQuery; error?: string }
+  | { type: 'navigate'; role: WorkspaceRole; query: LocationQuery };
+
+export function connectWorkspaceChannel(options: {
+  channel: BroadcastChannel;
+  role: WorkspaceRole;
+  query: () => LocationQuery;
+  peer: (query: LocationQuery) => void;
+  peerClosed?: () => void;
+  add: (path: string[], variables: string[]) => Promise<void>;
+  navigate: (query: LocationQuery) => Promise<void>;
+  notify: () => void;
+}) {
+  const { channel, role } = options;
+  const pending = new Map<string, { message: Message; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  const handled = new Map<string, Promise<Message>>();
+  let additions = Promise.resolve();
+  let closed = false;
+  const post = (message: Message) => { if (!closed) channel.postMessage(message); };
+  const publish = () => post({ type: 'state', role, query: JSON.parse(JSON.stringify(options.query())) });
+  const rejectPending = (message: string) => {
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(new Error(message));
+    }
+    pending.clear();
+  };
+  channel.onmessage = (event: MessageEvent<Message>) => {
+    const message = event.data;
+    if (!message || message.role === role) return;
+    if (message.type === 'bye') {
+      options.peerClosed?.();
+      rejectPending('The Data viewer was closed. Try adding the data again.');
+    }
+    else if (message.type === 'hello') publish();
+    else if (message.type === 'state') {
+      options.peer(message.query);
+      for (const request of pending.values()) post(request.message);
+    } else if (message.type === 'ack' && role === 'catalog') {
+      const request = pending.get(message.id);
+      if (!request) return;
+      options.peer(message.query);
+      clearTimeout(request.timer);
+      pending.delete(message.id);
+      if (message.error) request.reject(new Error(message.error));
+      else request.resolve();
+    } else if (message.type === 'add' && role === 'viewer') {
+      if (!Array.isArray(message.path) || !message.path.length || !message.path.every(part => typeof part === 'string' && part.length) || !Array.isArray(message.variables) || !message.variables.every(name => typeof name === 'string')) return;
+      let response = handled.get(message.id);
+      if (!response) {
+        response = additions.then(async (): Promise<Message> => {
+          try {
+            const before = JSON.stringify(options.query());
+            await options.add(message.path, message.variables);
+            if (before !== JSON.stringify(options.query())) options.notify();
+            return { type: 'ack', role: 'viewer', id: message.id, query: options.query() };
+          } catch (error) {
+            return { type: 'ack', role: 'viewer', id: message.id, query: options.query(), error: error instanceof Error ? error.message : String(error) };
+          }
+        });
+        handled.set(message.id, response);
+        additions = response.then(() => undefined);
+      }
+      void response.then(post);
+    } else if (message.type === 'navigate') {
+      void options.navigate(message.query).catch(() => undefined);
+    }
+  };
+  post({ type: 'hello', role });
+  publish();
+  return {
+    publish,
+    announce() { post({ type: 'hello', role }); publish(); },
+    disconnect() { post({ type: 'bye', role }); },
+    navigate: (query: LocationQuery) => post({ type: 'navigate', role, query }),
+    add(path: string[], variables: readonly string[]) {
+      const id = crypto.randomUUID();
+      const message: Message = { type: 'add', role: 'catalog', id, path: [...path], variables: [...variables] };
+      return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error('The Data viewer did not respond. Open the viewer tab and try again.'));
+        }, 20000);
+        pending.set(id, { message, resolve, reject, timer });
+        post(message);
+        post({ type: 'hello', role });
+      });
+    },
+    close() {
+      post({ type: 'bye', role });
+      closed = true;
+      channel.close();
+      rejectPending('The browser connection was closed.');
+    },
+  };
+}

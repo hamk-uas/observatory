@@ -12,7 +12,7 @@ export const router = createRouter({
     { component: () => import('./views/FeatureViewerView.vue'), name: 'viewer', path: routePaths.viewer },
     { path: '/:pathMatch(.*)*', redirect: { name: 'data' } },
   ],
-  scrollBehavior() {
-    return { top: 0 };
+  scrollBehavior(_to, _from, savedPosition) {
+    return savedPosition ?? { top: 0 };
   },
 });

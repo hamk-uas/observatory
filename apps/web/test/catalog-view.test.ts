@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
+import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
+import { createDataWorkspace } from '../src/viewer/data-workspace';
 
 vi.mock('../src/components/CatalogMap', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
 
@@ -95,6 +97,50 @@ it('exposes scans only in debug mode and supports stopping, restarting and openi
   } finally { pending.resolve(response()); wrapper.unmount(); }
 });
 
+it('inspects CSV columns during Scan and cancels in-flight inspection requests', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
+  const itemHref = 'https://lake.fmi.fi/hiket-stac/csv-station.json';
+  const csvHref = 'https://lake.fmi.fi/hiket-stac/scan-data.csv';
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'CSV scan', links: [{ rel: 'item', href: itemHref }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'station', geometry: null, links: [],
+    properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'advertised_flux' }] },
+    assets: { data: { href: csvHref, type: 'text/csv', roles: ['data'] } } };
+  let pending = false;
+  let csvSignal: AbortSignal | undefined;
+  const csvRequests = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (input: string, options?: RequestInit) => {
+    if (input !== csvHref) return new Response(JSON.stringify(input === rootHref ? root : item));
+    csvRequests();
+    if (!pending) return new Response('TIMESTAMP_START,TIMESTAMP_END,actual_flux\n202001010000,202001010030,1\n');
+    csvSignal = options?.signal ?? undefined;
+    return new Promise<Response>((_resolve, reject) => csvSignal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true }));
+  }));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/?debug=true');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('root'));
+    await wrapper.get('#tab-scan').trigger('click');
+    await wrapper.get('.scan-toolbar button').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.scan-status:not([aria-busy])').text()).toContain('2 documents scanned'));
+    expect(csvRequests).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('.scan-list').text()).toContain('CSV headers differ from the catalog metadata');
+    expect(wrapper.get('.rule-table').text()).toContain('CSV inspection');
+    pending = true;
+    await wrapper.get('.scan-toolbar button').trigger('click');
+    await vi.waitFor(() => expect(csvRequests).toHaveBeenCalledTimes(2));
+    await wrapper.findAll('.scan-toolbar button')[1]!.trigger('click');
+    expect(csvSignal?.aborted).toBe(true);
+    await flushPromises();
+    expect(wrapper.find('.scan-status').exists()).toBe(false);
+    pending = false;
+    await wrapper.get('.scan-toolbar button').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.scan-status:not([aria-busy])').text()).toContain('2 documents scanned'));
+    expect(csvRequests).toHaveBeenCalledTimes(3);
+  } finally { wrapper.unmount(); }
+});
+
 it('opens an item, preserves a compact bookmark, and renders malformed assets', async () => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -111,15 +157,48 @@ it('opens an item, preserves a compact bookmark, and renders malformed assets', 
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
   const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const viewer = createDataWorkspace();
+  const connection = connectWorkspaceChannel({
+    channel: new BroadcastChannel(`observatory:${sessionStorage.getItem('observatory-workspace')}`), role: 'viewer', query: () => viewer.viewer.value,
+    peer: () => {}, notify: () => {}, navigate: async () => {},
+    add: async (path, variables) => { viewer.add(path, variables); },
+  });
   try {
     await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(1));
     await wrapper.find('.link-button').trigger('click');
     await flushPromises();
     expect(wrapper.find('.detail-header h2').text()).toBe('item/name');
-    expect(new URL(wrapper.find('.detail-toolbar a[href^="/viewer/"]').attributes('href')!, 'https://example.com').searchParams.get('a')).toBe('item%2Fname');
-    await vi.waitFor(() => expect(wrapper.find('.variable-picker input[value="flux"]').exists()).toBe(true));
-    await wrapper.find('.variable-picker input[value="flux"]').setValue(true);
-    expect(new URL(wrapper.find('.detail-toolbar a[href^="/viewer/"]').attributes('href')!, 'https://example.com').searchParams.get('b')).toBe('a.flux');
+    expect(wrapper.get('.view-data').text()).toBe('View data');
+    expect(wrapper.get('.view-data').classes()).toContain('utility-button');
+    expect(wrapper.get('.view-data .lucide-chart-no-axes-column-increasing').attributes()).toMatchObject({ width: '16', height: '16' });
+    expect(wrapper.find('.view-data .new-tab-icon').exists()).toBe(true);
+    expect(wrapper.find('.open-viewer').exists()).toBe(false);
+    expect(wrapper.find('.detail-toolbar .view-data').exists()).toBe(false);
+    expect(wrapper.findAll('.detail-tabs [role="tab"]')[0]!.attributes('id')).toBe('tab-variables');
+    expect(wrapper.get('#tab-variables').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('#tab-variables math mi').text()).toBe('x');
+    expect(wrapper.get('#tab-variables math mi').attributes('mathvariant')).toBe('italic');
+    expect(wrapper.find('#tab-variables svg').exists()).toBe(false);
+    expect(wrapper.find('.variable-picker').exists()).toBe(false);
+    expect(wrapper.find('.catalog-source-preview .selector-toggle').exists()).toBe(false);
+    expect(wrapper.find('.catalog-source-preview .load-status').exists()).toBe(false);
+    await vi.waitFor(() => expect(wrapper.find('.variable-option input').exists()).toBe(true));
+    expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.get('.add-to-view').attributes('disabled')).toBeDefined();
+    await wrapper.get('.variable-option input').setValue(true);
+    expect(wrapper.get('.add-to-view').attributes('disabled')).toBeUndefined();
+    await wrapper.get('.variable-option input').setValue(false);
+    await flushPromises();
+    expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(false);
+    expect(wrapper.get('.add-to-view').attributes('disabled')).toBeDefined();
+    await wrapper.get('.variable-option input').setValue(true);
+    await flushPromises();
+    await wrapper.get('.add-to-view').trigger('click');
+    await vi.waitFor(() => expect(wrapper.get('.add-to-view').text()).toBe('Added to view'));
+    expect(wrapper.get('.open-viewer .lucide-chart-no-axes-column-increasing').attributes()).toMatchObject({ width: '16', height: '16' });
+    expect(viewer.viewer.value).toEqual({ a: 'item%2Fname', b: 'a.flux' });
+    expect(wrapper.find('.workspace-switch').exists()).toBe(false);
+    expect(router.currentRoute.value.path).toBe('/catalog/');
     const bookmark = router.currentRoute.value.query.node;
     expect(bookmark).toBe('item%2Fname');
     expect(wrapper.find('#tab-assets').text()).toContain('2');
@@ -133,7 +212,8 @@ it('opens an item, preserves a compact bookmark, and renders malformed assets', 
     await flushPromises();
     expect(wrapper.find('.detail-header h2').text()).toBe('item/name');
     expect(wrapper.findAll('.tree-row.is-selected')).toHaveLength(1);
-  } finally { wrapper.unmount(); }
+    expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(true);
+  } finally { connection.close(); wrapper.unmount(); }
 });
 
 it('warns when a compact bookmark matches duplicate IDs', async () => {

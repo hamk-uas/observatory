@@ -1,12 +1,80 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import FeatureViewerView from '../src/views/FeatureViewerView.vue';
+import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
+
+vi.mock('../src/components/CatalogMap', () => ({ default: { template: '<div />' } }));
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
 vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers'], template: '<div />' } }));
-afterEach(() => resolveFeature.mockClear());
+const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
+beforeEach(() => {
+  sessionStorage.clear();
+  tab.location.href = 'about:blank';
+  tab.focus.mockClear();
+  vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+});
+afterEach(() => { resolveFeature.mockClear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('adds from an independent browser without navigating or remounting either page', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href: 'second.json' }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'second', links: [], geometry: null, assets: {}, properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'flux' }, { name: 'temperature' }] } };
+  vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('second.json') ? item : root))));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE&c=second&d=c.temperature');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const browserRouter = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }, { path: '/viewer/', component: FeatureViewerView }] });
+  await browserRouter.push('/catalog/');
+  const browser = mount(CatalogBrowserView, { global: { plugins: [browserRouter] } });
+  let viewerMounted = true;
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' }).vm;
+    await vi.waitFor(() => expect(browser.findAll('.link-button')).toHaveLength(1));
+    await browser.get('.link-button').trigger('click');
+    await flushPromises();
+    expect(browser.get('#tab-variables').attributes('aria-selected')).toBe('true');
+    await vi.waitFor(() => expect(browser.findAll('.variable-option')).toHaveLength(2));
+    await browser.findAll('.variable-option').find(option => option.text().includes('flux'))!.get('input').setValue(true);
+    await browser.findAll('.variable-option').find(option => option.text().includes('temperature'))!.get('input').setValue(false);
+    await flushPromises();
+    await vi.waitFor(() => expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined());
+    expect(browser.get('.add-to-view').text()).toBe('Add to view');
+    expect(browser.get('.open-viewer').text()).toBe('Open viewer');
+    expect(browser.find('.open-viewer .new-tab-icon').exists()).toBe(true);
+    await browser.get('.add-to-view').trigger('click');
+    await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('Added to view'));
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).vm).toBe(viewer);
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('features')).toHaveLength(2);
+    expect(router.currentRoute.value.query.c).toBe('second');
+    expect(router.currentRoute.value.query.d).toBe('c.temperature');
+    expect(router.currentRoute.value.query.e).toBe('c.flux');
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers').map((layer: { variable: string }) => layer.variable)).toEqual(['NEE', 'temperature', 'flux']);
+    expect(router.currentRoute.value.path).toBe('/viewer/');
+    expect(browserRouter.currentRoute.value.fullPath).toBe('/catalog/?node=second');
+    expect(browser.get('#tab-variables').attributes('aria-selected')).toBe('true');
+    expect(browser.get('.add-to-view').attributes('disabled')).toBeDefined();
+    expect(window.open).not.toHaveBeenCalled();
+    const previousQuery = { ...router.currentRoute.value.query };
+    await browser.get('.open-viewer').trigger('click');
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-viewer$/));
+    expect(tab.focus).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.query).toEqual(previousQuery);
+    expect(browser.find('.workspace-switch').exists()).toBe(false);
+    expect(wrapper.find('.workspace-switch').exists()).toBe(false);
+    expect(wrapper.find('.viewer-toolbar').exists()).toBe(false);
+    expect(browserRouter.currentRoute.value.path).toBe('/catalog/');
+    wrapper.unmount();
+    viewerMounted = false;
+    await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('View data'));
+    expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined();
+    expect(browser.find('.open-viewer').exists()).toBe(false);
+    expect(browser.find('.add-to-view .new-tab-icon').exists()).toBe(true);
+  } finally { browser.unmount(); if (viewerMounted) wrapper.unmount(); }
+});
 
 it('keeps aliases stable through ordering, additions, reload-style navigation and catalog back links', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
@@ -29,7 +97,9 @@ it('keeps aliases stable through ordering, additions, reload-style navigation an
     expect(viewer.props('layers').map((layer: { id: string }) => layer.id)).toEqual(['b', 'c']);
     viewer.vm.$emit('back', 'a');
     await flushPromises();
-    expect(router.currentRoute.value.fullPath).toBe('/catalog/?node=observations/station');
+    expect(router.currentRoute.value.path).toBe('/viewer/');
+    expect(new URL(tab.location.href).searchParams.get('node')).toBe('observations.station');
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-catalog$/));
   } finally { wrapper.unmount(); }
 });
 

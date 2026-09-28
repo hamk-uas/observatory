@@ -7,6 +7,7 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/map-viewer.js" },
     "./style.css": "./dist/map-viewer.css",
+    "./labels": "./src/labels.ts",
     "./viewer/overlay-layout": "./src/viewer/overlay-layout.ts",
     "./viewer/useFeatureViewer": "./src/viewer/useFeatureViewer.ts",
     "./viewer/layers": "./src/viewer/layers.ts",

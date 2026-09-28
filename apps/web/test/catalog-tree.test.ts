@@ -71,7 +71,9 @@ describe('catalog navigation', () => {
   });
   it('round-trips ID paths', () => {
     const ids = ['group', 'item/name'];
-    expect(encodeNodePath(ids)).toBe('group/item%2Fname');
+    expect(encodeNodePath(ids)).toBe('group.item%2Fname');
+    expect(encodeNodePath(['group.name', 'item'])).toBe('group%2Ename.item');
+    expect(parseNodePath(encodeNodePath(['group.name', 'item']))).toEqual(['group.name', 'item']);
     expect(parseNodePath(encodeNodePath(ids))).toEqual(ids);
     expect(parseNodePath('')).toEqual([]);
   });
@@ -124,7 +126,7 @@ describe('catalog navigation', () => {
       group.childNodes[0]!.get = async () => target;
       target.childNodes[0]!.get = async () => leaf;
       const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
-      await tree.loadRoot('group/target');
+      await tree.loadRoot('group.target');
       const targetNode = tree.rootNode.value!.children[0]!.children[0]!;
       expect(tree.selectedNode.value).toBe(targetNode);
       expect(targetNode.children).toHaveLength(1);

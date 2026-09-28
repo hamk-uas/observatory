@@ -6,9 +6,9 @@ import type { useFeatureViewer } from '../viewer/useFeatureViewer';
 import MapSelector from './MapSelector.vue';
 import DescriptionText from './DescriptionText.vue';
 
-const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels }>();
+const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels; inline?: boolean; embedded?: boolean }>();
 const emit = defineEmits<{ back: []; choose: [names: string[]] }>();
-const expanded = ref(false);
+const expanded = defineModel<boolean>('expanded', { default: false });
 const settingsOpen = ref(false);
 const selectedVariables = computed(() => props.viewer.variables.filter(variable => props.viewer.selected.includes(variable.name)));
 const timezoneWarning = computed(() => props.viewer.warnings.find(message => message.includes('UTC is assumed')));
@@ -20,14 +20,14 @@ function choose(name: string, checked: boolean) {
 
 <template>
   <div class="source-control">
-    <MapSelector v-model:expanded="expanded" :label="labels.source" :value="viewer.title" floating>
-      <section class="source-details map-floating-panel map-control-surface" data-blur-halo="ignore" tabindex="0" :aria-label="labels.source">
-        <header><button type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
+    <component :is="embedded ? 'div' : MapSelector" v-bind="embedded ? {} : { modelValue: expanded, label: labels.source, value: viewer.title, floating: !inline }" @update:model-value="expanded = $event">
+      <section class="source-details" :class="{ 'map-control-surface': !embedded, 'map-floating-panel': !inline && !embedded, 'is-embedded': embedded }" data-blur-halo="ignore" tabindex="0" :aria-label="labels.source">
+        <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
         <DescriptionText :text="typeof viewer.feature?.effectiveProperties.description === 'string' ? viewer.feature.effectiveProperties.description : undefined" :more="labels.readMore" :less="labels.readLess" />
-        <p v-if="viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
+        <p v-if="!embedded && viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
         <p v-if="timezoneWarning" class="warning" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ timezoneWarning }}</p>
         <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ otherWarnings.length }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
-        <details v-if="viewer.variables.length" class="variables"><summary>{{ labels.variables }} ({{ viewer.selected.length }}/{{ viewer.variables.length }})</summary><fieldset><div v-for="variable in viewer.variables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.name }}</span><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
+        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ viewer.selected.length }}/{{ viewer.variables.length }})</summary><fieldset><div v-for="variable in viewer.variables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.name }}</span><small v-if="variable.metadata?.unit">{{ variable.metadata.unit }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
         <form v-if="settingsOpen" class="sampling" @submit.prevent="viewer.apply()">
           <label>Timestamp column<input v-model="viewer.settings.startColumn" required /></label>
           <label>Interval end column<input v-model="viewer.settings.endColumn" /></label>
@@ -40,16 +40,18 @@ function choose(name: string, checked: boolean) {
         </form>
         <p v-if="viewer.error" role="alert" class="warning">{{ viewer.error }}</p>
         <details v-if="viewer.failures.length" open><summary>{{ viewer.failures.length }} failed assets</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
-        <div class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ viewer.chunks.length }}/{{ viewer.expected }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
+        <div v-if="!embedded" class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ viewer.chunks.length }}/{{ viewer.expected }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
+        <slot name="actions" />
       </section>
-    </MapSelector>
-    <p v-if="timezoneWarning || viewer.error" class="collapsed-warning map-control" :style="{ visibility: expanded ? 'hidden' : undefined }" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ viewer.error || timezoneWarning }}</p>
+    </component>
+    <p v-if="!embedded && (timezoneWarning || viewer.error)" class="collapsed-warning map-control" :style="{ visibility: expanded ? 'hidden' : undefined }" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ viewer.error || timezoneWarning }}</p>
   </div>
 </template>
 
 <style scoped>
 .source-control { min-width: 0; overflow-wrap: anywhere; }
-.source-details { width: min(27rem, calc(100vw - 2rem)); padding: 0.8rem; color: var(--text); }
+.source-details { box-sizing: border-box; width: min(27rem, calc(100vw - 2rem)); max-width: 100%; padding: 0.8rem; color: var(--text); }
+.source-details.is-embedded { width: 100%; padding: 0; }
 .collapsed-warning { display: flex; align-items: start; gap: 0.4rem; max-width: 23rem; font-size: 0.75rem; line-height: 1.5; margin: 0.4rem 0 0; text-shadow: 0 1px 4px #000; }
 .collapsed-warning svg { flex-shrink: 0; margin-top: 0.2rem; }
 header { display: flex; align-items: center; gap: 0.5rem; }
