@@ -18,6 +18,7 @@
     "./style.css": "./dist/map-viewer.css",
     "./labels": "./src/labels.ts",
     "./number-format": "./src/number-format.ts",
+    "./markdown": "./src/markdown.ts",
     "./viewer/overlay-layout": "./src/viewer/overlay-layout.ts",
     "./viewer/useFeatureViewer": "./src/viewer/useFeatureViewer.ts",
     "./viewer/layers": "./src/viewer/layers.ts",
@@ -42,10 +43,12 @@
     "@observatory/blur-halo": "workspace:*",
     "@observatory/data": "workspace:*",
     "diff": "^9.0.0",
+    "markdown-it": "^15.0.2",
     "ol": "^10.10.0",
     "proj4": "^2.22.0"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vue/test-utils": "^2.5.0",
     "jsdom": "^30.0.1",

@@ -58,6 +58,9 @@ export default defineConfig({
   resolve: {
     // Point workspace packages directly at source during dev so dist builds are not required.
     alias: [
+      { find: /^@observatory\/map-viewer\/markdown$/, replacement: resolve(import.meta.dirname, '../../packages/map-viewer/src/markdown.ts') },
+      { find: /^@observatory\/blur-halo\/vue$/, replacement: resolve(import.meta.dirname, '../../packages/blur-halo/src/vue.ts') },
+      { find: /^@observatory\/blur-halo$/, replacement: resolve(import.meta.dirname, '../../packages/blur-halo/src/index.ts') },
       { find: /^@observatory\/data\/metadata$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/metadata.ts') },
       { find: /^@observatory\/data\/csv$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/csv.ts') },
       { find: /^@observatory\/data\/ndarray$/, replacement: resolve(import.meta.dirname, '../../packages/data/src/ndarray/index.ts') },

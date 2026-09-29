@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, RotateCw } from '@lucide/vue';
 import { locale, messages } from '../i18n';
 import { createNumberFormatter } from '@observatory/map-viewer/number-format';
 import { useClampedText } from '../clamped-text';
+import CatalogMarkdown from './CatalogMarkdown.vue';
 import type { AnnualSeriesState } from '../viewer/useAnnualCO2Series';
 
 const props = defineProps<{ series: AnnualSeriesState; description?: string }>();
@@ -76,7 +77,7 @@ function navigate(event: KeyboardEvent, index: number) {
           </g>
         </svg>
       </div>
-      <p :id="descriptionId" ref="descriptionElement" class="chart-description" :class="{ 'is-clamped': descriptionClamps && !descriptionExpanded }">{{ descriptionText }}</p>
+      <div :id="descriptionId" ref="descriptionElement" class="chart-description" :class="{ 'is-clamped': descriptionClamps && !descriptionExpanded }"><CatalogMarkdown :text="descriptionText" /></div>
       <button v-if="descriptionClamps" ref="descriptionToggle" class="description-toggle" type="button" :aria-expanded="descriptionExpanded" :aria-controls="descriptionId" @click="descriptionExpanded = !descriptionExpanded">
         {{ descriptionExpanded ? messages.browser.showLess : messages.browser.showMore }}<ChevronDown :size="14" :class="{ rotated: descriptionExpanded }" aria-hidden="true" />
       </button>

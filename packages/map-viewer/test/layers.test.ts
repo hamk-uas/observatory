@@ -5,6 +5,7 @@ import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { createFeatureSource } from '../src/viewer/feature-source';
+import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
 vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '<div />' } }));
 beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
@@ -104,7 +105,7 @@ it.each([
   }
 });
 
-it('shows sampling blockers and annual assumptions without expanding Layers', async () => {
+it('summarizes sampling blockers without expanding Layers or repeating diagnostic details', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const feature = new DataFeature(new STACFeature({ id: 'annual', sourceHref: 'https://example.org/annual.json', properties: { start_datetime: '2019-01-01T00:00:00Z', end_datetime: '2025-12-31T23:59:59Z' }, assets: { annual: { href: 'annual.csv', type: 'text/csv', roles: ['data'] } } }));
   const source = createFeatureSource();
@@ -113,17 +114,74 @@ it('shows sampling blockers and annual assumptions without expanding Layers', as
     sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 0 }, warnings: ['Annual CSV sampling inferred from year-only labels.'] });
   const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href, catalogHref: '/catalog/?node=annual' }], layers: [{ id: 'b', featureId: 'a', variable: 'flux' }], source }, global: { stubs: { CatalogMap: true } } });
   try {
-    await vi.waitFor(() => expect(wrapper.get('.source-notice[role="alert"]').text()).toContain('Data loading blocked'));
-    expect(wrapper.get('.source-notice').text()).toContain('Annual CSV sampling inferred');
+    await vi.waitFor(() => expect(wrapper.get('.source-notice[role="alert"]').text()).toContain('Some data could not be loaded for this viewer session. Published STAC is unchanged.'));
+    expect(wrapper.get('.source-notice strong').text()).toBe('annual:');
+    expect(wrapper.get('.source-notice').text()).not.toContain('Annual CSV sampling inferred');
+    expect(wrapper.get('.source-notice').findAll('p')).toHaveLength(1);
     expect(wrapper.get('.source-notice a').attributes('href')).toBe('/catalog/?node=annual');
+    expect(wrapper.find('.viewer-workspace > .viewer-notices').exists()).toBe(true);
+    expect(wrapper.get('.viewer-notices').classes()).toContain('map-control-surface');
+    expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('notices');
     expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('false');
+    const state = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
+    state.sessions.value[0]!.state.warnings.push('Late warning after initial load');
+    await flushPromises();
+    expect(wrapper.get('.viewer-notices').text()).not.toContain('Late warning after initial load');
     await wrapper.get('button[aria-label="Close warnings"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('.viewer-notices').exists()).toBe(false);
     expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('notices');
-    await wrapper.setProps({ features: [{ id: 'a', href: 'https://example.org/another.json', catalogHref: '/catalog/?node=another' }] });
+    state.sessions.value[0]!.state.warnings.push('Late raster date warning');
+    state.mapTime.value = Date.UTC(2021, 0, 1);
+    await wrapper.setProps({ layers: [{ id: 'b', featureId: 'a', variable: 'flux' }] });
+    await flushPromises();
+    expect(wrapper.find('.viewer-notices').exists()).toBe(false);
+    await wrapper.getComponent(ViewerLayers).vm.$emit('update:hidden', ['b']);
+    await flushPromises();
+    await wrapper.getComponent(ViewerLayers).vm.$emit('update:hidden', []);
+    await flushPromises();
+    expect(wrapper.find('.viewer-notices').exists()).toBe(false);
+    await wrapper.setProps({ features: [{ id: 'a', href: feature.href, catalogHref: '/catalog/?node=annual' }, { id: 'c', href: 'https://example.org/another.json', catalogHref: '/catalog/?node=another' }],
+      layers: [{ id: 'b', featureId: 'a', variable: 'flux' }, { id: 'd', featureId: 'c', variable: 'flux' }] });
     await vi.waitFor(() => expect(wrapper.find('.viewer-notices').exists()).toBe(true));
+    expect(wrapper.findAll('.source-notice')).toHaveLength(1);
     expect(wrapper.get('.source-notice a').attributes('href')).toBe('/catalog/?node=another');
+    expect(wrapper.get('.viewer-notices').text()).not.toContain('Late raster date warning');
+    await wrapper.get('button[aria-label="Close warnings"]').trigger('click');
+    await wrapper.setProps({ layers: [{ id: 'd', featureId: 'c', variable: 'flux' }, { id: 'b', featureId: 'a', variable: 'flux' }] });
+    await flushPromises();
+    expect(wrapper.find('.viewer-notices').exists()).toBe(false);
+    await wrapper.setProps({ layers: [{ id: 'd', featureId: 'c', variable: 'flux' }, { id: 'b', featureId: 'a', variable: 'flux' }, { id: 'e', featureId: 'a', variable: 'another-flux' }] });
+    await vi.waitFor(() => expect(wrapper.find('.viewer-notices').exists()).toBe(true));
+    expect(wrapper.findAll('.source-notice')).toHaveLength(1);
+    expect(wrapper.get('.source-notice a').attributes('href')).toBe('/catalog/?node=annual');
+  } finally { wrapper.unmount(); }
+});
+
+it.each([
+  { warnings: ['Emergency sampling fix for this viewer session: Annual CSV sampling inferred from year-only labels.'], message: 'Emergency metadata fix applied' },
+  { warnings: ['Sampling period is taken from the first timestamp interval; every loaded row is checked against it.', 'CSV timestamps have no timezone; UTC is assumed.'], message: 'Emergency metadata fix applied' },
+  { warnings: ['Some selected catalog variables are absent from the CSV.'], message: 'Data warnings were reported' },
+])('summarizes source warnings as "$message" with one titled details link', async ({ warnings, message }) => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const feature = new DataFeature(new STACFeature({ id: 'station', sourceHref: 'https://example.org/station.json', properties: { title: 'Station flux', start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T23:59:59Z' }, assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({ key: 'data', document: { header: ['time', 'flux'], rows: [] }, loadDocument: vi.fn(), variables: [{ name: 'flux' }],
+    sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 3600000 }, warnings });
+  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href, catalogHref: '/catalog/?node=station' }], layers: [], source }, global: { stubs: { CatalogMap: true } } });
+  try {
+    await vi.waitFor(() => expect(wrapper.get('.source-notice').text()).toContain(message));
+    const notice = wrapper.get('.source-notice');
+    expect(wrapper.findAll('.source-notice')).toHaveLength(1);
+    expect(notice.get('strong').text()).toBe('Station flux:');
+    expect(notice.get('p').text()).toBe(`Station flux: ${message} for this viewer session. Published STAC is unchanged.`);
+    expect(notice.findAll('svg')).toHaveLength(1);
+    expect(notice.findAll('a')).toHaveLength(1);
+    expect(notice.get('a').text()).toBe('View details in STAC Browser');
+    expect(notice.get('a').attributes('href')).toBe('/catalog/?node=station');
+    expect(notice.find('details, pre').exists()).toBe(false);
+    for (const warning of warnings) expect(notice.text()).not.toContain(warning);
   } finally { wrapper.unmount(); }
 });
 

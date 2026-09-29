@@ -13,12 +13,14 @@ import { ndarray } from '../viewer/ndarray';
 import { asViewerFeature, createFeatureSource, csvAssets, rememberFeature } from '../viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
 import CatalogFindingList from '../components/CatalogFindingList.vue';
+import CatalogMarkdown from '../components/CatalogMarkdown.vue';
 import CatalogMap from '../components/CatalogMap';
 import { componentTitle as getComponentTitle, getAncestorHrefs, getNodePath, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
 import { defaultCatalogHref } from '../viewer/layer-query';
-import { browserHref, createDisplayFields, getComponentIconHref, getComponentRecord, getLintFindings, getString,
+import { browserHref, createDisplayFields, getComponentDescription, getComponentIconHref, getComponentRecord, getLintFindings, getString,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayFinding, type DisplayWarning } from '../catalog/display-fields';
 import { useClampedText } from '../clamped-text';
+import { markdownText } from '../catalog/markdown';
 import { locale, messages } from '../i18n';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
@@ -282,7 +284,7 @@ function openNode(node: BrowserNode) {
 
 function toDisplayLink(node: BrowserNode, path?: BrowserNode[]): DisplayLink {
   return {
-    description: node.component ? getString(getComponentRecord(node.component), 'description') : undefined,
+    description: node.component ? getComponentDescription(node.component) : undefined,
     iconHref: getComponentIconHref(node.component),
     key: node.key,
     node,
@@ -311,8 +313,7 @@ function matchesCatalogSearch(node: BrowserNode, query: string) {
     return false;
   }
 
-  const record = getComponentRecord(node.component);
-  const description = getString(record, 'description') ?? '';
+  const description = markdownText(getComponentDescription(node.component) ?? '');
   return [
     getComponentTitle(node.component),
     description,
@@ -383,7 +384,7 @@ const selectedDescription = computed(() => {
     return undefined;
   }
 
-  return getString(getComponentRecord(selectedComponent.value), 'description');
+  return getComponentDescription(selectedComponent.value);
 });
 
 const {
@@ -669,7 +670,7 @@ watch(() => query.value.node, value => {
               <h2>{{ selectedTitle }}</h2>
             </div>
             <div v-if="selectedDescription" class="description-block">
-              <p id="catalog-description" ref="descriptionElement" class="detail-description" :class="{ 'is-clamped': descriptionClamps && !descriptionExpanded }">{{ selectedDescription }}</p>
+              <div id="catalog-description" ref="descriptionElement" class="detail-description" :class="{ 'is-clamped': descriptionClamps && !descriptionExpanded }"><CatalogMarkdown :text="selectedDescription" :base-href="selectedComponent.href" /></div>
               <button v-if="descriptionClamps" ref="descriptionToggle" class="text-button" type="button" :aria-expanded="descriptionExpanded" aria-controls="catalog-description" @click="descriptionExpanded = !descriptionExpanded">
                 {{ descriptionExpanded ? messages.browser.showLess : messages.browser.showMore }}<ChevronDown :size="14" :class="{ rotated: descriptionExpanded }" aria-hidden="true" />
               </button>
@@ -727,7 +728,7 @@ watch(() => query.value.node, value => {
                     </span>
                     <span v-if="hasActiveRecursiveSearch && link.pathLabel" class="link-path">{{ link.pathLabel }}</span>
                     <span v-if="link.node.state === 'error'" class="link-description entry-error">{{ link.node.error }}</span>
-                    <span v-else-if="link.description" class="link-description">{{ link.description }}</span>
+                    <span v-else-if="link.description" class="link-description">{{ markdownText(link.description) }}</span>
                   </span>
                   <span class="link-rel">{{ link.typeLabel }}</span>
                   <ArrowRight class="entry-arrow" :size="18" aria-hidden="true" />
@@ -760,12 +761,12 @@ watch(() => query.value.node, value => {
             </aside>
             <details v-if="selectedSchemaInfo?.description" class="schema-definition">
               <summary><Info :size="16" aria-hidden="true" />{{ selectedSchemaInfo.title ?? selectedComponent.type }}</summary>
-              <p>{{ selectedSchemaInfo.description }}</p>
+              <CatalogMarkdown :text="selectedSchemaInfo.description" />
             </details>
             <section v-for="group of [{ key: 'metadata', title: messages.browser.metadata, fields: [...selectedSummaryFields, ...selectedMetadataFields] }, { key: 'properties', title: messages.browser.properties, fields: selectedProperties }]" :key="group.key" class="detail-section">
               <template v-if="group.fields.length">
                 <h3>{{ group.title }}</h3>
-                <CatalogFieldList :fields="group.fields" />
+                <CatalogFieldList :fields="group.fields" :base-href="selectedComponent.href" />
               </template>
             </section>
           </div>
@@ -780,7 +781,7 @@ watch(() => query.value.node, value => {
                 </div>
                 <p v-if="asset.roles.length > 0" class="asset-roles">{{ asset.roles.join(', ') }}</p>
                 <CatalogMap :record="selectedAssetRecords[asset.key]" :inherited="selectedRecord" :label="asset.title ?? asset.key" />
-                <CatalogFieldList v-if="asset.fields.length" :fields="asset.fields" />
+                <CatalogFieldList v-if="asset.fields.length" :fields="asset.fields" :base-href="selectedComponent.href" />
               </article>
             </div>
           </div>

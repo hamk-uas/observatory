@@ -95,6 +95,15 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
     const calendarStep = annual || temporal?.step === 'P1Y' ? 'P1Y' as const : undefined;
     const duration = typeof temporal?.step === 'string' ? /^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(temporal.step) : null;
     let periodMilliseconds = duration ? (Number(duration[1] ?? 0) * 3600 + Number(duration[2] ?? 0) * 60 + Number(duration[3] ?? 0)) * 1000 : 0;
+    if (!calendarStep && !periodMilliseconds && temporal?.step == null && !endColumn && timeColumn && timestampFormat === 'iso8601') {
+      const dates = document.rows.map(row => row[document.header.indexOf(startColumn)]?.trim() ?? '');
+      const times = dates.map(date => /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN);
+      if (times.length > 1 && times.every((time, index) => Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === dates[index]
+        && (index === 0 || time - times[index - 1]! === 86400000))) {
+        periodMilliseconds = 86400000;
+        warnings.push(`Emergency sampling fix for this viewer session: Daily CSV sampling inferred from consecutive calendar dates in ${asset.key}. Dates are plotted at midnight UTC with a one-day sampling interval; every date in this inspected asset was checked. Empty measurement cells remain missing values. This is a temporary viewer assumption; source STAC and measurement units have NOT been changed.`);
+      }
+    }
     if (!calendarStep && !periodMilliseconds && endColumn && first) {
       const parse = (value: string) => timestampFormat === 'yyyyMMddHHmm'
         ? Date.parse(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T${value.slice(8, 10)}:${value.slice(10, 12)}:00Z`)

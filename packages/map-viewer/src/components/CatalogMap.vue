@@ -20,7 +20,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string }>();
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -38,6 +38,8 @@ let observer: IntersectionObserver | undefined;
 let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
+let fitPending = true;
+let fitTimer: ReturnType<typeof setTimeout> | undefined;
 let attribution: Attribution | undefined;
 let attributionHalo: ReturnType<typeof mountAttribution> | undefined;
 const rasterCache = new globalThis.Map<string, TileLayer<ReturnType<typeof createRasterTileSource>>>();
@@ -118,7 +120,7 @@ function createView(projection: string) {
 function update() {
   if (!visible || !target.value || (!shapes.value.length && !props.interactive)) return;
   let frame: ReturnType<typeof spatialFrame>;
-  try { frame = spatialFrame(shapes.value.map(shape => shape.geometry), props.projection); }
+  try { frame = spatialFrame(shapes.value.map(shape => shape.geometry), props.projection ?? (props.interactive ? map?.getView().getProjection().getCode() : undefined)); }
   catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); return; }
   if (!map) {
     const basemap = createBlueMarbleSource();
@@ -159,30 +161,46 @@ function update() {
   }
   if (!map.getTarget()) map.setTarget(target.value);
   map.updateSize();
-  if (!dirty) return;
-  if (map.getView().getProjection().getCode() !== frame.projection) {
+  if (dirty && map.getView().getProjection().getCode() !== frame.projection) {
     map.setView(createView(frame.projection));
   }
-  if (!shapes.value.length) { vectors.clear(); dirty = false; return; }
-  vectors.clear();
-  vectors.addFeatures(shapes.value.map((shape, layerOrder) => new Feature({
-    geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
-    nodeKey: shape.key,
-    collection: shape.collection,
-    raster: shape.raster,
-    layerOrder,
-    geometryKey: mapGeometryKey(shape.geometry),
-  })));
-  target.value.style.cursor = '';
-  const extent = transformExtent(frame.extent, 'EPSG:4326', frame.projection, 16);
-  if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
-  dirty = false;
+  if (dirty) {
+    vectors.clear();
+    vectors.addFeatures(shapes.value.map((shape, layerOrder) => new Feature({
+      geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
+      nodeKey: shape.key,
+      collection: shape.collection,
+      raster: shape.raster,
+      layerOrder,
+      geometryKey: mapGeometryKey(shape.geometry),
+    })));
+    target.value.style.cursor = '';
+    dirty = false;
+  }
+  const fit = () => {
+    if (!map || !visible || props.fitReady === false) return;
+    fitPending = false;
+    if (!shapes.value.length) return;
+    const extent = transformExtent(frame.extent, 'EPSG:4326', frame.projection, 16);
+    if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
+  };
+  if (!props.interactive) fit();
+  else if (fitPending) {
+    clearTimeout(fitTimer);
+    if (props.fitReady !== false) fitTimer = setTimeout(fit, 150);
+  }
+}
+
+function resizeViewport() {
+  fitPending = true;
+  update();
 }
 
 watch(() => props.selectedKeys, () => vectors.changed());
 watch(() => props.rasters, updateRasters);
 watch(() => props.projection, () => { dirty = true; update(); });
-watch(() => props.padding, () => { dirty = true; update(); });
+watch(() => props.padding, update, { flush: 'post' });
+watch(() => props.fitReady, update, { flush: 'post' });
 watch(() => props.attributionTarget, placeAttribution, { flush: 'post' });
 
 watch(shapes, () => {
@@ -199,11 +217,14 @@ onMounted(() => {
     else map?.setTarget(undefined);
   });
   observer.observe(target.value);
-  resize = new ResizeObserver(() => { dirty = true; update(); });
+  resize = new ResizeObserver(update);
   resize.observe(target.value);
+  if (props.interactive) window.addEventListener('resize', resizeViewport);
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(fitTimer);
+  window.removeEventListener('resize', resizeViewport);
   observer?.disconnect();
   resize?.disconnect();
   attributionHalo?.destroy();

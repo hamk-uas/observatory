@@ -18,17 +18,11 @@ const requested: string[] = [];
 const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, href => resolveS3Href(href, 'https://lake.fmi.fi'), source);
 const existing = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
 const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
-let selectionChanged = false;
 const variables = computed(() => state.variables.value.length ? state.variables.value : props.variables);
 watch(variables, values => {
   if (!values.length) return;
   selected.value = selected.value.filter(name => values.some(variable => variable.name === name));
-  if (!selectionChanged && !selected.value.length && values.length === 1) selected.value = [values[0]!.name];
 }, { immediate: true });
-function choose(names: string[]) {
-  selectionChanged = true;
-  selected.value = names;
-}
 const viewer = reactive({ ...state, variables, selected });
 const error = ref('');
 const adding = ref(false);
@@ -68,7 +62,7 @@ function openViewer() {
 </script>
 
 <template>
-  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded @choose="choose">
+  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded auto-select-single @choose="selected = $event">
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="viewer-actions">

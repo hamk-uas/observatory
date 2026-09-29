@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
+import { BlurHalo } from '@observatory/blur-halo/vue';
 import { clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 
 const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
@@ -9,7 +10,15 @@ const range = defineModel<TimeRange>({ required: true });
 const mapTime = defineModel<number>('mapTime');
 const emit = defineEmits<{ 'step-map-time': [direction: number] }>();
 const track = ref<HTMLElement>();
+const mapDateText = ref<HTMLElement | null>(null);
+const mapIconShape = ref<HTMLElement | null>(null);
+const mapTickShape = ref<HTMLElement | null>(null);
+const rangeFillShape = ref<HTMLElement | null>(null);
+const availabilityShape = ref<SVGSVGElement | null>(null);
+const chartHandleShapes = ref<(HTMLElement | null)[]>([null, null]);
 const trackWidth = ref(320);
+const mapDateWidth = ref(0);
+const mapDateLabel = computed(() => (props.mapTimeLabel ?? (mapTime.value === undefined ? '' : formatDate(mapTime.value, props.locale))).replace(/\s+/g, ' '));
 let resize: ResizeObserver | undefined;
 const hasMap = computed(() => mapTime.value !== undefined && !!props.mapBounds);
 const axisBounds = computed<TimeRange>(() => hasMap.value ? props.showChartRange ? [Math.min(props.bounds[0], props.mapBounds![0]), Math.max(props.bounds[1], props.mapBounds![1])] : props.mapBounds! : props.bounds);
@@ -21,10 +30,23 @@ const span = computed(() => Math.max(1, axisBounds.value[1] - axisBounds.value[0
 const percent = (value: number) => Math.max(0, Math.min(100, 100 * (value - axisBounds.value[0]) / span.value));
 const positions = computed(() => range.value.map(percent));
 const mapPosition = computed(() => percent(mapTime.value ?? axisBounds.value[0]));
+const mapDateLeft = computed(() => Math.max(0, Math.min(trackWidth.value - mapDateWidth.value, mapPosition.value * trackWidth.value / 100 - mapDateWidth.value / 2)));
+watch([mapDateText, mapDateLabel], ([element], _previous, onCleanup) => {
+  if (!element) return;
+  const measure = () => { mapDateWidth.value = element.getBoundingClientRect().width; };
+  measure();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(measure);
+  observer.observe(element);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 const availableTimes = computed(() => (props.mapTimes ?? []).filter(value => Number.isFinite(value) && value >= axisBounds.value[0] && value <= axisBounds.value[1]));
 const availabilityPath = computed(() => timelinePointGroups(availableTimes.value, axisBounds.value, trackWidth.value)
   .map(([start, end]) => `M${start.toFixed(3)} 6H${end.toFixed(3)}`).join(''));
-const closeHandles = computed(() => (positions.value[1]! - positions.value[0]!) * trackWidth.value / 100 < 144);
+const closeHandles = computed(() => {
+  const starts = positions.value.map(position => Math.max(0, Math.min(trackWidth.value - 100, position * trackWidth.value / 100 - 50)));
+  return starts[1]! - starts[0]! < 100;
+});
 const tickCount = computed(() => span.value >= 4 * 365 * day ? 5 : 3);
 const tickDate = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone: 'UTC',
   ...(tickCount.value === 5 ? { year: 'numeric' } as const : span.value < 2 * day ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(span.value < 60000 ? { second: '2-digit' as const } : {}) } as const
@@ -93,31 +115,31 @@ onBeforeUnmount(() => resize?.disconnect());
 </script>
 
 <template>
-  <fieldset class="range-timeline map-control" :class="{ 'raster-only': !showChartRange, 'with-map-clock': mapTimeLabel?.includes('\n') }" @keydown.stop>
+  <fieldset class="range-timeline map-control" :class="{ 'raster-only': !showChartRange, 'chart-only': !hasMap, 'stacked-dates': showChartRange && closeHandles }" @keydown.stop>
     <div class="timeline-controls" :class="{ 'with-map': hasMap }">
       <button v-if="hasMap" class="map-step" type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
       <div class="timeline-axis">
         <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
-          <div class="range-line" /><div v-if="showChartRange" class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }" />
-          <svg v-if="hasMap && availabilityPath" class="raster-availability" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" aria-hidden="true" @click.stop="selectAvailableTime"><path :d="availabilityPath" /></svg>
+          <div class="range-line" /><div v-if="showChartRange" class="range-fill" data-blur-halo="ignore" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }"><BlurHalo :source="rangeFillShape" /><span ref="rangeFillShape" class="range-fill-shape" /></div>
+          <div v-if="hasMap && availabilityPath" class="raster-availability" data-blur-halo="ignore" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path :d="availabilityPath" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" /></svg></div>
           <template v-for="(label, index) in showChartRange ? [fromLabel, throughLabel] : []" :key="index">
-            <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ left: `clamp(0px, calc(${positions[index]}% - 3.75rem), calc(100% - 7.5rem))` }">
+            <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ '--date-width': `${Math.max(10, text[index]!.length)}ch`, left: `clamp(0px, calc(${positions[index]}% - (var(--date-width) + 8px) / 2), calc(100% - var(--date-width) - 8px))` }">
               <span class="date-halo-text" aria-hidden="true">{{ text[index] }}</span>
               <input data-blur-halo="ignore" type="text" inputmode="numeric" :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
                 :placeholder="formatDate(Date.UTC(2020, 10, 22), locale)" @input="typing(index, $event)" @blur="commit(index)" @keydown.enter.prevent="commit(index)" @keydown.esc.prevent="display" />
               <span v-if="invalid[index]" :id="`${id}-${index}`" role="alert">{{ invalidDateLabel }}</span>
             </label>
-            <input class="range-handle" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
+            <input class="range-handle" data-blur-halo="ignore" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
               :aria-label="label" :aria-valuetext="formatDate(range[index]! - (index === 1 ? 1 : 0), locale)" :min="axisBounds[0]" :max="axisBounds[1]" :step="Math.min(day, span)" :value="range[index]"
               @input="update(index, Number(($event.target as HTMLInputElement).value))" />
-            <span class="chart-handle-icon" :class="index === 0 ? 'icon-start' : 'icon-end'" :style="{ left: `${positions[index]}%` }" aria-hidden="true"><ChartNoAxesColumnIncreasing :size="16" /></span>
+            <span class="chart-handle-icon" data-blur-halo="ignore" :class="index === 0 ? 'icon-start' : 'icon-end'" :style="{ left: `calc(${positions[index]}% - 16px)` }" aria-hidden="true"><BlurHalo :source="chartHandleShapes[index]" /><span :ref="element => { chartHandleShapes[index] = element as HTMLElement | null; }" class="chart-handle-shape"><ChartNoAxesColumnIncreasing :size="16" /></span></span>
           </template>
           <template v-if="hasMap">
-            <div class="map-time-tick" :style="{ left: `${mapPosition}%` }" aria-hidden="true" />
+            <div class="map-time-tick" data-blur-halo="ignore" :style="{ left: `calc(${mapPosition}% - 1px)` }" aria-hidden="true"><BlurHalo :source="mapTickShape" /><span ref="mapTickShape" class="map-tick-shape" /></div>
             <input class="range-handle map-time-handle" type="range" aria-label="Map time" :aria-valuetext="mapTimeLabel ?? formatDate(mapTime!, locale)" :min="axisBounds[0]" :max="axisBounds[1] - 1" step="1" :value="mapTime"
               @input="updateMap($event)" @keydown.left.prevent="!mapPreviousDisabled && emit('step-map-time', -1)" @keydown.right.prevent="!mapNextDisabled && emit('step-map-time', 1)" />
-            <span class="map-handle-icon" :style="{ left: `${mapPosition}%` }" aria-hidden="true"><MapIcon :size="20" /></span>
-            <span class="map-time-label" :style="{ left: `${mapPosition}%` }">{{ mapTimeLabel ?? formatDate(mapTime!, locale) }}</span>
+            <span class="map-handle-icon" data-blur-halo="ignore" :style="{ left: `calc(${mapPosition}% - 16px)` }" aria-hidden="true"><BlurHalo :source="mapIconShape" /><span ref="mapIconShape" class="map-icon-shape"><MapIcon :size="20" /></span></span>
+            <span class="map-time-label" data-blur-halo="ignore" :style="{ left: `${mapDateLeft}px` }"><BlurHalo :source="mapDateText" /><span ref="mapDateText" class="map-date-text">{{ mapDateLabel }}</span></span>
           </template>
         </div>
         <div class="timeline-years" :class="{ 'calendar-years': tickCount === 5 }" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index" :style="tickCount === 5 ? { left: `${percent(instant)}%` } : undefined">{{ tickDate.format(instant) }}</span></div>
@@ -133,47 +155,53 @@ onBeforeUnmount(() => resize?.disconnect());
 .timeline-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 .timeline-controls.with-map { grid-template-columns: 2rem minmax(0, 1fr) 2rem; }
 .timeline-axis { min-width: 0; }
-.timeline-track { position: relative; height: 172px; margin: 0 16px; }
-.range-line, .range-fill { position: absolute; top: 113px; height: 2px; left: 0; right: 0; background: var(--control-ink); }
-.range-fill { height: 4px; top: 112px; background: var(--control-active); }
-.raster-availability { position: absolute; top: 108px; left: 0; width: 100%; height: 12px; overflow: visible; pointer-events: none; }
-.raster-availability path { fill: none; stroke: var(--control-ink); stroke-width: 10px; stroke-linecap: round; pointer-events: stroke; cursor: pointer; }
-.range-handle { position: absolute; top: 96px; left: -16px; width: calc(100% + 32px); height: 36px; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; background: transparent; pointer-events: none; z-index: 2; }
+.range-timeline { --axis-top: 74px; --map-top: 32px; }
+.stacked-dates { --axis-top: 110px; --map-top: 60px; }
+.chart-only { --axis-top: 44px; }
+.chart-only.stacked-dates { --axis-top: 84px; }
+.raster-only { --axis-top: 42px; --map-top: 0px; }
+.timeline-track { position: relative; height: calc(var(--axis-top) + 38px); margin: 0 16px; }
+.stacked-dates .timeline-track { height: calc(var(--axis-top) + 44px); }
+.chart-only .timeline-track { height: calc(var(--axis-top) + 22px); }
+.chart-only.stacked-dates .timeline-track { height: calc(var(--axis-top) + 28px); }
+.range-line, .range-fill { position: absolute; top: calc(var(--axis-top) - 1px); height: 2px; left: 0; right: 0; }
+.range-line { background: var(--control-ink); }
+.range-fill { height: 4px; top: calc(var(--axis-top) - 2px); }
+.range-fill-shape { display: block; position: relative; width: 100%; height: 100%; background: var(--control-active); }
+.raster-availability { position: absolute; top: calc(var(--axis-top) - 6px); left: 0; width: 100%; height: 12px; overflow: visible; pointer-events: none; }
+.raster-availability > svg { display: block; width: 100%; height: 100%; overflow: visible; color: var(--control-ink); }
+.raster-availability > svg path { pointer-events: stroke; cursor: pointer; }
+.range-handle { position: absolute; top: calc(var(--axis-top) - 18px); left: -16px; width: calc(100% + 32px); height: 36px; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; background: transparent; pointer-events: none; z-index: 2; }
 .range-handle::-webkit-slider-runnable-track { height: 36px; background: transparent; }
-.range-handle::-webkit-slider-thumb { appearance: none; box-sizing: border-box; height: 32px; width: 32px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--surface-raised, #202820); cursor: ew-resize; pointer-events: auto; }
-.range-handle::-moz-range-thumb { box-sizing: border-box; height: 32px; width: 32px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--surface-raised, #202820); cursor: ew-resize; pointer-events: auto; }
-.chart-handle-icon, .map-handle-icon { position: absolute; top: 98px; width: 32px; height: 32px; transform: translateX(-50%); display: grid; place-items: center; color: var(--control-active); pointer-events: none; z-index: 3; }
-.close-handles .range-start { top: 86px; }
-.close-handles .range-end { top: 106px; }
-.close-handles .icon-start { top: 88px; }
-.close-handles .icon-end { top: 108px; }
-.handle-date { position: absolute; top: 0; width: 7.5rem; z-index: 4; }
+.range-handle::-webkit-slider-thumb { appearance: none; box-sizing: border-box; height: 32px; width: 32px; margin-top: 2px; border-radius: 50%; border: 0; background: transparent; cursor: ew-resize; pointer-events: auto; }
+.range-handle::-moz-range-thumb { box-sizing: border-box; height: 32px; width: 32px; border-radius: 50%; border: 0; background: transparent; cursor: ew-resize; pointer-events: auto; }
+.chart-handle-icon, .map-handle-icon { position: absolute; top: calc(var(--axis-top) - 16px); width: 32px; height: 32px; display: grid; place-items: center; color: var(--control-active); pointer-events: none; }
+.chart-handle-shape { position: relative; z-index: 3; display: grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--surface-raised, #202820); }
+.close-handles .range-start { top: calc(var(--axis-top) - 28px); }
+.close-handles .range-end { top: calc(var(--axis-top) - 8px); }
+.close-handles .icon-start { top: calc(var(--axis-top) - 26px); }
+.close-handles .icon-end { top: calc(var(--axis-top) - 6px); }
+.handle-date { position: absolute; top: 0; width: calc(var(--date-width) + 8px); font-size: 0.8125rem; z-index: 4; }
 .close-handles .date-end { top: 28px; }
 .handle-date input, .date-halo-text { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; }
 .handle-date input { color: var(--control-active); background: transparent; border: 0; border-radius: 0; }
 .handle-date input:hover, .handle-date input:focus { box-shadow: inset 0 -1px currentColor; }
 .date-halo-text { position: absolute; inset: 0; pointer-events: none; color: transparent; white-space: nowrap; overflow: hidden; }
 .handle-date [role='alert'] { display: block; background: var(--surface-raised); padding: 0.25rem; }
-.map-time-tick { position: absolute; top: 90px; height: 50px; border-left: 2px solid var(--control-active); transform: translateX(-50%); pointer-events: none; }
-.range-handle.map-time-handle { top: 58px; }
+.map-time-tick { position: absolute; top: calc(var(--map-top) + 26px); width: 2px; height: 32px; pointer-events: none; }
+.map-tick-shape { display: block; position: relative; width: 100%; height: 100%; background: var(--control-active); }
+.range-handle.map-time-handle { top: calc(var(--map-top) - 6px); }
 .map-time-handle::-webkit-slider-thumb { border: 0; border-radius: 4px; background: transparent; }
 .map-time-handle::-moz-range-thumb { border: 0; border-radius: 4px; background: transparent; }
-.map-handle-icon { top: 64px; height: 24px; }
-.map-time-label { position: absolute; top: 146px; width: max-content; transform: translateX(-50%); text-align: center; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: pre; }
-.map-step { width: 2rem; height: 2.25rem; margin-top: 96px; padding: 0; display: grid; place-items: center; color: var(--control-ink); background: transparent; border: 0; cursor: pointer; }
+.map-handle-icon { top: var(--map-top); height: 24px; transform: none; z-index: auto; }
+.map-icon-shape { display: flex; position: relative; z-index: 3; }
+.map-time-label { position: absolute; top: calc(var(--axis-top) + 22px); width: max-content; text-align: center; font-size: 0.75rem; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.map-date-text { display: inline-block; position: relative; z-index: 3; }
+.stacked-dates .map-time-label { top: calc(var(--axis-top) + 28px); }
+.map-step { width: 2rem; height: 2.25rem; margin-top: calc(var(--axis-top) - 18px); padding: 0; display: grid; place-items: center; color: var(--control-ink); background: transparent; border: 0; cursor: pointer; }
 .map-step:disabled { opacity: 0.4; cursor: default; }
-.raster-only .timeline-track { height: 132px; }
-.raster-only .range-line { top: 73px; }
-.raster-only .raster-availability { top: 68px; }
-.raster-only .map-time-tick { top: 50px; }
-.raster-only .map-time-handle { top: 18px; }
-.raster-only .map-handle-icon { top: 24px; }
-.raster-only .map-time-label { top: 106px; }
-.raster-only .map-step { margin-top: 56px; }
-.with-map-clock .timeline-track { height: 188px; }
-.raster-only.with-map-clock .timeline-track { height: 148px; }
 .range-handle:focus-visible { z-index: 3; outline-offset: 4px; }
-.timeline-years { display: flex; justify-content: space-between; font-size: 0.75rem; font-weight: 600; padding-bottom: 0.75rem; font-variant-numeric: tabular-nums; }
+.timeline-years { display: flex; justify-content: space-between; font-size: 0.75rem; line-height: 16px; font-weight: 600; padding-bottom: 0.25rem; font-variant-numeric: tabular-nums; }
 .timeline-years.calendar-years { display: block; position: relative; height: 1.5em; margin: 0 16px; }
 .calendar-years span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 [role='alert'] { max-width: 100%; overflow-wrap: anywhere; }

@@ -9,17 +9,23 @@ import NetCDFNotice from './NetCDFNotice.vue';
 import { formatUnit } from '../units';
 import { formatNumber } from '../number-format';
 
-const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels; inline?: boolean; embedded?: boolean }>();
+const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels; inline?: boolean; embedded?: boolean; autoSelectSingle?: boolean }>();
 const emit = defineEmits<{ back: []; choose: [names: string[]] }>();
 const expanded = defineModel<boolean>('expanded', { default: false });
 const settingsOpen = ref(false);
 const aggregation = ref('');
 watch(() => props.viewer.raster, raster => { aggregation.value = raster?.groups[0]?.id ?? ''; }, { immediate: true });
 const visibleVariables = computed(() => props.viewer.raster?.groups.find(group => group.id === aggregation.value)?.variables ?? props.viewer.variables);
+const deselected = new Set<string>();
+watch([visibleVariables, () => props.autoSelectSingle], ([values, enabled]) => {
+  const name = values.length === 1 ? values[0]!.name : undefined;
+  if (enabled && name && !deselected.has(name) && !props.viewer.selected.includes(name)) emit('choose', [...props.viewer.selected, name]);
+}, { immediate: true });
 const selectedVariables = computed(() => props.viewer.variables.filter(variable => props.viewer.selected.includes(variable.name)));
 const timezoneWarning = computed(() => props.viewer.warnings.find(message => message.includes('UTC is assumed')));
 const otherWarnings = computed(() => props.viewer.warnings.filter(message => message !== timezoneWarning.value));
 function choose(name: string, checked: boolean) {
+  if (checked) deselected.delete(name); else deselected.add(name);
   emit('choose', checked ? [...props.viewer.selected, name] : props.viewer.selected.filter(value => value !== name));
 }
 </script>
@@ -31,11 +37,11 @@ function choose(name: string, checked: boolean) {
         <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button v-if="!viewer.raster" type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
         <NetCDFNotice :rewrites="viewer.rewrites ?? []" :compatibility="viewer.raster?.compatibility" />
         <label v-if="viewer.raster && viewer.raster.groups.length > 1" class="aggregation">Temporal aggregation / asset<select v-model="aggregation"><option v-for="group in viewer.raster.groups" :key="group.id" :value="group.id">{{ group.label }}</option></select></label>
-        <DescriptionText :text="typeof viewer.feature?.effectiveProperties.description === 'string' ? viewer.feature.effectiveProperties.description : undefined" :more="labels.readMore" :less="labels.readLess" />
+        <DescriptionText :text="typeof viewer.feature?.effectiveProperties.description === 'string' ? viewer.feature.effectiveProperties.description : undefined" :base-href="viewer.feature?.href" :more="labels.readMore" :less="labels.readLess" />
         <p v-if="viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
         <p v-if="timezoneWarning" class="warning" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ timezoneWarning }}</p>
         <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ formatNumber(otherWarnings.length) }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
-        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ formatNumber(viewer.selected.length) }}/{{ formatNumber(viewer.variables.length) }})</summary><fieldset><div v-for="variable in visibleVariables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.metadata?.title ?? variable.name }}</span><small v-if="variable.metadata?.unit ?? variable.metadata?.units">{{ formatUnit(variable.metadata?.unit ?? variable.metadata?.units) }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
+        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ formatNumber(viewer.selected.length) }}/{{ formatNumber(viewer.variables.length) }})</summary><fieldset><div v-for="variable in visibleVariables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.metadata?.title ?? variable.name }}</span><small v-if="variable.metadata?.unit ?? variable.metadata?.units">{{ formatUnit(variable.metadata?.unit ?? variable.metadata?.units) }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="viewer.feature?.href" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
         <form v-if="settingsOpen && !viewer.raster" class="sampling" @submit.prevent="viewer.apply()">
           <label>Timestamp column<input v-model="viewer.settings.startColumn" required /></label>
           <label>Interval end column<input v-model="viewer.settings.endColumn" /></label>

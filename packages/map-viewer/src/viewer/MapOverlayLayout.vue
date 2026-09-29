@@ -99,6 +99,10 @@ function measure() {
   const rowHeight = rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
   const gap = board.value ? parseFloat(getComputedStyle(board.value).gap) || 0 : 0;
   const columns = Array.from(board.value?.querySelectorAll<HTMLElement>('.overlay-middle > .overlay-region') ?? []);
+  for (const column of columns) {
+    column.style.removeProperty('--center-leading');
+    column.style.removeProperty('--center-trailing');
+  }
   const explicitBelow = props.items.some(item => item.kind === 'chart' && placement(item).region === 'below');
   const availableHeight = Math.min(mapHeight.value ?? Infinity, window.innerHeight - viewerTop.value)
     - rowHeight - 2 * gap - rootSize - (explicitBelow ? 48 : 0);
@@ -400,6 +404,7 @@ onBeforeUnmount(() => {
           <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`bottom-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('bottom', alignment) }"></div>
         </div>
       </div>
+      <slot name="map-overlay" />
       <div v-if="moving" class="overlay-drop-surface">
         <div v-for="region in dropRegions.filter(region => region !== 'charts' && region !== 'charts-right' && region !== 'below')" :key="region" :data-drop-region="region" class="overlay-drop-region" :class="`drop-${region}`">
           <div v-for="alignment in overlayAlignments" :key="alignment" class="overlay-drop-alignment" :class="{ 'is-candidate': candidate?.region === region && candidate.alignment === alignment }"></div>

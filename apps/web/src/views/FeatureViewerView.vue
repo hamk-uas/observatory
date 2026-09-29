@@ -61,7 +61,9 @@ function choose(layers: ViewerLayer[]) {
     return { ...layer, id };
   });
   const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog'].includes(key)));
-  void router.push({ query: { ...extra, ...serializeLayerQuery({ features: parsed.value.features, layers: next }) } });
+  const referenced = new Set(next.map(layer => layer.featureId));
+  const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
+  void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next }) } });
 }
 function back(featureId?: string) {
   const feature = parsed.value.features.find(feature => feature.id === featureId) ?? parsed.value.features[0];

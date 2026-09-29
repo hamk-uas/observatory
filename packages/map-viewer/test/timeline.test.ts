@@ -1,7 +1,11 @@
 import { mount } from '@vue/test-utils';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { BlurHalo } from '@observatory/blur-halo/vue';
 import TimeRangeTimeline from '../src/components/TimeRangeTimeline.vue';
 import YearTimeline from '../src/components/YearTimeline.vue';
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
+afterEach(() => vi.unstubAllGlobals());
 
 it('uses available raster years, selects midyear coordinates and steps across coverage gaps', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -30,18 +34,33 @@ it('combines the map tick and chart handles on one axis without coupling their s
   const mapBounds = [Date.UTC(2015, 0, 1), Date.UTC(2027, 0, 1)] as const;
   const wrapper = mount(TimeRangeTimeline, { props: { bounds, modelValue: bounds, mapBounds, mapTime: Date.UTC(2021, 6, 2), mapTimeLabel: '2021', 'onUpdate:mapTime': () => {} } });
   try {
+    await wrapper.vm.$nextTick();
     expect(wrapper.findAll('.timeline-track')).toHaveLength(1);
     expect(wrapper.findAll('.chart-handle-icon .lucide-chart-no-axes-column-increasing')).toHaveLength(2);
     expect(wrapper.find('.map-handle-icon .lucide-map').exists()).toBe(true);
     expect(wrapper.findAll('.handle-date input')).toHaveLength(2);
+    expect(wrapper.get('.range-fill').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.range-fill-shape').element);
+    for (const handle of wrapper.findAll('.chart-handle-icon')) {
+      expect(handle.attributes('data-blur-halo')).toBe('ignore');
+      expect(handle.findComponent(BlurHalo).props('source')).toBe(handle.get('.chart-handle-shape').element);
+    }
     expect(wrapper.findAll('.date-halo-text')).toHaveLength(2);
     expect(wrapper.get('.handle-date input').attributes('data-blur-halo')).toBe('ignore');
     expect(wrapper.findAll('.map-step .lucide-play[fill="currentColor"]')).toHaveLength(2);
+    await wrapper.setProps({ mapTimeLabel: '01/01/2021\n12:40:00 UTC' });
+    expect(wrapper.get('.map-time-label > span:not([data-blur-halo])').text()).toBe('01/01/2021 12:40:00 UTC');
+    expect(wrapper.get('.map-time-label').attributes('data-blur-halo')).toBe('ignore');
+    expect(wrapper.get('.map-time-label').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.map-time-label > span:not([data-blur-halo])').element);
+    expect(wrapper.get('.map-handle-icon').attributes('data-blur-halo')).toBe('ignore');
+    expect(wrapper.get('.map-handle-icon').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.map-icon-shape').element);
+    expect(wrapper.get('.map-time-tick').attributes('data-blur-halo')).toBe('ignore');
+    expect(wrapper.get('.map-time-tick').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.map-tick-shape').element);
+    expect(wrapper.classes()).not.toContain('with-map-clock');
     expect(wrapper.find('.date-fields').exists()).toBe(false);
     expect(wrapper.get('.range-start').attributes('min')).toBe(String(mapBounds[0]));
     for (const year of [2015, 2026]) {
       await wrapper.setProps({ mapTime: Date.UTC(year, 0, 1), mapTimeLabel: String(year) });
-      expect((wrapper.get('.map-time-label').element as HTMLElement).style.left).toBe((wrapper.get('.map-handle-icon').element as HTMLElement).style.left);
+      expect((wrapper.get('.map-time-label').element as HTMLElement).style.transform).toBe('');
       await wrapper.get('.map-time-handle').setValue(String(Date.UTC(year, 6, 1)));
       expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(Date.UTC(year, 0, 1)));
     }
@@ -55,6 +74,10 @@ it('combines the map tick and chart handles on one axis without coupling their s
     await wrapper.get('.date-end input').setValue('2022-12-31');
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[bounds[0], Date.UTC(2023, 0, 1)]]);
     await wrapper.setProps({ mapTime: undefined, mapBounds: undefined });
+    expect(wrapper.find('.map-time-label').exists()).toBe(false);
+    expect(wrapper.find('.map-handle-icon').exists()).toBe(false);
+    expect(wrapper.findAllComponents(BlurHalo)).toHaveLength(3);
+    expect(wrapper.classes()).toContain('chart-only');
     expect(wrapper.find('.map-time-tick').exists()).toBe(false);
     expect(wrapper.findAll('input[type="range"]')).toHaveLength(2);
   } finally { wrapper.unmount(); }
@@ -69,6 +92,7 @@ it.each([
   const mapBounds = [times[0]!, times.at(-1)! + 1] as const;
   const wrapper = mount(TimeRangeTimeline, { props: { bounds: [0, 1], modelValue: [0, 1], showChartRange: false, mapBounds, mapTimes: times, mapTime: times[1] } });
   try {
+    await wrapper.vm.$nextTick();
     expect(wrapper.findAll('input')).toHaveLength(1);
     expect(wrapper.find('.handle-date').exists()).toBe(false);
     expect(wrapper.find('.chart-handle-icon').exists()).toBe(false);
@@ -76,6 +100,8 @@ it.each([
     expect(wrapper.get('.map-time-handle').attributes('min')).toBe(String(mapBounds[0]));
     expect(wrapper.get('.map-time-handle').attributes('max')).toBe(String(mapBounds[1] - 1));
     expect(wrapper.findAll('.raster-availability path')).toHaveLength(1);
+    expect(wrapper.get('.raster-availability').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.raster-availability > svg').element);
+    expect(wrapper.get('.raster-availability > svg path').attributes('stroke-width')).toBe('10');
     await wrapper.get('[aria-label="Next map frame"]').trigger('click');
     expect(wrapper.emitted('step-map-time')?.at(-1)).toEqual([1]);
     await wrapper.get('.map-time-handle').trigger('keydown', { key: 'ArrowLeft' });

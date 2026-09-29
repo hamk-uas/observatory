@@ -11,9 +11,10 @@ import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber } from '../number-format';
+import { markdownText } from '../markdown';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -40,7 +41,7 @@ const scaleKey = (track: ChartLayer) => rawUnit(track) || `unknown:${track.id}`;
 const units = computed(() => [...new Map(tracks.value.map(track => [scaleKey(track), trackUnit(track)])).entries()]);
 const unit = computed(() => units.value.map(([, label]) => label || 'Unit not specified').join(' · '));
 const heading = computed(() => tracks.value.length > 1 ? String(props.variable.metadata?.['cf:standard_name'] ?? tracks.value.map(track => track.variable).join(', ')) : props.variable.name);
-const title = computed(() => String(props.variable.metadata?.description ?? heading.value));
+const title = computed(() => markdownText(String(props.variable.metadata?.description ?? heading.value)));
 const number = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 6 }));
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
@@ -232,7 +233,7 @@ async function download() {
     </div>
     <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: layerColor(track.id, dark) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
     <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ formatNumber(samples, locale) }} samples</span></output>
-    <DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="more" :less="less" />
+    <DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="baseHref" :more="more" :less="less" />
     </div>
   </section>
 </template>

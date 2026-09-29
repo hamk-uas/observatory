@@ -139,6 +139,9 @@ importers:
       diff:
         specifier: ^9.0.0
         version: 9.0.0
+      markdown-it:
+        specifier: ^15.0.2
+        version: 15.0.2
       ol:
         specifier: ^10.10.0
         version: 10.10.0
@@ -146,6 +149,9 @@ importers:
         specifier: ^2.22.0
         version: 2.22.0(geotiff@3.0.5)
     devDependencies:
+      '@types/markdown-it':
+        specifier: ^14.2.0
+        version: 14.2.0
       '@vitejs/plugin-vue':
         specifier: ^6.0.8
         version: 6.0.8(vite@8.2.2(@types/node@26.6.2)(esbuild@0.27.7)(yaml@2.9.0))(vue@3.5.42(typescript@6.0.3))

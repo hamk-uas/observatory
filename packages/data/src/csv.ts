@@ -53,6 +53,7 @@ export function parseCSVTimestamp(value: string, sampling: CSVSampling, warn: ()
         if (sampling.timezoneOffsetMinutes === undefined) warn();
         return parsed - (sampling.timezoneOffsetMinutes ?? 0) * 60000;
     }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) value += 'T00:00:00';
     let offset = 0;
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/.test(value)) {
         if (sampling.timezoneOffsetMinutes === undefined) warn();

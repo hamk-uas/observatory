@@ -231,7 +231,7 @@ export function observeHalo(source: Element, surface: Element | null, refresh: (
 
 export interface BlurHalo {
   readonly layers: HaloLayers;
-  /** Re-measures on the next animation frame. */
+  /** Coalesces re-measurement into a microtask before the next paint. */
   refresh(): void;
   /** Follows another element, or none. */
   setSource(source: Element | null): void;
@@ -260,13 +260,15 @@ export function mountBlurHalo(source: Element | null, options: MountBlurHaloOpti
 
   let current: Element | null = null;
   let disconnect: (() => void) | undefined;
-  let frame: number | undefined;
+  let refreshPending = false;
+  let destroyed = false;
 
   const refresh = () => {
-    if (frame !== undefined) return;
-    frame = requestAnimationFrame(() => {
-      frame = undefined;
-      if (current) renderHalo(current, layers, resolved.bleed);
+    if (refreshPending || destroyed) return;
+    refreshPending = true;
+    queueMicrotask(() => {
+      refreshPending = false;
+      if (current && !destroyed) renderHalo(current, layers, resolved.bleed);
     });
   };
 
@@ -291,9 +293,9 @@ export function mountBlurHalo(source: Element | null, options: MountBlurHaloOpti
     refresh,
     setSource,
     destroy() {
+      destroyed = true;
       setSource(null);
       window.removeEventListener('resize', refresh);
-      if (frame !== undefined) cancelAnimationFrame(frame);
       layers.svg.remove();
       for (const layer of layers.layers) layer.element.remove();
     },

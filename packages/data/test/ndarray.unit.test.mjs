@@ -27,6 +27,20 @@ test('CSV timestamps default to UTC with one warning, while explicit offsets rem
   }
 });
 
+test('ISO date-only CSV timestamps use validated calendar midnights and respect configured offsets', async () => {
+  const { parseCSVTimestamp } = await import('../dist/csv.js');
+  const sampling = { startColumn: 'date', timestampFormat: 'iso8601', periodMilliseconds: 86400000 };
+  let warnings = 0;
+  const warn = () => { warnings++; };
+  assert.equal(parseCSVTimestamp('2020-02-29', sampling, warn), Date.UTC(2020, 1, 29));
+  assert.equal(warnings, 1);
+  assert.equal(parseCSVTimestamp('2020-03-01', { ...sampling, timezoneOffsetMinutes: 120 }, warn), Date.UTC(2020, 1, 29, 22));
+  assert.equal(warnings, 1);
+  for (const date of ['2019-02-29', '2020-02-30', '2020-13-01', '2020-00-01', '2020-01-00']) {
+    assert.throws(() => parseCSVTimestamp(date, sampling, warn), /Invalid timestamp/);
+  }
+});
+
 test('annual CSV sampling preserves calendar years, missing years and leap-year spacing', async () => {
   const { createCSVDecoder } = await import('../dist/ndarray.js');
   const { planCSVFeatureCube } = await import('../dist/csv.js');

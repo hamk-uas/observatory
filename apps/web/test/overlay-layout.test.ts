@@ -118,6 +118,42 @@ it('shows chart scrollbars only for meaningful overflow and removes them when ch
   } finally { wrapper.unmount(); }
 });
 
+it('releases stale centering space before measuring a growing or shrinking chart group', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  let notifyResize = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { notifyResize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const wrapper = mount(MapOverlayLayout, { props: { items: [{ id: 'chart', label: 'Chart', kind: 'chart', region: 'charts', alignment: 'center' }] } });
+  try {
+    await flushPromises();
+    const column = wrapper.get<HTMLElement>('.overlay-charts').element;
+    const group = wrapper.get<HTMLElement>('.overlay-charts > .align-center').element;
+    vi.spyOn(wrapper.get('.viewer-workspace').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 600));
+    vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 600));
+    let contentHeight = 400;
+    const availableHeight = () => 600 - (parseFloat(column.style.getPropertyValue('--center-leading')) || 0) - (parseFloat(column.style.getPropertyValue('--center-trailing')) || 0);
+    vi.spyOn(group, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 500, Math.min(contentHeight, availableHeight())));
+    vi.spyOn(group, 'clientHeight', 'get').mockImplementation(() => Math.min(contentHeight, availableHeight()));
+    vi.spyOn(group, 'scrollHeight', 'get').mockImplementation(() => contentHeight);
+    column.style.setProperty('--center-leading', '200px');
+    column.style.setProperty('--center-trailing', '200px');
+    notifyResize();
+    expect(column.style.getPropertyValue('--center-leading')).toBe('100px');
+    expect(column.style.getPropertyValue('--center-trailing')).toBe('100px');
+    expect(group.style.getPropertyValue('--chart-scrollbar')).toBe('none');
+    contentHeight = 100;
+    notifyResize();
+    expect(column.style.getPropertyValue('--center-leading')).toBe('250px');
+    contentHeight = 800;
+    notifyResize();
+    expect(column.style.getPropertyValue('--center-leading')).toBe('0px');
+    expect(group.style.getPropertyValue('--chart-scrollbar')).toBe('thin');
+  } finally { wrapper.unmount(); }
+});
+
 it('retains chart layout order when incoming items reorder and appends new charts', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

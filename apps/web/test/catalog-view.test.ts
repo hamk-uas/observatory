@@ -13,9 +13,9 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
   const items = Array.from({ length: 14 }, (_, index) => ({
     stac_version: '1.1.0', type: 'Feature', id: `station-${index}`, links: [], assets: {},
     geometry: { type: 'Point', coordinates: [25, 61 + index / 10] },
-    bbox: [25, 61 + index / 10, 25, 61 + index / 10], properties: { datetime: '2020-01-01T00:00:00Z' },
+    bbox: [25, 61 + index / 10, 25, 61 + index / 10], properties: { datetime: '2020-01-01T00:00:00Z', description: '**Station** [guide](./guide.md)' },
   }));
-  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Stations',
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: '**Stations** [guide](./guide.md)\n\n<script>alert(1)</script>',
     links: items.map(item => ({ rel: 'item', href: `https://lake.fmi.fi/hiket-stac/${item.id}.json` })) };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === rootHref ? root
     : items.find(item => input.endsWith(`/${item.id}.json`))), { headers: { 'Content-Type': 'application/json' } })));
@@ -26,6 +26,11 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
     await vi.waitFor(() => expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')).toHaveLength(14));
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('root');
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')[13].record.geometry).toEqual(items[13]!.geometry);
+    expect(wrapper.get('#catalog-description strong').text()).toBe('Stations');
+    expect(wrapper.get('#catalog-description a').attributes('href')).toBe('https://lake.fmi.fi/hiket-stac/guide.md');
+    expect(wrapper.find('#catalog-description script').exists()).toBe(false);
+    expect(wrapper.findAll('.link-description')[0]!.text()).toBe('Station guide');
+    expect(wrapper.find('.link-button a').exists()).toBe(false);
     const preview = wrapper.getComponent({ name: 'CatalogMapStub' });
     const records = preview.props('records');
     const scroll = vi.fn();
@@ -49,6 +54,8 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')).toEqual([]);
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('station-13');
     expect(router.currentRoute.value.query.node).toBe('station-13');
+    expect(wrapper.get('#catalog-description strong').text()).toBe('Station');
+    expect(wrapper.get('#catalog-description a').attributes('href')).toBe('https://lake.fmi.fi/hiket-stac/guide.md');
   } finally { wrapper.unmount(); }
 });
 
@@ -215,6 +222,48 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     expect(wrapper.findAll('.tree-row.is-selected')).toHaveLength(1);
     expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(true);
   } finally { connection.close(); wrapper.unmount(); }
+});
+
+it('defaults a sole visible raster variable per aggregation while retaining explicit deselection', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const workerRequests = vi.fn();
+  vi.stubGlobal('Worker', class { addEventListener() {} postMessage = workerRequests; terminate() {} });
+  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
+  const itemHref = 'https://lake.fmi.fi/hiket-stac/grouped.json';
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Grouped raster', links: [{ rel: 'item', href: itemHref }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'grouped', geometry: null, links: [],
+    properties: { datetime: '2020-01-01T00:00:00Z',
+      'cube:variables': { flux: { dimensions: ['time', 'lat', 'lon'] } },
+      'cube:dimensions': { time: { type: 'temporal' }, lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' } } },
+    assets: Object.fromEntries(['hourly', 'yearly'].map(group => [`2020-${group}`, { href: `${group}.nc`, type: 'application/netcdf', roles: ['data'],
+      start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z' }])) };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === rootHref ? root : item))));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/?node=grouped');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.find('.aggregation select').exists()).toBe(true));
+    const selection = () => wrapper.get('.variables summary').text();
+    const checked = () => (wrapper.get('.variable-option input').element as HTMLInputElement).checked;
+    expect(wrapper.findAll('.variable-option')).toHaveLength(1);
+    expect((wrapper.get('.aggregation select').element as HTMLSelectElement).value).toBe('yearly');
+    expect(checked()).toBe(true);
+    expect(selection()).toContain('(1/2)');
+    expect(wrapper.get('.view-data').attributes('disabled')).toBeUndefined();
+    await wrapper.get('.aggregation select').setValue('hourly');
+    expect(checked()).toBe(true);
+    expect(selection()).toContain('(2/2)');
+    await wrapper.get('.variable-option input').setValue(false);
+    expect(selection()).toContain('(1/2)');
+    await wrapper.get('.aggregation select').setValue('yearly');
+    expect(checked()).toBe(true);
+    await wrapper.get('.aggregation select').setValue('hourly');
+    expect(checked()).toBe(false);
+    expect(selection()).toContain('(1/2)');
+    await wrapper.get('.variable-option input').setValue(true);
+    expect(selection()).toContain('(2/2)');
+    expect(workerRequests).not.toHaveBeenCalled();
+  } finally { wrapper.unmount(); }
 });
 
 it('warns when a compact bookmark matches duplicate IDs', async () => {

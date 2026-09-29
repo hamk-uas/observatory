@@ -106,6 +106,28 @@ it('keeps aliases stable through ordering, additions, reload-style navigation an
   } finally { wrapper.unmount(); }
 });
 
+it('prunes unused one- and two-letter aliases on removal while retaining shared sources and URL settings', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  const extra = { workspace: 'cleanup-test', debug: 'true' };
+  await router.push({ path: '/viewer/', query: { ...extra, a: 'observations.first', b: 'a.NEE', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2', z: 'observations.unused' } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    for (const [removed, expected] of [
+      ['b', { a: 'observations.first', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2' }],
+      ['c', { aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2' }],
+      ['ab', { aa: 'observations.second', ac: 'aa.CO2' }],
+      ['ac', {}],
+    ] as const) {
+      viewer.vm.$emit('update:layers', viewer.props('layers').filter((layer: { id: string }) => layer.id !== removed));
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({ ...extra, ...expected });
+    }
+    expect(wrapper.findComponent({ name: 'ViewerStub' }).exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
 it('reports invalid alias cycles instead of loading a guessed path', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/?a=b.NEE&b=a.NEE');

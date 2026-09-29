@@ -70,6 +70,11 @@ export function getString(record: Readonly<Record<string, unknown>>, key: string
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+export function getComponentDescription(component: DataComponent): string | undefined {
+  const record = getComponentRecord(component);
+  return getString(record.type === 'Feature' && isRecord(record.properties) ? record.properties : record, 'description');
+}
+
 export function browserHref(href: string, baseHref: string): string | undefined {
   const resolved = resolveSTACHref(href, baseHref);
   return resolved && ['http:', 'https:'].includes(new URL(resolved).protocol) ? resolved : undefined;

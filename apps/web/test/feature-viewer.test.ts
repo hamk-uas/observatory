@@ -124,6 +124,55 @@ it('loads year-only CSV data using actual coverage and calendar years without ch
   } finally { scope.stop(); series.dispose(); }
 });
 
+it('loads consecutive daily CSV dates across leap day while preserving missing measurements and units', async () => {
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'daily', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: '2020-02-28T00:00:00Z', end_datetime: '2020-03-02T23:59:59Z' },
+    assets: { daily: { href: 's3://bucket/daily.csv', type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'predicted_flux', type: 'double', unit: 'MtCO2 / day' }] } } };
+  const fetcher = vi.fn(async (input: string | URL | Request) => String(input).endsWith('.json') ? new Response(JSON.stringify(item))
+    : new Response('date,predicted_flux\n2020-02-28,\n2020-02-29,2\n2020-03-01,-3\n2020-03-02,\n'));
+  vi.stubGlobal('fetch', fetcher);
+  const series = createSeriesClient({ worker: false });
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['predicted_flux'], () => undefined,
+    value => value.replace('s3://bucket/', 'https://example.org/'), createFeatureSource(), series))!;
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value).toBe('ready'));
+    expect(viewer.loaded.value).toBe(1);
+    expect(viewer.failures.value).toEqual([]);
+    expect(viewer.settings.minutes).toBe(1440);
+    expect(viewer.settings.calendarStep).toBe('');
+    expect(viewer.warnings.value.join(' ')).toContain('Daily CSV sampling inferred');
+    expect(viewer.warnings.value.join(' ')).not.toContain('Sampling period is not defined');
+    expect(viewer.feature.value!.stac.raw.assets).toEqual(item.assets);
+    expect(viewer.feature.value!.stac.raw.properties).toEqual(item.properties);
+    expect(viewer.variables.value[0]!.metadata?.unit).toBe('MtCO2 / day');
+    const handle = chart(series, viewer.timeBounds.value, [{ id: 'flux', source: viewer.sourceId, variable: 'predicted_flux' }]);
+    try {
+      expect((await handle.exportCSV()).split('\r\n')).toEqual(['"time","predicted_flux"', '2020-02-28T00:00:00.000Z,', '2020-02-29T00:00:00.000Z,2', '2020-03-01T00:00:00.000Z,-3', '2020-03-02T00:00:00.000Z,']);
+      expect((await handle.probe(Date.UTC(2020, 1, 29))).layers[0]?.value).toBe(2);
+    } finally { handle.dispose(); }
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('.csv'))).toHaveLength(1);
+  } finally { scope.stop(); series.dispose(); }
+});
+
+it.each([
+  ['2020-02-28', '2020-03-01'],
+  ['2020-02-28', '2020-02-28'],
+  ['2020-02-30', '2020-03-02'],
+  ['2020-02-29', '2020-02-28'],
+])('does not infer daily sampling from irregular, duplicate or invalid dates: %s, %s', async (first, second) => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => String(input).endsWith('.json') ? new Response(JSON.stringify({
+    stac_version: '1.1.0', type: 'Feature', id: 'not-daily', geometry: null, links: [], properties: { datetime: '2020-01-01T00:00:00Z' },
+    assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } },
+  })) : new Response(`date,predicted_flux\n${first},1\n${second},2\n`)));
+  const source = createFeatureSource();
+  try {
+    const inspection = await source.inspectFeatureCSV(await source.loadViewerFeature(href));
+    expect(inspection.sampling.periodMilliseconds).toBe(0);
+    expect(inspection.warnings.join(' ')).not.toContain('Daily CSV sampling inferred');
+  } finally { source.forgetFeature(href); }
+});
+
 it('can retry a failed feature preparation', async () => {
   const fetcher = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockRejectedValue(new Error('Still offline'));
   vi.stubGlobal('fetch', fetcher);
