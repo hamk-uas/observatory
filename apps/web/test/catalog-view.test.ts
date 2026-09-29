@@ -141,7 +141,7 @@ it('inspects CSV columns during Scan and cancels in-flight inspection requests',
   } finally { wrapper.unmount(); }
 });
 
-it('opens an item, preserves a compact bookmark, and renders malformed assets', async () => {
+it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults only a sole variable, and preserves its bookmark', async (...columns) => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     disconnect() {}
@@ -150,7 +150,7 @@ it('opens an item, preserves a compact bookmark, and renders malformed assets', 
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
     links: [{ rel: 'item', href }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'item/name', geometry: null, links: [],
-    properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'flux', unit: 'mol' }] }, assets: { malformed: { href: './data.nc', roles: 'data' }, empty: null } };
+    properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': columns.map(name => ({ name, unit: 'mol' })) }, assets: { malformed: { href: './data.nc', roles: 'data' }, empty: null } };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === href ? item : root), {
     headers: { 'Content-Type': 'application/json' },
   })));
@@ -183,8 +183,9 @@ it('opens an item, preserves a compact bookmark, and renders malformed assets', 
     expect(wrapper.find('.catalog-source-preview .selector-toggle').exists()).toBe(false);
     expect(wrapper.find('.catalog-source-preview .load-status').exists()).toBe(false);
     await vi.waitFor(() => expect(wrapper.find('.variable-option input').exists()).toBe(true));
-    expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(false);
-    expect(wrapper.get('.add-to-view').attributes('disabled')).toBeDefined();
+    expect(wrapper.findAll('.variable-option input')).toHaveLength(columns.length);
+    expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(columns.length === 1);
+    expect((wrapper.get('.add-to-view').element as HTMLButtonElement).disabled).toBe(columns.length !== 1);
     await wrapper.get('.variable-option input').setValue(true);
     expect(wrapper.get('.add-to-view').attributes('disabled')).toBeUndefined();
     await wrapper.get('.variable-option input').setValue(false);

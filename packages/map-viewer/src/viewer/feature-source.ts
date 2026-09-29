@@ -1,7 +1,7 @@
-import { buildDataFrom, DataCollection, DataFeature } from '@observatory/data';
+import { buildDataFrom, DataCollection, DataFeature, STACFeature, type DataComponent } from '@observatory/data';
 import { listFeatureVariables, readCSVDocument, type CSVDocument, type CSVSampling } from '@observatory/data/csv';
 import type { ChunkVariable } from '@observatory/data/ndarray';
-import { createNetCDFClient, inspectNetCDFFeature, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import { createNetCDFClient, inspectNetCDFFeature, netCDFAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 import type { NetCDFClient } from './netcdf-client';
 
 export interface InspectedCSV {
@@ -12,6 +12,13 @@ export interface InspectedCSV {
   sampling: CSVSampling;
   interval?: { start: number; end: number };
   warnings: string[];
+}
+
+export function asViewerFeature(component: DataComponent | null | undefined): DataFeature | undefined {
+  if (component instanceof DataFeature) return component;
+  if (!(component instanceof DataCollection)) return undefined;
+  const feature = new DataFeature(new STACFeature({ ...component.stac.raw, sourceHref: component.href }), component.effectiveProperties);
+  return netCDFAssets(feature).length ? feature : undefined;
 }
 
 export function createFeatureSource() {
@@ -40,8 +47,8 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   const existing = remembered.get(href);
   if (existing) return existing.feature;
   const component = await buildDataFrom(href);
-  if (!(component instanceof DataFeature)) throw new Error('Select a STAC Item to open the data viewer.');
-  let feature = component;
+  let feature = asViewerFeature(component);
+  if (!feature) throw new Error('Select a STAC Item or a Collection with NetCDF data assets to open the data viewer.');
   const links = feature.stac.raw.links;
   const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
   const parent = collectionHref ?? parentLink?.href;
@@ -108,7 +115,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
       const end = new Date(`${String(lastYear).padStart(4, '0')}-01-01T00:00:00Z`);
       end.setUTCFullYear(lastYear + 1);
       interval = { start: Date.parse(`${String(firstYear).padStart(4, '0')}-01-01T00:00:00Z`), end: end.getTime() };
-      warnings.push(`Annual CSV sampling inferred from year-only labels in ${asset.key}. Years are plotted at January 1 UTC using calendar step P1Y, not fixed 365-day intervals. This asset's displayed coverage is ${firstYear}-${lastYear}, read from the CSV. Authors: publish the time column, annual step and accurate asset coverage in STAC. Source STAC and measurement units have NOT been changed.`);
+      warnings.push(`Emergency sampling fix for this viewer session: Annual CSV sampling inferred from year-only labels in ${asset.key}. Years are plotted at January 1 UTC using calendar step P1Y, not fixed 365-day intervals. This asset's displayed coverage is ${firstYear}-${lastYear}, read from the CSV. These are temporary viewer assumptions. Source STAC and measurement units have NOT been changed.`);
     }
     if (advertised.some(variable => !document.header.includes(variable.name))) warnings.push('CSV headers differ from the catalog metadata. Actual column names are shown; no aliases or quality-code meanings have been inferred.');
     const variables = document.header.filter(name => name !== startColumn && name !== endColumn).map(name => {

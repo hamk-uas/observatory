@@ -1,4 +1,5 @@
 import { buildDataFrom, DataCatalogLike, DataFeature, type DataComponent } from '@observatory/data';
+import { asViewerFeature } from './feature-source';
 import { defaultCatalogHref } from './layer-query';
 
 export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent> = () => buildDataFrom(defaultCatalogHref)) {
@@ -44,7 +45,8 @@ export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent>
     signal?.throwIfAborted();
     const component = await resolve(path);
     signal?.throwIfAborted();
-    if (!(component instanceof DataFeature)) throw new Error(`Select a feature, not a catalog: ${path.join('.')}`);
-    return component;
+    const feature = asViewerFeature(component);
+    if (!feature) throw new Error(`Select a feature or a Collection with NetCDF data assets, not a catalog: ${path.join('.')}`);
+    return feature;
   };
 }

@@ -3,8 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
 import { clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 
-const props = withDefaults(defineProps<{ bounds: TimeRange; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
-  { locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
+const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
+  { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
 const range = defineModel<TimeRange>({ required: true });
 const mapTime = defineModel<number>('mapTime');
 const emit = defineEmits<{ 'step-map-time': [direction: number] }>();
@@ -12,7 +12,7 @@ const track = ref<HTMLElement>();
 const trackWidth = ref(320);
 let resize: ResizeObserver | undefined;
 const hasMap = computed(() => mapTime.value !== undefined && !!props.mapBounds);
-const axisBounds = computed<TimeRange>(() => hasMap.value ? [Math.min(props.bounds[0], props.mapBounds![0]), Math.max(props.bounds[1], props.mapBounds![1])] : props.bounds);
+const axisBounds = computed<TimeRange>(() => hasMap.value ? props.showChartRange ? [Math.min(props.bounds[0], props.mapBounds![0]), Math.max(props.bounds[1], props.mapBounds![1])] : props.mapBounds! : props.bounds);
 const id = useId();
 const day = 86400000;
 const text = ref(['', '']);
@@ -27,8 +27,22 @@ const availabilityPath = computed(() => timelinePointGroups(availableTimes.value
 const closeHandles = computed(() => (positions.value[1]! - positions.value[0]!) * trackWidth.value / 100 < 144);
 const tickCount = computed(() => span.value >= 4 * 365 * day ? 5 : 3);
 const tickDate = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone: 'UTC',
-  ...(tickCount.value === 5 ? { year: 'numeric' } as const : { month: 'short', day: 'numeric' } as const) }));
-const ticks = computed(() => Array.from({ length: tickCount.value }, (_, index) => axisBounds.value[0] + index * span.value / (tickCount.value - 1)));
+  ...(tickCount.value === 5 ? { year: 'numeric' } as const : span.value < 2 * day ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...(span.value < 60000 ? { second: '2-digit' as const } : {}) } as const
+    : span.value >= 365 * day ? { month: 'short', year: 'numeric' } as const : { month: 'short', day: 'numeric' } as const) }));
+const ticks = computed(() => {
+  if (tickCount.value !== 5) return Array.from({ length: tickCount.value }, (_, index) => axisBounds.value[0] + index * span.value / (tickCount.value - 1));
+  const startYear = new Date(axisBounds.value[0]).getUTCFullYear();
+  const firstYear = startYear + Number(Date.UTC(startYear, 0, 1) < axisBounds.value[0]);
+  const lastYear = new Date(axisBounds.value[1]).getUTCFullYear();
+  const intervals = Math.max(1, Math.min(4, Math.floor(trackWidth.value / 56)));
+  const step = Math.max(1, Math.ceil((lastYear - firstYear) / intervals));
+  const values: number[] = [];
+  for (let year = firstYear; year <= lastYear; year += step) {
+    const instant = Date.UTC(year, 0, 1);
+    if (instant >= axisBounds.value[0] && instant <= axisBounds.value[1]) values.push(instant);
+  }
+  return values;
+});
 function display() {
   text.value = [formatDate(range.value[0], props.locale), formatDate(range.value[1] - 1, props.locale)];
   invalid.value = [false, false];
@@ -79,14 +93,14 @@ onBeforeUnmount(() => resize?.disconnect());
 </script>
 
 <template>
-  <fieldset class="range-timeline map-control" @keydown.stop>
+  <fieldset class="range-timeline map-control" :class="{ 'raster-only': !showChartRange, 'with-map-clock': mapTimeLabel?.includes('\n') }" @keydown.stop>
     <div class="timeline-controls" :class="{ 'with-map': hasMap }">
       <button v-if="hasMap" class="map-step" type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
       <div class="timeline-axis">
         <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
-          <div class="range-line" /><div class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }" />
+          <div class="range-line" /><div v-if="showChartRange" class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }" />
           <svg v-if="hasMap && availabilityPath" class="raster-availability" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" aria-hidden="true" @click.stop="selectAvailableTime"><path :d="availabilityPath" /></svg>
-          <template v-for="(label, index) in [fromLabel, throughLabel]" :key="index">
+          <template v-for="(label, index) in showChartRange ? [fromLabel, throughLabel] : []" :key="index">
             <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ left: `clamp(0px, calc(${positions[index]}% - 3.75rem), calc(100% - 7.5rem))` }">
               <span class="date-halo-text" aria-hidden="true">{{ text[index] }}</span>
               <input data-blur-halo="ignore" type="text" inputmode="numeric" :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
@@ -106,7 +120,7 @@ onBeforeUnmount(() => resize?.disconnect());
             <span class="map-time-label" :style="{ left: `${mapPosition}%` }">{{ mapTimeLabel ?? formatDate(mapTime!, locale) }}</span>
           </template>
         </div>
-        <div class="timeline-years" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index">{{ tickDate.format(instant) }}</span></div>
+        <div class="timeline-years" :class="{ 'calendar-years': tickCount === 5 }" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index" :style="tickCount === 5 ? { left: `${percent(instant)}%` } : undefined">{{ tickDate.format(instant) }}</span></div>
       </div>
       <button v-if="hasMap" class="map-step" type="button" title="Next map frame" aria-label="Next map frame" :disabled="mapNextDisabled || mapTime! >= mapBounds![1] - 1" @click="emit('step-map-time', 1)"><Play :size="22" fill="currentColor" aria-hidden="true" /></button>
     </div>
@@ -145,10 +159,22 @@ onBeforeUnmount(() => resize?.disconnect());
 .map-time-handle::-webkit-slider-thumb { border: 0; border-radius: 4px; background: transparent; }
 .map-time-handle::-moz-range-thumb { border: 0; border-radius: 4px; background: transparent; }
 .map-handle-icon { top: 64px; height: 24px; }
-.map-time-label { position: absolute; top: 146px; width: max-content; transform: translateX(-50%); text-align: center; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.map-time-label { position: absolute; top: 146px; width: max-content; transform: translateX(-50%); text-align: center; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: pre; }
 .map-step { width: 2rem; height: 2.25rem; margin-top: 96px; padding: 0; display: grid; place-items: center; color: var(--control-ink); background: transparent; border: 0; cursor: pointer; }
 .map-step:disabled { opacity: 0.4; cursor: default; }
+.raster-only .timeline-track { height: 132px; }
+.raster-only .range-line { top: 73px; }
+.raster-only .raster-availability { top: 68px; }
+.raster-only .map-time-tick { top: 50px; }
+.raster-only .map-time-handle { top: 18px; }
+.raster-only .map-handle-icon { top: 24px; }
+.raster-only .map-time-label { top: 106px; }
+.raster-only .map-step { margin-top: 56px; }
+.with-map-clock .timeline-track { height: 188px; }
+.raster-only.with-map-clock .timeline-track { height: 148px; }
 .range-handle:focus-visible { z-index: 3; outline-offset: 4px; }
 .timeline-years { display: flex; justify-content: space-between; font-size: 0.75rem; font-weight: 600; padding-bottom: 0.75rem; font-variant-numeric: tabular-nums; }
+.timeline-years.calendar-years { display: block; position: relative; height: 1.5em; margin: 0 16px; }
+.calendar-years span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 [role='alert'] { max-width: 100%; overflow-wrap: anywhere; }
 </style>

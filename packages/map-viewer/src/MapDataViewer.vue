@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, TriangleAlert, X } from '@lucide/vue';
+import { TriangleAlert, X } from '@lucide/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
@@ -10,7 +10,6 @@ import type { FeatureSource } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import MapSelector from './components/MapSelector.vue';
 import TimeRangeTimeline from './components/TimeRangeTimeline.vue';
-import YearTimeline from './components/YearTimeline.vue';
 import ViewerLayers from './components/ViewerLayers.vue';
 import RasterLegend from './components/RasterLegend.vue';
 import NetCDFNotice from './components/NetCDFNotice.vue';
@@ -29,13 +28,13 @@ const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.var
 const hiddenLayers = ref<string[]>([]);
 watch(layers, value => { hiddenLayers.value = hiddenLayers.value.filter(id => value.some(layer => layer.id === id)); });
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
-const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime } = viewer;
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime } = viewer;
 const tileError = ref('');
 const tilesLoading = ref(false);
 const mapLoading = computed(() => props.loading || sessions.value.some(session => session.state.status === 'preparing') || rasterLoading.value || tilesLoading.value);
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
 const annualMapTime = computed(() => rasterGroups.value.length > 0 && rasterGroups.value.every(group => group.id === 'yearly'));
-const mapAssets = computed(() => rasterGroups.value.flatMap(group => group.assets).filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
+const mapAssets = computed(() => [...new Map([...rasterGroups.value.flatMap(group => group.assets), ...rasters.value.map(raster => raster.frame.asset)].map(asset => [asset.href, asset])).values()].filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
 const mapYears = computed(() => {
   const years = new Set<number>();
   for (const asset of mapAssets.value) {
@@ -53,7 +52,6 @@ const mapYearDate = computed({
     if (starts.length) mapTime.value = Math.min(...starts);
   },
 });
-const mapDateValue = computed(() => mapTime.value === undefined ? '' : new Date(mapTime.value).toISOString().slice(0, 19));
 const hasChartTime = computed(() => charts.value.length > 0 && timeBounds.value[1] > 1);
 const displayedMapFrame = computed(() => [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
   const step = (raster: typeof left) => raster.frame.times.length > 1 ? raster.frame.times[1]! - raster.frame.times[0]! : Infinity;
@@ -86,7 +84,16 @@ const mapStepDisabled = computed(() => {
 });
 function stepSharedMapTime(direction: number) {
   if (mapStepDisabled.value[direction < 0 ? 0 : 1]) return;
-  if (!annualMapTime.value) { stepMapTime(direction); return; }
+  if (!annualMapTime.value) {
+    const frame = displayedMapFrame.value;
+    if (!frame) return;
+    const next = frame.times[frame.timeIndex + direction];
+    if (next !== undefined) { mapTime.value = next; return; }
+    const adjacent = mapAssets.value.filter(asset => direction > 0 ? asset.start >= frame.asset.end : asset.end <= frame.asset.start)
+      .sort((left, right) => direction > 0 ? left.start - right.start : right.end - left.end)[0];
+    if (adjacent) mapTime.value = direction > 0 ? adjacent.start : adjacent.end - 1;
+    return;
+  }
   const index = mapYears.value.indexOf(new Date(displayedMapTime.value!).getUTCFullYear());
   const year = mapYears.value[index + direction];
   if (year !== undefined) mapYearDate.value = new Date(Date.UTC(year, 0, 1)).toISOString();
@@ -104,12 +111,14 @@ const selectedMapTime = computed({
     if (asset) mapTime.value = Math.max(asset.start, Math.min(asset.end - 1, instant));
   },
 });
-const mapInstantLabel = computed(() => displayedMapTime.value === undefined ? '' : annualMapTime.value
-  ? String(new Date(displayedMapTime.value).getUTCFullYear()) : formatDate(displayedMapTime.value, props.locale));
-function setMapDate(event: Event) {
-  const instant = Date.parse(`${(event.target as HTMLInputElement).value}Z`);
-  if (Number.isFinite(instant) && instant >= rasterBounds.value[0] && instant < rasterBounds.value[1]) mapTime.value = instant;
-}
+const mapInstantLabel = computed(() => {
+  const instant = displayedMapTime.value;
+  if (instant === undefined) return '';
+  if (annualMapTime.value) return String(new Date(instant).getUTCFullYear());
+  const date = formatDate(instant, props.locale);
+  const subdaily = displayedMapFrame.value?.times.some(time => time % 86400000 !== 0);
+  return subdaily ? `${date}\n${new Intl.DateTimeFormat(props.locale, { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', ...(instant % 1000 ? { fractionalSecondDigits: 3 } : {}) }).format(instant)} UTC` : date;
+});
 watch(() => sessions.value[0]?.state.variables, variables => { if (props.layers === undefined && props.variables === undefined) legacyVariables.value = variables?.slice(0, 1).map(variable => variable.name) ?? []; });
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id })));
 const loadingSources = computed(() => new Set(sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId)));
@@ -155,20 +164,7 @@ function updateLayers(next: ViewerLayer[]) {
     <template #time>
       <MapSelector v-if="(charts.length && timeBounds[1] > 1) || hasMapTime" v-model:expanded="timeExpanded" class="time-control" :label="labels.time" :value="rangeLabel">
         <div class="combined-time">
-          <TimeRangeTimeline v-if="hasChartTime" v-model="timeRange" v-model:map-time="selectedMapTime" :bounds="timeBounds" :map-bounds="hasMapTime ? rasterBounds : undefined" :map-times="mapTimePoints" :map-time-label="mapInstantLabel" :map-previous-disabled="mapStepDisabled[0]" :map-next-disabled="mapStepDisabled[1]" :locale="locale" :from-label="labels.from" :through-label="labels.through" :invalid-date-label="labels.invalidDate" @step-map-time="stepSharedMapTime" />
-          <div v-if="hasMapTime && !hasChartTime" class="map-time">
-            <YearTimeline v-if="mapYears.length" v-model="mapYearDate" :years="mapYears" :locale="locale" :show-legend="false" />
-            <fieldset v-if="!annualMapTime" class="map-instant">
-              <legend>Map time (UTC)</legend>
-              <div class="map-time-inputs">
-                <button type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="rasterLoading || mapTime === undefined || mapTime <= rasterBounds[0]" @click="stepMapTime(-1)"><ChevronLeft :size="20" /></button>
-                <input type="datetime-local" aria-label="Map time (UTC)" :value="mapDateValue" :min="new Date(rasterBounds[0]).toISOString().slice(0, 19)" :max="new Date(rasterBounds[1] - 1).toISOString().slice(0, 19)" step="1" @change="setMapDate" />
-                <button type="button" title="Next map frame" aria-label="Next map frame" :disabled="rasterLoading || mapTime === undefined || mapTime >= rasterBounds[1] - 1000" @click="stepMapTime(1)"><ChevronRight :size="20" /></button>
-              </div>
-              <label v-for="raster in rasters.filter(value => value.frame.times.length > 1)" :key="raster.id" class="frame-slider">{{ raster.frame.asset.key }}<input type="range" :aria-label="`${raster.frame.variable.name} map frame`" min="0" :max="raster.frame.times.length - 1" :value="nearestTimeIndex(raster.frame.times, mapTime ?? 0)" @input="mapTime = raster.frame.times[Number(($event.target as HTMLInputElement).value)]" /></label>
-              <output v-for="raster in rasters.filter(value => value.frame.times.length)" :key="raster.id">{{ raster.frame.asset.key }}: {{ new Date(raster.frame.times[raster.frame.timeIndex]!).toLocaleString(locale, { timeZone: 'UTC' }) }}</output>
-            </fieldset>
-          </div>
+          <TimeRangeTimeline v-if="hasChartTime || hasMapTime" v-model="timeRange" v-model:map-time="selectedMapTime" :show-chart-range="hasChartTime" :bounds="hasChartTime ? timeBounds : rasterBounds" :map-bounds="hasMapTime ? rasterBounds : undefined" :map-times="mapTimePoints" :map-time-label="mapInstantLabel" :map-previous-disabled="mapStepDisabled[0]" :map-next-disabled="mapStepDisabled[1]" :locale="locale" :from-label="labels.from" :through-label="labels.through" :invalid-date-label="labels.invalidDate" @step-map-time="stepSharedMapTime" />
           <slot name="raster-time" :bounds="timeBounds" :range="timeRange" />
         </div>
       </MapSelector>
@@ -197,14 +193,5 @@ function updateLayers(next: ViewerLayer[]) {
 .viewer-notices :deep(.netcdf-notice) { color: var(--text); background: var(--surface-raised); padding: 0.5rem 0.65rem; margin: 0; }
 .layer-controls > p { color: var(--text); background: var(--surface-raised); padding: 0.5rem; font-size: 0.8125rem; }
 .combined-time { display: grid; gap: 1rem; }
-.map-time, .map-instant { padding: 0; margin: 0; border: 0; min-width: 0; }
-.map-instant { font-size: 0.8125rem; }
-.map-time legend { padding-block: 0.5rem; }
-.map-time-inputs { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 2.5rem; gap: 0.35rem; }
-.map-time-inputs button { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; color: var(--control-ink); background: transparent; border: 1px solid currentColor; border-radius: 4px; cursor: pointer; }
-.map-time-inputs input { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.3rem; font: inherit; color: var(--control-active); background: transparent; border: 1px solid currentColor; border-radius: 4px; }
-.map-time output { display: block; margin-top: 0.5rem; font-size: 0.75rem; }
-.frame-slider { display: grid; gap: 0.3rem; margin-top: 0.5rem; }
-.frame-slider input { width: 100%; margin: 0; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }
 </style>

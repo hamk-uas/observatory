@@ -10,7 +10,7 @@ import { getSTACComponentSchemaInfo, STAC_LINT_RULES, type STACLintSeverity } fr
 import { DataFeature, resolveS3Href } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
-import { createFeatureSource, csvAssets, rememberFeature } from '../viewer/feature-source';
+import { asViewerFeature, createFeatureSource, csvAssets, rememberFeature } from '../viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
 import CatalogFindingList from '../components/CatalogFindingList.vue';
 import CatalogMap from '../components/CatalogMap';
@@ -83,18 +83,18 @@ const { browserState, browserError, pathWarning, selectedNode, selectedNodeKey, 
 const { toDisplayField, toDisplayFields, toDisplayAssets } = createDisplayFields(locale);
 const pickerVariables = ref<readonly ChunkVariable[]>([]);
 const pickerWarnings = ref<string[]>([]);
-const previewFeature = computed(() => selectedComponent.value instanceof DataFeature ? selectedComponent.value : undefined);
+const previewFeature = computed(() => asViewerFeature(selectedComponent.value));
 const previewPath = computed(() => selectedNode.value ? getNodePath(selectedNode.value) : []);
 const variablesLabel = { en: 'Variables', fi: 'Muuttujat', sv: 'Variabler' }[locale];
 const csvInspectionLabel = { en: 'CSV inspection', fi: 'CSV-tarkistus', sv: 'CSV-kontroll' }[locale];
-watch(selectedComponent, async feature => {
+watch(previewFeature, async feature => {
   pickerVariables.value = []; pickerWarnings.value = [];
-  if (!(feature instanceof DataFeature)) return;
+  if (!feature) return;
   rememberFeature(feature);
   try {
     const api = await ndarray();
-    if (selectedComponent.value === feature) pickerVariables.value = api.listFeatureVariables(feature);
-  } catch (error) { if (selectedComponent.value === feature) pickerWarnings.value = [String(error)]; }
+    if (previewFeature.value === feature) pickerVariables.value = api.listFeatureVariables(feature);
+  } catch (error) { if (previewFeature.value === feature) pickerWarnings.value = [String(error)]; }
 });
 
 const MIN_TREE_WIDTH = 240;

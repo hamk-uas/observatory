@@ -60,6 +60,34 @@ it('combines the map tick and chart handles on one axis without coupling their s
   } finally { wrapper.unmount(); }
 });
 
+it.each([
+  { name: 'yearly', times: [Date.UTC(2019, 0, 1), Date.UTC(2020, 0, 1), Date.UTC(2024, 0, 1)] },
+  { name: 'monthly', times: [Date.UTC(2020, 0, 1), Date.UTC(2020, 1, 1), Date.UTC(2020, 2, 1)] },
+  { name: 'daily', times: [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2), Date.UTC(2020, 0, 3)] },
+  { name: 'subdaily', times: [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 1, 1), Date.UTC(2020, 0, 1, 5, 30)] },
+])('uses the shared axis for $name rasters without chart range controls', async ({ times }) => {
+  const mapBounds = [times[0]!, times.at(-1)! + 1] as const;
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds: [0, 1], modelValue: [0, 1], showChartRange: false, mapBounds, mapTimes: times, mapTime: times[1] } });
+  try {
+    expect(wrapper.findAll('input')).toHaveLength(1);
+    expect(wrapper.find('.handle-date').exists()).toBe(false);
+    expect(wrapper.find('.chart-handle-icon').exists()).toBe(false);
+    expect(wrapper.find('.range-fill').exists()).toBe(false);
+    expect(wrapper.get('.map-time-handle').attributes('min')).toBe(String(mapBounds[0]));
+    expect(wrapper.get('.map-time-handle').attributes('max')).toBe(String(mapBounds[1] - 1));
+    expect(wrapper.findAll('.raster-availability path')).toHaveLength(1);
+    await wrapper.get('[aria-label="Next map frame"]').trigger('click');
+    expect(wrapper.emitted('step-map-time')?.at(-1)).toEqual([1]);
+    await wrapper.get('.map-time-handle').trigger('keydown', { key: 'ArrowLeft' });
+    expect(wrapper.emitted('step-map-time')?.at(-1)).toEqual([-1]);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+    const ticks = wrapper.findAll('.timeline-years span');
+    expect(new Set(ticks.map(tick => tick.text())).size).toBe(ticks.length);
+    await wrapper.setProps({ showChartRange: true });
+    expect(wrapper.findAll('.handle-date')).toHaveLength(2);
+  } finally { wrapper.unmount(); }
+});
+
 it('uses full data bounds, emits live handle changes and validates keyboard dates without a calendar', async () => {
   const minimum = Date.UTC(2020, 0, 1);
   const maximum = Date.UTC(2027, 0, 1);
@@ -88,6 +116,38 @@ it('uses full data bounds, emits live handle changes and validates keyboard date
     await handles[1]!.setValue(String(minimum));
     expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([minimum, minimum + 86400000]);
   } finally { wrapper.unmount(); }
+});
+
+it('anchors year labels to January 1 on the shared time scale and thins them on narrow tracks', async () => {
+  let resized = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resized = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const bounds = [Date.UTC(2019, 0, 1), Date.UTC(2025, 0, 1)] as const;
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds, modelValue: bounds, showChartRange: false, mapBounds: bounds, mapTime: bounds[0] } });
+  const assertPositions = (minimum: number, maximum: number) => {
+    for (const label of wrapper.findAll('.timeline-years span')) {
+      const instant = Date.UTC(Number(label.text()), 0, 1);
+      expect(instant).toBeGreaterThanOrEqual(minimum);
+      expect(instant).toBeLessThanOrEqual(maximum);
+      expect(parseFloat((label.element as HTMLElement).style.left)).toBeCloseTo(100 * (instant - minimum) / (maximum - minimum), 8);
+    }
+  };
+  try {
+    expect(wrapper.findAll('.timeline-years span').map(label => label.text())).toEqual(['2019', '2021', '2023', '2025']);
+    assertPositions(...bounds);
+    Object.defineProperty(wrapper.get('.timeline-track').element, 'clientWidth', { configurable: true, value: 150 });
+    resized();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.findAll('.timeline-years span').map(label => label.text())).toEqual(['2019', '2022', '2025']);
+    assertPositions(...bounds);
+    const partial = [Date.UTC(2019, 6, 1), Date.UTC(2024, 6, 1)] as const;
+    await wrapper.setProps({ bounds: partial, mapBounds: partial });
+    expect(wrapper.findAll('.timeline-years span').map(label => label.text())).toEqual(['2020', '2022', '2024']);
+    assertPositions(...partial);
+  } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
 });
 
 it('draws availability with one path and regroups dots into pills when resized', async () => {

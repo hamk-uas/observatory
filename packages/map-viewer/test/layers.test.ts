@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { groupLayerCharts, reorderLayers, type ChartLayer } from '../src/viewer/layers';
 import { flushPromises, mount } from '@vue/test-utils';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
@@ -7,6 +7,7 @@ import { DataFeature, STACFeature } from '@observatory/data';
 import { createFeatureSource } from '../src/viewer/feature-source';
 
 vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '<div />' } }));
+beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
 afterEach(() => vi.unstubAllGlobals());
 
 const layer = (id: string, featureId: string, standardName?: string, unit = 'mol'): ChartLayer => ({
@@ -104,7 +105,6 @@ it.each([
 });
 
 it('shows sampling blockers and annual assumptions without expanding Layers', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const feature = new DataFeature(new STACFeature({ id: 'annual', sourceHref: 'https://example.org/annual.json', properties: { start_datetime: '2019-01-01T00:00:00Z', end_datetime: '2025-12-31T23:59:59Z' }, assets: { annual: { href: 'annual.csv', type: 'text/csv', roles: ['data'] } } }));
   const source = createFeatureSource();
@@ -134,6 +134,7 @@ it.each([true, false])('docks Layers in the outer-right control region with desk
   try {
     await flushPromises();
     const control = wrapper.get('.overlay-right > .align-start .viewer-layers');
+    expect(control.get('.selector-toggle').attributes('aria-expanded')).toBe(String(desktop));
     expect(control.element.closest('.overlay-item')?.getAttribute('data-kind')).toBe('control');
     expect(wrapper.find('.overlay-below .viewer-layers').exists()).toBe(false);
     expect(wrapper.find('.overlay-charts-right .viewer-layers').exists()).toBe(false);

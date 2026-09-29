@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildDataFrom } from '@observatory/data';
 import { createFeaturePathResolver } from '../src/viewer/resolve-feature-path';
+import { createFeatureSource } from '../src/viewer/feature-source';
 import { featureViewerQuery, nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../src/viewer/layer-query';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -25,6 +26,26 @@ it('resolves IDs through links instead of filenames, retaining inherited propert
   await expect(resolve(['different-file', 'item-file'])).rejects.toThrow('Unknown catalog ID');
   await expect(resolve(['observations', 'missing'])).rejects.toThrow('Unknown catalog ID');
   await expect(resolve(['observations'])).rejects.toThrow('not a catalog');
+});
+
+it('opens Collection-level NetCDF assets through catalog paths and direct viewer loading without changing raw STAC', async () => {
+  const collection = { stac_version: '1.1.0', type: 'Collection', id: 'cif-flexpart-co2', description: 'Posterior CO2', title: 'CIF-FLEXPART', license: 'CC-BY-4.0', links: [],
+    extent: { spatial: { bbox: [[14, 58, 32, 73]] }, temporal: { interval: [['2019-01-01T00:00:00Z', null]] } },
+    'cube:variables': [{ name: 'Optimized_CO2_flux', unit: 'gC m-2 hr-1' }],
+    'cube:dimensions': { lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' } },
+    assets: { '2019': { href: '2019.nc', type: 'application/netcdf', roles: ['data'] } } };
+  vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('root.json')
+    ? { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'child', href: 'collection.json' }] } : collection))));
+  const resolve = createFeaturePathResolver(() => buildDataFrom('https://example.org/root.json'));
+  const source = createFeatureSource();
+  for (const feature of [await resolve(['cif-flexpart-co2']), await source.loadViewerFeature('https://example.org/collection.json')]) {
+    expect(feature.href).toBe('https://example.org/collection.json');
+    expect(feature.dataAssets[0]!.href).toBe('https://example.org/2019.nc');
+    expect(feature.effectiveProperties['cube:variables']).toEqual(collection['cube:variables']);
+    expect(feature.effectiveProperties['cube:dimensions']).toEqual(collection['cube:dimensions']);
+    expect(feature.stac.raw).toEqual(collection);
+  }
+  source.forgetFeature('https://example.org/collection.json');
 });
 
 it('reads root-relative feature paths and layers in query order', () => {

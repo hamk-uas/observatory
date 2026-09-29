@@ -107,6 +107,8 @@ it('loads year-only CSV data using actual coverage and calendar years without ch
     expect(viewer.settings.calendarStep).toBe('P1Y');
     expect(viewer.settings.timestampFormat).toBe('yyyy');
     expect(viewer.warnings.value.join(' ')).toContain('Annual CSV sampling inferred');
+    expect(viewer.warnings.value.join(' ')).toContain('Emergency sampling fix for this viewer session');
+    expect(viewer.warnings.value.join(' ')).not.toContain('Authors:');
     expect(viewer.warnings.value.join(' ')).not.toContain('Sampling period is not defined');
     expect(viewer.feature.value!.stac.raw.assets).toEqual(item.assets);
     expect(viewer.feature.value!.stac.raw.properties).toEqual(item.properties);

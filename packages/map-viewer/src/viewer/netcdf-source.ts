@@ -53,8 +53,15 @@ export function nearestTimeIndex(times: readonly number[], instant: number): num
   return low > 0 && Math.abs(times[low - 1]! - instant) <= Math.abs(times[low]! - instant) ? low - 1 : low;
 }
 
-export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable) {
-  const axis = (kind: 'x' | 'y' | 'time') => variable.dims.findIndex(dim => info.coords.some(coord => coord.dim === dim && coordinateAxis(coord) === kind));
+export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable, dimensions?: Record<string, unknown>) {
+  const axis = (kind: 'x' | 'y' | 'time') => variable.dims.findIndex(dim => info.coords.some(coord => {
+    if (coord.dim !== dim) return false;
+    const native = coordinateAxis(coord);
+    if (native) return native === kind;
+    if (coord.attrs.units != null || coord.attrs.standard_name != null || coord.attrs.axis != null) return false;
+    const declared = record(dimensions?.[dim]);
+    return declared?.type === 'spatial' && declared.axis === kind && (declared.reference_system == null || declared.reference_system === 4326);
+  }));
   const x = axis('x'); const y = axis('y'); const time = axis('time');
   if (x < 0 || y < 0 || variable.shape.some((size, index) => index !== x && index !== y && index !== time && size !== 1)) return undefined;
   return { x, y, time };
@@ -86,18 +93,67 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
   report: (rewrite: MetadataRewrite) => void) {
   const groups = new Map<string, RasterGroup>();
   const assets = netCDFAssets(feature);
+  const cifMonthly = feature.id === 'cif-flexpart-co2' && assets.length > 0 && assets.every(asset => /^\d{4}$/.test(asset.key));
   const compatibility = assets.some(asset => /^\d{4}-(hourly|yearly)$/.test(asset.key));
   for (const asset of assets) {
     const match = /^(\d{4})-(hourly|yearly)$/.exec(asset.key);
-    const id = match?.[2] ?? asset.key;
+    const id = cifMonthly ? 'monthly' : match?.[2] ?? asset.key;
     let group = groups.get(id);
-    if (!group) groups.set(id, group = { id, label: id === 'yearly' ? 'YEAR (annual)' : id === 'hourly' ? 'HOUR (hourly)' : String(asset.metadata.title ?? id), assets: [], variables: [] });
+    if (!group) groups.set(id, group = { id, label: id === 'yearly' ? 'YEAR (annual)' : id === 'hourly' ? 'HOUR (hourly)' : cifMonthly ? 'MONTH (monthly)' : String(asset.metadata.title ?? id), assets: [], variables: [] });
     group.assets.push({ ...asset, href: resolveHref(asset.href) });
   }
   const infos = new Map<string, Promise<NetCDFInfo>>();
   const rewrittenAssets: Record<string, unknown> = {};
   const rewrites: MetadataRewrite[] = [];
   const originalAssets = record(feature.stac.raw.assets) ?? {};
+  const declaredVariables = feature.effectiveProperties['cube:variables'];
+  const declaredDimensions = record(feature.effectiveProperties['cube:dimensions']);
+  if (feature.id === 'cif-flexpart-co2' && Array.isArray(declaredVariables) && declaredVariables.length === 1 && declaredDimensions) {
+    const declaration = record(declaredVariables[0]);
+    const dimensionNames = Object.keys(declaredDimensions);
+    if (declaration?.name === 'Optimized_CO2_flux' && dimensionNames.length === 3
+      && record(declaredDimensions.lat)?.axis === 'y' && record(declaredDimensions.lon)?.axis === 'x' && record(declaredDimensions.time)?.type === 'temporal') {
+      const { name, ...definition } = declaration;
+      const variables = { [name]: { ...definition, dimensions: definition.dimensions ?? dimensionNames } };
+      if (validCubeVariables(variables)) {
+        const metadata = { 'cube:variables': variables };
+        for (const group of groups.values()) for (const asset of group.assets) {
+          if (validCubeVariables(asset.metadata['cube:variables'])) continue;
+          asset.metadata = { ...asset.metadata, ...metadata };
+          rewrittenAssets[asset.key] = { ...record(originalAssets[asset.key]), ...metadata };
+        }
+        const collection = feature.stac.raw.type === 'Collection';
+        const before = collection ? { 'cube:variables': declaredVariables } : { properties: { 'cube:variables': declaredVariables } };
+        const after = collection ? metadata : { properties: metadata };
+        const rewrite = { asset: 'cube:variables', message: 'Emergency STAC metadata fix for this viewer session: CIF-FLEXPART cube:variables is an array instead of a name-keyed object. The single Optimized_CO2_flux variable uses the declared lat, lon and time cube:dimensions. Units and description are preserved from STAC. No NetCDF metadata was read for this repair; the source STAC has NOT been changed. The diff shows the temporary variable map used by the viewer.',
+          diff: createPatch(`${collection ? 'collection' : 'item'}.json (variable metadata excerpt)`, JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
+        rewrites.push(rewrite); report(rewrite);
+        console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
+      }
+    }
+  }
+  if (cifMonthly) {
+    const beforeAssets: Record<string, unknown> = {};
+    const afterAssets: Record<string, unknown> = {};
+    for (const asset of groups.get('monthly')!.assets) {
+      const year = Number(asset.key);
+      if (!Number.isFinite(asset.start)) asset.start = Date.UTC(year, 0, 1);
+      if (!Number.isFinite(asset.end) || asset.end <= asset.start) asset.end = Date.UTC(year + 1, 0, 1);
+      asset.times = Array.from({ length: 12 }, (_, month) => Date.UTC(year, month, 1)).filter(time => time >= asset.start && time < asset.end);
+      const values = asset.times.map(time => new Date(time).toISOString());
+      const dimensions = record(asset.metadata['cube:dimensions']) ?? {};
+      const coverage = { start_datetime: new Date(asset.start).toISOString(), end_datetime: new Date(asset.end - 1000).toISOString(),
+        'cube:dimensions': { ...dimensions, time: { ...record(dimensions.time), type: 'temporal', extent: [values[0], values.at(-1)], step: 'P1M', values } } };
+      asset.metadata = { ...asset.metadata, ...coverage };
+      beforeAssets[asset.key] = originalAssets[asset.key];
+      afterAssets[asset.key] = { ...record(originalAssets[asset.key]), ...coverage };
+      rewrittenAssets[asset.key] = { ...record(rewrittenAssets[asset.key] ?? originalAssets[asset.key]), ...coverage };
+    }
+    const rewrite = { asset: 'monthly', message: 'Emergency STAC grouping fix for this viewer session: CIF-FLEXPART year-keyed assets are yearly file partitions of one monthly time series, not separate selectable datasets or annual aggregates. All years are included together. Missing asset coverage and month-start availability values with P1M cadence are filled from the year keys under this dataset-specific rule, so all monthly markers are available immediately. Native frame timestamps replace these availability values when a file is used. No NetCDF metadata was read for this repair; the source STAC has NOT been changed.',
+      diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (yearly file coverage excerpt)`, JSON.stringify({ assets: beforeAssets }, null, 2) + '\n', JSON.stringify({ assets: afterAssets }, null, 2) + '\n') };
+    rewrites.push(rewrite); report(rewrite);
+    console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
+  }
   async function open(asset: RasterAsset) {
     let pending = infos.get(asset.href);
     if (!pending) {
@@ -133,8 +189,8 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           const after = { stac_extensions: [...new Set([...before.stac_extensions, datacube])], assets: { [asset.key]: { ...record(originalAssets[asset.key]), ...metadata } } };
           rewrittenAssets[asset.key] = after.assets[asset.key];
           const reason = [missingVariables ? 'missing or invalid cube:variables (including inherited metadata)' : '', Object.keys(coverage).length ? 'invalid temporal coverage, recovered from NetCDF time coordinates/bounds' : ''].filter(Boolean).join('; ');
-          const rewrite = { asset: asset.key, message: `STAC rewritten on the fly: ${asset.key} has ${reason}. Metadata was read from this NetCDF asset. Publish the asset-level metadata below; the source STAC has NOT been changed. Review other assets separately.`,
-            diff: createPatch('item.json (inspected asset excerpt)', JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
+          const rewrite = { asset: asset.key, message: `Emergency STAC metadata fix for this viewer session: ${asset.key} has ${reason}. Metadata was read from this NetCDF asset to keep it usable in the viewer. The diff shows the temporary asset metadata; the source STAC has NOT been changed. This fix covers only this inspected asset.`,
+            diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (inspected asset excerpt)`, JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
           rewrites.push(rewrite); report(rewrite);
           console.warn(rewrite.message, { source: feature.href, asset: asset.href, diff: rewrite.diff });
         }
@@ -161,10 +217,18 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     }));
   }
   const ordered = [...groups.values()].sort((left, right) => Number(right.id === 'yearly') - Number(left.id === 'yearly'));
+  function resolveSelection(selection: string) {
+    if (!cifMonthly) return selection;
+    const separator = selection.indexOf('::');
+    if (!assets.some(asset => asset.key === selection.slice(0, separator))) return selection;
+    const canonical = `monthly::${selection.slice(separator + 2)}`;
+    return groups.get('monthly')!.variables.some(variable => variable.name === canonical) ? canonical : selection;
+  }
   return { groups: ordered, open, client,
-    rewrittenAssets, rewrites, compatibility,
+    rewrittenAssets, rewrites, compatibility, resolveSelection,
     variables: ordered.flatMap(group => group.variables),
     async frame(selection: string, instant: number) {
+      selection = resolveSelection(selection);
       const group = [...groups.values()].find(group => group.variables.some(variable => variable.name === selection));
       if (!group) throw new Error(`Unknown raster selection: ${selection}`);
       const variableName = selection.slice(group.id.length + 2);
@@ -174,7 +238,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       const info = await open(asset);
       const variable = info.variables.find(variable => variable.name === variableName);
       if (!variable) throw new Error(`${asset.key} lacks variable ${variableName}`);
-      const axes = rasterAxes(info, variable);
+      const axes = rasterAxes(info, variable, record(asset.metadata['cube:dimensions']));
       if (!axes) throw new Error(`${variableName}: only regular geographic rasters with optional time and singleton extra axes are supported`);
       const times = axes.time < 0 ? [] : netCDFTimes(info.coords.find(coord => coord.dim === variable.dims[axes.time])!);
       const timeIndex = times.length ? nearestTimeIndex(times, instant) : 0;

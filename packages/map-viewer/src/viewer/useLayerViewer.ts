@@ -73,10 +73,12 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
-    return state?.raster && state.variables.some(variable => variable.name === layer.variable) ? [{ ...layer, source: state.raster, sourceTitle: state.title }] : [];
+    const variable = state?.raster?.resolveSelection(layer.variable) ?? layer.variable;
+    return state?.raster && state.variables.some(definition => definition.name === variable) ? [{ ...layer, variable, source: state.raster, sourceTitle: state.title }] : [];
   }));
   const rasterBounds = computed<TimeRange>(() => {
-    const assets = rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable)).flatMap(group => group.assets)).filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
+    const loaded = rasters.value.filter(raster => rasterLayers.value.some(layer => layer.id === raster.id)).map(raster => raster.frame.asset);
+    const assets = [...rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable)).flatMap(group => group.assets)), ...loaded].filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
     return assets.length ? [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))] : [0, 1];
   });
   watch(rasterBounds, bounds => {

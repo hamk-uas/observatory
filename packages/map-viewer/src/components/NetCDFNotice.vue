@@ -5,19 +5,17 @@ defineProps<{ rewrites: readonly MetadataRewrite[]; compatibility?: boolean; com
 </script>
 
 <template>
-  <section v-if="rewrites.length || compatibility" class="netcdf-notice" aria-label="STAC compatibility warnings">
-    <p v-if="rewrites.length" role="alert"><TriangleAlert :size="20" aria-hidden="true" /><strong>STAC metadata rewritten on the fly. Authors: update the published STAC.</strong></p>
-    <p v-else-if="compatibility" role="alert"><TriangleAlert :size="20" aria-hidden="true" /><strong>STAC aggregation grouping rewritten on the fly. Authors: publish explicit HOUR / YEAR metadata.</strong></p>
+  <section v-if="rewrites.length || compatibility" class="netcdf-notice" aria-label="Emergency STAC fix warnings">
+    <p v-if="rewrites.length" role="alert"><TriangleAlert :size="20" aria-hidden="true" /><strong>Emergency metadata fix applied for this viewer session. Published STAC is unchanged.</strong></p>
+    <p v-else-if="compatibility" role="alert"><TriangleAlert :size="20" aria-hidden="true" /><strong>Emergency aggregation fix applied for this viewer session. Published STAC is unchanged.</strong></p>
     <p v-if="detailsHref"><a :href="detailsHref" target="_blank" rel="noopener">View details in STAC Browser</a></p>
-    <details v-else class="author-details" :open="!compact"><summary>Author instructions and JSON diff</summary>
-    <p v-if="compatibility" role="alert">HOUR / YEAR organization is a compatibility rewrite inferred from the asset keys. They are separate temporal aggregations, not interchangeable files.</p>
-    <details v-if="compatibility"><summary>Recommended STAC organization</summary>
-      <p>Publish separate hourly and annual Collections, with one Item per coverage period and stable data asset keys. Give each Item its real start_datetime and end_datetime, and a meaningful nominal datetime when available. Link annual Items to hourly inputs with derived_from only when that provenance is confirmed.</p>
-      <p>Describe actual coordinates and units with asset-level cube:dimensions and cube:variables. Use temporal step PT1H for hourly coordinates; P1Y applies to a sequence of annual coordinates, not the duration of one annual cell. Describe the aggregation method from CF cell_methods or processing documentation. Never assume that YEAR means a mean, or that annual and hourly units are the same.</p>
-      <p>Keeping both assets in one Item is also allowed: give them explicit titles, roles ["data"], individual coverage and their own Datacube metadata. Use separate Collections when aggregation must be discoverable through Item search. Do not use alternate for differently aggregated values.</p>
-      <p><a href="https://github.com/stac-extensions/datacube/blob/v2.2.0/README.md#fields" target="_blank" rel="noopener noreferrer">Datacube 2.2</a> · <a href="https://github.com/radiantearth/stac-spec/blob/v1.1.0/best-practices.md#common-use-cases-of-additional-fields-for-assets" target="_blank" rel="noopener noreferrer">STAC asset best practices</a> · <a href="https://github.com/radiantearth/stac-spec/blob/v1.1.0/best-practices.md#using-relation-types" target="_blank" rel="noopener noreferrer">Provenance links</a></p>
+    <details v-else class="author-details" :open="!compact"><summary>Emergency fix details and JSON diff</summary>
+    <p v-if="compatibility" role="alert">As an emergency fix, this session infers HOUR / YEAR groups from asset keys. These are separate temporal aggregations, not interchangeable files.</p>
+    <details v-if="compatibility"><summary>Emergency grouping assumptions</summary>
+      <p>The grouping is temporary and does not change the source catalog, create Items or establish provenance between hourly and annual files.</p>
+      <p>Coordinates, coverage and units remain specific to each asset. YEAR does not establish an aggregation method, and hourly and annual units are not assumed to match.</p>
     </details>
-    <details v-for="rewrite in rewrites" :key="rewrite.asset"><summary>{{ rewrite.asset }}: metadata rewrite and author patch</summary><p>{{ rewrite.message }}</p><pre class="rewrite-diff"><code><span v-for="(line, index) in rewrite.diff.split('\n')" :key="index" :class="line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''">{{ line }}{{ '\n' }}</span></code></pre></details>
+    <details v-for="rewrite in rewrites" :key="rewrite.asset"><summary>{{ rewrite.asset }}: emergency fix and runtime diff</summary><p>{{ rewrite.message }}</p><pre class="rewrite-diff"><code><span v-for="(line, index) in rewrite.diff.split('\n')" :key="index" :class="line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''">{{ line }}{{ '\n' }}</span></code></pre></details>
     </details>
   </section>
 </template>

@@ -132,6 +132,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   }
 
   function choose(names: readonly string[] | undefined) {
+    names = names?.map(name => raster.value?.resolveSelection(name) ?? name);
     const available = new Set(variables.value.map(variable => variable.name));
     if (names?.some(name => !available.has(name))) warn(raster.value ? 'Some selected catalog variables are absent from the NetCDF. Choose actual variable names below.' : 'Some selected catalog variables are absent from the CSV. Choose actual column names below.');
     selected.value = names === undefined ? variables.value.slice(0, 1).map(variable => variable.name) : [...new Set(names.filter(name => available.has(name)))];
@@ -188,7 +189,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       cursorTime.value = undefined;
       choose(requested());
       if (settings.minutes > 0 || settings.calendarStep) await apply();
-      else { error.value = 'Data loading blocked: CSV sampling period is not defined. Set the sampling interval in the STAC Browser or publish temporal step metadata.'; status.value = 'error'; }
+      else { error.value = 'Data loading blocked: CSV sampling period is not defined. Set the sampling interval in the STAC Browser for this viewer session.'; status.value = 'error'; }
     } catch (cause) {
       if (disposed || current !== featureGeneration) return;
       error.value = cause instanceof Error ? cause.message : String(cause); status.value = 'error';
