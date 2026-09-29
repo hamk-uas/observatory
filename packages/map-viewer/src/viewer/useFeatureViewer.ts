@@ -6,6 +6,7 @@ import { assetMetadata, csvAssets, createFeatureSource, type InspectedCSV } from
 import { createSeriesClient, type SeriesClient } from './series-client';
 import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
+import { netCDFAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 
 let sessions = 0;
 
@@ -21,6 +22,8 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const selected = ref<string[]>([]);
   const loaded = ref(0);
   const warnings = ref<string[]>([]);
+  const rewrites = ref<MetadataRewrite[]>([]);
+  const raster = shallowRef<NetCDFSource>();
   const failures = ref<{ id: string; message: string }[]>([]);
   const error = ref('');
   const status = ref<'idle' | 'preparing' | 'loading' | 'ready' | 'paused' | 'error'>('idle');
@@ -86,6 +89,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
 
   /** Resolves when this load finishes, fails or is superseded. The engine replaces a running load itself. */
   function load(): Promise<void> {
+    if (raster.value) { status.value = 'ready'; return Promise.resolve(); }
     const loading = status.value === 'loading';
     supersede();
     loaded.value = 0;
@@ -125,7 +129,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
 
   function choose(names: readonly string[] | undefined) {
     const available = new Set(variables.value.map(variable => variable.name));
-    if (names?.some(name => !available.has(name))) warn('Some selected catalog variables are absent from the CSV. Choose actual column names below.');
+    if (names?.some(name => !available.has(name))) warn(raster.value ? 'Some selected catalog variables are absent from the NetCDF. Choose actual variable names below.' : 'Some selected catalog variables are absent from the CSV. Choose actual column names below.');
     selected.value = names === undefined ? variables.value.slice(0, 1).map(variable => variable.name) : [...new Set(names.filter(name => available.has(name)))];
   }
 
@@ -139,7 +143,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     const current = ++featureGeneration;
     preparation?.abort();
     const signal = (preparation = new AbortController()).signal;
-    close(); inspection = undefined;
+    close(); inspection = undefined; raster.value = undefined; rewrites.value = [];
     rangeInitialized = false;
     if (feature.value && feature.value.href !== value) forgetFeature(feature.value.href);
     feature.value = undefined; loaded.value = 0; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
@@ -150,6 +154,20 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       const item = await loadViewerFeature(value, collection(), signal);
       if (disposed || current !== featureGeneration) return;
       feature.value = item;
+      if (netCDFAssets(item).length) {
+        const inspected = await source.inspectFeatureNetCDF(item, resolveHref, rewrite => {
+          if (!disposed && current === featureGeneration) rewrites.value = [...rewrites.value.filter(value => value.asset !== rewrite.asset), rewrite];
+        });
+        if (disposed || current !== featureGeneration) return;
+        raster.value = inspected;
+        rewrites.value = [...inspected.rewrites];
+        variables.value = inspected.variables;
+        const assets = inspected.groups.flatMap(group => group.assets).filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
+        if (assets.length) timeBounds.value = [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))];
+        choose(requested());
+        status.value = 'ready';
+        return;
+      }
       const inspected = await inspectFeatureCSV(item, resolveHref);
       if (disposed || current !== featureGeneration) return;
       inspection = inspected;
@@ -172,7 +190,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     }
   }, { immediate: true });
 
-  watch(requested, names => { if (inspection) { choose(names); void load(); } }, { deep: true });
+  watch(requested, names => { if (inspection || raster.value) { choose(names); void load(); } }, { deep: true });
   watch(timeRange, () => {
     clearTimeout(rangeTimer);
     if (spec) rangeTimer = setTimeout(() => void load(), 100);
@@ -182,5 +200,5 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     ownedClient?.dispose();
     if (feature.value) forgetFeature(feature.value.href);
   });
-  return { sourceId, feature, variables, selected, loaded, warnings, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
+  return { sourceId, feature, variables, selected, loaded, warnings, rewrites, raster, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
 }

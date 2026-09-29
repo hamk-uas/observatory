@@ -1,5 +1,20 @@
 export type TimeRange = readonly [number, number];
 
+export function timelinePointGroups(points: readonly number[], bounds: TimeRange, width: number): TimeRange[] {
+  if (width <= 0 || bounds[1] <= bounds[0]) return [];
+  const ordered = points.filter(value => Number.isFinite(value) && value >= bounds[0] && value <= bounds[1]).sort((left, right) => left - right);
+  const groups: [number, number][] = [];
+  let previous = -Infinity;
+  for (const value of ordered) {
+    const position = width * (value - bounds[0]) / (bounds[1] - bounds[0]);
+    const last = groups.at(-1);
+    if (last && position - previous < 2) last[1] = position;
+    else groups.push([position, position]);
+    previous = position;
+  }
+  return groups;
+}
+
 export function formatDate(value: number, locale: string): string {
   return new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(value);
 }

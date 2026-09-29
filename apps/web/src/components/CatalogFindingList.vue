@@ -2,7 +2,8 @@
 import { computed } from 'vue';
 import { Lightbulb, TriangleAlert } from '@lucide/vue';
 import type { DisplayFinding } from '../catalog/display-fields';
-import { messages } from '../i18n';
+import { locale, messages } from '../i18n';
+import { formatNumber } from '@observatory/map-viewer/number-format';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 
 const props = defineProps<{ findings: readonly DisplayFinding[]; showPath?: boolean }>();
@@ -44,10 +45,10 @@ const groupedFindings = computed(() => {
         <p class="finding-message">
           <span v-if="showPath && paths.length === 1" class="finding-path">{{ finding.path }}</span>
           <CatalogMarkdown :text="finding.message" inline />
-          <span v-if="!showPath && paths.length > 1" class="finding-count">{{ messages.browser.scanOccurrences }}: {{ paths.length }}</span>
+          <span v-if="!showPath && paths.length > 1" class="finding-count">{{ messages.browser.scanOccurrences }}: {{ formatNumber(paths.length, locale) }}</span>
         </p>
         <details v-if="showPath && paths.length > 1" class="finding-occurrences">
-          <summary>{{ messages.browser.scanOccurrences }}: {{ paths.length }}</summary>
+          <summary>{{ messages.browser.scanOccurrences }}: {{ formatNumber(paths.length, locale) }}</summary>
           <ul><li v-for="(path, index) of paths" :key="index" class="finding-path">{{ path }}</li></ul>
         </details>
         <CatalogMarkdown v-if="finding.recommendation" :text="finding.recommendation" class="finding-recommendation" />

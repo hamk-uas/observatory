@@ -1,6 +1,8 @@
 import { buildDataFrom, DataCollection, DataFeature } from '@observatory/data';
 import { listFeatureVariables, readCSVDocument, type CSVDocument, type CSVSampling } from '@observatory/data/csv';
 import type { ChunkVariable } from '@observatory/data/ndarray';
+import { createNetCDFClient, inspectNetCDFFeature, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import type { NetCDFClient } from './netcdf-client';
 
 export interface InspectedCSV {
   key: string;
@@ -12,7 +14,7 @@ export interface InspectedCSV {
 }
 
 export function createFeatureSource() {
-const remembered = new Map<string, { feature: DataFeature; inspection?: Promise<InspectedCSV>; controller: AbortController }>();
+const remembered = new Map<string, { feature: DataFeature; inspection?: Promise<InspectedCSV>; raster?: Promise<NetCDFSource>; client?: NetCDFClient; controller: AbortController }>();
 
 function rememberFeature(feature: DataFeature) {
   if (remembered.has(feature.href)) return;
@@ -21,7 +23,16 @@ function rememberFeature(feature: DataFeature) {
 
 function forgetFeature(href: string) {
   remembered.get(href)?.controller.abort();
+  remembered.get(href)?.client?.dispose();
   remembered.delete(href);
+}
+
+function inspectFeatureNetCDF(feature: DataFeature, resolveHref: (href: string) => string, report: (rewrite: MetadataRewrite) => void) {
+  rememberFeature(feature);
+  const entry = remembered.get(feature.href)!;
+  entry.client ??= createNetCDFClient();
+  entry.raster ??= inspectNetCDFFeature(feature, resolveHref, entry.client, report).catch(error => { entry.raster = undefined; throw error; });
+  return entry.raster;
 }
 
 async function loadViewerFeature(href: string, collectionHref?: string, signal?: AbortSignal): Promise<DataFeature> {
@@ -48,7 +59,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
   if (entry.inspection) return entry.inspection;
   entry.inspection = (async (): Promise<InspectedCSV> => {
     const asset = csvAssets(feature)[0];
-    if (!asset) throw new Error('This viewer currently supports time-chunked CSV assets. Zarr and raster adapters are not connected yet.');
+    if (!asset) throw new Error('This Item has no supported CSV or NetCDF4 raster assets. Zarr is not connected yet.');
     const documents = new Map<string, Promise<CSVDocument>>();
     const loadDocument: InspectedCSV['loadDocument'] = (href, options) => {
       let pending = documents.get(href);
@@ -94,7 +105,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
   return entry.inspection;
 }
 
-return { rememberFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV };
+return { rememberFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV, inspectFeatureNetCDF };
 }
 
 export type FeatureSource = ReturnType<typeof createFeatureSource>;

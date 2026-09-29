@@ -136,6 +136,9 @@ importers:
       '@observatory/data':
         specifier: workspace:*
         version: link:../data
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
       ol:
         specifier: ^10.10.0
         version: 10.10.0

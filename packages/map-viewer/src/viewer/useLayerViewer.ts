@@ -4,6 +4,7 @@ import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { groupLayerCharts, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { clampRange, type TimeRange } from '../time-range';
+import { rasterLayout, type RasterDisplay } from './raster-tiles';
 
 export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: (href: string) => string, source: FeatureSource = createFeatureSource()) {
   const series = createSeriesClient();
@@ -18,9 +19,15 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const sessions = shallowRef<Session[]>([]);
   const timeRange = shallowRef<TimeRange>([0, 1]);
   const cursorTime = ref<number>();
+  const mapTime = ref<number>();
+  const rasters = shallowRef<RasterDisplay[]>([]);
+  const rasterErrors = ref<Record<string, string>>({});
+  const rasterLoading = ref(false);
+  const colorMaximum = reactive<Record<string, number>>({});
+  let rasterGeneration = 0;
   let initialized = false;
   const timeBounds = computed<TimeRange>(() => {
-    const bounds = sessions.value.map(session => session.state.timeBounds).filter(bounds => bounds[1] > 1);
+    const bounds = sessions.value.filter(session => !session.state.raster).map(session => session.state.timeBounds).filter(bounds => bounds[1] > 1);
     return bounds.length ? [Math.min(...bounds.map(bounds => bounds[0])), Math.max(...bounds.map(bounds => bounds[1]))] : [0, 1];
   });
   watch(() => features().map(feature => `${feature.id}\n${feature.href}\n${feature.collectionHref ?? ''}`).join('\n'), () => {
@@ -58,14 +65,69 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
-    return state && definition ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
+    return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
   }));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
+  const rasterLayers = computed(() => layers().flatMap(layer => {
+    const entry = features().find(feature => feature.id === layer.featureId);
+    const state = sessions.value.find(session => session.href === entry?.href)?.state;
+    return state?.raster && state.variables.some(variable => variable.name === layer.variable) ? [{ ...layer, source: state.raster, sourceTitle: state.title }] : [];
+  }));
+  const rasterBounds = computed<TimeRange>(() => {
+    const assets = rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable)).flatMap(group => group.assets)).filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
+    return assets.length ? [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))] : [0, 1];
+  });
+  watch(rasterBounds, bounds => {
+    if (bounds[1] > 1 && (mapTime.value === undefined || mapTime.value < bounds[0] || mapTime.value >= bounds[1])) mapTime.value = bounds[0];
+  }, { immediate: true, flush: 'sync' });
+  watch([rasterLayers, mapTime], async (_values, _old, onCleanup) => {
+    const current = ++rasterGeneration;
+    rasterLoading.value = !!rasterLayers.value.length;
+    rasterErrors.value = {};
+    rasters.value = rasters.value.filter(raster => rasterLayers.value.some(layer => layer.id === raster.id));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let resume: (() => void) | undefined;
+    onCleanup(() => { clearTimeout(timer); resume?.(); });
+    await new Promise<void>(resolve => { resume = resolve; timer = setTimeout(resolve, 80); });
+    if (current !== rasterGeneration) return;
+    const next = await Promise.all(rasterLayers.value.map(async (layer): Promise<RasterDisplay | undefined> => {
+      try {
+        const frame = await layer.source.frame(layer.variable, mapTime.value ?? 0);
+        if (!frame) { if (current === rasterGeneration) rasterErrors.value[layer.id] = `${layer.variable}: no coverage at the selected map time`; return; }
+        rasterLayout(frame);
+        if (!colorMaximum[layer.id]) {
+          if (frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
+          else {
+            const indices = frame.variable.dims.map((_, axis) => axis === frame.axes.time ? Math.floor(frame.timeIndex / frame.variable.chunks[axis]!) : 0);
+            const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, indices);
+            const values = Array.from(chunk.values).filter(Number.isFinite).map(Math.abs).sort((left, right) => left - right);
+            const percentile = values[Math.floor(values.length * 0.98)] ?? 1;
+            colorMaximum[layer.id] = percentile > 0 ? Number(percentile.toPrecision(2)) : 1;
+          }
+        }
+        return { id: layer.id, frame, maximum: colorMaximum[layer.id]!, sourceTitle: layer.sourceTitle };
+      } catch (error) { if (current === rasterGeneration) rasterErrors.value[layer.id] = error instanceof Error ? error.message : String(error); }
+    }));
+    if (current !== rasterGeneration) return;
+    rasters.value = next.filter((value): value is RasterDisplay => !!value);
+    rasterLoading.value = false;
+  }, { immediate: true });
+  const rasterDisplays = computed(() => rasters.value.map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum })));
+  const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
+  function stepMapTime(direction: number) {
+    const frame = [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
+      const step = (raster: RasterDisplay) => raster.frame.times.length > 1 ? raster.frame.times[1]! - raster.frame.times[0]! : Infinity;
+      return step(left) - step(right);
+    })[0]?.frame;
+    if (!frame) return;
+    const next = frame.times[frame.timeIndex + direction];
+    mapTime.value = next ?? (direction > 0 ? frame.asset.end : frame.asset.start - 1);
+  }
   const mapRecords = computed(() => layers().flatMap((layer, order) => {
     const entry = features().find(feature => feature.id === layer.featureId);
     const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
-    return feature ? [{ key: layer.id, record: feature.stac.raw, order }] : [];
+    return feature ? [{ key: layer.id, record: feature.stac.raw, order, raster: rasterLayers.value.some(raster => raster.id === layer.id) }] : [];
   }));
-  onScopeDispose(() => { sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime };
+  onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
+  return { series, sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime };
 }

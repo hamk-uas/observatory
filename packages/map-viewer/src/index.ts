@@ -11,6 +11,7 @@ export * from './viewer/useLayerViewer';
 export * from './viewer/series-client';
 export type * from './viewer/series-protocol';
 export * from './time-range';
+export * from './number-format';
 export * from './labels';
 export { mountAttribution } from './components/attribution';
 export { default as TimeRangeTimeline } from './components/TimeRangeTimeline.vue';

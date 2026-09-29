@@ -1,0 +1,211 @@
+import { describe, expect, it, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import NetCDFNotice from '../src/components/NetCDFNotice.vue';
+import { DataFeature, STACFeature } from '@observatory/data';
+import DataTile from 'ol/DataTile';
+import DataTileSource from 'ol/source/DataTile';
+import TileLayer from 'ol/layer/Tile';
+import TileGrid from 'ol/tilegrid/TileGrid';
+import TileQueue from 'ol/TileQueue';
+import TileState from 'ol/TileState';
+import { get as getProjection } from 'ol/proj';
+import { getUid } from 'ol/util';
+import type { FrameState } from 'ol/Map';
+import { cubeMetadata, inspectNetCDFFeature, nearestTimeIndex, netCDFTimes, validCubeVariables } from '../src/viewer/netcdf-source';
+import type { NetCDFInfo } from '../src/viewer/netcdf-client';
+import { createRasterProbe, createRasterTileQueue, rasterLayout, rasterTilePixels, rasterVariableLabel } from '../src/viewer/raster-tiles';
+import type { NetCDFFrame } from '../src/viewer/netcdf-source';
+
+const info: NetCDFInfo = {
+  coords: [
+    { name: 'time', dim: 'time', values: new Float64Array([0, 1]), attrs: { units: 'hours since 2020-1-1 00:00:00', calendar: 'proleptic_gregorian' } },
+    { name: 'lat', dim: 'lat', values: new Float64Array([60, 61]), attrs: { units: 'degrees_N' } },
+    { name: 'lon', dim: 'lon', values: new Float64Array([24, 25]), attrs: { units: 'degrees_E' } },
+  ], variables: [{ name: 'flux', dims: ['time', 'lat', 'lon'], shape: [2, 2, 2], chunks: [1, 2, 2], nativeChunks: true, attrs: { units: 'mol m-2 s-1', long_name: 'Flux' } }],
+};
+
+describe('NetCDF metadata compatibility', () => {
+  it('recovers invalid annual coverage from CF bounds before listing years without changing published STAC', async () => {
+    const annual: NetCDFInfo = { coords: [{ name: 'time', dim: 'time', values: new Float64Array([182.5]), attrs: { units: 'days since 2018-01-01', bounds: 'time_bnds' } }, ...info.coords.slice(1)],
+      variables: [info.variables[0]!, { name: 'time_bnds', dims: ['time', 'bnds'], shape: [1, 2], chunks: [1, 2], nativeChunks: true, attrs: {} }] };
+    const feature = new DataFeature(new STACFeature({ id: 'annual', sourceHref: 'https://example.org/item.json', properties: {}, assets: {
+      '2018-yearly': { href: '2018.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2018-01-01T00:00:00Z', end_datetime: '2015-18-31T23:59:59Z', ...cubeMetadata(annual) },
+    } }));
+    const before = JSON.stringify(feature.stac.raw);
+    const client = { open: vi.fn(async () => annual), dispose: vi.fn(), chunk: vi.fn(async () => ({ values: new Float64Array([0, 365]), shape: [1, 2], origin: [0, 0] })) };
+    const report = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const source = await inspectNetCDFFeature(feature, href => href, client, report);
+      expect(source.groups[0]!.assets[0]!.end).toBe(Date.UTC(2019, 0, 1));
+      expect((await source.frame('yearly::flux', Date.UTC(2018, 6, 1)))?.asset.key).toBe('2018-yearly');
+      expect(client.chunk).toHaveBeenCalledExactlyOnceWith('https://example.org/2018.nc', 'time_bnds', [0, 0]);
+      expect(report).toHaveBeenCalledOnce();
+      expect(source.rewrites[0]!.message).toContain('invalid temporal coverage');
+      expect(source.rewrites[0]!.diff).toContain('2018-12-31T23:59:59.000Z');
+      expect(JSON.stringify(feature.stac.raw)).toBe(before);
+    } finally { warn.mockRestore(); }
+  });
+  it('uses human-readable variable labels with metadata and name fallbacks', () => {
+    const frame: NetCDFFrame = { info, variable: { ...info.variables[0]!, attrs: { long_name: ' Total ecosystem flux ', description: 'Native description' } }, axes: { x: 2, y: 1, time: 0 }, timeIndex: 0, times: [], selection: 'data::flux',
+      asset: { key: 'data', href: 'https://example.org/a.nc', start: 0, end: 1, metadata: { 'cube:variables': { flux: { description: 'Catalog description', title: 'Catalog title' } } } },
+      client: { open: vi.fn(), chunk: vi.fn(), dispose: vi.fn() } };
+    expect(rasterVariableLabel(frame)).toBe('Total ecosystem flux');
+    frame.variable.attrs.long_name = ' ';
+    expect(rasterVariableLabel(frame)).toBe('Native description');
+    frame.variable.attrs.description = undefined;
+    expect(rasterVariableLabel(frame)).toBe('Catalog description');
+    frame.asset.metadata['cube:variables'] = { flux: { title: 'Catalog title' } };
+    expect(rasterVariableLabel(frame)).toBe('Catalog title');
+    frame.asset.metadata['cube:variables'] = [{ name: 'flux' }];
+    expect(rasterVariableLabel(frame)).toBe('flux');
+  });
+  it('loads visible rasters despite a saturated basemap queue and drops stale queued tiles', async () => {
+    const basemapResult = Promise.withResolvers<Uint8Array>();
+    const basemap = Array.from({ length: 16 }, (_, index) => new DataTile({ tileCoord: [0, index, 0], loader: () => basemapResult.promise }));
+    const shared = new TileQueue(() => 0, () => {});
+    basemap.forEach(tile => { tile.key = 'basemap'; shared.enqueue([tile, 'basemap', [0, 0], 1]); });
+    shared.loadMoreTiles(16, 16);
+    expect(shared.getTilesLoading()).toBe(16);
+    const pending = Array.from({ length: 6 }, () => Promise.withResolvers<Uint8Array>());
+    const loader = vi.fn((_zoom: number, column: number) => pending[column]!.promise);
+    const source = new DataTileSource({ projection: 'EPSG:4326', loader, tileGrid: new TileGrid({ origin: [0, 1], resolutions: [1], tileSize: 1, extent: [0, 0, 6, 1] }) });
+    const layer = new TileLayer({ source });
+    const projection = getProjection('EPSG:4326')!;
+    const tiles = pending.map((_, index) => source.getTile(0, index, 0, 1, projection)!);
+    tiles.forEach((tile, index) => layer.getRenderer().getTileCache().set(String(index), tile));
+    const wanted = Object.fromEntries(tiles.map(tile => [tile.getKey(), true]));
+    const frame = { wantedTiles: { [getUid(source)]: wanted }, viewState: { projection, center: [0, 0] } } as FrameState;
+    const render = vi.fn();
+    const queue = createRasterTileQueue(render);
+    try {
+      shared.enqueue([tiles[0]!, getUid(source), [0, 0], 1]);
+      shared.loadMoreTiles(16, 16);
+      expect(tiles[0]!.getState()).toBe(TileState.IDLE);
+      queue.update(frame, [layer]);
+      queue.update(frame, [layer]);
+      expect(loader).toHaveBeenCalledTimes(4);
+      expect(tiles.map(tile => tile.getState())).toEqual([1, 1, 1, 1, 0, 0]);
+      expect(shared.getTilesLoading()).toBe(16);
+      delete wanted[tiles[5]!.getKey()];
+      pending[0]!.resolve(new Uint8Array([1]));
+      await vi.waitFor(() => expect(tiles[0]!.getState()).toBe(TileState.LOADED));
+      expect(render).toHaveBeenCalled();
+      queue.update(frame, [layer]);
+      expect(loader).toHaveBeenCalledTimes(5);
+      pending[1]!.reject(new Error('Tile failed'));
+      await vi.waitFor(() => expect(tiles[1]!.getState()).toBe(TileState.ERROR));
+      queue.update(frame, [layer]);
+      expect(loader).toHaveBeenCalledTimes(5);
+      expect(tiles[5]!.getState()).toBe(TileState.IDLE);
+      queue.dispose();
+      render.mockClear();
+      pending.forEach(result => result.resolve(new Uint8Array([1])));
+      await vi.waitFor(() => expect(tiles[4]!.getState()).toBe(TileState.LOADED));
+      expect(render).not.toHaveBeenCalled();
+    } finally {
+      queue.dispose(); basemapResult.resolve(new Uint8Array([1])); pending.forEach(result => result.resolve(new Uint8Array([1])));
+      shared.clear(); basemap.forEach(tile => tile.dispose()); layer.dispose(); source.dispose();
+    }
+  });
+  it('links viewer warnings to the catalog while keeping author details in the catalog', async () => {
+    const wrapper = mount(NetCDFNotice, { props: { rewrites: [{ asset: '2020-yearly', message: 'Recovered metadata', diff: '+cube:variables' }], compatibility: true, compact: true, detailsHref: '/en/catalog/?node=ecosystem.flux' } });
+    try {
+      expect(wrapper.get('[role="alert"]').text()).toContain('rewritten on the fly');
+      expect(wrapper.findAll('a')).toHaveLength(1);
+      expect(wrapper.get('a').attributes('href')).toBe('/en/catalog/?node=ecosystem.flux');
+      expect(wrapper.find('details').exists()).toBe(false);
+      expect(wrapper.find('pre').exists()).toBe(false);
+      await wrapper.setProps({ detailsHref: undefined, compact: false });
+      expect(wrapper.get('.author-details').attributes('open')).toBeDefined();
+      expect(wrapper.get('pre').text()).toContain('+cube:variables');
+    } finally { wrapper.unmount(); }
+  });
+  it('pads partial north/west chunks and indexes transposed spatial axes correctly', async () => {
+    const edgeInfo: NetCDFInfo = { coords: [
+      { name: 'lon', dim: 'lon', values: new Float64Array([26, 25, 24]), attrs: { units: 'degrees_E' } },
+      { name: 'lat', dim: 'lat', values: new Float64Array([60, 61, 62]), attrs: { units: 'degrees_N' } },
+    ], variables: [{ name: 'flux', dims: ['lon', 'lat'], shape: [3, 3], chunks: [2, 2], nativeChunks: true, attrs: {} }] };
+    const client = { open: vi.fn(), dispose: vi.fn(), chunk: vi.fn(async () => ({ values: new Float64Array([5]), shape: [1, 1], origin: [2, 2] })) };
+    const frame: NetCDFFrame = { info: edgeInfo, variable: edgeInfo.variables[0]!, axes: { x: 0, y: 1, time: -1 }, timeIndex: 0, times: [], selection: 'data::flux',
+      asset: { key: 'data', href: 'https://example.org/a.nc', start: NaN, end: NaN, metadata: {} }, client };
+    const layout = rasterLayout(frame);
+    expect([layout.padLeft, layout.padTop]).toEqual([1, 1]);
+    const pixels = await rasterTilePixels(frame, 0, 0, 3);
+    expect(client.chunk).toHaveBeenCalledWith(frame.asset.href, 'flux', [1, 1]);
+    expect([...pixels.slice(0, 12)]).toEqual(Array(12).fill(0));
+    expect([...pixels.slice(12)]).toEqual([255, 214, 0, 255]);
+    await rasterTilePixels(frame, -1, 0, 3);
+    expect(client.chunk).toHaveBeenCalledTimes(1);
+    expect(await createRasterProbe(frame)([24, 62])).toBe(5);
+    expect(client.chunk).toHaveBeenLastCalledWith(frame.asset.href, 'flux', [1, 1]);
+  });
+  it('preserves valid metadata without opening files and treats static rasters as timeless', async () => {
+    const staticInfo = { ...info, coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, dims: ['lat', 'lon'], shape: [2, 2], chunks: [2, 2] }] };
+    const feature = new DataFeature(new STACFeature({ id: 'static', sourceHref: 'https://example.org/static.json', properties: {}, assets: {
+      grid: { href: 'grid.nc', type: 'application/netcdf', roles: ['data'], ...cubeMetadata(staticInfo) },
+    } }));
+    const client = { open: vi.fn(async () => staticInfo), chunk: vi.fn(), dispose: vi.fn() };
+    const report = vi.fn();
+    const source = await inspectNetCDFFeature(feature, href => href, client, report);
+    expect(client.open).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+    expect(source.variables[0]!.metadata!['viewer:time-dependent']).toBe(false);
+    expect((await source.frame('grid::flux', Date.UTC(2040, 0, 1)))?.times).toEqual([]);
+    expect(report).not.toHaveBeenCalled();
+  });
+  it('uses native chunk indices, flips north-up and leaves fill pixels transparent', async () => {
+    const client = { open: vi.fn(), dispose: vi.fn(), chunk: vi.fn(async () => ({ values: new Float64Array([1, NaN, 3, 4]), shape: [1, 2, 2], origin: [1, 0, 0] })) };
+    const frame: NetCDFFrame = { info, variable: info.variables[0]!, axes: { x: 2, y: 1, time: 0 }, timeIndex: 1, times: [0, 1], selection: 'hourly::flux',
+      asset: { key: 'hourly', href: 'https://example.org/a.nc', start: 0, end: 2, metadata: {} }, client };
+    expect(rasterLayout(frame).extent).toEqual([23.5, 59.5, 25.5, 61.5]);
+    const pixels = await rasterTilePixels(frame, 0, 0, 3);
+    expect(client.chunk).toHaveBeenCalledWith(frame.asset.href, 'flux', [1, 0, 0]);
+    expect([...pixels.slice(0, 4)]).toEqual([255, 214, 0, 255]);
+    expect(pixels[15]).toBe(0);
+    expect(pixels[11]).toBe(255);
+  });
+  it('preserves CF time precision and rejects unsupported calendars', () => {
+    expect(netCDFTimes(info.coords[0]!)).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 1, 1)]);
+    expect(nearestTimeIndex([0, 10, 20], 12)).toBe(1);
+    expect(nearestTimeIndex([0, 10, 20], 15)).toBe(1);
+    expect(nearestTimeIndex([0, 10, 20], 30)).toBe(2);
+    expect(() => netCDFTimes({ ...info.coords[0]!, attrs: { ...info.coords[0]!.attrs, calendar: '360_day' } })).toThrow(/calendar/);
+    expect(validCubeVariables([{ name: 'flux' }])).toBe(false);
+    expect(validCubeVariables(cubeMetadata(info)['cube:variables'])).toBe(true);
+  });
+  it('probes native values with time offsets, caches the hovered chunk and ignores fill/outside cells', async () => {
+    const client = { open: vi.fn(), dispose: vi.fn(), chunk: vi.fn(async () => ({ values: new Float64Array([9, 9, 9, 9, 1, NaN, 3, 4]), shape: [2, 2, 2], origin: [0, 0, 0] })) };
+    const frame: NetCDFFrame = { info, variable: { ...info.variables[0]!, chunks: [2, 2, 2] }, axes: { x: 2, y: 1, time: 0 }, timeIndex: 1, times: [0, 1], selection: 'hourly::flux',
+      asset: { key: 'hourly', href: 'https://example.org/a.nc', start: 0, end: 2, metadata: {} }, client };
+    const probe = createRasterProbe(frame);
+    expect(await probe([23, 60])).toBeUndefined();
+    expect(await probe([25.5, 60])).toBeUndefined();
+    expect(await probe([NaN, 60])).toBeUndefined();
+    expect(client.chunk).not.toHaveBeenCalled();
+    expect(await probe([24, 61])).toBe(3);
+    expect(await probe([24.2, 60.2])).toBe(1);
+    expect(await probe([25, 60])).toBeUndefined();
+    expect(await probe([25, 61])).toBe(4);
+    expect(client.chunk).toHaveBeenCalledExactlyOnceWith(frame.asset.href, 'flux', [0, 0, 0]);
+  });
+  it('rewrites only missing or invalid metadata and keeps aggregation selections distinct', async () => {
+    const feature = new DataFeature(new STACFeature({ id: 'flux', sourceHref: 'https://example.org/item.json', properties: {}, assets: {
+      '2020-hourly': { href: 'hour.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z' },
+      '2020-yearly': { href: 'year.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z' },
+    } }), { 'cube:variables': [{ name: 'flux' }] });
+    const before = JSON.stringify(feature.stac.raw);
+    const report = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, report);
+    expect(source.variables.map(variable => variable.name)).toEqual(['yearly::flux', 'hourly::flux']);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[0]![0].diff).toContain('+');
+    expect(source.rewrittenAssets['2020-hourly']).toHaveProperty('cube:variables.flux.unit', 'mol m-2 s-1');
+    expect(JSON.stringify(feature.stac.raw)).toBe(before);
+    expect((await source.frame('hourly::flux', Date.UTC(2020, 0, 1, 1)))?.timeIndex).toBe(1);
+    expect(await source.frame('hourly::flux', Date.UTC(2021, 0, 1))).toBeUndefined();
+    warn.mockRestore();
+  });
+});

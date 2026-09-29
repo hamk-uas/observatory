@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import LoadingDots from './LoadingDots.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { ChevronRight, Download, Maximize2 } from '@lucide/vue';
+import { ChevronLeft, ChevronRight, Download, Maximize2, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import type { ChartLayer } from '../viewer/layers';
 import type { SeriesClient } from '../viewer/series-client';
@@ -8,9 +9,11 @@ import type { ChartFrame, ChartSpec, ProbeResult } from '../viewer/series-protoc
 import { layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
+import { formatUnit } from '../units';
+import { createNumberFormatter, formatNumber } from '../number-format';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const expanded = ref(true);
@@ -29,13 +32,14 @@ let pointerFrame = 0;
 let pointerX = 0;
 
 const tracks = computed(() => props.series);
-const trackUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
-const scaleKey = (track: ChartLayer) => trackUnit(track) || `unknown:${track.id}`;
+const rawUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
+const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track));
+const scaleKey = (track: ChartLayer) => rawUnit(track) || `unknown:${track.id}`;
 const units = computed(() => [...new Map(tracks.value.map(track => [scaleKey(track), trackUnit(track)])).entries()]);
-const unit = computed(() => units.value.map(([, label]) => label || 'Unit not specified').join(' / '));
+const unit = computed(() => units.value.map(([, label]) => label || 'Unit not specified').join(' · '));
 const heading = computed(() => tracks.value.length > 1 ? String(props.variable.metadata?.['cf:standard_name'] ?? tracks.value.map(track => track.variable).join(', ')) : props.variable.name);
 const title = computed(() => String(props.variable.metadata?.description ?? heading.value));
-const number = computed(() => new Intl.NumberFormat(props.locale, { maximumSignificantDigits: 6 }));
+const number = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 6 }));
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
@@ -63,6 +67,13 @@ const selectionBox = computed(() => {
   const [from, to] = [xOf(selection.value.from), xOf(selection.value.to)].sort((left, right) => left - right);
   return { x: from!, width: to! - from! };
 });
+const mapTimeX = computed(() => {
+  const instant = props.mapTime;
+  if (!frame.value || instant === undefined || !Number.isFinite(instant)) return undefined;
+  return xOf(Math.max(frame.value.range[0], Math.min(frame.value.range[1], instant)));
+});
+const mapTimeOutside = computed(() => !frame.value || props.mapTime === undefined ? 0 : props.mapTime < frame.value.range[0] ? -1 : props.mapTime >= frame.value.range[1] ? 1 : 0);
+const mapDate = computed(() => props.mapTime === undefined ? '' : new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(props.mapTime));
 const loadingPosition = computed(() => {
   const plot = frame.value?.plot;
   return plot ? { left: `${plot.left + plot.width / 2}px`, top: `${plot.top + plot.height / 2}px` } : { left: '50%', top: '50%' };
@@ -142,18 +153,27 @@ async function download() {
       <div class="chart-actions"><button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom"><Maximize2 :size="18" /></button><button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples" @click="download"><Download :size="18" /></button></div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
-    <div ref="host" class="plot" role="img" :aria-label="`${heading}, ${samples} samples, UTC`">
+    <div ref="host" class="plot" role="img" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
       <svg v-if="frame" class="plot-overlay" aria-hidden="true">
         <rect v-if="selectionBox" class="selection" :x="selectionBox.x" :y="frame.plot.top" :width="selectionBox.width" :height="frame.plot.height" />
+        <g v-if="mapTimeX !== undefined" class="map-time-marker">
+          <title>Map time: {{ date.format(mapTime!) }} UTC{{ mapTimeOutside ? ' (outside chart range)' : '' }}</title>
+          <line v-if="!mapTimeOutside" :x1="mapTimeX" :x2="mapTimeX" :y1="frame.plot.top + 22" :y2="frame.plot.top + frame.plot.height" stroke-dasharray="5 4" />
+          <MapIcon :x="Math.max(frame.plot.left, Math.min(frame.plot.left + frame.plot.width - 20, mapTimeX - 10))" :y="frame.plot.top" :size="20" />
+          <template v-if="mapTimeOutside">
+            <component :is="mapTimeOutside < 0 ? ChevronLeft : ChevronRight" :x="mapTimeOutside < 0 ? frame.plot.left + 20 : frame.plot.left + frame.plot.width - 36" :y="frame.plot.top + 2" :size="16" />
+            <text class="map-time-outside" :x="mapTimeOutside < 0 ? frame.plot.left + 4 : frame.plot.left + frame.plot.width - 4" :y="frame.plot.top + 36" :text-anchor="mapTimeOutside < 0 ? 'start' : 'end'">{{ mapDate }}</text>
+          </template>
+        </g>
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
         <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="layerColor(tracks[index]!.id, dark)" /></template></template>
         <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="selection = undefined" @dblclick="resetZoom" />
       </svg>
-      <span v-if="loading || frame?.pending" class="loading" role="status" :style="loadingPosition"><span class="visually-hidden">{{ loadingLabel }}</span><svg class="loading-dots" width="34" height="6" viewBox="-17 -3 34 6" aria-hidden="true"><circle cx="-14" r="3" /><circle r="3" /><circle cx="14" r="3" /></svg></span>
+      <LoadingDots v-if="loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
     <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: layerColor(track.id, dark) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
-    <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ samples.toLocaleString(locale) }} samples</span></output>
+    <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ formatNumber(samples, locale) }} samples</span></output>
     <DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="more" :less="less" />
     </div>
   </section>
@@ -183,16 +203,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 .hit { fill: transparent; cursor: crosshair; touch-action: pan-y; }
 .cursor { stroke: var(--text-muted); stroke-dasharray: 4 3; pointer-events: none; }
 .cursor-point { stroke: var(--surface-raised); stroke-width: 1.5; pointer-events: none; }
+.map-time-marker { color: var(--heading); pointer-events: none; }
+.map-time-marker > line { stroke: currentColor; stroke-width: 1.5; }
+.map-time-outside { fill: currentColor; stroke: var(--surface-raised); stroke-width: 3px; paint-order: stroke; font-size: 11px; }
 .selection { fill: rgb(128 128 128 / 20%); pointer-events: none; }
 .loading { position: absolute; display: flex; transform: translate(-50%, -50%); pointer-events: none; }
-/* Three dots fading light, mid and dark, one phase apart (as in the Observatory WordPress viewer). Colour-only, so it also runs under reduced motion. */
-.loading-dots circle { fill: var(--text); animation: loading-dot 2s linear infinite; }
-/* Hosts commonly shorten all animations under reduced motion; this one has no movement. */
-.plot .loading-dots circle { animation-duration: 2s !important; }
-.loading-dots circle:nth-child(2) { animation-delay: -1.6s; }
-.loading-dots circle:nth-child(3) { animation-delay: -1.2s; }
-@keyframes loading-dot { 0%, 100% { fill: var(--surface-raised); } 20% { fill: var(--text-muted); } 40%, 80% { fill: var(--text); } }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 output { min-height: 2.5rem; display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; padding: 0.5rem 0.25rem 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 output span { color: var(--text-muted); }
 </style>

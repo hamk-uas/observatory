@@ -8,6 +8,7 @@ import type { ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { encodeNodePath } from '../catalog/node-path';
+import { routePaths } from '../site-config';
 import { locale, messages } from '../i18n';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 
@@ -32,7 +33,8 @@ watch(() => JSON.stringify(parsed.value.features), async () => {
   const requested = parsed.value.features;
   const results = await Promise.allSettled(requested.map(async entry => {
     const feature = await resolveFeature(entry.path, signal);
-    return { id: entry.id, href: feature.href, feature };
+    const catalogHref = router.resolve({ path: routePaths.catalog, query: { node: encodeNodePath(entry.path), workspace: query.value.workspace } }).href;
+    return { id: entry.id, href: feature.href, catalogHref, feature };
   }));
   if (signal.aborted) return;
   features.value = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
@@ -69,10 +71,9 @@ function back(featureId?: string) {
 </script>
 
 <template>
-  <p v-if="loading" class="viewer-message" role="status">{{ messages.browser.loadingNode }}</p>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="features.length" :features="features" :layers="parsed.layers" :locale="locale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" @update:layers="choose" @back="back" />
+  <MapDataViewer v-if="features.length || loading" projection="EPSG:3067" :loading="loading" :features="features" :layers="parsed.layers" :locale="locale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" @update:layers="choose" @back="back" />
 </template>
 
 <style scoped>

@@ -14,6 +14,9 @@ interface H5Dataset {
     dtype: string;
     attrs: Record<string, H5Attribute>;
     value: unknown;
+    metadata?: { chunks: number[] | null };
+    slice(ranges: number[][]): unknown;
+    get_attached_scales?(axis: number): string[];
 }
 
 /** Subset of the h5wasm `File` surface used here. */
@@ -26,12 +29,16 @@ interface H5File {
 
 /** Subset of the h5wasm module surface used here; lets tests inject `h5wasm/node`. */
 export interface H5Module {
-    ready: Promise<{ FS: { writeFile(path: string, data: Uint8Array): void; unlink(path: string): void } }>;
+    ready: Promise<{ FS: { writeFile(path: string, data: Uint8Array): void; unlink(path: string): void;
+        createLazyFile?(parent: string, name: string, url: string, read: boolean, write: boolean): { contents: unknown } } }>;
     File: new (path: string, mode: 'r') => H5File;
     Dataset: abstract new (...args: never[]) => object;
 }
 
 export interface LoadNetCDFOptions {
+    signal?: AbortSignal;
+    /** Worker-only HTTP range access. Requires Content-Length and byte-range responses, never falls back to a full download. */
+    rangeRequests?: boolean;
     /** Restrict decoding to these variables (coordinates are always decoded). */
     variables?: readonly string[];
     /** Fetch implementation used when `source` is a URL. */
@@ -60,7 +67,7 @@ function loadDefaultH5(): Promise<H5Module> {
  * applied. Dimension names come from the NetCDF4 dimension-scale metadata.
  */
 export async function loadNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<NdDataset> {
-    const bytes = typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch) : toUint8Array(source);
+    const bytes = typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source);
     const h5 = options.h5 ?? await loadDefaultH5();
     const { FS } = await h5.ready;
     const scratchPath = `${(options.scratchDir ?? '').replace(/\/$/, '')}/observatory-${Date.now()}-${scratchCounter++}.nc`;
@@ -75,8 +82,8 @@ export async function loadNetCDF(source: ArrayBuffer | Uint8Array | string, opti
     }
 }
 
-async function fetchBytes(url: string, fetchImpl: typeof fetch): Promise<Uint8Array> {
-    const response = await fetchImpl(url);
+async function fetchBytes(url: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<Uint8Array> {
+    const response = await fetchImpl(url, { signal });
     if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText}`);
     return new Uint8Array(await response.arrayBuffer());
 }
@@ -136,15 +143,19 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
     return createDataset({ attrs: publicAttributes(decodeAttributes(file.attrs)), variables: created, coords: coords.values() });
 }
 
-function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[]): string[] {
+function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[], strict = false): string[] {
     const byDimid = attrs._Netcdf4Coordinates;
-    if (Array.isArray(byDimid) && byDimid.length === dataset.shape.length) {
-        const names = byDimid.map(id => dimensions.find(dim => dim.dimid === id)?.name);
+    const ids = typeof byDimid === 'number' ? [byDimid] : byDimid;
+    if (Array.isArray(ids) && ids.length === dataset.shape.length) {
+        const names = ids.map(id => dimensions.find(dim => dim.dimid === id)?.name);
         if (names.every((name): name is string => name !== undefined)) return names;
     }
+    const attached = dataset.shape.map((_, axis) => dataset.get_attached_scales?.(axis)?.[0]?.replace(/^\//, ''));
+    if (attached.every((name): name is string => !!name && dimensions.some(dim => dim.name === name))) return attached;
     // Fall back to matching dimension lengths in axis order.
     const remaining = [...dimensions];
     return dataset.shape.map((length, axis) => {
+        if (strict && remaining.filter(dim => dim.length === length).length !== 1) throw new Error(`Ambiguous NetCDF dimension on axis ${axis}; dimension-scale identities are required`);
         const index = remaining.findIndex(dim => dim.length === length);
         if (index === -1) return `dim_${axis}`;
         return remaining.splice(index, 1)[0]!.name;
@@ -183,7 +194,7 @@ function isNumericDtype(dtype: string): boolean {
     return /^[<>|=]?[fdbBhHiIlLqQ]\d*$/.test(dtype);
 }
 
-function numericValues(dataset: H5Dataset): ArrayLike<number> {
+function numericValues(dataset: Pick<H5Dataset, 'value' | 'dtype'>): ArrayLike<number> {
     const value = dataset.value;
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
         if (value instanceof BigInt64Array || value instanceof BigUint64Array) return Array.from(value, Number);
@@ -226,4 +237,134 @@ function publicAttributes(attrs: NdAttributes): NdAttributes {
         result[key] = value;
     }
     return result;
+}
+
+export interface NetCDFVariable {
+    readonly name: string;
+    readonly dims: readonly string[];
+    readonly shape: readonly number[];
+    readonly chunks: readonly number[];
+    readonly nativeChunks: boolean;
+    readonly attrs: NdAttributes;
+}
+
+export interface NetCDFChunk {
+    readonly origin: readonly number[];
+    readonly data: NdDataArray;
+}
+
+export interface LazyNetCDF {
+    readonly variables: ReadonlyMap<string, NetCDFVariable>;
+    readonly coords: ReadonlyMap<string, NdCoordinate>;
+    readonly attrs: NdAttributes;
+    /** Chunk indices, not element offsets. Returned data is owned by the caller. */
+    readChunk(name: string, indices: readonly number[], signal?: AbortSignal): Promise<NetCDFChunk>;
+    dispose(): void;
+}
+
+/** Downloads once; decodes native HDF5 hyperslabs on demand into jax-backed arrays. */
+export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<LazyNetCDF> {
+    const h5 = options.h5 ?? await loadDefaultH5();
+    const { FS } = await h5.ready;
+    options.signal?.throwIfAborted();
+    const path = `${(options.scratchDir ?? '').replace(/\/$/, '')}/observatory-lazy-${Date.now()}-${scratchCounter++}.nc`;
+    if (options.rangeRequests && typeof source === 'string') {
+        if (typeof document !== 'undefined' || typeof XMLHttpRequest === 'undefined' || !FS.createLazyFile) throw new Error('NetCDF HTTP range access requires a browser worker');
+        const response = await (options.fetch ?? fetch)(source, { signal: options.signal });
+        const length = Number(response.headers.get('content-length'));
+        const modified = response.headers.get('last-modified');
+        await response.body?.cancel();
+        if (!response.ok || !Number.isSafeInteger(length) || length <= 0) throw new Error('NetCDF range access requires an exposed Content-Length header');
+        const node = FS.createLazyFile(path.slice(0, path.lastIndexOf('/')) || '/', path.slice(path.lastIndexOf('/') + 1), source, true, false);
+        const blocks = new Map<number, Uint8Array>();
+        const blockSize = 256 * 1024;
+        let recentIndex = -1;
+        let recentBlock: Uint8Array | undefined;
+        node.contents = { length, get(index: number) {
+            const blockIndex = Math.floor(index / blockSize);
+            if (blockIndex !== recentIndex) {
+                let block = blocks.get(blockIndex);
+                if (!block) {
+                    const start = blockIndex * blockSize;
+                    const end = Math.min(length, start + blockSize) - 1;
+                    const request = new XMLHttpRequest();
+                    request.open('GET', source, false);
+                    request.setRequestHeader('Range', `bytes=${start}-${end}`);
+                    request.responseType = 'arraybuffer';
+                    request.send();
+                    if (request.status !== 206 || !(request.response instanceof ArrayBuffer) || request.response.byteLength !== end - start + 1) throw new Error('NetCDF server must return the requested byte range (HTTP 206)');
+                    if (modified && request.getResponseHeader('last-modified') && request.getResponseHeader('last-modified') !== modified) throw new Error('NetCDF asset changed during range loading; reopen the source');
+                    block = new Uint8Array(request.response);
+                }
+                blocks.delete(blockIndex); blocks.set(blockIndex, block);
+                if (blocks.size > 64) blocks.delete(blocks.keys().next().value!);
+                recentIndex = blockIndex; recentBlock = block;
+            }
+            return recentBlock![index % blockSize];
+        } };
+    } else {
+        const bytes = typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source);
+        options.signal?.throwIfAborted();
+        FS.writeFile(path, bytes);
+    }
+    let file: H5File | undefined;
+    let disposed = false;
+    const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        file?.close();
+        FS.unlink(path);
+    };
+    try {
+        file = new h5.File(path, 'r');
+        const datasets = new Map<string, H5Dataset>();
+        for (const name of file.keys()) {
+            const node = file.get(name);
+            if (node instanceof h5.Dataset) datasets.set(name, node as unknown as H5Dataset);
+        }
+        const dimensions: DimensionInfo[] = [];
+        const coords = new Map<string, NdCoordinate>();
+        for (const [name, dataset] of datasets) {
+            const attrs = decodeAttributes(dataset.attrs);
+            if (attrs.CLASS !== 'DIMENSION_SCALE') continue;
+            dimensions.push({ name, length: dataset.shape[0] ?? 0, dimid: typeof attrs._Netcdf4Dimid === 'number' ? attrs._Netcdf4Dimid : undefined });
+            if (dataset.shape.length === 1 && isNumericDtype(dataset.dtype) && !String(attrs.NAME).startsWith(DIMENSION_PLACEHOLDER)) {
+                const values = Float64Array.from(numericValues(dataset));
+                applyCFPacking(values, attrs);
+                coords.set(name, { name, dim: name, values, attrs: publicAttributes(attrs) });
+            }
+        }
+        const variables = new Map<string, NetCDFVariable>();
+        for (const [name, dataset] of datasets) {
+            const attrs = decodeAttributes(dataset.attrs);
+            if (attrs.CLASS === 'DIMENSION_SCALE' || !isNumericDtype(dataset.dtype) || (options.variables && !options.variables.includes(name))) continue;
+            const dims = resolveDims(dataset, attrs, dimensions, true);
+            const native = dataset.metadata?.chunks;
+            const chunks = native ?? dataset.shape.map((length, axis) => coords.get(dims[axis]!)?.attrs.axis === 'T' || /time/i.test(dims[axis]!) ? 1 : Math.min(length, 256));
+            variables.set(name, { name, dims, shape: [...dataset.shape], chunks: [...chunks], nativeChunks: !!native, attrs: publicAttributes(attrs) });
+        }
+        return {
+            variables, coords, attrs: publicAttributes(decodeAttributes(file.attrs)), dispose,
+            async readChunk(name, indices, signal) {
+                signal?.throwIfAborted();
+                if (disposed) throw new Error('NetCDF session disposed');
+                const variable = variables.get(name);
+                if (!variable) throw new Error(`Unknown NetCDF variable: ${name}`);
+                if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isSafeInteger(index) || index < 0 || index * variable.chunks[axis]! >= variable.shape[axis]!)) throw new Error('Invalid NetCDF chunk indices');
+                const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
+                const shape = origin.map((start, axis) => Math.min(variable.chunks[axis]!, variable.shape[axis]! - start));
+                const dataset = datasets.get(name)!;
+                const raw = numericValues({ dtype: dataset.dtype, value: dataset.slice(origin.map((start, axis) => [start, start + shape[axis]!])) });
+                const values = Float64Array.from(raw);
+                applyCFPacking(values, variable.attrs);
+                const chunkCoords = variable.dims.flatMap((dim, axis) => {
+                    const coordinate = coords.get(dim);
+                    return coordinate ? [{ ...coordinate, values: coordinate.values.slice(origin[axis]!, origin[axis]! + shape[axis]!) }] : [];
+                });
+                const data = await createDataArray({ name, dims: variable.dims, shape, values, coords: chunkCoords, attrs: variable.attrs });
+                if (disposed || signal?.aborted) { data.dispose(); throw signal?.reason ?? new Error('NetCDF session disposed'); }
+                return { origin, data };
+            },
+        };
+    } catch (error) { dispose(); throw error; }
 }

@@ -1,7 +1,7 @@
 import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 
-export interface ViewerFeature { id: string; href: string; collectionHref?: string; feature?: DataFeature }
+export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
 export interface ViewerLayer { id: string; featureId: string; variable: string }
 export interface ChartLayer extends ViewerLayer {
   definition: ChunkVariable;

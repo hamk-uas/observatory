@@ -2,12 +2,22 @@
   "name": "@observatory/map-viewer",
   "version": "0.1.0",
   "type": "module",
-  "files": ["dist", "src"],
-  "sideEffects": ["**/*.css", "**/*.vue"],
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": [
+    "**/*.css",
+    "**/*.vue"
+  ],
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/map-viewer.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/map-viewer.js"
+    },
     "./style.css": "./dist/map-viewer.css",
     "./labels": "./src/labels.ts",
+    "./number-format": "./src/number-format.ts",
     "./viewer/overlay-layout": "./src/viewer/overlay-layout.ts",
     "./viewer/useFeatureViewer": "./src/viewer/useFeatureViewer.ts",
     "./viewer/layers": "./src/viewer/layers.ts",
@@ -24,11 +34,14 @@
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run"
   },
-  "peerDependencies": { "vue": "^3.5.0" },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
   "dependencies": {
-    "@observatory/data": "workspace:*",
-    "@observatory/blur-halo": "workspace:*",
     "@lucide/vue": "^1.41.0",
+    "@observatory/blur-halo": "workspace:*",
+    "@observatory/data": "workspace:*",
+    "diff": "^9.0.0",
     "ol": "^10.10.0",
     "proj4": "^2.22.0"
   },

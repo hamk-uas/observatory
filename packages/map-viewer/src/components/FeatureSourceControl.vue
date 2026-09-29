@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, type UnwrapNestedRefs } from 'vue';
+import { computed, ref, watch, type UnwrapNestedRefs } from 'vue';
 import { ArrowLeft, Check, RotateCw, Settings2, Square, TriangleAlert } from '@lucide/vue';
 import type { ViewerLabels } from '../labels';
 import type { useFeatureViewer } from '../viewer/useFeatureViewer';
 import MapSelector from './MapSelector.vue';
 import DescriptionText from './DescriptionText.vue';
+import NetCDFNotice from './NetCDFNotice.vue';
+import { formatUnit } from '../units';
+import { formatNumber } from '../number-format';
 
 const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels; inline?: boolean; embedded?: boolean }>();
 const emit = defineEmits<{ back: []; choose: [names: string[]] }>();
 const expanded = defineModel<boolean>('expanded', { default: false });
 const settingsOpen = ref(false);
+const aggregation = ref('');
+watch(() => props.viewer.raster, raster => { aggregation.value = raster?.groups[0]?.id ?? ''; }, { immediate: true });
+const visibleVariables = computed(() => props.viewer.raster?.groups.find(group => group.id === aggregation.value)?.variables ?? props.viewer.variables);
 const selectedVariables = computed(() => props.viewer.variables.filter(variable => props.viewer.selected.includes(variable.name)));
 const timezoneWarning = computed(() => props.viewer.warnings.find(message => message.includes('UTC is assumed')));
 const otherWarnings = computed(() => props.viewer.warnings.filter(message => message !== timezoneWarning.value));
@@ -22,13 +28,15 @@ function choose(name: string, checked: boolean) {
   <div class="source-control">
     <component :is="embedded ? 'div' : MapSelector" v-bind="embedded ? {} : { modelValue: expanded, label: labels.source, value: viewer.title, floating: !inline }" @update:model-value="expanded = $event">
       <section class="source-details" :class="{ 'map-control-surface': !embedded, 'map-floating-panel': !inline && !embedded, 'is-embedded': embedded }" data-blur-halo="ignore" tabindex="0" :aria-label="labels.source">
-        <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
+        <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button v-if="!viewer.raster" type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
+        <NetCDFNotice :rewrites="viewer.rewrites ?? []" :compatibility="viewer.raster?.compatibility" />
+        <label v-if="viewer.raster" class="aggregation">Temporal aggregation / asset<select v-model="aggregation"><option v-for="group in viewer.raster.groups" :key="group.id" :value="group.id">{{ group.label }}</option></select></label>
         <DescriptionText :text="typeof viewer.feature?.effectiveProperties.description === 'string' ? viewer.feature.effectiveProperties.description : undefined" :more="labels.readMore" :less="labels.readLess" />
-        <p v-if="!embedded && viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
+        <p v-if="viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
         <p v-if="timezoneWarning" class="warning" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ timezoneWarning }}</p>
-        <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ otherWarnings.length }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
-        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ viewer.selected.length }}/{{ viewer.variables.length }})</summary><fieldset><div v-for="variable in viewer.variables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.name }}</span><small v-if="variable.metadata?.unit">{{ variable.metadata.unit }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
-        <form v-if="settingsOpen" class="sampling" @submit.prevent="viewer.apply()">
+        <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ formatNumber(otherWarnings.length) }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
+        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ formatNumber(viewer.selected.length) }}/{{ formatNumber(viewer.variables.length) }})</summary><fieldset><div v-for="variable in visibleVariables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.metadata?.title ?? variable.name }}</span><small v-if="variable.metadata?.unit ?? variable.metadata?.units">{{ formatUnit(variable.metadata?.unit ?? variable.metadata?.units) }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
+        <form v-if="settingsOpen && !viewer.raster" class="sampling" @submit.prevent="viewer.apply()">
           <label>Timestamp column<input v-model="viewer.settings.startColumn" required /></label>
           <label>Interval end column<input v-model="viewer.settings.endColumn" /></label>
           <label>Timestamp format<select v-model="viewer.settings.timestampFormat"><option value="yyyyMMddHHmm">yyyyMMddHHmm</option><option value="iso8601">ISO 8601</option></select></label>
@@ -39,8 +47,8 @@ function choose(name: string, checked: boolean) {
           <button type="submit" class="apply-button"><Check :size="16" />Apply</button>
         </form>
         <p v-if="viewer.error" role="alert" class="warning">{{ viewer.error }}</p>
-        <details v-if="viewer.failures.length" open><summary>{{ viewer.failures.length }} failed assets</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
-        <div v-if="!embedded" class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ viewer.loaded }}/{{ viewer.expected }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
+        <details v-if="viewer.failures.length" open><summary>{{ formatNumber(viewer.failures.length) }} failed assets</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
+        <div v-if="!embedded" class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ formatNumber(viewer.loaded) }}/{{ formatNumber(viewer.expected) }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
         <slot name="actions" />
       </section>
     </component>
@@ -50,6 +58,8 @@ function choose(name: string, checked: boolean) {
 
 <style scoped>
 .source-control { min-width: 0; overflow-wrap: anywhere; }
+.aggregation { display: grid; gap: 0.35rem; margin-block: 1rem; font-size: 0.875rem; }
+.aggregation select { max-width: 100%; min-width: 0; padding: 0.5rem; font: inherit; color: var(--text); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 4px; }
 .source-details { box-sizing: border-box; width: min(27rem, calc(100vw - 2rem)); max-width: 100%; padding: 0.8rem; color: var(--text); }
 .source-details.is-embedded { width: 100%; padding: 0; }
 .collapsed-warning { display: flex; align-items: start; gap: 0.4rem; max-width: 23rem; font-size: 0.75rem; line-height: 1.5; margin: 0.4rem 0 0; text-shadow: 0 1px 4px #000; }

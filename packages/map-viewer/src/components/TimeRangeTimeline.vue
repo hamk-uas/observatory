@@ -1,27 +1,41 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue';
-import { clampRange, formatDate, parseDate, type TimeRange } from '../time-range';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
+import { clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 
-const props = withDefaults(defineProps<{ bounds: TimeRange; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string }>(),
+const props = withDefaults(defineProps<{ bounds: TimeRange; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
   { locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
 const range = defineModel<TimeRange>({ required: true });
+const mapTime = defineModel<number>('mapTime');
+const emit = defineEmits<{ 'step-map-time': [direction: number] }>();
+const track = ref<HTMLElement>();
+const trackWidth = ref(320);
+let resize: ResizeObserver | undefined;
+const hasMap = computed(() => mapTime.value !== undefined && !!props.mapBounds);
+const axisBounds = computed<TimeRange>(() => hasMap.value ? [Math.min(props.bounds[0], props.mapBounds![0]), Math.max(props.bounds[1], props.mapBounds![1])] : props.bounds);
 const id = useId();
 const day = 86400000;
 const text = ref(['', '']);
 const invalid = ref([false, false]);
-const span = computed(() => Math.max(1, props.bounds[1] - props.bounds[0]));
-const positions = computed(() => range.value.map(value => 100 * (value - props.bounds[0]) / span.value));
+const span = computed(() => Math.max(1, axisBounds.value[1] - axisBounds.value[0]));
+const percent = (value: number) => Math.max(0, Math.min(100, 100 * (value - axisBounds.value[0]) / span.value));
+const positions = computed(() => range.value.map(percent));
+const mapPosition = computed(() => percent(mapTime.value ?? axisBounds.value[0]));
+const availableTimes = computed(() => (props.mapTimes ?? []).filter(value => Number.isFinite(value) && value >= axisBounds.value[0] && value <= axisBounds.value[1]));
+const availabilityPath = computed(() => timelinePointGroups(availableTimes.value, axisBounds.value, trackWidth.value)
+  .map(([start, end]) => `M${start.toFixed(3)} 6H${end.toFixed(3)}`).join(''));
+const closeHandles = computed(() => (positions.value[1]! - positions.value[0]!) * trackWidth.value / 100 < 144);
 const tickCount = computed(() => span.value >= 4 * 365 * day ? 5 : 3);
 const tickDate = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone: 'UTC',
   ...(tickCount.value === 5 ? { year: 'numeric' } as const : { month: 'short', day: 'numeric' } as const) }));
-const ticks = computed(() => Array.from({ length: tickCount.value }, (_, index) => props.bounds[0] + index * span.value / (tickCount.value - 1)));
+const ticks = computed(() => Array.from({ length: tickCount.value }, (_, index) => axisBounds.value[0] + index * span.value / (tickCount.value - 1)));
 function display() {
   text.value = [formatDate(range.value[0], props.locale), formatDate(range.value[1] - 1, props.locale)];
   invalid.value = [false, false];
 }
 watch([range, () => props.locale], display, { immediate: true });
 function update(index: number, value: number) {
-  const minimumSpan = Math.min(day, span.value);
+  const minimumSpan = Math.min(day, props.bounds[1] - props.bounds[0]);
   value = index === 0 ? Math.min(value, props.bounds[1] - minimumSpan) : Math.max(value, props.bounds[0] + minimumSpan);
   const next: TimeRange = index === 0 ? [value, Math.max(value + minimumSpan, range.value[1])] : [Math.min(range.value[0], value - minimumSpan), value];
   range.value = clampRange(next, props.bounds);
@@ -37,44 +51,104 @@ function typing(index: number, event: Event) {
   const instant = parseDate(text.value[index]!, props.locale);
   if (instant !== undefined) update(index, instant + (index === 1 ? day : 0));
 }
+async function updateMap(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const value = Number(input.value);
+  if (props.mapBounds) mapTime.value = Math.max(props.mapBounds[0], Math.min(props.mapBounds[1] - 1, value));
+  await nextTick();
+  if (mapTime.value !== undefined) input.value = String(mapTime.value);
+}
+function selectAvailableTime(event: MouseEvent) {
+  const bounds = track.value?.getBoundingClientRect();
+  if (!bounds?.width || !availableTimes.value.length) return;
+  const instant = axisBounds.value[0] + (event.clientX - bounds.left) / bounds.width * span.value;
+  let nearest = availableTimes.value[0]!;
+  for (const candidate of availableTimes.value) {
+    const distance = Math.abs(candidate - instant);
+    const best = Math.abs(nearest - instant);
+    if (distance < best || (distance === best && candidate < nearest)) nearest = candidate;
+  }
+  mapTime.value = nearest;
+}
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined') return;
+  resize = new ResizeObserver(() => { if (track.value?.clientWidth) trackWidth.value = track.value.clientWidth; });
+  if (track.value) resize.observe(track.value);
+});
+onBeforeUnmount(() => resize?.disconnect());
 </script>
 
 <template>
   <fieldset class="range-timeline map-control" @keydown.stop>
-    <div class="timeline-track">
-      <div class="range-line" /><div class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }" />
-      <input v-for="(label, index) in [fromLabel, throughLabel]" :key="index" class="range-handle" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
-        :aria-label="label" :aria-valuetext="formatDate(range[index]! - (index === 1 ? 1 : 0), locale)" :min="bounds[0]" :max="bounds[1]" :step="Math.min(day, span)" :value="range[index]"
-        @input="update(index, Number(($event.target as HTMLInputElement).value))" />
+    <div class="timeline-controls" :class="{ 'with-map': hasMap }">
+      <button v-if="hasMap" class="map-step" type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
+      <div class="timeline-axis">
+        <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
+          <div class="range-line" /><div class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }" />
+          <svg v-if="hasMap && availabilityPath" class="raster-availability" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" aria-hidden="true" @click.stop="selectAvailableTime"><path :d="availabilityPath" /></svg>
+          <template v-for="(label, index) in [fromLabel, throughLabel]" :key="index">
+            <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ left: `clamp(0px, calc(${positions[index]}% - 3.75rem), calc(100% - 7.5rem))` }">
+              <span class="date-halo-text" aria-hidden="true">{{ text[index] }}</span>
+              <input data-blur-halo="ignore" type="text" inputmode="numeric" :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
+                :placeholder="formatDate(Date.UTC(2020, 10, 22), locale)" @input="typing(index, $event)" @blur="commit(index)" @keydown.enter.prevent="commit(index)" @keydown.esc.prevent="display" />
+              <span v-if="invalid[index]" :id="`${id}-${index}`" role="alert">{{ invalidDateLabel }}</span>
+            </label>
+            <input class="range-handle" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
+              :aria-label="label" :aria-valuetext="formatDate(range[index]! - (index === 1 ? 1 : 0), locale)" :min="axisBounds[0]" :max="axisBounds[1]" :step="Math.min(day, span)" :value="range[index]"
+              @input="update(index, Number(($event.target as HTMLInputElement).value))" />
+            <span class="chart-handle-icon" :class="index === 0 ? 'icon-start' : 'icon-end'" :style="{ left: `${positions[index]}%` }" aria-hidden="true"><ChartNoAxesColumnIncreasing :size="16" /></span>
+          </template>
+          <template v-if="hasMap">
+            <div class="map-time-tick" :style="{ left: `${mapPosition}%` }" aria-hidden="true" />
+            <input class="range-handle map-time-handle" type="range" aria-label="Map time" :aria-valuetext="mapTimeLabel ?? formatDate(mapTime!, locale)" :min="axisBounds[0]" :max="axisBounds[1] - 1" step="1" :value="mapTime"
+              @input="updateMap($event)" @keydown.left.prevent="!mapPreviousDisabled && emit('step-map-time', -1)" @keydown.right.prevent="!mapNextDisabled && emit('step-map-time', 1)" />
+            <span class="map-handle-icon" :style="{ left: `${mapPosition}%` }" aria-hidden="true"><MapIcon :size="20" /></span>
+            <span class="map-time-label" :style="{ left: `${mapPosition}%` }">{{ mapTimeLabel ?? formatDate(mapTime!, locale) }}</span>
+          </template>
+        </div>
+        <div class="timeline-years" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index">{{ tickDate.format(instant) }}</span></div>
+      </div>
+      <button v-if="hasMap" class="map-step" type="button" title="Next map frame" aria-label="Next map frame" :disabled="mapNextDisabled || mapTime! >= mapBounds![1] - 1" @click="emit('step-map-time', 1)"><Play :size="22" fill="currentColor" aria-hidden="true" /></button>
     </div>
-    <div class="timeline-years" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index">{{ tickDate.format(instant) }}</span></div>
-    <div class="date-fields"><label v-for="(label, index) in [fromLabel, throughLabel]" :key="index">{{ label }} (UTC)
-      <input type="text" inputmode="numeric" :value="text[index]" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
-        :placeholder="formatDate(Date.UTC(2020, 10, 22), locale)" @input="typing(index, $event)" @blur="commit(index)" @keydown.enter.prevent="commit(index)" @keydown.esc.prevent="display" />
-      <span v-if="invalid[index]" :id="`${id}-${index}`" role="alert">{{ invalidDateLabel }}</span>
-    </label></div>
     <slot name="raster-time" :bounds="bounds" :range="range" />
   </fieldset>
 </template>
 
 <style scoped>
 .range-timeline { border: 0; padding: 0; margin: 0; min-width: 0; width: 100%; }
-.timeline-track { position: relative; height: 40px; margin: 0 12px; }
-.range-line, .range-fill { position: absolute; top: 19px; height: 2px; left: 0; right: 0; background: var(--control-ink); }
-.range-fill { height: 4px; top: 18px; background: var(--control-active); }
-.range-handle { position: absolute; inset: 0 -12px; width: calc(100% + 24px); height: 40px; margin: 0; appearance: none; background: transparent; pointer-events: none; }
-.range-handle::-webkit-slider-runnable-track { height: 40px; background: transparent; }
-.range-handle::-webkit-slider-thumb { appearance: none; height: 22px; width: 22px; margin-top: 9px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--control-active); cursor: ew-resize; pointer-events: auto; }
-.range-handle::-moz-range-thumb { height: 18px; width: 18px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--control-active); cursor: ew-resize; pointer-events: auto; }
-.range-start { z-index: 2; }
-.range-start::-webkit-slider-thumb { transform: translateY(-9px); }
-.range-end::-webkit-slider-thumb { transform: translateY(9px); }
-.range-start::-moz-range-thumb { transform: translateY(-9px); }
-.range-end::-moz-range-thumb { transform: translateY(9px); }
+.timeline-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+.timeline-controls.with-map { grid-template-columns: 2rem minmax(0, 1fr) 2rem; }
+.timeline-axis { min-width: 0; }
+.timeline-track { position: relative; height: 172px; margin: 0 16px; }
+.range-line, .range-fill { position: absolute; top: 113px; height: 2px; left: 0; right: 0; background: var(--control-ink); }
+.range-fill { height: 4px; top: 112px; background: var(--control-active); }
+.raster-availability { position: absolute; top: 108px; left: 0; width: 100%; height: 12px; overflow: visible; pointer-events: none; }
+.raster-availability path { fill: none; stroke: var(--control-ink); stroke-width: 10px; stroke-linecap: round; pointer-events: stroke; cursor: pointer; }
+.range-handle { position: absolute; top: 96px; left: -16px; width: calc(100% + 32px); height: 36px; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; background: transparent; pointer-events: none; z-index: 2; }
+.range-handle::-webkit-slider-runnable-track { height: 36px; background: transparent; }
+.range-handle::-webkit-slider-thumb { appearance: none; box-sizing: border-box; height: 32px; width: 32px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--surface-raised, #202820); cursor: ew-resize; pointer-events: auto; }
+.range-handle::-moz-range-thumb { box-sizing: border-box; height: 32px; width: 32px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--surface-raised, #202820); cursor: ew-resize; pointer-events: auto; }
+.chart-handle-icon, .map-handle-icon { position: absolute; top: 98px; width: 32px; height: 32px; transform: translateX(-50%); display: grid; place-items: center; color: var(--control-active); pointer-events: none; z-index: 3; }
+.close-handles .range-start { top: 86px; }
+.close-handles .range-end { top: 106px; }
+.close-handles .icon-start { top: 88px; }
+.close-handles .icon-end { top: 108px; }
+.handle-date { position: absolute; top: 0; width: 7.5rem; z-index: 4; }
+.close-handles .date-end { top: 28px; }
+.handle-date input, .date-halo-text { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; }
+.handle-date input { color: var(--control-active); background: transparent; border: 0; border-radius: 0; }
+.handle-date input:hover, .handle-date input:focus { box-shadow: inset 0 -1px currentColor; }
+.date-halo-text { position: absolute; inset: 0; pointer-events: none; color: transparent; white-space: nowrap; overflow: hidden; }
+.handle-date [role='alert'] { display: block; background: var(--surface-raised); padding: 0.25rem; }
+.map-time-tick { position: absolute; top: 90px; height: 50px; border-left: 2px solid var(--control-active); transform: translateX(-50%); pointer-events: none; }
+.range-handle.map-time-handle { top: 58px; }
+.map-time-handle::-webkit-slider-thumb { border: 0; border-radius: 4px; background: transparent; }
+.map-time-handle::-moz-range-thumb { border: 0; border-radius: 4px; background: transparent; }
+.map-handle-icon { top: 64px; height: 24px; }
+.map-time-label { position: absolute; top: 146px; width: max-content; transform: translateX(-50%); text-align: center; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.map-step { width: 2rem; height: 2.25rem; margin-top: 96px; padding: 0; display: grid; place-items: center; color: var(--control-ink); background: transparent; border: 0; cursor: pointer; }
+.map-step:disabled { opacity: 0.4; cursor: default; }
 .range-handle:focus-visible { z-index: 3; outline-offset: 4px; }
 .timeline-years { display: flex; justify-content: space-between; font-size: 0.75rem; font-weight: 600; padding-bottom: 0.75rem; font-variant-numeric: tabular-nums; }
-.date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
-label { display: flex; flex-direction: column; min-width: 0; gap: 0.4rem; font-size: 0.75rem; }
-input[type='text'] { min-width: 0; width: 100%; box-sizing: border-box; color: var(--control-active); background: rgb(2 6 21 / 35%); border: 1px solid currentColor; border-radius: 4px; padding: 0.4rem; font: inherit; font-size: 0.875rem; }
 [role='alert'] { max-width: 100%; overflow-wrap: anywhere; }
 </style>

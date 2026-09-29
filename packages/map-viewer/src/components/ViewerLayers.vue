@@ -4,6 +4,7 @@ import { X } from '@lucide/vue';
 import MapSelector from './MapSelector.vue';
 import { reorderLayers, type ViewerLayer } from '../viewer/layers';
 import { layerColor } from '../viewer/series-data';
+import { formatNumber } from '../number-format';
 
 const props = defineProps<{ layers: readonly ViewerLayer[]; sources: readonly { id: string; title: string }[]; label: string; removeLabel: string }>();
 const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]] }>();
@@ -40,7 +41,7 @@ function key(layer: ViewerLayer, event: KeyboardEvent) {
 </script>
 
 <template>
-  <MapSelector class="viewer-layers" :label="label" :value="String(layers.length)" :aria-label="label" @update:expanded="finish(true)">
+  <MapSelector class="viewer-layers" :label="label" :value="formatNumber(layers.length)" :aria-label="label" @update:expanded="finish(true)">
     <ol>
       <li v-for="layer in layers" :key="layer.id" :data-layer-id="layer.id" data-overlay-drag-ignore tabindex="0" :aria-label="`${sources.find(source => source.id === layer.featureId)?.title ?? layer.featureId}: ${layer.variable}`"
         :class="{ 'is-dragging': moving === layer.id, 'is-target': moving && target === layer.id && moving !== layer.id, 'is-target-after': target === layer.id && targetAfter }"

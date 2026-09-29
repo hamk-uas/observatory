@@ -1,5 +1,13 @@
 import { expect, it } from 'vitest';
-import { clampRange, formatDate, parseDate } from '../src/time-range';
+import { clampRange, formatDate, parseDate, timelinePointGroups } from '../src/time-range';
+
+it('groups consecutive sub-two-pixel gaps into pills, preserving gaps of exactly two pixels', () => {
+  expect(timelinePointGroups([20, 0, 1, 2.9, 4.8, 6.8, 20, NaN, -1, 101], [0, 100], 100)).toEqual([[0, 4.8], [6.8, 6.8], [20, 20]]);
+  expect(timelinePointGroups([0, 1, 2], [0, 100], 200)).toEqual([[0, 0], [2, 2], [4, 4]]);
+  expect(timelinePointGroups(Array.from({ length: 100000 }, (_, index) => index), [0, 100000], 320)).toEqual([[0, 319.9968]]);
+  expect(timelinePointGroups([0, 10], [0, 10], 0)).toEqual([]);
+  expect(timelinePointGroups([], [0, 10], 100)).toEqual([]);
+});
 
 it('accepts locale dates and ISO dates without normalizing invalid calendar dates', () => {
   const leap = Date.UTC(2020, 1, 29);

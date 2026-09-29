@@ -50,6 +50,15 @@ it('clamps a description only when that saves more room than the toggle takes', 
   wrapper.unmount();
 });
 
+it('uses SI digit groups in annual values and axis labels without grouping calendar years', () => {
+  const wrapper = mount(AnnualFluxChart, { props: { series: { ...series, values: [12345.67, 20000, NaN, 0] }, modelValue: '2021-01-01T00:00:00.000Z' } });
+  try {
+    expect(wrapper.get('output').text()).toContain('12\u202f345.67');
+    expect(wrapper.get('output strong').text()).toBe('2021');
+    expect(wrapper.findAll('.axis text').some(tick => tick.text() === '20\u202f000')).toBe(true);
+  } finally { wrapper.unmount(); }
+});
+
 it('plots signed totals, preserves gaps, and marks the selected year', async () => {
   const wrapper = mount(AnnualFluxChart, { props: { series, modelValue: '2024-01-01T00:00:00.000Z' } });
   const bars = wrapper.findAll('.bar');

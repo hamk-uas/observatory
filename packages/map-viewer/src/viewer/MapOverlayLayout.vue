@@ -387,7 +387,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="overlay-middle">
           <template v-for="region in ['left', 'charts', 'charts-right', 'right']" :key="region">
-            <div v-if="region === 'charts-right'" :ref="element => { roi = element as HTMLElement; }" class="overlay-roi" aria-hidden="true"></div>
+            <div v-if="region === 'charts-right'" :ref="element => { roi = element as HTMLElement; }" class="overlay-roi"><slot name="map-status" /></div>
             <div class="overlay-region" :class="`overlay-${region}`" :data-region="region">
               <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`${region}-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`"></div>
               <div v-if="movingItem?.kind === 'chart' && (region === 'charts' || region === 'charts-right')" :data-drop-region="region" class="overlay-drop-region overlay-chart-drop">
@@ -477,7 +477,7 @@ onBeforeUnmount(() => {
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) { min-height: 0; }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group { flex-shrink: 1; min-height: var(--chart-group-min, 0px); overflow-y: auto; overflow-x: hidden; pointer-events: auto; overscroll-behavior-y: contain; scrollbar-width: var(--chart-scrollbar, none); }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group > .overlay-item { flex: none; }
-.overlay-roi { flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
+.overlay-roi { position: relative; flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
 .overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
 .overlay-item.item-grow { flex: 1 1 20rem; }
 .overlay-middle .overlay-item.item-grow { flex: 0 0 auto; }

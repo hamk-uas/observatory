@@ -20,6 +20,7 @@ import { browserHref, createDisplayFields, getComponentIconHref, getComponentRec
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayFinding, type DisplayWarning } from '../catalog/display-fields';
 import { useClampedText } from '../clamped-text';
 import { locale, messages } from '../i18n';
+import { formatNumber } from '@observatory/map-viewer/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import CatalogSourcePreview from '../components/CatalogSourcePreview.vue';
 
@@ -188,8 +189,8 @@ const scanRules = computed<ScanRule[]>(() => {
   }
   return [...rules.values()].sort((left, right) => Number(right.severity === 'warning') - Number(left.severity === 'warning') || right.documents - left.documents || right.occurrences - left.occurrences);
 });
-const scanSummaryText = computed(() => messages.browser.scanSummary.replace('{documents}', String(scanTotal.value)).replace('{flagged}', String(scanResults.value.length)));
-const scanProgressText = computed(() => messages.browser.scanProgress.replace('{count}', String(scanVisited.value)));
+const scanSummaryText = computed(() => messages.browser.scanSummary.replace('{documents}', formatNumber(scanTotal.value, locale)).replace('{flagged}', formatNumber(scanResults.value.length, locale)));
+const scanProgressText = computed(() => messages.browser.scanProgress.replace('{count}', formatNumber(scanVisited.value, locale)));
 
 watch(debugMode, enabled => {
   if (!enabled) {
@@ -621,8 +622,8 @@ watch(() => query.value.node, value => {
                 <FolderOpen v-else-if="row.node.expanded" :size="16" aria-hidden="true" />
                 <Folder v-else :size="16" aria-hidden="true" />
                 <span class="tree-label">{{ row.node.label }}</span>
-                <span v-if="row.node.children.length" class="tree-count">{{ row.node.children.length }}</span>
-                <span v-if="getAssetCount(row.node)" class="tree-count tree-asset-count" :aria-label="`${messages.browser.assets}: ${getAssetCount(row.node)}`" :title="`${messages.browser.assets}: ${getAssetCount(row.node)}`"><ArrowDownToLine :size="13" aria-hidden="true" />{{ getAssetCount(row.node) }}</span>
+                <span v-if="row.node.children.length" class="tree-count">{{ formatNumber(row.node.children.length, locale) }}</span>
+                <span v-if="getAssetCount(row.node)" class="tree-count tree-asset-count" :aria-label="`${messages.browser.assets}: ${formatNumber(getAssetCount(row.node), locale)}`" :title="`${messages.browser.assets}: ${formatNumber(getAssetCount(row.node), locale)}`"><ArrowDownToLine :size="13" aria-hidden="true" />{{ formatNumber(getAssetCount(row.node), locale) }}</span>
               </button>
             </div>
           </li>
@@ -679,7 +680,7 @@ watch(() => query.value.node, value => {
 
           <div class="detail-tabs" role="tablist" :aria-label="messages.browser.details" @keydown="moveTab">
             <button v-for="tab of tabs" :id="`tab-${tab.key}`" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key" :aria-controls="`panel-${tab.key}`" :tabindex="activeTab === tab.key ? 0 : -1" @click="activeTab = tab.key">
-              <math v-if="tab.key === 'variables'" class="variable-symbol" aria-hidden="true"><mi mathvariant="italic">x</mi></math><component v-else :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }}<span v-if="tab.count !== null" class="count">{{ tab.count }}</span>
+              <math v-if="tab.key === 'variables'" class="variable-symbol" aria-hidden="true"><mi mathvariant="italic">x</mi></math><component v-else :is="tab.icon" :size="16" aria-hidden="true" />{{ tab.label }}<span v-if="tab.count !== null" class="count">{{ formatNumber(tab.count, locale) }}</span>
             </button>
           </div>
 
@@ -701,7 +702,7 @@ watch(() => query.value.node, value => {
               </label>
             </div>
             <span v-if="hasActiveContentFilter && !isSearchingCatalog" class="result-count result-count-line" role="status" aria-live="polite">
-              {{ hasActiveRecursiveSearch ? messages.browser.recursiveResults : messages.browser.localResults }}: {{ visibleContents.length }}
+              {{ hasActiveRecursiveSearch ? messages.browser.recursiveResults : messages.browser.localResults }}: {{ formatNumber(visibleContents.length, locale) }}
             </span>
 
             <div v-if="hasActiveRecursiveSearch && isSearchingCatalog" class="search-state" role="status" aria-live="polite" aria-busy="true">
@@ -747,7 +748,7 @@ watch(() => query.value.node, value => {
                 <p class="validation-title">{{ messages.browser.schemaWarnings }}</p>
                 <p class="validation-copy">{{ messages.browser.schemaWarningRaw }}</p>
               </div>
-              <span class="count">{{ selectedValidationWarnings.length }}</span>
+              <span class="count">{{ formatNumber(selectedValidationWarnings.length, locale) }}</span>
             </aside>
             <aside v-if="nonStandardFieldCount > 0" class="validation-summary" role="note">
               <TriangleAlert :size="18" aria-hidden="true" />
@@ -755,7 +756,7 @@ watch(() => query.value.node, value => {
                 <p class="validation-title">{{ messages.browser.nonStandardFields }}</p>
                 <p class="validation-copy">{{ messages.browser.nonStandardField }}</p>
               </div>
-              <span class="count">{{ nonStandardFieldCount }}</span>
+              <span class="count">{{ formatNumber(nonStandardFieldCount, locale) }}</span>
             </aside>
             <details v-if="selectedSchemaInfo?.description" class="schema-definition">
               <summary><Info :size="16" aria-hidden="true" />{{ selectedSchemaInfo.title ?? selectedComponent.type }}</summary>
@@ -797,7 +798,7 @@ watch(() => query.value.node, value => {
                 <h3>{{ messages.browser.scanByRule }}</h3>
                 <table class="rule-table">
                   <thead><tr><th scope="col">{{ messages.browser.scan }}</th><th scope="col" class="numeric">{{ messages.browser.scanDocumentCount }}</th><th scope="col" class="numeric">{{ messages.browser.scanOccurrences }}</th></tr></thead>
-                  <tbody><tr v-for="rule of scanRules" :key="rule.code" :class="`rule-${rule.severity}`"><td><span class="rule-title"><Lightbulb v-if="rule.severity === 'hint'" :size="14" aria-hidden="true" /><TriangleAlert v-else :size="14" aria-hidden="true" />{{ rule.title }}</span><code class="rule-code">{{ rule.code }}</code></td><td class="numeric">{{ rule.documents }}</td><td class="numeric">{{ rule.occurrences }}</td></tr></tbody>
+                  <tbody><tr v-for="rule of scanRules" :key="rule.code" :class="`rule-${rule.severity}`"><td><span class="rule-title"><Lightbulb v-if="rule.severity === 'hint'" :size="14" aria-hidden="true" /><TriangleAlert v-else :size="14" aria-hidden="true" />{{ rule.title }}</span><code class="rule-code">{{ rule.code }}</code></td><td class="numeric">{{ formatNumber(rule.documents, locale) }}</td><td class="numeric">{{ formatNumber(rule.occurrences, locale) }}</td></tr></tbody>
                 </table>
               </section>
               <section v-if="scanErrors.length" class="detail-section"><h3>{{ messages.browser.scanLoadErrors }}</h3><ul class="scan-error-list"><li v-for="node of scanErrors" :key="node.key"><CircleAlert :size="14" aria-hidden="true" /><a :href="node.href" rel="noreferrer" target="_blank">{{ node.href }}</a><span>{{ node.error }}</span></li></ul></section>
@@ -807,7 +808,7 @@ watch(() => query.value.node, value => {
                   <summary>
                     <span class="entry-icon entry-title-icon" :class="{ 'entry-collection': entry.link.typeLabel === 'Collection', 'entry-item': entry.link.node.kind === 'item' }"><FileJson v-if="entry.link.node.kind === 'item'" :size="18" aria-hidden="true" /><Layers v-else-if="entry.link.typeLabel === 'Collection'" :size="18" aria-hidden="true" /><Folder v-else :size="18" aria-hidden="true" /></span>
                     <span class="scan-entry-copy"><span class="link-title">{{ entry.link.title }}</span><span v-if="entry.link.pathLabel" class="link-path">{{ entry.link.pathLabel }}</span></span>
-                    <span class="scan-counts"><span v-if="entry.warningCount" class="scan-count scan-count-warning" :title="messages.browser.scanWarnings"><TriangleAlert :size="13" aria-hidden="true" />{{ entry.warningCount }}</span><span v-if="entry.hintCount" class="scan-count scan-count-hint" :title="messages.browser.hints"><Lightbulb :size="13" aria-hidden="true" />{{ entry.hintCount }}</span></span>
+                    <span class="scan-counts"><span v-if="entry.warningCount" class="scan-count scan-count-warning" :title="messages.browser.scanWarnings"><TriangleAlert :size="13" aria-hidden="true" />{{ formatNumber(entry.warningCount, locale) }}</span><span v-if="entry.hintCount" class="scan-count scan-count-hint" :title="messages.browser.hints"><Lightbulb :size="13" aria-hidden="true" />{{ formatNumber(entry.hintCount, locale) }}</span></span>
                     <ChevronDown class="scan-chevron" :size="16" aria-hidden="true" />
                   </summary>
                   <div class="scan-entry-body"><div class="scan-entry-actions"><button class="utility-button" type="button" @click="openNode(entry.link.node)"><ArrowRight :size="14" aria-hidden="true" />{{ messages.browser.openTreeNode }}</button><a v-if="entry.link.node.component" class="utility-button" :href="entry.link.node.component.href" rel="noreferrer" target="_blank"><Braces :size="14" aria-hidden="true" />{{ messages.browser.openJson }}</a></div><CatalogFindingList :findings="entry.findings" show-path /></div>

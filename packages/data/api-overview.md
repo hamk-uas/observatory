@@ -119,10 +119,10 @@ does not silently alias them. Use reviewed variable overrides until the provider
 the file. A mechanical check loaded 1,488 samples and shared NEE/NEE_QC arrays from one read;
 it does not establish the timezone or the scientific meaning of the quality codes.
 
-`LazyDataCube` and `ChunkDecoder` are format-independent. Future NetCDF/Zarr adapters can return
-the same labelled arrays, keep internal range/chunk caches, and share the session's selection,
-companion, cancellation and ownership contracts. Existing NetCDF/GeoTIFF loaders remain available;
-Zarr support is not implemented. The demo's `/viewer/` route plans each feature on the main
+`LazyDataCube` and `ChunkDecoder` are format-independent temporal chunk APIs. The spatial NetCDF
+session described below returns the same labelled arrays while retaining native chunk shapes.
+Existing eager NetCDF/GeoTIFF loaders remain available; Zarr support is not implemented.
+The demo's `/viewer/` route plans each CSV feature on the main
 thread and streams it in a module worker (`@observatory/map-viewer` series engine), which keeps
 the jax-js cube and renders SVG chart markup as months arrive, in the
 same draggable overlay layout as the national carbon-balance view. The STAC Browser offers
@@ -130,7 +130,7 @@ inherited-variable checkboxes and an explicit CSV-column verification action. Ve
 and loading share parsed data. Direct viewer links reload collection metadata when linked.
 
 The generic viewer now lives in the reusable `@observatory/map-viewer` package; the demo route
-is a thin navigation/locale adapter. It is CSV-only; raster and Zarr adapters are not connected to it.
+is a thin navigation/locale adapter. It supports CSV charts and NetCDF4 rasters; Zarr is not connected.
 Charts share their current range and cursor. The collapsible dual-handle timeline spans all asset
 coverage and updates the view live; keyboard dates use locale formatting and calendar validation.
 Sampling settings, inclusive/exclusive coverage and explicit quality-column associations are
@@ -141,6 +141,29 @@ the active cube; changing sampling/quality settings rebuilds arrays but reuses p
 Leaving the viewer disposes arrays and releases its document cache. Quality codes remain raw:
 no quality filtering or scientific interpretation is silently applied. CSV downloads contain
 loaded samples, not an assertion that the selected period is complete.
+
+### Lazy NetCDF4
+
+`openNetCDF(source, options)` opens a NetCDF4/HDF5 session without materializing raster variables.
+`variables` exposes names, dimensions, shapes, attributes and native `chunks`; `coords` contains
+coordinate vectors. `readChunk(name, chunkIndices, signal?)` reads an aligned hyperslab, returns
+`{ origin, data }`, maps CF fill values to NaN, and applies packing. `data` is a labelled jax-backed
+array owned by the caller: dispose it after use. Partial edge chunks retain their actual shape.
+Native HDF5 chunk dimensions are preserved; contiguous files use one time cell and up to 256
+cells on other axes. Ambiguous dimension identities are rejected by the lazy reader.
+
+With `rangeRequests: true`, URL access runs in a browser worker using a bounded HTTP byte cache.
+It cancels an initial GET after reading Content-Length, then requires exact HTTP 206 block reads.
+There is no silent whole-file fallback. Disposing closes the HDF5 handle and unlinks its file;
+the viewer terminates the worker to cancel synchronous range reads. Without this option, a URL
+or supplied bytes use an in-memory file, suitable for Node with injected `h5wasm/node` and
+`scratchDir`. The existing `loadNetCDF` remains the eager API.
+
+The generic viewer caches jax chunks in its worker and draws chunk-aligned OpenLayers tiles,
+retaining reprojected tiles while panning/zooming. It inspects NetCDF metadata only when STAC's
+effective variable map is unusable, exposes a session-only asset metadata rewrite with visible
+warnings and JSON diffs, and never changes the published raw STAC. HOUR/YEAR selections are
+separate. No automatic spatial reduction or annual Finland-area series is performed.
 
 ## Functions
 

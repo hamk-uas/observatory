@@ -1,6 +1,64 @@
 import { mount } from '@vue/test-utils';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import TimeRangeTimeline from '../src/components/TimeRangeTimeline.vue';
+import YearTimeline from '../src/components/YearTimeline.vue';
+
+it('uses available raster years, selects midyear coordinates and steps across coverage gaps', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(YearTimeline, { props: { years: [2015, 2017, 2026], modelValue: '2017-07-02T12:00:00.000Z', showLegend: false } });
+  try {
+    expect(wrapper.findAll('.year-label').map(label => label.text())).toEqual(['2015', '2017', '2026']);
+    expect(wrapper.find('input:checked').element.value).toBe('2017-01-01T00:00:00.000Z');
+    expect(wrapper.find('.timeline-track').attributes('style')).toContain('--year-count: 3');
+    expect(wrapper.find('legend').exists()).toBe(false);
+    await wrapper.find('.year-next').trigger('click');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['2026-01-01T00:00:00.000Z']);
+    await wrapper.setProps({ modelValue: '2026-07-02T12:00:00.000Z' });
+    expect(wrapper.find('.year-next').attributes('disabled')).toBeDefined();
+    await wrapper.find('.year-prev').trigger('click');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['2017-01-01T00:00:00.000Z']);
+    await wrapper.find('input').setValue();
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['2015-01-01T00:00:00.000Z']);
+    await wrapper.setProps({ years: [2015], modelValue: '2015-01-01T00:00:00.000Z' });
+    expect(wrapper.find('.year-prev').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.year-next').attributes('disabled')).toBeDefined();
+  } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
+});
+
+it('combines the map tick and chart handles on one axis without coupling their selections', async () => {
+  const bounds = [Date.UTC(2020, 0, 1), Date.UTC(2024, 0, 1)] as const;
+  const mapBounds = [Date.UTC(2015, 0, 1), Date.UTC(2027, 0, 1)] as const;
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds, modelValue: bounds, mapBounds, mapTime: Date.UTC(2021, 6, 2), mapTimeLabel: '2021', 'onUpdate:mapTime': () => {} } });
+  try {
+    expect(wrapper.findAll('.timeline-track')).toHaveLength(1);
+    expect(wrapper.findAll('.chart-handle-icon .lucide-chart-no-axes-column-increasing')).toHaveLength(2);
+    expect(wrapper.find('.map-handle-icon .lucide-map').exists()).toBe(true);
+    expect(wrapper.findAll('.handle-date input')).toHaveLength(2);
+    expect(wrapper.findAll('.date-halo-text')).toHaveLength(2);
+    expect(wrapper.get('.handle-date input').attributes('data-blur-halo')).toBe('ignore');
+    expect(wrapper.findAll('.map-step .lucide-play[fill="currentColor"]')).toHaveLength(2);
+    expect(wrapper.find('.date-fields').exists()).toBe(false);
+    expect(wrapper.get('.range-start').attributes('min')).toBe(String(mapBounds[0]));
+    for (const year of [2015, 2026]) {
+      await wrapper.setProps({ mapTime: Date.UTC(year, 0, 1), mapTimeLabel: String(year) });
+      expect((wrapper.get('.map-time-label').element as HTMLElement).style.left).toBe((wrapper.get('.map-handle-icon').element as HTMLElement).style.left);
+      await wrapper.get('.map-time-handle').setValue(String(Date.UTC(year, 6, 1)));
+      expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(Date.UTC(year, 0, 1)));
+    }
+    await wrapper.get('.map-time-handle').setValue(String(Date.UTC(2010, 0, 1)));
+    expect(wrapper.emitted('update:mapTime')?.at(-1)).toEqual([mapBounds[0]]);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+    await wrapper.get('.map-time-handle').trigger('keydown', { key: 'ArrowRight' });
+    expect(wrapper.emitted('step-map-time')?.at(-1)).toEqual([1]);
+    await wrapper.get('.range-start').setValue(String(mapBounds[0]));
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([bounds]);
+    await wrapper.get('.date-end input').setValue('2022-12-31');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[bounds[0], Date.UTC(2023, 0, 1)]]);
+    await wrapper.setProps({ mapTime: undefined, mapBounds: undefined });
+    expect(wrapper.find('.map-time-tick').exists()).toBe(false);
+    expect(wrapper.findAll('input[type="range"]')).toHaveLength(2);
+  } finally { wrapper.unmount(); }
+});
 
 it('uses full data bounds, emits live handle changes and validates keyboard dates without a calendar', async () => {
   const minimum = Date.UTC(2020, 0, 1);
@@ -29,5 +87,42 @@ it('uses full data bounds, emits live handle changes and validates keyboard date
     expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([maximum - 86400000, maximum]);
     await handles[1]!.setValue(String(minimum));
     expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([minimum, minimum + 86400000]);
+  } finally { wrapper.unmount(); }
+});
+
+it('draws availability with one path and regroups dots into pills when resized', async () => {
+  let resized = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resized = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds: [0, 100], modelValue: [0, 100], mapBounds: [0, 100], mapTime: 0, mapTimes: [0, 1, 2, 50, 100] } });
+  try {
+    expect(wrapper.findAll('.raster-availability path')).toHaveLength(1);
+    expect(wrapper.get('.raster-availability path').attributes('d').match(/M/g)).toHaveLength(5);
+    Object.defineProperty(wrapper.get('.timeline-track').element, 'clientWidth', { configurable: true, value: 100 });
+    resized();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('.raster-availability path').attributes('d')).toBe('M0.000 6H2.000M50.000 6H50.000M100.000 6H100.000');
+    await wrapper.setProps({ mapTime: undefined });
+    expect(wrapper.find('.raster-availability').exists()).toBe(false);
+  } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
+});
+
+it('selects the nearest available date on dots and within pills without changing the chart range', async () => {
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds: [1000, 1100], modelValue: [1020, 1080], mapBounds: [1000, 1100], mapTime: 1000,
+    mapTimes: [1090, 1001, 1000, 1002, 1050, NaN, 500, 1200] } });
+  try {
+    vi.spyOn(wrapper.get('.timeline-track').element, 'getBoundingClientRect').mockReturnValue({ left: 200, width: 100 } as DOMRect);
+    const path = wrapper.get('.raster-availability path');
+    for (const [clientX, expected] of [[250, 1050], [201.8, 1002], [200.5, 1000], [197, 1000], [293, 1090]]) {
+      await path.trigger('click', { clientX });
+      expect(wrapper.emitted('update:mapTime')?.at(-1)).toEqual([expected]);
+    }
+    vi.spyOn(wrapper.get('.timeline-track').element, 'getBoundingClientRect').mockReturnValue({ left: 50, width: 200 } as DOMRect);
+    await path.trigger('click', { clientX: 53.6 });
+    expect(wrapper.emitted('update:mapTime')?.at(-1)).toEqual([1002]);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
   } finally { wrapper.unmount(); }
 });

@@ -2,7 +2,8 @@
 import { ChevronDown } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import { browserHref, isRecord } from '../catalog/display-fields';
-import { messages } from '../i18n';
+import { locale, messages } from '../i18n';
+import { formatNumber } from '@observatory/map-viewer/number-format';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 
 const props = withDefaults(defineProps<{ value: unknown; depth?: number; markdown?: boolean; allowMarkdown?: boolean; baseHref?: string }>(), { depth: 0, allowMarkdown: true });
@@ -46,6 +47,7 @@ function columnsOf(rows: readonly Record<string, unknown>[]): string[] {
 function scalarText(value: unknown): string {
   if (value === null) return 'null';
   if (value === '') return '∅';
+  if (typeof value === 'number' || typeof value === 'bigint') return formatNumber(value, locale);
   return String(value);
 }
 
@@ -58,7 +60,7 @@ const expanded = ref(false);
 const collapsible = total > COLLAPSED_ROWS;
 const visibleRows = computed(() => collapsible && !expanded.value ? rows.slice(0, COLLAPSED_ROWS) : rows);
 const visibleItems = computed(() => collapsible && !expanded.value ? items.slice(0, COLLAPSED_ROWS) : items);
-const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer : messages.browser.showAll).replace('{shown}', String(COLLAPSED_ROWS)).replace('{total}', String(total)));
+const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer : messages.browser.showAll).replace('{shown}', formatNumber(COLLAPSED_ROWS, locale)).replace('{total}', formatNumber(total, locale)));
 </script>
 
 <template>
@@ -75,7 +77,7 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ul>
   <ol v-else-if="kind === 'block-list'" start="0" class="value-list value-block-list" :class="{ single: total === 1 }">
-    <li v-for="(item, index) of visibleItems" :key="index" :data-index="index"><CatalogValue :value="item" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
+    <li v-for="(item, index) of visibleItems" :key="index" :data-index="formatNumber(index, locale)"><CatalogValue :value="item" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ol>
   <div v-else-if="kind === 'table'" class="value-table-wrap">
@@ -93,7 +95,7 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
     <button v-if="collapsible" type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button>
   </div>
   <ol v-else-if="kind === 'cards'" start="0" class="value-list value-cards" :class="{ single: total === 1 }">
-    <li v-for="(row, index) of visibleRows" :key="index" :data-index="index"><CatalogValue :value="row" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
+    <li v-for="(row, index) of visibleRows" :key="index" :data-index="formatNumber(index, locale)"><CatalogValue :value="row" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ol>
   <dl v-else class="value-object" :class="{ nested: depth > 0 }">

@@ -2,6 +2,7 @@
 import { computed, ref, useId } from 'vue';
 import { ChevronDown, ChevronRight, RotateCw } from '@lucide/vue';
 import { locale, messages } from '../i18n';
+import { createNumberFormatter } from '@observatory/map-viewer/number-format';
 import { useClampedText } from '../clamped-text';
 import type { AnnualSeriesState } from '../viewer/useAnnualCO2Series';
 
@@ -21,7 +22,7 @@ const {
 } = useClampedText(descriptionText);
 const hovered = ref<number>();
 const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear());
-const formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+const formatter = createNumberFormatter(locale, { maximumFractionDigits: 2 });
 const limit = computed(() => {
   const maximum = Math.max(1, ...props.series.values.filter(Number.isFinite).map(Math.abs));
   const step = 10 ** Math.floor(Math.log10(maximum));

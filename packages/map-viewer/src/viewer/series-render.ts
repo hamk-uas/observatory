@@ -1,5 +1,6 @@
 import type { TimeRange } from '../time-range';
 import type { ChartFrame, ChartSpec, PlotArea } from './series-protocol';
+import { createNumberFormatter } from '../number-format';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
 export interface SeriesSegment { time: Float64Array; values: ArrayLike<number> }
@@ -21,7 +22,7 @@ const TICK_FORMATS = {
 } as const satisfies Record<string, Intl.DateTimeFormatOptions>;
 type TickUnit = keyof typeof TICK_FORMATS;
 
-const formatters = new Map<string, Intl.DateTimeFormat | Intl.NumberFormat>();
+const formatters = new Map<string, Intl.DateTimeFormat | ReturnType<typeof createNumberFormatter>>();
 function dateFormat(locale: string, unit: TickUnit) {
   const key = `date:${locale}:${unit}`;
   let format = formatters.get(key) as Intl.DateTimeFormat | undefined;
@@ -30,8 +31,8 @@ function dateFormat(locale: string, unit: TickUnit) {
 }
 function numberFormat(locale: string) {
   const key = `number:${locale}`;
-  let format = formatters.get(key) as Intl.NumberFormat | undefined;
-  if (!format) formatters.set(key, format = new Intl.NumberFormat(locale, { maximumSignificantDigits: 6 }));
+  let format = formatters.get(key) as ReturnType<typeof createNumberFormatter> | undefined;
+  if (!format) formatters.set(key, format = createNumberFormatter(locale, { maximumSignificantDigits: 6 }));
   return format;
 }
 

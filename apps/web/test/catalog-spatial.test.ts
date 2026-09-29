@@ -32,6 +32,18 @@ it('keeps Finnish locations at the same Finland-wide frame', () => {
   }
 });
 
+it('honours an explicit map projection without changing the data footprint', () => {
+  const wide = spatialGeometries({ bbox: [14, 58, 32, 73] });
+  expect(spatialFrame(wide)).toEqual({ extent: [14, 58, 32, 73], projection: 'EPSG:4326' });
+  expect(spatialFrame(wide, 'EPSG:3067')).toEqual({ extent: [14, 58, 32, 73], projection: 'EPSG:3067' });
+  expect(wide[0]!.getExtent()).toEqual([14, 58, 32, 73]);
+  const local = spatialGeometries({ geometry: { type: 'Point', coordinates: [25, 61] } });
+  expect(spatialFrame(local, 'EPSG:4326')).toEqual({ extent: finlandExtent, projection: 'EPSG:4326' });
+  expect(spatialFrame(local, 'EPSG:3857').projection).toBe('EPSG:3857');
+  expect(spatialFrame([], 'EPSG:3067')).toEqual({ extent: finlandExtent, projection: 'EPSG:3067' });
+  expect(() => spatialFrame(wide, 'EPSG:999999')).toThrow('Unknown map projection');
+});
+
 it('prefers footprints over bounding boxes and reads multiple collection extents', () => {
   expect(spatialGeometries({ geometry: { type: 'Point', coordinates: [25, 61] }, bbox: [19, 59, 32, 70] })[0]!.getType()).toBe('Point');
   const shapes = spatialGeometries({ extent: { spatial: { bbox: [[-180, -90, 180, 90], [20, 60, 21, 61], [24, 62, 25, 63]] } } });

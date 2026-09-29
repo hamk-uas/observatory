@@ -152,9 +152,11 @@ export function mapGeometryKey(geometry: Geometry): string {
     Array.isArray(value) && typeof value[0] === 'number' ? value.slice(0, 2) : value);
 }
 
-export function spatialFrame(geometries: Geometry[]): { extent: Extent; projection: string } {
+export function spatialFrame(geometries: Geometry[], targetProjection?: string): { extent: Extent; projection: string } {
   const extent = createEmpty();
   for (const geometry of geometries) extend(extent, geometry.getExtent());
   const inFinland = containsExtent(finlandExtent, extent);
-  return { extent: inFinland ? [...finlandExtent] : extent, projection: inFinland ? 'EPSG:3067' : 'EPSG:4326' };
+  const selectedProjection = targetProjection === undefined ? (inFinland ? 'EPSG:3067' : 'EPSG:4326') : projection(targetProjection);
+  if (!selectedProjection) throw new Error(`Unknown map projection: ${targetProjection}. Register the projection before using it.`);
+  return { extent: inFinland ? [...finlandExtent] : extent, projection: selectedProjection };
 }

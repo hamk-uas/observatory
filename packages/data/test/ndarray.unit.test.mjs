@@ -281,7 +281,7 @@ before(async () => {
   scale(file.get('lat'), 'lat', 1);
   file.create_dataset({ name: 'lon', data: lon, dtype: '<d' });
   scale(file.get('lon'), 'lon', 2);
-  file.create_dataset({ name: 'flux', data: flux, shape: [1, 3, 4], dtype: '<f' });
+  file.create_dataset({ name: 'flux', data: flux, shape: [1, 3, 4], chunks: [1, 2, 3], dtype: '<f' });
   const fluxDataset = file.get('flux');
   fluxDataset.create_attribute('_FillValue', new Float32Array([FILL]), [1], '<f');
   fluxDataset.create_attribute('units', 'mol m-2 year-1');
@@ -300,6 +300,54 @@ function scale(dataset, name, dimid) {
   dataset.create_attribute('NAME', name);
   dataset.create_attribute('_Netcdf4Dimid', new Int32Array([dimid]), [1], '<i');
 }
+
+test('lazy NetCDF reads bounded hyperslabs with CF packing and disposes the file', async () => {
+  const { openNetCDF } = await import('../dist/ndarray.js');
+  const session = await openNetCDF(fixtureBytes, { h5, scratchDir: dir });
+  const variable = session.variables.get('flux');
+  assert.deepEqual(variable.dims, ['time', 'lat', 'lon']);
+  assert.deepEqual(variable.chunks, [1, 2, 3]);
+  assert.equal(variable.nativeChunks, true);
+  const chunk = await session.readChunk('flux', [0, 0, 0]);
+  assert.deepEqual(chunk.data.shape, [1, 2, 3]);
+  assert.deepEqual([...await chunk.data.toTypedArray()], [0, 1, 2, 10, NaN, 12]);
+  chunk.data.dispose();
+  const edge = await session.readChunk('flux', [0, 1, 1]);
+  assert.deepEqual(edge.data.shape, [1, 1, 1]);
+  assert.deepEqual([...await edge.data.toTypedArray()], [23]);
+  edge.data.dispose();
+  await assert.rejects(session.readChunk('flux', [1, 0, 0]), /Invalid/);
+  session.dispose(); session.dispose();
+  await assert.rejects(session.readChunk('flux', [0, 0, 0]), /disposed/);
+});
+
+test('NetCDF range reads cancel the initial body, cache blocks and reject full responses', async () => {
+  const { openNetCDF } = await import('../dist/ndarray.js');
+  const original = globalThis.XMLHttpRequest;
+  const calls = [];
+  const node = {};
+  let cancelled = 0;
+  let removed = 0;
+  let status = 206;
+  globalThis.XMLHttpRequest = class {
+    open(method, url, async) { assert.equal(method, 'GET'); assert.equal(async, false); }
+    setRequestHeader(name, value) { assert.equal(name, 'Range'); this.range = value; }
+    send() { calls.push(this.range); const [start, end] = this.range.slice(6).split('-').map(Number); this.status = status; this.response = new Uint8Array(end - start + 1).fill(start === 0 ? 7 : 8).buffer; }
+    getResponseHeader() { return null; }
+  };
+  const module = { ready: Promise.resolve({ FS: { createLazyFile() { return node; }, unlink() { removed++; } } }), Dataset: class {},
+    File: class { constructor() { assert.equal(node.contents.get(0), 7); assert.equal(node.contents.get(300000), 8); assert.equal(node.contents.get(1), 7); } keys() { return []; } attrs = {}; close() {} } };
+  const fetchImpl = async () => new Response(new ReadableStream({ cancel() { cancelled++; } }), { headers: { 'Content-Length': '600000' } });
+  try {
+    const session = await openNetCDF('https://example.org/range.nc', { h5: module, rangeRequests: true, fetch: fetchImpl });
+    assert.deepEqual(calls, ['bytes=0-262143', 'bytes=262144-524287']);
+    assert.equal(cancelled, 1);
+    session.dispose();
+    status = 200;
+    await assert.rejects(openNetCDF('https://example.org/full.nc', { h5: module, rangeRequests: true, fetch: fetchImpl }), /HTTP 206/);
+    assert.equal(removed, 2);
+  } finally { if (original === undefined) delete globalThis.XMLHttpRequest; else globalThis.XMLHttpRequest = original; }
+});
 
 test('loadNetCDF decodes variables, dims, coords and fill values', async () => {
   const dataset = await loadNetCDF(fixtureBytes, { h5, scratchDir: dir });

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ChevronDown, Play, X } from '@lucide/vue';
 import MapSelector from '../components/MapSelector';
 import { BlurHalo } from '@observatory/blur-halo/vue';
+import { createNumberFormatter } from '@observatory/map-viewer/number-format';
 import YearTimeline from '../components/YearTimeline.vue';
 import AnnualFluxChart from '../components/AnnualFluxChart.vue';
 import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
@@ -64,7 +65,7 @@ const overlays = computed<OverlayItem[]>(() => [
 ]);
 const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
 const legendClip = { above: `rgb(${clipColor.above.join(' ')})`, below: `rgb(${clipColor.below.join(' ')})` };
-const legendNumber = new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 });
+const legendNumber = createNumberFormatter(locale, { maximumSignificantDigits: 3 });
 const legendTicks = computed(() => {
   if (!grid.raster) return [];
   const [minimum, maximum] = grid.raster.range;

@@ -89,6 +89,60 @@ it('inserts worker frames, synchronizes drag zoom and cursors, and probes values
   expect(charts.every(chart => chart.disposed)).toBe(true);
 });
 
+it('shows a separate map-time line and icon without reloading the chart or moving its hover cursor', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts, render } = fakeClient();
+  const bounds = [0, 10000] as const;
+  const series = [layer('first')];
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds, mapTime: 2500 } });
+  try {
+    await flushPromises();
+    render();
+    await flushPromises();
+    const { plot } = renderChart(charts[0]!.spec!, []);
+    expect(Number(wrapper.get('.map-time-marker line').attributes('x1'))).toBeCloseTo(plot.left + plot.width / 4);
+    expect(wrapper.get('.map-time-marker line').attributes('stroke-dasharray')).toBe('5 4');
+    expect(wrapper.find('.map-time-marker .lucide-map').exists()).toBe(true);
+    charts[0]!.listener!({ ...renderChart(charts[0]!.spec!, []), samples: 1234567 });
+    await flushPromises();
+    expect(wrapper.get('output').text()).toContain('1\u202f234\u202f567 samples');
+    const updates = charts[0]!.updates;
+    await wrapper.setProps({ mapTime: 7500, cursorTime: 1000 });
+    await flushPromises();
+    expect(Number(wrapper.get('.map-time-marker line').attributes('x1'))).toBeCloseTo(plot.left + plot.width * 0.75);
+    expect(Number(wrapper.get('.cursor').attributes('x1'))).toBeCloseTo(plot.left + plot.width * 0.1);
+    expect(charts[0]!.updates).toBe(updates);
+    await wrapper.setProps({ mapTime: 10000 });
+    expect(wrapper.find('.map-time-marker line').exists()).toBe(false);
+    expect(wrapper.find('.map-time-marker .lucide-map').exists()).toBe(true);
+    expect(wrapper.find('.map-time-outside').exists()).toBe(true);
+    await wrapper.setProps({ mapTime: undefined });
+    expect(wrapper.find('.map-time-marker').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+it('formats unit labels and cursor readouts without merging raw unit scale identities', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts, render } = fakeClient();
+  const bounds = [0, 3600000] as const;
+  const series = [layer('first', 'mol m-2 year-1'), layer('second', 'mol / (m² year)')];
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds } });
+  try {
+    await flushPromises();
+    expect(charts[0]!.spec!.scales).toEqual([
+      { key: 'mol m-2 year-1', label: 'mol / (m² year)' },
+      { key: 'mol / (m² year)', label: 'mol / (m² year)' },
+    ]);
+    expect(wrapper.get('header').text()).toContain('mol / (m² year)');
+    expect(wrapper.findAll('.series-legend li').every(entry => entry.text().includes('mol / (m² year)'))).toBe(true);
+    render();
+    await wrapper.setProps({ cursorTime: 1000 });
+    await flushPromises();
+    expect(wrapper.get('output').text()).toContain('1.5 mol / (m² year)');
+    expect(series[0]!.definition.metadata?.unit).toBe('mol m-2 year-1');
+  } finally { wrapper.unmount(); }
+});
+
 it.each([false, true])('keeps legends below plots and only re-renders when the chart specification changes (dark %s)', async dark => {
   vi.stubGlobal('matchMedia', () => ({ matches: dark, addEventListener() {}, removeEventListener() {} }));
   const { client, charts } = fakeClient();

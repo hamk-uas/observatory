@@ -9,31 +9,75 @@ import { defaults as defaultInteractions } from 'ol/interaction/defaults';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
-import { transformExtent } from 'ol/proj';
+import { transform, transformExtent } from 'ol/proj';
 import { Circle, Fill, Stroke, Style } from 'ol/style';
 import { mapGeometryKey, spatialFrame, spatialGeometries } from '../catalog/spatial';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
 import './map-controls.css';
+import { createRasterTileQueue, createRasterTileSource, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
+import { useRasterInspection } from '../viewer/useRasterInspection';
+import { formatUnit } from '../units';
+import { createNumberFormatter } from '../number-format';
 
-const props = defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown }[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement }>();
-const emit = defineEmits<{ select: [keys: string[]] }>();
+const props = defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string }>();
+const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
 }
 
 const shapes = computed(() => [
-  ...spatialGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record) })),
-  ...(props.records ?? []).flatMap(entry => spatialGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record) }))),
+  ...spatialGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false })),
+  ...(props.records ?? []).flatMap(entry => spatialGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster }))),
 ]);
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
+const { tooltip, sample, position: tooltipPosition, hide: hideTooltip } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
+const number = computed(() => createNumberFormatter(props.locale ?? 'en', { maximumSignificantDigits: 6 }));
 let observer: IntersectionObserver | undefined;
 let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
 let attribution: Attribution | undefined;
 let attributionHalo: ReturnType<typeof mountAttribution> | undefined;
+const rasterCache = new globalThis.Map<string, TileLayer<ReturnType<typeof createRasterTileSource>>>();
+const activeRasters: TileLayer<ReturnType<typeof createRasterTileSource>>[] = [];
+const pendingRasterTiles = new WeakMap<ReturnType<typeof createRasterTileSource>, Set<unknown>>();
+const rasterQueue = createRasterTileQueue(() => map?.render());
+function reportRasterLoading() {
+  emit('loading', activeRasters.some(layer => {
+    const source = layer.getSource();
+    return source && (pendingRasterTiles.get(source)?.size ?? 0) > 0;
+  }));
+}
+function updateRasters() {
+  if (!map) return;
+  activeRasters.splice(0).forEach(layer => map!.removeLayer(layer));
+  for (const [order, display] of (props.rasters ?? []).entries()) {
+    const key = JSON.stringify([display.id, display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum]);
+    let layer = rasterCache.get(key);
+    if (!layer) {
+      try {
+        const source = createRasterTileSource(display, message => emit('raster-error', message));
+        const pending = new Set<unknown>();
+        pendingRasterTiles.set(source, pending);
+        source.on('tileloadstart', event => { pending.add(event.tile); reportRasterLoading(); });
+        source.on('tileloadend', event => { pending.delete(event.tile); reportRasterLoading(); });
+        source.on('tileloaderror', event => { pending.delete(event.tile); reportRasterLoading(); });
+        layer = new TileLayer({ source, className: 'netcdf-raster', cacheSize: 128 });
+      }
+      catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); continue; }
+    }
+    rasterCache.delete(key); rasterCache.set(key, layer);
+    map.getLayers().insertAt(1 + order, layer); activeRasters.push(layer);
+  }
+  reportRasterLoading();
+  for (const [key, layer] of rasterCache) {
+    if (rasterCache.size <= Math.max(8, activeRasters.length)) break;
+    if (activeRasters.includes(layer)) continue;
+    layer.getSource()?.dispose(); layer.dispose(); rasterCache.delete(key);
+  }
+}
 function placeAttribution() {
   if (!map || !attribution || !props.interactive) return;
   attributionHalo?.destroy();
@@ -66,15 +110,23 @@ function geometryAtPixel(pixel: number[]): string | undefined {
     ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5 });
 }
 
+function createView(projection: string) {
+  return new View({ projection, center: transform([25, 65], 'EPSG:4326', projection), zoom: 4, constrainResolution: true, maxZoom: 10,
+    resolutions: projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined });
+}
+
 function update() {
   if (!visible || !target.value || (!shapes.value.length && !props.interactive)) return;
+  let frame: ReturnType<typeof spatialFrame>;
+  try { frame = spatialFrame(shapes.value.map(shape => shape.geometry), props.projection); }
+  catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); return; }
   if (!map) {
     const basemap = createBlueMarbleSource();
     basemap.setTileGridForProjection('EPSG:3067', finlandTileGrid);
     attribution = new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' });
     map = new Map({
       target: target.value,
-      view: new View({ projection: 'EPSG:4326', center: [25, 65], zoom: 4, constrainResolution: true, maxZoom: 10 }),
+      view: createView(frame.projection),
       pixelRatio: 1,
       interactions: props.interactive ? defaultInteractions() : [],
       controls: [attribution],
@@ -84,12 +136,16 @@ function update() {
           source: vectors,
           className: 'catalog-footprints',
           renderOrder: (left, right) => Number(left.get('layerOrder')) - Number(right.get('layerOrder')),
-          style: feature => props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
+          style: feature => feature.get('raster') ? undefined
+            : props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
             : feature.get('collection') ? collectionStyle : normalStyle,
         }),
       ],
     });
+    map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
+    map.on('movestart', hideTooltip);
     placeAttribution();
+    updateRasters();
     map.on('singleclick', event => {
       const geometryKey = geometryAtPixel(event.pixel);
       if (geometryKey === undefined) return;
@@ -104,17 +160,16 @@ function update() {
   if (!map.getTarget()) map.setTarget(target.value);
   map.updateSize();
   if (!dirty) return;
-  if (!shapes.value.length) { vectors.clear(); dirty = false; return; }
-  const frame = spatialFrame(shapes.value.map(shape => shape.geometry));
   if (map.getView().getProjection().getCode() !== frame.projection) {
-    map.setView(new View({ projection: frame.projection, constrainResolution: true, maxZoom: 10,
-      resolutions: frame.projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined }));
+    map.setView(createView(frame.projection));
   }
+  if (!shapes.value.length) { vectors.clear(); dirty = false; return; }
   vectors.clear();
   vectors.addFeatures(shapes.value.map((shape, layerOrder) => new Feature({
     geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
     nodeKey: shape.key,
     collection: shape.collection,
+    raster: shape.raster,
     layerOrder,
     geometryKey: mapGeometryKey(shape.geometry),
   })));
@@ -125,6 +180,8 @@ function update() {
 }
 
 watch(() => props.selectedKeys, () => vectors.changed());
+watch(() => props.rasters, updateRasters);
+watch(() => props.projection, () => { dirty = true; update(); });
 watch(() => props.padding, () => { dirty = true; update(); });
 watch(() => props.attributionTarget, placeAttribution, { flush: 'post' });
 
@@ -150,17 +207,32 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   resize?.disconnect();
   attributionHalo?.destroy();
+  rasterCache.forEach(layer => { layer.getSource()?.dispose(); layer.dispose(); });
+  rasterCache.clear();
+  rasterQueue.dispose();
   map?.dispose();
+  map = undefined;
 });
 </script>
 
 <template>
   <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" />
+  <Teleport to="body">
+    <div v-if="sample" ref="tooltip" class="raster-tooltip" role="tooltip" :style="tooltipPosition">
+      <strong v-if="sample.raster.sourceTitle" class="raster-tooltip-source">{{ sample.raster.sourceTitle }}</strong>
+      <strong class="raster-tooltip-variable">{{ rasterVariableLabel(sample.raster.frame) }}</strong>
+      <span class="raster-tooltip-asset">{{ sample.raster.frame.asset.key }}</span>
+      <span class="raster-tooltip-value">{{ number.format(sample.value) }} <span>{{ formatUnit(sample.raster.frame.variable.attrs.units) }}</span></span>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .catalog-map { width: 100%; max-width: 24rem; height: 16rem; min-width: 0; overflow: hidden; border-radius: var(--radius-sm, 4px); background: #020615; }
 .interactive-map { max-width: none; height: 100%; border-radius: 0; }
+.raster-tooltip { position: fixed; z-index: 30; pointer-events: none; display: grid; gap: 0.2rem; box-sizing: border-box; width: max-content; max-width: min(17rem, calc(100vw - 16px)); padding: 0.55rem 0.7rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 4px; background: rgb(20 24 28 / 94%); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+.raster-tooltip-asset { font-size: 0.7rem; color: #cbd0d5; }
+.raster-tooltip-value { font-variant-numeric: tabular-nums; }
 .catalog-map :deep(.catalog-footprints) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 65%)); }
 .catalog-map :deep(.ol-attribution) { max-width: calc(100% - 1rem); background: rgb(2 6 21 / 75%); border-radius: 4px; }
 .catalog-map :deep(.ol-attribution button) { color: #d7f0c7; background: transparent; cursor: pointer; }
