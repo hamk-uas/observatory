@@ -97,7 +97,9 @@ it.each([
     expect(methodToggle.attributes('aria-expanded')).toBe('false');
     expect(timeToggle.text()).toContain('Time');
     expect(timeToggle.text()).toContain('2024');
-    expect(methodToggle.text()).toContain('National inventory');
+    expect(methodToggle.text()).toContain('JSBACH-HIMMELI CO2');
+    expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'jsbach-himmeli-co2');
+    expect(wrapper.find('.annual-chart').text()).toContain('calculated from JSBACH-HIMMELI CO2');
     expect(wrapper.find('.time-disclosure .selector-content').isVisible()).toBe(false);
     await timeToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe('true');
@@ -110,15 +112,23 @@ it.each([
     await methodToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
     expect(methodToggle.attributes('aria-expanded')).toBe('true');
-    expect(wrapper.findAll('.method-selector input')).toHaveLength(4);
-    for (const method of ['inventory', 'inverse-modeling', 'ai', 'upscaling']) {
+    expect(wrapper.findAll('.method-selector .method-option span').map(option => option.text())).toEqual(['National inventory', 'JSBACH-HIMMELI CO2']);
+    for (const method of ['inventory', 'jsbach-himmeli-co2']) {
       await wrapper.find(`.method-selector input[value="${method}"]`).setValue();
+      await flushPromises();
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', method);
+      const hasData = method === 'jsbach-himmeli-co2';
+      expect(wrapper.find('.annual-chart').exists()).toBe(hasData);
+      expect(wrapper.find('.color-legend').exists()).toBe(hasData);
+      expect(wrapper.find('.map-fade').exists()).toBe(hasData && !overlay);
+      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('raster')).toEqual(hasData ? expect.objectContaining({ variable: 'CO2_flux_net' }) : null);
+      expect(wrapper.find('.map').element).toBe(mapElement);
+      expect(wrapper.findAll('.method-selector input')).toHaveLength(2);
     }
-    expect(methodToggle.text()).not.toContain('Upscaling');
+    expect(methodToggle.text()).not.toContain('JSBACH-HIMMELI CO2');
     await wrapper.find('.method-selector input:checked').trigger('keydown', { key: 'Escape' });
     expect(methodToggle.attributes('aria-expanded')).toBe('false');
-    expect(methodToggle.text()).toContain('Upscaling');
+    expect(methodToggle.text()).toContain('JSBACH-HIMMELI CO2');
     expect(wrapper.find('.method-disclosure .selector-content').isVisible()).toBe(false);
     for (const thematic of thematics) {
       await router.push(`/data/${thematic.id}/`);
@@ -144,7 +154,10 @@ it.each([
       expect(panel.find('.panel-title .thematic-toggle').exists()).toBe(true);
       expect(wrapper.find('.theme-controller > .thematic-content.map-control-surface').exists()).toBe(true);
       expect(panel.find('.thematic-toggle').attributes('tabindex')).toBe('0');
-      expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'upscaling');
+      expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', thematic.id === 'national-carbon-balance' ? 'jsbach-himmeli-co2' : 'inventory');
+      expect(wrapper.findAll('.method-selector input').map(input => input.attributes('value'))).toEqual(thematic.id === 'national-carbon-balance'
+        ? ['inventory', 'jsbach-himmeli-co2']
+        : ['inventory', 'inverse-modeling', 'ai', 'upscaling']);
     }
     expect(wrapper.find('.arrow-next').attributes('disabled')).toBeDefined();
     await wrapper.find('.arrow-prev').trigger('click');

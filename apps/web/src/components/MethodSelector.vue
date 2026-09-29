@@ -5,7 +5,10 @@ import './map-controls.css';
 
 export type CarbonMethod = keyof typeof messages.methods;
 const selectedMethod = defineModel<CarbonMethod>({ required: true });
-withDefaults(defineProps<{ showLegend?: boolean }>(), { showLegend: true });
+withDefaults(defineProps<{ showLegend?: boolean; methods?: CarbonMethod[] }>(), {
+  showLegend: true,
+  methods: () => ['inventory', 'inverse-modeling', 'ai', 'upscaling'],
+});
 const groupName = useId();
 </script>
 
@@ -13,9 +16,9 @@ const groupName = useId();
   <fieldset class="method-selector map-control" :aria-label="messages.methodLabel" @keydown.stop>
     <legend v-if="showLegend">{{ messages.methodLabel }}</legend>
     <div class="method-options">
-      <label v-for="(label, method) in messages.methods" :key="method" class="method-option">
+      <label v-for="method in methods" :key="method" class="method-option">
         <input v-model="selectedMethod" class="map-radio" type="radio" :name="groupName" :value="method" />
-        <span>{{ label }}</span>
+        <span>{{ messages.methods[method] }}</span>
       </label>
     </div>
   </fieldset>

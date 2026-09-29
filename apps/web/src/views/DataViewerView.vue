@@ -29,7 +29,8 @@ const mapPadding = ref<number[]>();
 const thematicExpanded = ref(true);
 const thematicContentId = useId();
 const selectedDate = ref('2024-01-01T00:00:00.000Z');
-const selectedMethod = ref<CarbonMethod>('inventory');
+const nationalMethod = ref<CarbonMethod>('jsbach-himmeli-co2');
+const otherMethod = ref<CarbonMethod>('inventory');
 const desktopQuery = window.matchMedia('(min-width: 56.501rem)');
 const desktop = ref(desktopQuery.matches);
 const timeExpanded = ref(false);
@@ -51,7 +52,15 @@ const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear(
 const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id === route.params.thematicId));
 const activeThematic = computed(() => thematics[activeIndex.value]);
 const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
-const showGrid = computed(() => activeThematic.value?.id === 'national-carbon-balance');
+const isNationalBalance = computed(() => activeThematic.value?.id === 'national-carbon-balance');
+const showGrid = computed(() => isNationalBalance.value && nationalMethod.value === 'jsbach-himmeli-co2');
+const selectedMethod = computed({
+  get: () => isNationalBalance.value ? nationalMethod.value : otherMethod.value,
+  set: (method: CarbonMethod) => {
+    if (isNationalBalance.value) nationalMethod.value = method;
+    else otherMethod.value = method;
+  },
+});
 const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
@@ -235,7 +244,7 @@ onBeforeUnmount(() => {
     </template>
     <template #method>
         <MapSelector v-model:expanded="methodExpanded" class="method-disclosure" :label="messages.methodLabel" :value="messages.methods[selectedMethod]">
-          <MethodSelector v-model="selectedMethod" :show-legend="false" />
+          <MethodSelector v-model="selectedMethod" :show-legend="false" :methods="isNationalBalance ? ['inventory', 'jsbach-himmeli-co2'] : undefined" />
         </MapSelector>
     </template>
     <template #attribution><div ref="attributionTarget" class="map-attribution"></div></template>
