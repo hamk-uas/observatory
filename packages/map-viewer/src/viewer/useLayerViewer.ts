@@ -100,7 +100,11 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         if (!frame) { if (current === rasterGeneration) rasterErrors.value[layer.id] = `${layer.variable}: no coverage at the selected map time`; return; }
         rasterLayout(frame);
         if (!colorMaximum[layer.id]) {
-          if (frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
+          const href = features().find(feature => feature.id === layer.featureId)?.href;
+          const featureId = sessions.value.find(session => session.href === href)?.state.feature?.id;
+          if (featureId === 'jsbach-himmeli-co2-flux' && layer.variable === 'hourly::CO2_flux_net'
+            && frame.variable.attrs.units === 'mol(CO2) m-2(grid box) s-1') colorMaximum[layer.id] = 0.00001;
+          else if (frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
           else {
             const indices = frame.variable.dims.map((_, axis) => axis === frame.axes.time ? Math.floor(frame.timeIndex / frame.variable.chunks[axis]!) : 0);
             const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, indices);

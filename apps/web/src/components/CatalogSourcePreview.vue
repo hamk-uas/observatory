@@ -19,7 +19,7 @@ const state = useFeatureViewer(() => props.feature.href, () => requested, () => 
 const existing = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
 const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
 const variables = computed(() => state.variables.value.length ? state.variables.value : props.variables);
-watch(variables, values => {
+watch(state.variables, values => {
   if (!values.length) return;
   selected.value = selected.value.filter(name => values.some(variable => variable.name === name));
 }, { immediate: true });
@@ -62,7 +62,7 @@ function openViewer() {
 </script>
 
 <template>
-  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded auto-select-single @choose="selected = $event">
+  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event">
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="viewer-actions">

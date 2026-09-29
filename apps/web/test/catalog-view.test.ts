@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
+import CatalogSourcePreview from '../src/components/CatalogSourcePreview.vue';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
 import { createDataWorkspace } from '../src/viewer/data-workspace';
 
@@ -224,7 +225,7 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
   } finally { connection.close(); wrapper.unmount(); }
 });
 
-it('defaults a sole visible raster variable per aggregation while retaining explicit deselection', async () => {
+it.each(['hourly', 'yearly'])('hands off only %s and restores its aggregation while retaining explicit deselection', async group => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const workerRequests = vi.fn();
   vi.stubGlobal('Worker', class { addEventListener() {} postMessage = workerRequests; terminate() {} });
@@ -241,6 +242,12 @@ it('defaults a sole visible raster variable per aggregation while retaining expl
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/?node=grouped');
   const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const viewer = createDataWorkspace();
+  const connection = connectWorkspaceChannel({
+    channel: new BroadcastChannel(`observatory:${sessionStorage.getItem('observatory-workspace')}`), role: 'viewer', query: () => viewer.viewer.value,
+    peer: () => {}, notify: () => {}, navigate: async () => {},
+    add: async (path, variables) => { viewer.add(path, variables); },
+  });
   try {
     await vi.waitFor(() => expect(wrapper.find('.aggregation select').exists()).toBe(true));
     const selection = () => wrapper.get('.variables summary').text();
@@ -252,18 +259,32 @@ it('defaults a sole visible raster variable per aggregation while retaining expl
     expect(wrapper.get('.view-data').attributes('disabled')).toBeUndefined();
     await wrapper.get('.aggregation select').setValue('hourly');
     expect(checked()).toBe(true);
-    expect(selection()).toContain('(2/2)');
-    await wrapper.get('.variable-option input').setValue(false);
     expect(selection()).toContain('(1/2)');
+    await wrapper.get('.variable-option input').setValue(false);
+    expect(selection()).toContain('(0/2)');
+    expect(wrapper.get('.view-data').attributes('disabled')).toBeDefined();
     await wrapper.get('.aggregation select').setValue('yearly');
     expect(checked()).toBe(true);
     await wrapper.get('.aggregation select').setValue('hourly');
     expect(checked()).toBe(false);
-    expect(selection()).toContain('(1/2)');
+    expect(selection()).toContain('(0/2)');
     await wrapper.get('.variable-option input').setValue(true);
-    expect(selection()).toContain('(2/2)');
+    expect(selection()).toContain('(1/2)');
+    await wrapper.get('.aggregation select').setValue(group);
+    await vi.waitFor(() => expect((wrapper.getComponent(CatalogSourcePreview).vm as unknown as { workspace: ReturnType<typeof createDataWorkspace> }).workspace.peerConnected.value).toBe(true));
+    await wrapper.get('.add-to-view').trigger('click');
+    await vi.waitFor(() => expect(wrapper.get('.add-to-view').text()).toBe('Added to view'));
+    expect(viewer.selection.value.layers.map(layer => layer.variable)).toEqual([`${group}::flux`]);
+    await router.replace({ query: { node: '' } });
+    await flushPromises();
+    await router.replace({ query: { node: 'grouped' } });
+    await vi.waitFor(() => expect(wrapper.find('.aggregation select').exists()).toBe(true));
+    expect((wrapper.get('.aggregation select').element as HTMLSelectElement).value).toBe(group);
+    expect(checked()).toBe(true);
+    expect(selection()).toContain('(1/2)');
+    expect(wrapper.get('.add-to-view').text()).toBe('Added to view');
     expect(workerRequests).not.toHaveBeenCalled();
-  } finally { wrapper.unmount(); }
+  } finally { connection.close(); wrapper.unmount(); }
 });
 
 it('warns when a compact bookmark matches duplicate IDs', async () => {

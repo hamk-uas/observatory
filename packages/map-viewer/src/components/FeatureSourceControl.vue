@@ -14,12 +14,19 @@ const emit = defineEmits<{ back: []; choose: [names: string[]] }>();
 const expanded = defineModel<boolean>('expanded', { default: false });
 const settingsOpen = ref(false);
 const aggregation = ref('');
-watch(() => props.viewer.raster, raster => { aggregation.value = raster?.groups[0]?.id ?? ''; }, { immediate: true });
+watch(() => props.viewer.raster, raster => {
+  aggregation.value = raster?.groups.find(group => group.variables.some(variable => props.viewer.selected.includes(variable.name)))?.id ?? raster?.groups[0]?.id ?? '';
+}, { immediate: true });
 const visibleVariables = computed(() => props.viewer.raster?.groups.find(group => group.id === aggregation.value)?.variables ?? props.viewer.variables);
 const deselected = new Set<string>();
 watch([visibleVariables, () => props.autoSelectSingle], ([values, enabled]) => {
+  if (!enabled) return;
+  const selected = props.viewer.raster && values.length
+    ? props.viewer.selected.filter(name => values.some(variable => variable.name === name))
+    : [...props.viewer.selected];
   const name = values.length === 1 ? values[0]!.name : undefined;
-  if (enabled && name && !deselected.has(name) && !props.viewer.selected.includes(name)) emit('choose', [...props.viewer.selected, name]);
+  if (name && !deselected.has(name) && !selected.includes(name)) selected.push(name);
+  if (selected.length !== props.viewer.selected.length || selected.some((value, index) => value !== props.viewer.selected[index])) emit('choose', selected);
 }, { immediate: true });
 const selectedVariables = computed(() => props.viewer.variables.filter(variable => props.viewer.selected.includes(variable.name)));
 const timezoneWarning = computed(() => props.viewer.warnings.find(message => message.includes('UTC is assumed')));

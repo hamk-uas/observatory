@@ -29,6 +29,33 @@ const info: NetCDFInfo = {
 };
 
 describe('NetCDF metadata compatibility', () => {
+  it.each([
+    { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.00001 },
+    { id: 'other', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.0000011 },
+    { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'gC m-2 hr-1', maximum: 0.0000011 },
+    { id: 'jsbach-himmeli-co2-flux', group: 'yearly', units: 'mol m-2 year-1', maximum: 15 },
+  ])('sets a stable scale for $id $group in $units and preserves manual overrides', async ({ id, group, units, maximum }) => {
+    const native: NetCDFInfo = { ...info, variables: [{ ...info.variables[0]!, name: 'CO2_flux_net', attrs: { units } }] };
+    const feature = new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/scale.json', properties: {}, assets: {
+      [`2020-${group}`]: { href: '2020.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z', ...cubeMetadata(native) },
+    } }));
+    const client = { open: vi.fn(async () => native), chunk: vi.fn(async () => ({ values: new Float64Array([NaN, 0.0000001, -0.0000004, 0.0000011]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() };
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
+    const scope = effectScope();
+    try {
+      const viewer = scope.run(() => useLayerViewer(() => [{ id: 'a', href: feature.href }], () => [{ id: 'b', featureId: 'a', variable: `${group}::CO2_flux_net` }], href => href, source))!;
+      await vi.waitFor(() => expect(viewer.rasters.value[0]?.maximum).toBe(maximum));
+      viewer.stepMapTime(1);
+      await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(1));
+      expect(viewer.rasters.value[0]!.maximum).toBe(maximum);
+      viewer.colorMaximum.b = 0.00002;
+      viewer.stepMapTime(-1);
+      await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(0));
+      expect(viewer.rasters.value[0]!.maximum).toBe(0.00002);
+    } finally { scope.stop(); }
+  });
   it('uses the combined raster-only timeline and steps across gaps between subannual assets', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -123,6 +150,51 @@ describe('NetCDF metadata compatibility', () => {
       expect(native.coords[1]!.attrs).toEqual({});
       expect(JSON.stringify(feature.stac.raw)).toBe(before);
     } finally { scope.stop(); warn.mockRestore(); }
+  });
+  it('prepopulates JSBACH hourly availability from the inspected cadence without opening other years', async () => {
+    const native = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, attrs: { units: 'hours since 2019-01-01 00:40:00' } } : coord) };
+    const later = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: new Float64Array([0, 2]), attrs: { units: 'hours since 2020-01-01 00:40:00' } } : coord) };
+    const feature = new DataFeature(new STACFeature({ id: 'jsbach-himmeli-co2-flux', sourceHref: 'https://example.org/item.json', properties: {}, assets: Object.fromEntries([2019, 2020, 2021].map(year => [`${year}-hourly`, {
+      href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(native),
+    }])) }));
+    const before = JSON.stringify(feature.stac.raw);
+    const client = { open: vi.fn(async (href: string) => href.endsWith('2020.nc') ? later : native), chunk: vi.fn(), dispose: vi.fn() };
+    const report = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const source = await inspectNetCDFFeature(feature, href => href, client, report);
+      expect(client.open).toHaveBeenCalledExactlyOnceWith('https://example.org/2019.nc');
+      expect(client.chunk).not.toHaveBeenCalled();
+      const assets = source.groups[0]!.assets;
+      expect(assets[0]!.times).toEqual([Date.UTC(2019, 0, 1, 0, 40), Date.UTC(2019, 0, 1, 1, 40)]);
+      expect(assets[1]!.times).toHaveLength(8784);
+      expect(assets[1]!.times).toContain(Date.UTC(2020, 1, 29, 12, 40));
+      expect(assets[1]!.times?.at(-1)).toBe(Date.UTC(2020, 11, 31, 23, 40));
+      expect(assets[2]!.times).toHaveLength(8760);
+      expect(source.rewrittenAssets['2020-hourly']).toMatchObject({ 'cube:dimensions': { time: { step: 'PT1H', extent: ['2020-01-01T00:40:00.000Z', '2020-12-31T23:40:00.000Z'] } } });
+      expect(report).toHaveBeenCalledOnce();
+      expect(source.rewrites[0]!.message).toContain('Emergency STAC metadata fix');
+      expect(source.rewrites[0]!.diff).toContain('PT1H');
+      await source.open(assets[1]!);
+      expect(assets[1]!.times).toEqual([Date.UTC(2020, 0, 1, 0, 40), Date.UTC(2020, 0, 1, 2, 40)]);
+      expect(JSON.stringify(feature.stac.raw)).toBe(before);
+    } finally { warn.mockRestore(); }
+  });
+  it.each([
+    { id: 'other-hourly-dataset', values: [0, 1] },
+    { id: 'jsbach-himmeli-co2-flux', values: [0, 1, 3] },
+    { id: 'jsbach-himmeli-co2-flux', values: [0, 2, 4] },
+  ])('does not infer hourly availability for $id with reference coordinates $values', async ({ id, values }) => {
+    const native = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: new Float64Array(values) } : coord) };
+    const feature = new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/item.json', properties: {}, assets: Object.fromEntries([2020, 2021].map(year => [`${year}-hourly`, {
+      href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(native),
+    }])) }));
+    const client = { open: vi.fn(async () => native), chunk: vi.fn(), dispose: vi.fn() };
+    const report = vi.fn();
+    const source = await inspectNetCDFFeature(feature, href => href, client, report);
+    expect(source.groups[0]!.assets[1]!.times).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+    if (id === 'other-hourly-dataset') expect(client.open).not.toHaveBeenCalled();
   });
   it('recovers invalid annual coverage from CF bounds before listing years without changing published STAC', async () => {
     const annual: NetCDFInfo = { coords: [{ name: 'time', dim: 'time', values: new Float64Array([182.5]), attrs: { units: 'days since 2018-01-01', bounds: 'time_bnds' } }, ...info.coords.slice(1)],

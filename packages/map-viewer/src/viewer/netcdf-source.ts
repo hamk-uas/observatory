@@ -216,6 +216,39 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
         'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal') },
     }));
   }
+  const hourly = groups.get('hourly');
+  if (feature.id === 'jsbach-himmeli-co2-flux' && hourly?.assets.length) {
+    const first = hourly.assets[0]!;
+    await open(first);
+    const nativeTimes = first.times ?? [];
+    const hour = 3600000;
+    if (nativeTimes.length > 1 && nativeTimes.every((time, index) => index === 0 || time - nativeTimes[index - 1]! === hour)) {
+      const offset = ((nativeTimes[0]! % hour) + hour) % hour;
+      const beforeAssets: Record<string, unknown> = {};
+      const afterAssets: Record<string, unknown> = {};
+      for (const asset of hourly.assets) {
+        if (asset.times || !Number.isFinite(asset.start) || !Number.isFinite(asset.end) || asset.end <= asset.start || asset.end - asset.start > 366 * 86400000) continue;
+        const start = Math.ceil((asset.start - offset) / hour) * hour + offset;
+        const count = Math.max(0, Math.ceil((asset.end - start) / hour));
+        if (!count) continue;
+        asset.times = Array.from({ length: count }, (_, index) => start + index * hour);
+        const dimensions = record(asset.metadata['cube:dimensions']) ?? {};
+        const temporal = Object.keys(dimensions).find(name => record(dimensions[name])?.type === 'temporal') ?? 'time';
+        const metadata = { 'cube:dimensions': { ...dimensions, [temporal]: { ...record(dimensions[temporal]), type: 'temporal',
+          extent: [new Date(start).toISOString(), new Date(asset.times.at(-1)!).toISOString()], step: 'PT1H' } } };
+        asset.metadata = { ...asset.metadata, ...metadata };
+        beforeAssets[asset.key] = rewrittenAssets[asset.key] ?? originalAssets[asset.key];
+        afterAssets[asset.key] = { ...record(beforeAssets[asset.key]), ...metadata };
+        rewrittenAssets[asset.key] = afterAssets[asset.key];
+      }
+      if (Object.keys(afterAssets).length) {
+        const rewrite = { asset: 'hourly', message: `Emergency STAC metadata fix for this viewer session: JSBACH-HIMMELI hourly availability is inferred for unopened yearly files from their declared coverage and the regular one-hour cadence and timestamp offset in ${first.key}. All hourly markers are available immediately, including leap days. This dataset-specific assumption does not verify missing frames in unopened files. Native frame timestamps replace inferred availability when a file is used. No additional yearly files were opened for this repair; published STAC, data and units are unchanged.`,
+          diff: createPatch('item.json (hourly availability excerpt)', JSON.stringify({ assets: beforeAssets }, null, 2) + '\n', JSON.stringify({ assets: afterAssets }, null, 2) + '\n') };
+        rewrites.push(rewrite); report(rewrite);
+        console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
+      }
+    }
+  }
   const ordered = [...groups.values()].sort((left, right) => Number(right.id === 'yearly') - Number(left.id === 'yearly'));
   function resolveSelection(selection: string) {
     if (!cifMonthly) return selection;
