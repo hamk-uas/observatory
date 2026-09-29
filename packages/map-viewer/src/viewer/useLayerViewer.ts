@@ -6,8 +6,9 @@ import { groupLayerCharts, type ChartLayer, type ViewerFeature, type ViewerLayer
 import { clampRange, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
 
-export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: (href: string) => string, source: FeatureSource = createFeatureSource()) {
+export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: (href: string) => string, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => []) {
   const series = createSeriesClient();
+  const visibleLayers = computed(() => layers().filter(layer => !hidden().includes(layer.id)));
   const createState = (entry: ViewerFeature) => {
     const requested = computed(() => {
       const aliases = new Set(features().filter(feature => feature.href === entry.href).map(feature => feature.id));
@@ -62,13 +63,14 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     }
   }, { deep: true });
   const chartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
+    if (hidden().includes(layer.id)) return [];
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
     return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
   }));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
-  const rasterLayers = computed(() => layers().flatMap(layer => {
+  const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     return state?.raster && state.variables.some(variable => variable.name === layer.variable) ? [{ ...layer, source: state.raster, sourceTitle: state.title }] : [];
@@ -112,7 +114,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     rasters.value = next.filter((value): value is RasterDisplay => !!value);
     rasterLoading.value = false;
   }, { immediate: true });
-  const rasterDisplays = computed(() => rasters.value.map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum })));
+  const rasterDisplays = computed(() => rasters.value.filter(raster => !hidden().includes(raster.id)).map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum })));
   const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
   function stepMapTime(direction: number) {
     const frame = [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
@@ -124,10 +126,11 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     mapTime.value = next ?? (direction > 0 ? frame.asset.end : frame.asset.start - 1);
   }
   const mapRecords = computed(() => layers().flatMap((layer, order) => {
+    if (hidden().includes(layer.id)) return [];
     const entry = features().find(feature => feature.id === layer.featureId);
     const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
     return feature ? [{ key: layer.id, record: feature.stac.raw, order, raster: rasterLayers.value.some(raster => raster.id === layer.id) }] : [];
   }));
   onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime };
+  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime };
 }

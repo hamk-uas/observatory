@@ -3,6 +3,8 @@ import { groupLayerCharts, reorderLayers, type ChartLayer } from '../src/viewer/
 import { flushPromises, mount } from '@vue/test-utils';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
+import { DataFeature, STACFeature } from '@observatory/data';
+import { createFeatureSource } from '../src/viewer/feature-source';
 
 vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '<div />' } }));
 afterEach(() => vi.unstubAllGlobals());
@@ -53,6 +55,26 @@ it('expands like other map controls, retaining row reordering, removal and Escap
   } finally { wrapper.unmount(); }
 });
 
+it('toggles layer visibility without removing, reordering or dragging the row', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const layers = [layer('b', 'a'), layer('d', 'c')];
+  const wrapper = mount(ViewerLayers, { props: { layers, sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
+  try {
+    await wrapper.get('.selector-toggle').trigger('click');
+    const checkbox = wrapper.get('[data-layer-id="b"] input[type="checkbox"]');
+    expect((checkbox.element as HTMLInputElement).checked).toBe(true);
+    checkbox.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(wrapper.find('.is-dragging').exists()).toBe(false);
+    await checkbox.setValue(false);
+    expect(wrapper.emitted('update:hidden')).toEqual([[['b']]]);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    await wrapper.setProps({ hidden: ['b'] });
+    await checkbox.setValue(true);
+    expect(wrapper.emitted('update:hidden')?.[1]).toEqual([[]]);
+    expect(wrapper.findAll('[data-layer-id]')).toHaveLength(2);
+  } finally { wrapper.unmount(); }
+});
+
 it.each([
   { from: 'b', to: 'e', after: true, expected: ['d', 'e', 'b'] },
   { from: 'e', to: 'b', after: false, expected: ['e', 'b', 'd'] },
@@ -81,6 +103,30 @@ it.each([
   }
 });
 
+it('shows sampling blockers and annual assumptions without expanding Layers', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const feature = new DataFeature(new STACFeature({ id: 'annual', sourceHref: 'https://example.org/annual.json', properties: { start_datetime: '2019-01-01T00:00:00Z', end_datetime: '2025-12-31T23:59:59Z' }, assets: { annual: { href: 'annual.csv', type: 'text/csv', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({ key: 'annual', document: { header: ['time', 'flux'], rows: [] }, loadDocument: vi.fn(), variables: [{ name: 'flux' }],
+    sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 0 }, warnings: ['Annual CSV sampling inferred from year-only labels.'] });
+  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href, catalogHref: '/catalog/?node=annual' }], layers: [{ id: 'b', featureId: 'a', variable: 'flux' }], source }, global: { stubs: { CatalogMap: true } } });
+  try {
+    await vi.waitFor(() => expect(wrapper.get('.source-notice[role="alert"]').text()).toContain('Data loading blocked'));
+    expect(wrapper.get('.source-notice').text()).toContain('Annual CSV sampling inferred');
+    expect(wrapper.get('.source-notice a').attributes('href')).toBe('/catalog/?node=annual');
+    expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('false');
+    await wrapper.get('button[aria-label="Close warnings"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.viewer-notices').exists()).toBe(false);
+    expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('notices');
+    await wrapper.setProps({ features: [{ id: 'a', href: 'https://example.org/another.json', catalogHref: '/catalog/?node=another' }] });
+    await vi.waitFor(() => expect(wrapper.find('.viewer-notices').exists()).toBe(true));
+    expect(wrapper.get('.source-notice a').attributes('href')).toBe('/catalog/?node=another');
+  } finally { wrapper.unmount(); }
+});
+
 it.each([true, false])('docks Layers in the outer-right control region with desktop=%s', async desktop => {
   vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -91,6 +137,7 @@ it.each([true, false])('docks Layers in the outer-right control region with desk
     expect(control.element.closest('.overlay-item')?.getAttribute('data-kind')).toBe('control');
     expect(wrapper.find('.overlay-below .viewer-layers').exists()).toBe(false);
     expect(wrapper.find('.overlay-charts-right .viewer-layers').exists()).toBe(false);
+    expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').find((item: { id: string }) => item.id === 'time').grow).toBe(desktop);
     expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('source');
     expect(wrapper.find('.source-control').exists()).toBe(false);
     expect(wrapper.find('.sources select').exists()).toBe(false);

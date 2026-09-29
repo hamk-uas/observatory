@@ -1,10 +1,10 @@
 import type { TimeRange } from '../time-range';
-import type { ChartFrame, ChartSpec, PlotArea } from './series-protocol';
+import type { ChartColumn, ChartFrame, ChartSpec, PlotArea } from './series-protocol';
 import { createNumberFormatter } from '../number-format';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
 export interface SeriesSegment { time: Float64Array; values: ArrayLike<number> }
-export interface RenderLayer { id: string; color: string; scale: string; segments: readonly SeriesSegment[] }
+export interface RenderLayer { id: string; color: string; scale: string; segments: readonly SeriesSegment[]; annual?: boolean }
 export interface ScaleDomain { key: string; min: number; max: number; step: number }
 
 const AXIS_WIDTH = 56;
@@ -175,20 +175,28 @@ export function linePath(layer: RenderLayer, range: TimeRange, area: PlotArea, s
 /** Renders a complete chart as SVG markup; all text is escaped and numbers are formatted here. */
 export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): ChartFrame {
   const area = plotArea(spec);
-  const range = spec.range;
+  const annualLayers = layers.filter(layer => layer.annual);
+  const annualOnly = layers.length > 0 && annualLayers.length === layers.length;
+  const padding = Math.min(183 * DAY, (spec.range[1] - spec.range[0]) / 2);
+  const range: TimeRange = annualOnly ? [spec.range[0] - padding, spec.range[1]] : spec.range;
   const bottom = area.top + area.height;
   const right = area.left + area.width;
   const extents = new Map(spec.scales.map(scale => [scale.key, [Infinity, -Infinity]]));
   let samples = 0;
   for (const layer of layers) {
-    const [minimum, maximum, count] = visibleExtent(layer, range);
+    const [minimum, maximum, count] = visibleExtent(layer, spec.range);
     const extent = extents.get(layer.scale);
-    if (extent) { extent[0] = Math.min(extent[0]!, minimum); extent[1] = Math.max(extent[1]!, maximum); }
+    const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
+    if (extent) { extent[0] = Math.min(extent[0]!, layer.annual && Number.isFinite(limit) ? -limit : minimum); extent[1] = Math.max(extent[1]!, layer.annual && Number.isFinite(limit) ? limit : maximum); }
     samples = Math.max(samples, count);
   }
   const scales = spec.scales.map(scale => scaleDomain(scale.key, extents.get(scale.key)![0]!, extents.get(scale.key)![1]!, area.height));
   const numbers = numberFormat(spec.locale);
-  const { ticks, unit } = timeTicks(range, area.width);
+  const tickInfo = timeTicks(range, area.width);
+  const annualTimes = annualOnly ? [...new Set(annualLayers.flatMap(layer => layer.segments.flatMap(({ time }) => Array.from(time.subarray(lowerBound(time, spec.range[0]), lowerBound(time, spec.range[1]))))))].sort((left, right) => left - right) : [];
+  const tickStep = Math.max(1, Math.ceil(annualTimes.length / Math.max(1, Math.floor(area.width / 60))));
+  const annualTicks = annualTimes.filter((_, index) => index === 0 || index === annualTimes.length - 1 || (index % tickStep === 0 && index < annualTimes.length - Math.ceil(tickStep / 2)));
+  const { ticks, unit } = annualOnly ? { ticks: annualTicks, unit: 'year' as const } : tickInfo;
   const dates = dateFormat(spec.locale, unit);
   const kx = area.width / (range[1] - range[0]);
   const grid: string[] = [];
@@ -213,12 +221,39 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
       text.push(`<text class="axis-label" transform="translate(${labelX} ${area.top + area.height / 2}) rotate(-90)" text-anchor="middle">${escapeMarkup(spec.scales[index]!.label)}</text>`);
     }
   });
+  const columns: ChartColumn[] = [];
   const lines = layers.map(layer => {
     const scale = scales.find(candidate => candidate.key === layer.scale);
+    if (scale && layer.annual) {
+      const ky = area.height / (scale.max - scale.min);
+      const zero = bottom + scale.min * ky;
+      const groupIndex = annualLayers.indexOf(layer);
+      return layer.segments.flatMap(({ time, values }) => {
+        const bars: string[] = [];
+        for (let index = lowerBound(time, spec.range[0]), end = lowerBound(time, spec.range[1]); index < end; index++) {
+          const value = values[index]!;
+          if (!Number.isFinite(value)) continue;
+          const instant = time[index]!;
+          const next = new Date(instant);
+          next.setUTCFullYear(next.getUTCFullYear() + 1);
+          const slot = Math.min(40, (next.getTime() - instant) * kx * 0.7) / annualLayers.length;
+          const width = Math.max(0.5, slot * 0.8);
+          const center = area.left + (instant - range[0]) * kx + (groupIndex - (annualLayers.length - 1) / 2) * slot;
+          const x = Math.max(area.left, center - width / 2);
+          const clippedWidth = Math.min(right, center + width / 2) - x;
+          if (clippedWidth <= 0) continue;
+          const y = bottom - (value - scale.min) * ky;
+          const column = { layer: layer.id, time: instant, value, x, y: Math.min(zero, y), width: clippedWidth, height: Math.max(1, Math.abs(y - zero)) };
+          columns.push(column);
+          bars.push(`<rect class="series-column" x="${column.x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(layer.color)}"/>`);
+        }
+        return bars;
+      }).join('');
+    }
     const d = scale ? linePath(layer, range, area, scale) : '';
     return d ? `<path class="series" fill="none" stroke="${safeColor(layer.color)}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" d="${d}"/>` : '';
   });
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`
     + `<path class="grid" fill="none" d="${grid.join('')}"/>${text.join('')}${lines.join('')}</svg>`;
-  return { svg, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })) };
+  return { svg, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns };
 }

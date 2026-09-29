@@ -1,4 +1,4 @@
-import { parseCSVTimestamp as timestamp, readCSVDocument, yieldToEventLoop, type CSVDocument, type CSVSampling } from '../csv.js';
+import { csvSampleIndex, csvSampleTime, parseCSVTimestamp as timestamp, readCSVDocument, yieldToEventLoop, type CSVDocument, type CSVSampling } from '../csv.js';
 import { createDataArray } from './data-array.js';
 import type { ChunkDecoder, ChunkVariable } from './chunked.js';
 import type { NdAttributes, NdCoordinate } from './types.js';
@@ -22,8 +22,9 @@ export function createCSVDecoder(options: CSVDecoderOptions): ChunkDecoder {
     const sampling = { ...options.sampling };
     const maxSamples = options.maxSamples ?? 1_000_000;
     const maxBytes = options.maxBytes ?? 32 * 1024 * 1024;
-    if (!sampling.startColumn || !Number.isSafeInteger(sampling.periodMilliseconds) || sampling.periodMilliseconds <= 0) throw new Error('Sampling requires a start column and a positive integer period');
-    if (!['iso8601', 'yyyyMMddHHmm'].includes(sampling.timestampFormat)) throw new Error('Unsupported timestamp format');
+    if (!sampling.startColumn || (sampling.calendarStep !== 'P1Y' && (!Number.isSafeInteger(sampling.periodMilliseconds) || sampling.periodMilliseconds <= 0))) throw new Error('Sampling requires a start column and a positive integer period or calendar step P1Y');
+    if (!['iso8601', 'yyyyMMddHHmm', 'yyyy'].includes(sampling.timestampFormat)) throw new Error('Unsupported timestamp format');
+    if (sampling.timestampFormat === 'yyyy' && (sampling.calendarStep !== 'P1Y' || (sampling.timezoneOffsetMinutes ?? 0) !== 0)) throw new Error('Year labels require calendar-year sampling in UTC');
     if (sampling.timezoneOffsetMinutes !== undefined && (!Number.isInteger(sampling.timezoneOffsetMinutes) || Math.abs(sampling.timezoneOffsetMinutes) > 14 * 60)) throw new Error('Invalid timezoneOffsetMinutes');
     if (!Number.isSafeInteger(maxSamples) || maxSamples < 1 || !Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('Invalid CSV resource limits');
     const variables = new Map(options.variables.map(variable => [variable.name, variable]));
@@ -36,7 +37,7 @@ export function createCSVDecoder(options: CSVDecoderOptions): ChunkDecoder {
     };
     return {
         async open(source, context) {
-            const count = (source.end - source.start) / sampling.periodMilliseconds;
+            const count = csvSampleIndex(source.end, source.start, sampling);
             if (!Number.isSafeInteger(count) || count < 1 || count > maxSamples) throw new Error(`Invalid sample count for ${source.id}`);
             const document = options.document ?? await (options.loadDocument ?? readCSVDocument)(source.href, { ...context, maxBytes, delimiter: options.delimiter });
             await yieldToEventLoop();
@@ -53,14 +54,14 @@ export function createCSVDecoder(options: CSVDecoderOptions): ChunkDecoder {
                 const start = row[startIndex]!.trim();
                 if (!start) { missingTimestamps++; continue; }
                 const instant = timestamp(start, sampling, warn);
-                const slot = (instant - source.start) / sampling.periodMilliseconds;
+                const slot = csvSampleIndex(instant, source.start, sampling);
                 if (!Number.isInteger(slot) || slot < 0 || slot >= count) throw new Error(`Timestamp outside chunk or off sampling grid: ${start}`);
                 if (rows[slot]) throw new Error(`Duplicate timestamp: ${start}`);
-                if (endIndex >= 0 && row[endIndex]!.trim() && timestamp(row[endIndex]!.trim(), sampling, warn) !== instant + sampling.periodMilliseconds) throw new Error(`Sampling end does not match period: ${start}`);
+                if (endIndex >= 0 && row[endIndex]!.trim() && timestamp(row[endIndex]!.trim(), sampling, warn) !== csvSampleTime(instant, 1, sampling)) throw new Error(`Sampling end does not match period: ${start}`);
                 rows[slot] = row;
             }
-            const coord: NdCoordinate = { name: 'time', dim: 'time', values: Float64Array.from({ length: count }, (_, index) => source.start + index * sampling.periodMilliseconds),
-                attrs: { units: 'milliseconds since 1970-01-01T00:00:00Z', calendar: 'proleptic_gregorian', sampling_period_ms: sampling.periodMilliseconds } };
+            const coord: NdCoordinate = { name: 'time', dim: 'time', values: Float64Array.from({ length: count }, (_, index) => csvSampleTime(source.start, index, sampling)),
+                attrs: { units: 'milliseconds since 1970-01-01T00:00:00Z', calendar: 'proleptic_gregorian', ...(sampling.calendarStep ? { sampling_calendar_step: sampling.calendarStep } : { sampling_period_ms: sampling.periodMilliseconds }) } };
             let disposed = false;
             return {
                 async readVariable(name) {

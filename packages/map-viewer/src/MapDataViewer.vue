@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight } from '@lucide/vue';
+import { ChevronLeft, ChevronRight, TriangleAlert, X } from '@lucide/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
@@ -26,8 +26,10 @@ const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vu
 const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (props.href ? [{ id: 'source', href: props.href, collectionHref: props.collectionHref }] : []));
 const legacyVariables = ref<string[]>([]);
 const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.variables ?? legacyVariables.value).map(variable => ({ id: variable, featureId: 'source', variable })));
-const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source);
-const { series, sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime } = viewer;
+const hiddenLayers = ref<string[]>([]);
+watch(layers, value => { hiddenLayers.value = hiddenLayers.value.filter(id => value.some(layer => layer.id === id)); });
+const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime } = viewer;
 const tileError = ref('');
 const tilesLoading = ref(false);
 const mapLoading = computed(() => props.loading || sessions.value.some(session => session.state.status === 'preparing') || rasterLoading.value || tilesLoading.value);
@@ -112,16 +114,23 @@ watch(() => sessions.value[0]?.state.variables, variables => { if (props.layers 
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id })));
 const loadingSources = computed(() => new Set(sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId)));
 const mapPadding = ref<number[]>();
-const timeExpanded = ref(false);
+const timeExpanded = ref(window.matchMedia('(min-width: 56.501rem)').matches);
 const attributionTarget = ref<HTMLElement>();
 const rangeLabel = computed(() => hasMapTime.value && mapTime.value !== undefined ? annualMapTime.value ? String(new Date(mapTime.value).getUTCFullYear()) : new Date(mapTime.value).toLocaleString(props.locale, { timeZone: 'UTC' }) : timeBounds.value[1] > 1 ? `${formatDate(timeRange.value[0], props.locale)} - ${formatDate(timeRange.value[1] - 1, props.locale)}` : '');
+const sourceNotices = computed(() => sessions.value.flatMap(session => {
+  const warnings = [...new Set([session.state.error, ...session.state.warnings, ...session.state.failures.map(failure => `${failure.id}: ${failure.message}`)].filter(Boolean))];
+  return warnings.length ? [{ href: session.href, title: session.state.title, warnings, catalogHref: sources.value.find(source => source.href === session.href)?.catalogHref }] : [];
+}));
+const noticeSignature = computed(() => JSON.stringify([sourceNotices.value, sessions.value.map(session => [session.href, session.state.rewrites, session.state.raster?.compatibility])]));
+const dismissedNotices = ref<string>();
+const showNotices = computed(() => dismissedNotices.value !== noticeSignature.value && (sourceNotices.value.length > 0 || sessions.value.some(session => session.state.rewrites.length || session.state.raster?.compatibility)));
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'layers', label: labels.value.layers, region: 'right', alignment: 'start', maxWidth: '24rem' },
-  ...(sessions.value.some(session => session.state.rewrites.length || session.state.raster?.compatibility) ? [{ id: 'notices', label: 'STAC metadata warnings', region: 'top' as const, alignment: 'start' as const, maxWidth: '48rem' }] : []),
+  ...(showNotices.value ? [{ id: 'notices', label: 'Data and STAC warnings', region: 'top' as const, alignment: 'start' as const, maxWidth: '48rem' }] : []),
   { id: 'time', label: labels.value.time, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'attribution', label: labels.value.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
   ...rasters.value.map(raster => ({ id: `legend-${raster.id}`, label: raster.frame.variable.name, region: 'right' as const, alignment: 'end' as const, maxWidth: '19rem' })),
-  ...charts.value.map(chart => ({ id: `series-${chart.id}`, label: chart.title, region: 'charts-right' as const, alignment: 'center' as const, kind: 'chart' as const, maxWidth: '64rem' })),
+  ...charts.value.map(chart => ({ id: `series-${chart.id}`, label: chart.title, region: 'charts' as const, alignment: 'center' as const, kind: 'chart' as const, maxWidth: '64rem' })),
 ]);
 function updateLayers(next: ViewerLayer[]) {
   emit('update:layers', next);
@@ -131,10 +140,18 @@ function updateLayers(next: ViewerLayer[]) {
 
 <template>
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
-    <template #map><slot name="map" :layers="layers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :range="timeRange" :padding="mapPadding" :projection="projection" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :projection="projection" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
+    <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :range="timeRange" :padding="mapPadding" :projection="projection" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :projection="projection" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
-    <template #layers><div class="layer-controls"><ViewerLayers :layers="layers" :sources="sourceLabels" :label="labels.layers" :remove-label="labels.removeLayer" @update:layers="updateLayers" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
-    <template #notices><div class="viewer-notices"><NetCDFNotice v-for="session in sessions" :key="session.href" :rewrites="session.state.rewrites" :compatibility="session.state.raster?.compatibility" :details-href="sources.find(source => source.href === session.href)?.catalogHref" compact /></div></template>
+    <template #layers><div class="layer-controls"><ViewerLayers v-model:hidden="hiddenLayers" :layers="layers" :sources="sourceLabels" :label="labels.layers" :remove-label="labels.removeLayer" @update:layers="updateLayers" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #notices><div class="viewer-notices">
+      <button class="notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = noticeSignature"><X :size="20" aria-hidden="true" /></button>
+      <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">
+        <strong><TriangleAlert :size="20" aria-hidden="true" />{{ notice.title }}</strong>
+        <p v-for="warning in notice.warnings" :key="warning">{{ warning }}</p>
+        <a v-if="notice.catalogHref" :href="notice.catalogHref" target="_blank" rel="noopener">View details in STAC Browser</a>
+      </section>
+      <NetCDFNotice v-for="session in sessions" :key="session.href" :rewrites="session.state.rewrites" :compatibility="session.state.raster?.compatibility" :details-href="sources.find(source => source.href === session.href)?.catalogHref" compact />
+    </div></template>
     <template #time>
       <MapSelector v-if="(charts.length && timeBounds[1] > 1) || hasMapTime" v-model:expanded="timeExpanded" class="time-control" :label="labels.time" :value="rangeLabel">
         <div class="combined-time">
@@ -158,7 +175,7 @@ function updateLayers(next: ViewerLayer[]) {
     </template>
     <template v-for="raster in rasters" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" @scale="colorMaximum[raster.id] = $event" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :map-time="displayedMapTime" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" /></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :map-time="displayedMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
   </MapOverlayLayout>
 </template>
 
@@ -168,7 +185,15 @@ function updateLayers(next: ViewerLayer[]) {
 .time-control { min-width: 0; width: 100%; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .layer-controls { min-width: 0; max-width: 24rem; overflow-wrap: anywhere; }
-.viewer-notices { min-width: 0; max-width: 48rem; }
+.viewer-notices { position: relative; min-width: 0; max-width: 48rem; }
+.notice-close { position: absolute; top: 0.25rem; right: 0.25rem; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; }
+.source-notice:first-of-type strong { padding-right: 2rem; }
+.viewer-notices > .netcdf-notice:first-of-type { padding-right: 2.5rem; }
+.source-notice { border-left: 4px solid #bd7400; padding: 0.5rem 0.65rem; color: var(--text); background: var(--surface-raised); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.source-notice strong { display: flex; align-items: start; gap: 0.5rem; }
+.source-notice svg { flex: none; color: #bd7400; }
+.source-notice p { margin-block: 0.5rem; }
+.source-notice a { color: inherit; text-decoration: underline; }
 .viewer-notices :deep(.netcdf-notice) { color: var(--text); background: var(--surface-raised); padding: 0.5rem 0.65rem; margin: 0; }
 .layer-controls > p { color: var(--text); background: var(--surface-raised); padding: 0.5rem; font-size: 0.8125rem; }
 .combined-time { display: grid; gap: 1rem; }

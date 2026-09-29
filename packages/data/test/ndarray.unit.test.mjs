@@ -27,6 +27,33 @@ test('CSV timestamps default to UTC with one warning, while explicit offsets rem
   }
 });
 
+test('annual CSV sampling preserves calendar years, missing years and leap-year spacing', async () => {
+  const { createCSVDecoder } = await import('../dist/ndarray.js');
+  const { planCSVFeatureCube } = await import('../dist/csv.js');
+  const sampling = { startColumn: 'date', timestampFormat: 'yyyy', calendarStep: 'P1Y', periodMilliseconds: 0 };
+  const asset = { key: 'annual', href: 'https://example.org/annual.csv', ownProperties: { type: 'text/csv' } };
+  const feature = { dataAssets: [asset], effectiveProperties: { start_datetime: '2019-01-01T00:00:00Z', end_datetime: '2022-12-31T23:59:59Z' } };
+  const plan = planCSVFeatureCube(feature, { sampling, assetEnd: 'inclusive', variables: [{ name: 'flux' }] });
+  assert.equal(plan.sources[0].end, Date.UTC(2023, 0, 1));
+  const decoder = createCSVDecoder({ variables: [{ name: 'flux' }], sampling });
+  const open = text => decoder.open(plan.sources[0], { signal: new AbortController().signal, fetch: async () => new Response(text) });
+  const chunk = await open('date,flux\n2019,1\n2020,2\n2022,4\n');
+  const array = await chunk.readVariable('flux');
+  try {
+    assert.deepEqual([...await array.toTypedArray()], [1, 2, NaN, 4]);
+    const times = [...array.coords.get('time').values];
+    assert.deepEqual(times, [2019, 2020, 2021, 2022].map(year => Date.UTC(year, 0, 1)));
+    assert.equal(times[2] - times[1], 366 * 86400000);
+    assert.equal(array.coords.get('time').attrs.sampling_calendar_step, 'P1Y');
+    assert.equal(array.coords.get('time').attrs.sampling_period_ms, undefined);
+  } finally { array.dispose(); chunk.dispose(); }
+  await assert.rejects(open('date,flux\n2020,1\n2020,2'), /Duplicate timestamp/);
+  await assert.rejects(open('date,flux\n2020-02-30,1'), /Invalid year timestamp/);
+  await assert.rejects(open('date,flux\n2023,1'), /outside chunk/);
+  await assert.rejects(decoder.open({ ...plan.sources[0], start: Date.UTC(2019, 1, 1) }, { signal: new AbortController().signal }), /January 1/);
+  assert.throws(() => createCSVDecoder({ variables: [], sampling: { ...sampling, timezoneOffsetMinutes: 60 } }), /calendar-year sampling in UTC/);
+});
+
 test('lazy cube cancellation is per caller and disposal releases arrays after shared work', async () => {
   const { LazyDataCube, createDataArray } = await import('../dist/ndarray.js');
   const started = Promise.withResolvers();

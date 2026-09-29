@@ -12,7 +12,7 @@ interface StoredChunk {
   arrays: Map<string, unknown>;
   related: Map<string, readonly string[]>;
 }
-interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean }
+interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
 interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame }
 
 const THROTTLE_MS = 50;
@@ -66,7 +66,7 @@ export class SeriesEngine {
 
   #open(source: string, spec: SeriesSourceSpec): void {
     this.#close(source);
-    const state: SourceState = { chunks: new Map(), closed: false, loading: false, cube: ndarray().then(api => api.createCSVCube(spec.plan, {
+    const state: SourceState = { chunks: new Map(), closed: false, loading: false, annual: spec.sampling.calendarStep === 'P1Y', cube: ndarray().then(api => api.createCSVCube(spec.plan, {
       sampling: spec.sampling, documents: new Map(Object.entries(spec.documents)),
       onWarning: message => this.#post({ type: 'warning', source, message }) })) };
     state.cube.catch(() => {});
@@ -170,6 +170,7 @@ export class SeriesEngine {
       const chart = this.#charts.get(id);
       if (!chart) continue;
       const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
+        annual: this.#sources.get(layer.source)?.annual,
         segments: this.#chunks(layer).map(chunk => ({ time: chunk.time, values: chunk.values.get(layer.variable)! })) }));
       chart.frame = { ...renderChart(chart.spec, layers), pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
       this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });

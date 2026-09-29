@@ -89,6 +89,39 @@ it('inserts worker frames, synchronizes drag zoom and cursors, and probes values
   expect(charts.every(chart => chart.disposed)).toBe(true);
 });
 
+it('selects raster years from annual columns without zooming, rejects unavailable years and keeps drag zoom', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const bounds = [Date.UTC(2019, 0, 1), Date.UTC(2023, 0, 1)] as const;
+  const series = [layer('annual')];
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds, rasterYears: [2019, 2020, 2021], mapTime: Date.UTC(2020, 0, 1) } });
+  try {
+    await flushPromises();
+    const frame = renderChart(charts[0]!.spec!, [{ id: 'annual', color: '#2166ac', scale: 'mol', annual: true, segments: [{ time: Float64Array.from([2019, 2020, 2021, 2022].map(year => Date.UTC(year, 0, 1))), values: [-2, 3, -4, 5] }] }]);
+    charts[0]!.listener!(frame);
+    await flushPromises();
+    const targets = wrapper.findAll('.annual-target');
+    expect(targets).toHaveLength(4);
+    expect(wrapper.findAll('.series-column')).toHaveLength(4);
+    expect(targets[1]!.attributes('aria-pressed')).toBe('true');
+    expect(wrapper.findAll('.selected-column')).toHaveLength(1);
+    await targets[0]!.trigger('click');
+    expect(wrapper.emitted('selectYear')).toEqual([[2019]]);
+    expect(wrapper.emitted('update:range')).toBeUndefined();
+    await targets[0]!.trigger('keydown', { key: 'ArrowRight' });
+    await targets[2]!.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.emitted('selectYear')).toEqual([[2019], [2020], [2021]]);
+    expect(targets[3]!.attributes('aria-disabled')).toBe('true');
+    await targets[3]!.trigger('click');
+    expect(wrapper.emitted('selectYear')).toHaveLength(3);
+    const target = targets[1]!.element;
+    for (const [type, offset] of [['pointerdown', 30], ['pointermove', 80], ['pointerup', 80]] as const) target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: frame.plot.left + offset }));
+    await targets[1]!.trigger('click');
+    expect(wrapper.emitted('update:range')).toHaveLength(1);
+    expect(wrapper.emitted('selectYear')).toHaveLength(3);
+  } finally { wrapper.unmount(); }
+});
+
 it('shows a separate map-time line and icon without reloading the chart or moving its hover cursor', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts, render } = fakeClient();

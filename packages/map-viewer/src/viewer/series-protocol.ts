@@ -14,6 +14,7 @@ export interface ChartScaleSpec { key: string; label: string }
 export interface ChartSpec { width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[] }
 
 export interface PlotArea { left: number; top: number; width: number; height: number }
+export interface ChartColumn { layer: string; time: number; value: number; x: number; y: number; width: number; height: number }
 export interface ChartFrame {
   svg: string;
   plot: PlotArea;
@@ -23,6 +24,7 @@ export interface ChartFrame {
   scales: { key: string; min: number; max: number }[];
   /** True while any layer's source is still loading, i.e. this is not the final frame. */
   pending?: boolean;
+  columns?: ChartColumn[];
 }
 
 export interface ProbeLayer { id: string; value: number | null; quality: Record<string, number | null>; y?: number }

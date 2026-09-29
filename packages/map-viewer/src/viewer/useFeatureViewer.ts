@@ -38,7 +38,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const expected = ref(0);
   const quality = reactive<Record<string, string>>({});
   const sampling = reactive<CSVSampling>({ startColumn: '', periodMilliseconds: 0, timestampFormat: 'iso8601' });
-  const settings = reactive({ minutes: 0, offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
+  const settings = reactive({ minutes: 0, calendarStep: '' as '' | 'P1Y', offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
   let inspection: InspectedCSV | undefined;
   let rangeInitialized = false;
   let spec: SeriesSourceSpec | undefined;
@@ -113,9 +113,13 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       const offset = settings.offset.trim() === '' ? undefined : Number(settings.offset);
       if (offset !== undefined) warnings.value = warnings.value.filter(message => !message.startsWith('CSV timestamps have no timezone'));
       const configured = { startColumn: settings.startColumn, endColumn: settings.endColumn || undefined,
-        timestampFormat: settings.timestampFormat, periodMilliseconds: settings.minutes * 60000, timezoneOffsetMinutes: offset };
+        timestampFormat: settings.timestampFormat, periodMilliseconds: settings.minutes * 60000, calendarStep: settings.calendarStep || undefined, timezoneOffsetMinutes: offset };
       Object.assign(sampling, configured);
       const plan = planCSVFeatureCube(feature.value, { sampling: configured, assetEnd: settings.assetEnd, resolveHref, onWarning: warn,
+        interval: asset => {
+          if (asset.key === inspection!.key && configured.calendarStep === 'P1Y' && configured.timestampFormat === 'yyyy' && configured.startColumn === inspection!.sampling.startColumn && inspection!.interval) return inspection!.interval;
+          return undefined;
+        },
         variables: variables.value.map(variable => ({ ...variable, related: [...(variable.related ?? []),
           ...(quality[variable.name] && !variable.related?.some(relation => relation.column === quality[variable.name]) ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : [])] })) });
       spec = { plan, sampling: configured, documents: { [inspection.key]: inspection.document } };
@@ -174,7 +178,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       variables.value = inspection.variables;
       inspection.warnings.forEach(warn);
       Object.assign(settings, { startColumn: inspection.sampling.startColumn, endColumn: inspection.sampling.endColumn ?? '',
-        timestampFormat: inspection.sampling.timestampFormat, minutes: inspection.sampling.periodMilliseconds / 60000, offset: '' });
+        timestampFormat: inspection.sampling.timestampFormat, minutes: inspection.sampling.periodMilliseconds / 60000, calendarStep: inspection.sampling.calendarStep ?? '', offset: '' });
       const assets = csvAssets(item);
       minimum.value = dateValue(assetMetadata(item, assets[0]!.key).start_datetime);
       maximum.value = dateValue(assetMetadata(item, assets.at(-1)!.key).end_datetime);
@@ -183,7 +187,8 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       timeRange.value = [Date.parse(`${start.value}T00:00:00Z`), Date.parse(`${end.value}T00:00:00Z`) + 86400000];
       cursorTime.value = undefined;
       choose(requested());
-      if (settings.minutes > 0) await apply(); else status.value = 'idle';
+      if (settings.minutes > 0 || settings.calendarStep) await apply();
+      else { error.value = 'Data loading blocked: CSV sampling period is not defined. Set the sampling interval in the STAC Browser or publish temporal step metadata.'; status.value = 'error'; }
     } catch (cause) {
       if (disposed || current !== featureGeneration) return;
       error.value = cause instanceof Error ? cause.message : String(cause); status.value = 'error';

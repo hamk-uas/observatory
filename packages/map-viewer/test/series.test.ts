@@ -44,6 +44,24 @@ it('escapes every text node and rejects unsafe colours', () => {
   expect(frame.samples).toBe(3);
 });
 
+it('renders annual samples as zero-based columns with calendar spacing and no bars for missing years', () => {
+  const spec: ChartSpec = { width: 500, height: 260, range: [Date.UTC(2019, 0, 1), Date.UTC(2023, 0, 1)], locale: 'en', scales: [{ key: 'mol', label: 'mol' }], layers: [] };
+  const annual: RenderLayer = { ...layer(), annual: true, segments: [{ time: Float64Array.from([2019, 2020, 2021, 2022].map(year => Date.UTC(year, 0, 1))), values: [-4, 3, NaN, 0] }] };
+  const frame = renderChart(spec, [annual]);
+  expect(frame.columns).toHaveLength(3);
+  expect(frame.svg).not.toContain('<path class="series"');
+  expect([...frame.svg.matchAll(/<rect class="series-column"[^>]*fill="([^"]+)"/g)].map(match => match[1])).toEqual([annual.color, annual.color, annual.color]);
+  expect(frame.columns!.map(column => column.value)).toEqual([-4, 3, 0]);
+  expect(frame.columns!.every(column => column.x >= frame.plot.left && column.x + column.width <= frame.plot.left + frame.plot.width)).toBe(true);
+  expect(frame.svg).toContain('>2019</text>');
+  expect(frame.svg).toContain('>2022</text>');
+  expect(frame.scales[0]!.min).toBe(-frame.scales[0]!.max);
+  const mixed = renderChart(spec, [annual, { ...layer(segment(Date.UTC(2020, 0, 1), [1, 2], 86400000)), id: 'daily' }]);
+  expect(mixed.columns).toHaveLength(3);
+  expect(mixed.svg).toContain('<path class="series"');
+  expect(mixed.range).toEqual(spec.range);
+});
+
 afterEach(() => vi.unstubAllGlobals());
 
 it('loads CSV chunks into jax-js cubes, renders only affected charts and aborts unrequested downloads', async () => {

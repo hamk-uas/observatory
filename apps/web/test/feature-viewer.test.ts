@@ -89,6 +89,39 @@ it('streams a first curve while another asset is pending, inherits companions an
   } finally { scope.stop(); series.dispose(); second.resolve(new Response('')); }
 });
 
+it('loads year-only CSV data using actual coverage and calendar years without changing STAC or units', async () => {
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'annual', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: '2018-01-01T00:00:00Z', end_datetime: '2025-12-31T23:59:59Z' },
+    assets: { annual: { href: 's3://bucket/annual.csv', type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'predicted_flux', type: 'double', unit: 'MtCO2 / day' }] } } };
+  const fetcher = vi.fn(async (input: string | URL | Request) => String(input).endsWith('.json') ? new Response(JSON.stringify(item))
+    : new Response('date,predicted_flux\n2019,1\n2020,2\n2021,3\n2022,4\n2023,5\n2024,6\n2025,7\n'));
+  vi.stubGlobal('fetch', fetcher);
+  const series = createSeriesClient({ worker: false });
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['predicted_flux'], () => undefined,
+    value => value.replace('s3://bucket/', 'https://example.org/'), createFeatureSource(), series))!;
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value).toBe('ready'));
+    expect(viewer.loaded.value).toBe(1);
+    expect(viewer.timeBounds.value).toEqual([Date.UTC(2019, 0, 1), Date.UTC(2026, 0, 1)]);
+    expect(viewer.settings.calendarStep).toBe('P1Y');
+    expect(viewer.settings.timestampFormat).toBe('yyyy');
+    expect(viewer.warnings.value.join(' ')).toContain('Annual CSV sampling inferred');
+    expect(viewer.warnings.value.join(' ')).not.toContain('Sampling period is not defined');
+    expect(viewer.feature.value!.stac.raw.assets).toEqual(item.assets);
+    expect(viewer.feature.value!.stac.raw.properties).toEqual(item.properties);
+    expect(viewer.variables.value[0]!.metadata?.unit).toBe('MtCO2 / day');
+    const handle = chart(series, viewer.timeBounds.value, [{ id: 'flux', source: viewer.sourceId, variable: 'predicted_flux' }]);
+    try {
+      expect((await handle.exportCSV()).split('\r\n')).toEqual(['"time","predicted_flux"', ...[2019, 2020, 2021, 2022, 2023, 2024, 2025].map((year, index) => `${year}-01-01T00:00:00.000Z,${index + 1}`)]);
+      expect((await handle.probe(Date.UTC(2024, 0, 1))).layers[0]?.value).toBe(6);
+    } finally { handle.dispose(); }
+    await viewer.retry();
+    expect(viewer.loaded.value).toBe(1);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('.csv')).map(([url]) => url)).toEqual(['https://example.org/annual.csv']);
+  } finally { scope.stop(); series.dispose(); }
+});
+
 it('can retry a failed feature preparation', async () => {
   const fetcher = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockRejectedValue(new Error('Still offline'));
   vi.stubGlobal('fetch', fetcher);
@@ -117,8 +150,9 @@ it('loads multiple features independently, groups CF series and preserves sessio
   vi.stubGlobal('fetch', fetcher);
   const features = ref<ViewerFeature[]>([{ id: 'a', href: 'https://example.org/first.json' }, { id: 'c', href: 'https://example.org/second.json' }]);
   const layers = ref<ViewerLayer[]>([{ id: 'b', featureId: 'a', variable: 'flux' }, { id: 'd', featureId: 'c', variable: 'flux' }]);
+  const hidden = ref<string[]>([]);
   const scope = effectScope();
-  const viewer = scope.run(() => useLayerViewer(() => features.value, () => layers.value, value => value, createFeatureSource()))!;
+  const viewer = scope.run(() => useLayerViewer(() => features.value, () => layers.value, value => value, createFeatureSource(), () => hidden.value))!;
   const values = async () => {
     const handle = chart(viewer.series, viewer.timeRange.value, viewer.charts.value[0]!.layers);
     const result = await handle.probe(Date.UTC(2020, 0, 1));
@@ -133,6 +167,21 @@ it('loads multiple features independently, groups CF series and preserves sessio
     expect(await values()).toEqual([1, 9]);
     const original = viewer.sessions.value.map(session => session.state);
     const sources = original.map(state => state.sourceId);
+    const originalRange = viewer.timeRange.value;
+    hidden.value = ['b'];
+    expect(viewer.charts.value[0]!.layers.map(layer => layer.id)).toEqual(['d']);
+    expect(viewer.mapRecords.value.map(record => record.key)).toEqual(['d']);
+    expect(await values()).toEqual([9]);
+    hidden.value = ['b', 'd'];
+    expect(viewer.charts.value).toEqual([]);
+    expect(viewer.mapRecords.value).toEqual([]);
+    expect(viewer.visibleLayers.value).toEqual([]);
+    expect(viewer.sessions.value.map(session => session.state)).toEqual(original);
+    expect(viewer.timeRange.value).toEqual(originalRange);
+    hidden.value = [];
+    expect(await values()).toEqual([1, 9]);
+    expect(viewer.sessions.value.map(session => session.state.sourceId)).toEqual(sources);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('.csv'))).toHaveLength(2);
     layers.value = [...layers.value].reverse();
     await vi.waitFor(() => expect(viewer.charts.value[0]?.layers.map(layer => layer.id)).toEqual(['d', 'b']));
     expect(viewer.mapRecords.value.map(record => record.key)).toEqual(['d', 'b']);

@@ -8,7 +8,8 @@ export interface CSVSampling {
     readonly startColumn: string;
     readonly endColumn?: string;
     readonly periodMilliseconds: number;
-    readonly timestampFormat: 'iso8601' | 'yyyyMMddHHmm';
+    readonly calendarStep?: 'P1Y';
+    readonly timestampFormat: 'iso8601' | 'yyyyMMddHHmm' | 'yyyy';
     /** Minutes east of UTC. Defaults to UTC with a warning. */
     readonly timezoneOffsetMinutes?: number;
 }
@@ -39,6 +40,11 @@ export async function readCSVDocument(href: string, options: { signal: AbortSign
 
 /** Parses a sample label to Unix milliseconds; `warn` is called when UTC is assumed. */
 export function parseCSVTimestamp(value: string, sampling: CSVSampling, warn: () => void): number {
+    if (sampling.timestampFormat === 'yyyy') {
+        if (!/^\d{4}$/.test(value)) throw new Error(`Invalid year timestamp: ${value}`);
+        if (sampling.calendarStep !== 'P1Y' || (sampling.timezoneOffsetMinutes ?? 0) !== 0) throw new Error('Year labels require calendar-year sampling in UTC');
+        return Date.parse(`${value}-01-01T00:00:00Z`);
+    }
     if (sampling.timestampFormat === 'yyyyMMddHHmm') {
         if (!/^\d{12}$/.test(value)) throw new Error(`Invalid compact timestamp: ${value}`);
         const date = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T${value.slice(8, 10)}:${value.slice(10, 12)}:00.000Z`;
@@ -90,6 +96,20 @@ async function readText(response: Response, maxBytes: number, signal: AbortSigna
     }
 }
 
+export function csvSampleTime(origin: number, index: number, sampling: CSVSampling): number {
+    if (sampling.calendarStep !== 'P1Y') return origin + index * sampling.periodMilliseconds;
+    const date = new Date(origin);
+    if (!Number.isFinite(origin) || date.getUTCMonth() !== 0 || date.getUTCDate() !== 1 || date.getUTCHours() || date.getUTCMinutes() || date.getUTCSeconds() || date.getUTCMilliseconds()) throw new Error('Calendar-year sampling requires January 1 at 00:00 UTC');
+    date.setUTCFullYear(date.getUTCFullYear() + index);
+    return date.getTime();
+}
+
+export function csvSampleIndex(instant: number, origin: number, sampling: CSVSampling): number {
+    if (sampling.calendarStep !== 'P1Y') return (instant - origin) / sampling.periodMilliseconds;
+    const index = new Date(instant).getUTCFullYear() - new Date(origin).getUTCFullYear();
+    return csvSampleTime(origin, index, sampling) === instant ? index : NaN;
+}
+
 function assetMetadata(feature: DataFeature, asset: DataAsset): Record<string, unknown> {
     const inherited = feature.effectiveProperties;
     const templates = inherited.item_assets;
@@ -128,7 +148,7 @@ export interface CSVCubePlanOptions {
     readonly assetKeys?: readonly string[];
     readonly resolveHref?: (href: string) => string;
     /** Override incomplete or inaccurate asset coverage without editing the STAC document. */
-    readonly interval?: (asset: DataAsset) => { start: number; end: number };
+    readonly interval?: (asset: DataAsset) => { start: number; end: number } | undefined;
     readonly onWarning?: (message: string) => void;
 }
 
@@ -167,7 +187,8 @@ export function planCSVFeatureCube(feature: DataFeature, options: CSVCubePlanOpt
             const start = coverage(metadata.start_datetime);
             const last = coverage(metadata.end_datetime);
             if (!Number.isFinite(start) || !Number.isFinite(last) || last < start) throw new Error(`Invalid asset coverage: ${asset.key}`);
-            const end = options.assetEnd === 'inclusive' ? start + (Math.floor((last - start) / options.sampling.periodMilliseconds) + 1) * options.sampling.periodMilliseconds : last;
+            const lastIndex = options.sampling.calendarStep === 'P1Y' ? new Date(last).getUTCFullYear() - new Date(start).getUTCFullYear() : (last - start) / options.sampling.periodMilliseconds;
+            const end = options.assetEnd === 'inclusive' ? csvSampleTime(start, Math.floor(lastIndex) + 1, options.sampling) : last;
             interval = { start, end };
         }
         const localVariables = options.variables ?? variablesFrom(metadata);
@@ -179,6 +200,6 @@ export function planCSVFeatureCube(feature: DataFeature, options: CSVCubePlanOpt
         return { id: asset.key, href, ...interval };
     });
     const origin = sources[0]!.start;
-    for (const source of sources) if (!Number.isInteger((source.start - origin) / options.sampling.periodMilliseconds)) throw new Error(`Asset starts off the common sampling grid: ${source.id}`);
+    for (const source of sources) if (!Number.isInteger(csvSampleIndex(source.start, origin, options.sampling))) throw new Error(`Asset starts off the common sampling grid: ${source.id}`);
     return { sources, variables, chunkVariables };
 }

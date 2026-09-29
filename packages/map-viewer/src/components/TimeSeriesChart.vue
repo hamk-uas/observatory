@@ -13,7 +13,8 @@ import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber } from '../number-format';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const emit = defineEmits<{ selectYear: [year: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const expanded = ref(true);
@@ -30,6 +31,7 @@ const chart = props.client.chart();
 let resize: ResizeObserver | undefined;
 let pointerFrame = 0;
 let pointerX = 0;
+let dragged = false;
 
 const tracks = computed(() => props.series);
 const rawUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
@@ -57,6 +59,48 @@ const xOf = (time: number) => {
   const { plot, range: shown } = frame.value!;
   return plot.left + (time - shown[0]) / (shown[1] - shown[0]) * plot.width;
 };
+const columnTargets = computed(() => {
+  if (!frame.value) return [];
+  const { plot } = frame.value;
+  return [...new Set(frame.value.columns?.map(column => column.time) ?? [])].sort((left, right) => left - right).map(time => {
+    const year = new Date(time).getUTCFullYear();
+    const previous = new Date(time); previous.setUTCFullYear(year - 1);
+    const next = new Date(time); next.setUTCFullYear(year + 1);
+    const left = Math.max(plot.left, xOf((previous.getTime() + time) / 2));
+    const right = Math.min(plot.left + plot.width, xOf((next.getTime() + time) / 2));
+    const columns = frame.value!.columns!.filter(column => column.time === time);
+    const label = columns.map(column => {
+      const track = tracks.value.find(track => track.id === column.layer)!;
+      return `${tracks.value.length > 1 ? `${track.sourceTitle}: ` : ''}${number.value.format(column.value)} ${trackUnit(track)}`;
+    }).join(', ');
+    const disabled = props.rasterYears !== undefined && !props.rasterYears.includes(year);
+    return { time, year, x: left, width: Math.max(0, right - left), disabled, label: `${year}: ${label}${disabled ? ' (no raster coverage)' : ''}` };
+  });
+});
+const selectedYear = computed(() => {
+  const time = props.mapTime ?? cursorTime.value;
+  return time === undefined ? undefined : new Date(time).getUTCFullYear();
+});
+function selectColumn(time: number) {
+  const target = columnTargets.value.find(target => target.time === time);
+  if (!target || target.disabled) return;
+  cursorTime.value = time;
+  if (props.rasterYears !== undefined) emit('selectYear', target.year);
+}
+function clickColumn(time: number) {
+  if (!dragged) selectColumn(time);
+  dragged = false;
+}
+function navigateColumn(event: KeyboardEvent, time: number) {
+  const available = columnTargets.value.filter(target => !target.disabled);
+  const index = available.findIndex(target => target.time === time);
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1
+    : event.key === 'ArrowLeft' ? Math.max(0, index - 1) : event.key === 'ArrowRight' ? Math.min(available.length - 1, index + 1) : undefined;
+  if (next === undefined || !available[next]) return;
+  event.preventDefault();
+  selectColumn(available[next].time);
+  host.value?.querySelector<SVGElement>(`[data-column-time="${available[next].time}"]`)?.focus();
+}
 const cursorX = computed(() => {
   const instant = active.value?.time ?? cursorTime.value;
   if (!frame.value || instant === undefined || instant < frame.value.range[0] || instant > frame.value.range[1]) return undefined;
@@ -99,6 +143,7 @@ function pointerLeave() {
   cursorTime.value = undefined;
 }
 function pointerDown(event: PointerEvent) {
+  dragged = false;
   const time = event.button === 0 ? timeOf(event.clientX) : undefined;
   if (time === undefined) return;
   selection.value = { from: time, to: time };
@@ -108,7 +153,13 @@ function pointerUp() {
   const current = selection.value;
   selection.value = undefined;
   if (!current || !frame.value || Math.abs(xOf(current.to) - xOf(current.from)) < 4) return;
+  dragged = true;
   range.value = clampRange([Math.min(current.from, current.to), Math.max(current.from, current.to)], props.bounds);
+}
+
+function pointerCancel() {
+  selection.value = undefined;
+  dragged = true;
 }
 
 let probing = false;
@@ -153,9 +204,12 @@ async function download() {
       <div class="chart-actions"><button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom"><Maximize2 :size="18" /></button><button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples" @click="download"><Download :size="18" /></button></div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
-    <div ref="host" class="plot" role="img" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
+    <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
-      <svg v-if="frame" class="plot-overlay" aria-hidden="true">
+      <svg v-if="frame" class="plot-overlay" :aria-hidden="columnTargets.length ? undefined : true">
+        <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
+          <rect v-if="new Date(column.time).getUTCFullYear() === selectedYear" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
+        </template>
         <rect v-if="selectionBox" class="selection" :x="selectionBox.x" :y="frame.plot.top" :width="selectionBox.width" :height="frame.plot.height" />
         <g v-if="mapTimeX !== undefined" class="map-time-marker">
           <title>Map time: {{ date.format(mapTime!) }} UTC{{ mapTimeOutside ? ' (outside chart range)' : '' }}</title>
@@ -169,6 +223,10 @@ async function download() {
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
         <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="layerColor(tracks[index]!.id, dark)" /></template></template>
         <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="selection = undefined" @dblclick="resetZoom" />
+        <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined" :aria-pressed="target.year === selectedYear" :tabindex="target.disabled ? -1 : 0"
+          :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
+          @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerCancel" @dblclick="resetZoom"
+          @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="cursorTime = target.time" />
       </svg>
       <LoadingDots v-if="loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
@@ -201,6 +259,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .plot :deep(.grid) { stroke: var(--border); stroke-width: 1; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
 .hit { fill: transparent; cursor: crosshair; touch-action: pan-y; }
+.annual-target { fill: transparent; cursor: pointer; touch-action: pan-y; outline: none; }
+.annual-target:hover, .annual-target:focus-visible { fill: color-mix(in srgb, var(--text) 7%, transparent); }
+.annual-target[aria-disabled='true'] { cursor: default; }
+.selected-column { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
 .cursor { stroke: var(--text-muted); stroke-dasharray: 4 3; pointer-events: none; }
 .cursor-point { stroke: var(--surface-raised); stroke-width: 1.5; pointer-events: none; }
 .map-time-marker { color: var(--heading); pointer-events: none; }

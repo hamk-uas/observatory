@@ -10,6 +10,7 @@ export interface InspectedCSV {
   loadDocument: typeof readCSVDocument;
   variables: readonly ChunkVariable[];
   sampling: CSVSampling;
+  interval?: { start: number; end: number };
   warnings: string[];
 }
 
@@ -74,33 +75,47 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
     const warnings: string[] = [];
     const startColumn = document.header.find(name => name === 'TIMESTAMP_START')
       ?? advertised.find(variable => variable.metadata?.['obs:role'] === 'time' && document.header.includes(variable.name))?.name
-      ?? document.header.find(name => /^(time|timestamp|datetime)$/i.test(name)) ?? document.header[0]!;
+      ?? document.header.find(name => /^(time|timestamp|datetime|date|year)$/i.test(name)) ?? document.header[0]!;
     const endColumn = document.header.includes('TIMESTAMP_END') ? 'TIMESTAMP_END' : undefined;
     const first = document.rows.find(row => row[document.header.indexOf(startColumn)]?.trim());
     const stamp = first?.[document.header.indexOf(startColumn)]?.trim() ?? '';
-    const timestampFormat = /^\d{12}$/.test(stamp) ? 'yyyyMMddHHmm' : 'iso8601';
+    const timeColumn = /^(time|timestamp|datetime|date|year)$/i.test(startColumn) || advertised.some(variable => variable.name === startColumn && variable.metadata?.['obs:role'] === 'time');
+    const annual = timeColumn && /^\d{4}$/.test(stamp) && document.rows.every(row => !row[document.header.indexOf(startColumn)]?.trim() || /^\d{4}$/.test(row[document.header.indexOf(startColumn)]!.trim()));
+    const timestampFormat = annual ? 'yyyy' : /^\d{12}$/.test(stamp) ? 'yyyyMMddHHmm' : 'iso8601';
     const dimensions = assetMetadata(feature, asset.key)['cube:dimensions'];
     const temporal = dimensions && typeof dimensions === 'object' ? Object.values(dimensions).find(value => value?.type === 'temporal') : undefined;
+    if (annual && temporal?.step != null && temporal.step !== 'P1Y') throw new Error('Year-only CSV labels conflict with the declared temporal step. Review the STAC metadata.');
+    const calendarStep = annual || temporal?.step === 'P1Y' ? 'P1Y' as const : undefined;
     const duration = typeof temporal?.step === 'string' ? /^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(temporal.step) : null;
     let periodMilliseconds = duration ? (Number(duration[1] ?? 0) * 3600 + Number(duration[2] ?? 0) * 60 + Number(duration[3] ?? 0)) * 1000 : 0;
-    if (!periodMilliseconds && endColumn && first) {
+    if (!calendarStep && !periodMilliseconds && endColumn && first) {
       const parse = (value: string) => timestampFormat === 'yyyyMMddHHmm'
         ? Date.parse(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T${value.slice(8, 10)}:${value.slice(10, 12)}:00Z`)
         : Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : `${value}Z`);
       periodMilliseconds = parse(first[document.header.indexOf(endColumn)]!) - parse(stamp);
       if (periodMilliseconds > 0) warnings.push('Sampling period is taken from the first timestamp interval; every loaded row is checked against it. Verify the sampling settings.');
     }
-    if (!Number.isSafeInteger(periodMilliseconds) || periodMilliseconds <= 0) {
+    if (!calendarStep && (!Number.isSafeInteger(periodMilliseconds) || periodMilliseconds <= 0)) {
       periodMilliseconds = 0;
       warnings.push('Sampling period is not defined. Enter the period before loading data.');
     }
-    if (timestampFormat === 'yyyyMMddHHmm' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(stamp)) warnings.push('CSV timestamps have no timezone; UTC is assumed. Confirm the source timezone before interpreting results.');
+    if (!annual && (timestampFormat === 'yyyyMMddHHmm' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(stamp))) warnings.push('CSV timestamps have no timezone; UTC is assumed. Confirm the source timezone before interpreting results.');
+    let interval: InspectedCSV['interval'];
+    if (annual) {
+      const years = document.rows.map(row => row[document.header.indexOf(startColumn)]!.trim()).filter(Boolean).map(Number);
+      const firstYear = years.reduce((minimum, year) => Math.min(minimum, year), Infinity);
+      const lastYear = years.reduce((maximum, year) => Math.max(maximum, year), -Infinity);
+      const end = new Date(`${String(lastYear).padStart(4, '0')}-01-01T00:00:00Z`);
+      end.setUTCFullYear(lastYear + 1);
+      interval = { start: Date.parse(`${String(firstYear).padStart(4, '0')}-01-01T00:00:00Z`), end: end.getTime() };
+      warnings.push(`Annual CSV sampling inferred from year-only labels in ${asset.key}. Years are plotted at January 1 UTC using calendar step P1Y, not fixed 365-day intervals. This asset's displayed coverage is ${firstYear}-${lastYear}, read from the CSV. Authors: publish the time column, annual step and accurate asset coverage in STAC. Source STAC and measurement units have NOT been changed.`);
+    }
     if (advertised.some(variable => !document.header.includes(variable.name))) warnings.push('CSV headers differ from the catalog metadata. Actual column names are shown; no aliases or quality-code meanings have been inferred.');
     const variables = document.header.filter(name => name !== startColumn && name !== endColumn).map(name => {
       const metadata = advertised.find(variable => variable.name === name);
       return metadata ?? { name };
     });
-    return { key: asset.key, document, loadDocument, variables, sampling: { startColumn, endColumn, timestampFormat, periodMilliseconds }, warnings };
+    return { key: asset.key, document, loadDocument, variables, sampling: { startColumn, endColumn, timestampFormat, periodMilliseconds, calendarStep }, interval, warnings };
   })().catch(error => { if (remembered.get(feature.href) === entry) entry.inspection = undefined; throw error; });
   return entry.inspection;
 }

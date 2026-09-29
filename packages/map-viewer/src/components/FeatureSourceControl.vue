@@ -39,9 +39,10 @@ function choose(name: string, checked: boolean) {
         <form v-if="settingsOpen && !viewer.raster" class="sampling" @submit.prevent="viewer.apply()">
           <label>Timestamp column<input v-model="viewer.settings.startColumn" required /></label>
           <label>Interval end column<input v-model="viewer.settings.endColumn" /></label>
-          <label>Timestamp format<select v-model="viewer.settings.timestampFormat"><option value="yyyyMMddHHmm">yyyyMMddHHmm</option><option value="iso8601">ISO 8601</option></select></label>
-          <label>Sampling period (minutes)<input v-model.number="viewer.settings.minutes" type="number" min="0.001" step="any" required /></label>
-          <label>UTC offset (minutes east)<input v-model="viewer.settings.offset" type="number" min="-840" max="840" placeholder="UTC (assumed)" /></label>
+          <label>Timestamp format<select v-model="viewer.settings.timestampFormat"><option value="yyyyMMddHHmm">yyyyMMddHHmm</option><option value="iso8601">ISO 8601</option><option value="yyyy">Year (yyyy)</option></select></label>
+          <label>Sampling interval<select v-model="viewer.settings.calendarStep"><option value="">Fixed duration</option><option value="P1Y">Calendar year (P1Y)</option></select></label>
+          <label v-if="!viewer.settings.calendarStep">Sampling period (minutes)<input v-model.number="viewer.settings.minutes" type="number" min="0.001" step="any" required /></label>
+          <label v-if="viewer.settings.timestampFormat !== 'yyyy'">UTC offset (minutes east)<input v-model="viewer.settings.offset" type="number" min="-840" max="840" placeholder="UTC (assumed)" /></label>
           <label>Asset coverage end<select v-model="viewer.settings.assetEnd"><option value="inclusive">Inclusive</option><option value="exclusive">Exclusive</option></select></label>
           <label v-for="variable in selectedVariables" :key="variable.name">{{ variable.name }}: quality column<select v-model="viewer.quality[variable.name]"><option value="">Catalog metadata only</option><option v-for="companion in viewer.variables.filter(value => value.name !== variable.name)" :key="companion.name" :value="companion.name">{{ companion.name }}</option></select></label>
           <button type="submit" class="apply-button"><Check :size="16" />Apply</button>
