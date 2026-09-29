@@ -1,25 +1,25 @@
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
 import type { DataFeature } from '@observatory/data';
-import type { ChunkVariable, CSVSampling, LazyDataCube } from '@observatory/data/ndarray';
+import { planCSVFeatureCube, type CSVSampling } from '@observatory/data/csv';
+import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assetMetadata, csvAssets, createFeatureSource, type InspectedCSV } from './feature-source';
-import { ndarray } from './ndarray';
+import { createSeriesClient, type SeriesClient } from './series-client';
+import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
 
-export interface SeriesChunk {
-  id: string;
-  start: number;
-  end: number;
-  time: Float64Array;
-  values: ReadonlyMap<string, Float32Array | Float64Array>;
-  related: ReadonlyMap<string, readonly string[]>;
-}
+let sessions = 0;
 
-export function useFeatureViewer(href: () => string, requested: () => readonly string[] | undefined, collection: () => string | undefined, resolveHref: (href: string) => string = href => href, source = createFeatureSource()) {
+/** One feature's CSV session. Data lives in the series engine; pass a shared client so charts can combine features. */
+export function useFeatureViewer(href: () => string, requested: () => readonly string[] | undefined, collection: () => string | undefined, resolveHref: (href: string) => string = href => href, source = createFeatureSource(), series?: SeriesClient) {
   const { forgetFeature, inspectFeatureCSV, loadViewerFeature } = source;
+  const sourceId = `feature-${++sessions}`;
+  let ownedClient: SeriesClient | undefined;
+  const client = () => series ?? (ownedClient ??= createSeriesClient());
+  let unlisten: (() => void) | undefined;
   const feature = shallowRef<DataFeature>();
   const variables = shallowRef<readonly ChunkVariable[]>([]);
   const selected = ref<string[]>([]);
-  const chunks = shallowRef<readonly SeriesChunk[]>([]);
+  const loaded = ref(0);
   const warnings = ref<string[]>([]);
   const failures = ref<{ id: string; message: string }[]>([]);
   const error = ref('');
@@ -38,9 +38,10 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const settings = reactive({ minutes: 0, offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
   let inspection: InspectedCSV | undefined;
   let rangeInitialized = false;
-  let cube: LazyDataCube | undefined;
-  let controller: AbortController | undefined;
+  let spec: SeriesSourceSpec | undefined;
+  let opened = false;
   let generation = 0;
+  let finish: (() => void) | undefined;
   let featureGeneration = 0;
   let disposed = false;
   let preparation: AbortController | undefined;
@@ -49,67 +50,72 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const warn = (message: string) => { if (!warnings.value.includes(message)) warnings.value = [...warnings.value, message]; };
   const dateValue = (value: unknown) => typeof value === 'string' ? value.slice(0, 10) : '';
 
-  function cancel() {
-    clearTimeout(rangeTimer);
-    generation++;
-    controller?.abort();
-    if (status.value === 'loading') status.value = 'paused';
+  function settle() {
+    finish?.();
+    finish = undefined;
   }
 
-  async function load() {
+  function supersede() {
+    clearTimeout(rangeTimer);
+    generation++;
+    settle();
+  }
+
+  function cancel() {
+    const loading = status.value === 'loading';
+    supersede();
+    if (loading) { client().cancel(sourceId); status.value = 'paused'; }
+  }
+
+  function receive(event: SourceEvent) {
+    if (event.type === 'warning') { warn(event.message); return; }
+    if (event.generation !== generation) return;
+    if (event.type === 'loaded') loaded.value++;
+    else if (event.type === 'failed') failures.value = [...failures.value, { id: event.chunk, message: event.message }];
+    else if (event.type === 'done') { status.value = 'ready'; settle(); }
+    else { error.value = event.message; status.value = 'error'; settle(); }
+  }
+
+  function close() {
     cancel();
-    if (!cube || !selected.value.length) { chunks.value = []; status.value = 'idle'; return; }
-    const current = generation;
-    const active = cube;
-    const signal = (controller = new AbortController()).signal;
+    spec = undefined;
+    if (!opened) return;
+    opened = false;
+    client().close(sourceId);
+  }
+
+  /** Resolves when this load finishes, fails or is superseded. The engine replaces a running load itself. */
+  function load(): Promise<void> {
+    const loading = status.value === 'loading';
+    supersede();
+    loaded.value = 0;
+    const stop = (next: 'idle' | 'error') => { if (loading && opened) client().cancel(sourceId); status.value = next; return Promise.resolve(); };
+    if (!spec || !selected.value.length) { expected.value = 0; return stop('idle'); }
     const [from, until] = timeRange.value;
-    if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from) { error.value = 'Choose a valid date range.'; status.value = 'error'; return; }
+    if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from) { error.value = 'Choose a valid date range.'; return stop('error'); }
     status.value = 'loading'; error.value = ''; failures.value = [];
-    expected.value = active.sources.filter(source => source.start < until && source.end > from).length;
-    chunks.value = chunks.value.filter(chunk => chunk.start < until && chunk.end > from);
-    try {
-      for await (const event of active.stream({ variables: selected.value, start: from, end: until, signal })) {
-        if (current !== generation) return;
-        if (event.status === 'error') {
-          failures.value = [...failures.value, { id: event.source.id, message: String(event.error instanceof Error ? event.error.message : event.error) }];
-          continue;
-        }
-        const chunk = event.chunk;
-        const entries = await Promise.all([...chunk.variables].map(async ([name, array]) => [name, await array.toTypedArray()] as const));
-        if (current !== generation) return;
-        const time = chunk.variables.values().next().value?.coords.get('time')?.values;
-        if (!time) throw new Error('The loaded variable has no time coordinate.');
-        chunks.value = [...chunks.value.filter(existing => existing.id !== chunk.source.id), { id: chunk.source.id, start: chunk.source.start, end: chunk.source.end, time,
-          values: new Map(entries), related: new Map([...chunk.measurements].map(([name, measurement]) => [name, measurement.related.map(relation => relation.metadata.column)])) }]
-          .sort((left, right) => left.start - right.start);
-      }
-      if (current === generation) status.value = 'ready';
-    } catch (cause) {
-      if (current !== generation || signal.aborted) return;
-      error.value = cause instanceof Error ? cause.message : String(cause); status.value = 'error';
-    }
+    expected.value = spec.plan.sources.filter(chunk => chunk.start < until && chunk.end > from).length;
+    unlisten ??= client().listen(sourceId, receive);
+    if (!opened) { client().open(sourceId, spec); opened = true; }
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    client().load(sourceId, generation, selected.value, [from, until]);
+    return done;
   }
 
   async function apply() {
-    cancel(); cube?.dispose(); cube = undefined;
-    chunks.value = [];
+    close();
     if (!feature.value || !inspection) return;
-    const current = featureGeneration;
-    const request = generation;
     try {
-      const api = await ndarray();
-      if (disposed || current !== featureGeneration || request !== generation) return;
       const offset = settings.offset.trim() === '' ? undefined : Number(settings.offset);
       if (offset !== undefined) warnings.value = warnings.value.filter(message => !message.startsWith('CSV timestamps have no timezone'));
       const configured = { startColumn: settings.startColumn, endColumn: settings.endColumn || undefined,
         timestampFormat: settings.timestampFormat, periodMilliseconds: settings.minutes * 60000, timezoneOffsetMinutes: offset };
       Object.assign(sampling, configured);
-      cube = api.createCSVFeatureCube(feature.value, { sampling: configured, assetEnd: settings.assetEnd,
+      const plan = planCSVFeatureCube(feature.value, { sampling: configured, assetEnd: settings.assetEnd, resolveHref, onWarning: warn,
         variables: variables.value.map(variable => ({ ...variable, related: [...(variable.related ?? []),
-          ...(quality[variable.name] && !variable.related?.some(relation => relation.column === quality[variable.name]) ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : [])] })),
-        documents: new Map([[inspection.key, inspection.document]]), loadDocument: inspection.loadDocument,
-        resolveHref, onWarning: warn });
-      timeBounds.value = cube.sources.reduce<TimeRange>((bounds, source) => [Math.min(bounds[0], source.start), Math.max(bounds[1], source.end)], [Infinity, -Infinity]);
+          ...(quality[variable.name] && !variable.related?.some(relation => relation.column === quality[variable.name]) ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : [])] })) });
+      spec = { plan, sampling: configured, documents: { [inspection.key]: inspection.document } };
+      timeBounds.value = plan.sources.reduce<TimeRange>((bounds, chunk) => [Math.min(bounds[0], chunk.start), Math.max(bounds[1], chunk.end)], [Infinity, -Infinity]);
       timeRange.value = rangeInitialized ? clampRange(timeRange.value, timeBounds.value) : timeBounds.value;
       rangeInitialized = true;
       clearTimeout(rangeTimer);
@@ -124,7 +130,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   }
 
   function retry() {
-    if (cube) return load();
+    if (spec) return load();
     if (inspection) return apply();
     reload.value++;
   }
@@ -133,27 +139,27 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     const current = ++featureGeneration;
     preparation?.abort();
     const signal = (preparation = new AbortController()).signal;
-    cancel(); cube?.dispose(); cube = undefined; inspection = undefined;
+    close(); inspection = undefined;
     rangeInitialized = false;
     if (feature.value && feature.value.href !== value) forgetFeature(feature.value.href);
-    feature.value = undefined; chunks.value = []; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
+    feature.value = undefined; loaded.value = 0; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
     for (const name of Object.keys(quality)) delete quality[name];
     status.value = 'preparing';
     try {
       if (!value) throw new Error('Open an Item from the STAC Browser.');
-      const loaded = await loadViewerFeature(value, collection(), signal);
+      const item = await loadViewerFeature(value, collection(), signal);
       if (disposed || current !== featureGeneration) return;
-      feature.value = loaded;
-      const inspected = await inspectFeatureCSV(loaded, resolveHref);
+      feature.value = item;
+      const inspected = await inspectFeatureCSV(item, resolveHref);
       if (disposed || current !== featureGeneration) return;
       inspection = inspected;
       variables.value = inspection.variables;
       inspection.warnings.forEach(warn);
       Object.assign(settings, { startColumn: inspection.sampling.startColumn, endColumn: inspection.sampling.endColumn ?? '',
         timestampFormat: inspection.sampling.timestampFormat, minutes: inspection.sampling.periodMilliseconds / 60000, offset: '' });
-      const assets = csvAssets(loaded);
-      minimum.value = dateValue(assetMetadata(loaded, assets[0]!.key).start_datetime);
-      maximum.value = dateValue(assetMetadata(loaded, assets.at(-1)!.key).end_datetime);
+      const assets = csvAssets(item);
+      minimum.value = dateValue(assetMetadata(item, assets[0]!.key).start_datetime);
+      maximum.value = dateValue(assetMetadata(item, assets.at(-1)!.key).end_datetime);
       start.value = minimum.value;
       end.value = maximum.value;
       timeRange.value = [Date.parse(`${start.value}T00:00:00Z`), Date.parse(`${end.value}T00:00:00Z`) + 86400000];
@@ -169,8 +175,12 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   watch(requested, names => { if (inspection) { choose(names); void load(); } }, { deep: true });
   watch(timeRange, () => {
     clearTimeout(rangeTimer);
-    if (cube) rangeTimer = setTimeout(() => void load(), 100);
+    if (spec) rangeTimer = setTimeout(() => void load(), 100);
   }, { flush: 'sync' });
-  onScopeDispose(() => { disposed = true; featureGeneration++; clearTimeout(rangeTimer); preparation?.abort(); cancel(); cube?.dispose(); if (feature.value) forgetFeature(feature.value.href); });
-  return { feature, variables, selected, chunks, warnings, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
+  onScopeDispose(() => {
+    disposed = true; featureGeneration++; clearTimeout(rangeTimer); preparation?.abort(); close(); unlisten?.();
+    ownedClient?.dispose();
+    if (feature.value) forgetFeature(feature.value.href);
+  });
+  return { sourceId, feature, variables, selected, loaded, warnings, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
 }

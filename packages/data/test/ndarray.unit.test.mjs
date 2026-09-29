@@ -84,7 +84,8 @@ test('lazy chunk streams yield completion order, share work and retry failed ope
     const first = await stream.next();
     await slowStarted.promise;
     assert.equal(first.value.chunk.source.id, 'fast');
-    assert.equal(attempts.has('retry'), false);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(attempts.get('retry'), 1, 'a freed slot is refilled before the consumer pulls');
     const failed = await stream.next();
     assert.equal(failed.value.status, 'error');
     assert.equal(failed.value.source.id, 'retry');
@@ -98,6 +99,36 @@ test('lazy chunk streams yield completion order, share work and retry failed ope
     assert.equal(attempts.get('retry'), 2);
     assert.ok(peak <= 2);
   } finally { releaseSlow.resolve(); cube.dispose(); }
+});
+
+test('streams open every chunk at once by default and abort downloads nobody still requests', async () => {
+  const { LazyDataCube, createDataArray } = await import('../dist/ndarray.js');
+  const signals = new Map();
+  const release = Promise.withResolvers();
+  const cube = new LazyDataCube({ sources: ['a', 'b', 'c'].map((id, index) => ({ id, href: `https://example.org/${id}`, start: index, end: index + 1 })),
+    variables: [{ name: 'value' }], decoder: { async open(source, { signal }) {
+      signals.set(source.id, signal);
+      await Promise.race([release.promise, new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))]);
+      return { readVariable: name => createDataArray({ name, dims: ['time'], shape: [1], values: new Float64Array([source.start]) }) };
+    } } });
+  try {
+    const first = new AbortController();
+    const stream = cube.stream({ variables: ['value'], signal: first.signal });
+    const pending = stream.next();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual([...signals.keys()], ['a', 'b', 'c']);
+    const replacement = cube.stream({ variables: ['value'], start: 1 });
+    const replacementNext = replacement.next();
+    first.abort();
+    await assert.rejects(pending, { name: 'AbortError' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(signals.get('a').aborted, true, 'unrequested download is aborted');
+    assert.equal(signals.get('b').aborted, false, 'a replacement request keeps a shared download');
+    release.resolve();
+    const loaded = [(await replacementNext).value, (await replacement.next()).value].map(event => event.chunk.source.id).sort();
+    assert.deepEqual(loaded, ['b', 'c']);
+    assert.equal((await cube.readChunk('a', ['value'])).source.id, 'a');
+  } finally { release.resolve(); cube.dispose(); }
 });
 
 test('disposing a cube during decoding rejects readers and closes late decoded resources', async () => {

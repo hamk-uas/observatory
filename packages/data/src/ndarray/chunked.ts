@@ -55,7 +55,14 @@ export interface LazyDataCubeOptions {
     readonly variables: readonly ChunkVariable[];
     readonly decoder: ChunkDecoder;
     readonly fetch?: typeof fetch;
+    /** Maximum simultaneous chunk opens. Defaults to unlimited, leaving request queuing to the fetch implementation. */
     readonly concurrency?: number;
+}
+
+interface ChunkLoad {
+    readonly resource: LazyResource<DecodedDataChunk>;
+    readonly controller: AbortController;
+    interest: number;
 }
 
 function waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -75,7 +82,7 @@ export class LazyDataCube {
     readonly variables: ReadonlyMap<string, ChunkVariable>;
     readonly #options: LazyDataCubeOptions;
     readonly #controller = new AbortController();
-    readonly #decoded = new Map<string, LazyResource<DecodedDataChunk>>();
+    readonly #decoded = new Map<string, ChunkLoad>();
     readonly #arrays = new Map<string, Map<string, LazyResource<NdDataArray>>>();
     readonly #readers = new Map<string, number>();
     readonly #waiting: (() => void)[] = [];
@@ -84,8 +91,8 @@ export class LazyDataCube {
 
     constructor(options: LazyDataCubeOptions) {
         this.#options = options;
-        this.#concurrency = options.concurrency ?? 3;
-        if (!Number.isInteger(this.#concurrency) || this.#concurrency < 1) throw new Error('Concurrency must be a positive integer');
+        this.#concurrency = options.concurrency ?? Infinity;
+        if (this.#concurrency !== Infinity && (!Number.isInteger(this.#concurrency) || this.#concurrency < 1)) throw new Error('Concurrency must be a positive integer or Infinity');
         this.sources = [...options.sources].map(source => Object.freeze({ ...source })).sort((left, right) => left.start - right.start);
         const ids = new Set<string>();
         const hrefs = new Set<string>();
@@ -106,24 +113,54 @@ export class LazyDataCube {
         this.variables = variables;
     }
 
-    async #open(source: DataChunkSource): Promise<DecodedDataChunk> {
-        if (this.#active >= this.#concurrency) await waitFor(new Promise<void>(resolve => this.#waiting.push(resolve)), this.#controller.signal);
-        else this.#active++;
-        this.#controller.signal.throwIfAborted();
+    async #acquire(signal: AbortSignal): Promise<void> {
+        signal.throwIfAborted();
+        if (this.#active < this.#concurrency) { this.#active++; return; }
+        await new Promise<void>((resolve, reject) => {
+            const grant = () => { signal.removeEventListener('abort', abort); resolve(); };
+            const abort = () => { const index = this.#waiting.indexOf(grant); if (index >= 0) this.#waiting.splice(index, 1); reject(signal.reason); };
+            this.#waiting.push(grant);
+            signal.addEventListener('abort', abort, { once: true });
+        });
+    }
+
+    #release(): void {
+        const next = this.#waiting.shift();
+        if (next) next();
+        else this.#active--;
+    }
+
+    async #open(source: DataChunkSource, signal: AbortSignal): Promise<DecodedDataChunk> {
+        await this.#acquire(signal);
         try {
-            const decoded = await this.#options.decoder.open(source, { signal: this.#controller.signal, fetch: this.#options.fetch ?? fetch });
-            if (this.#controller.signal.aborted) { decoded.dispose?.(); this.#controller.signal.throwIfAborted(); }
+            const decoded = await this.#options.decoder.open(source, { signal, fetch: this.#options.fetch ?? fetch });
+            if (signal.aborted) { decoded.dispose?.(); signal.throwIfAborted(); }
             return decoded;
         } finally {
-            const next = this.#waiting.shift();
-            if (next) next();
-            else this.#active--;
+            this.#release();
         }
     }
 
-    #array(source: DataChunkSource, name: string): Promise<NdDataArray> {
-        let decoded = this.#decoded.get(source.id);
-        if (!decoded) { decoded = new LazyResource(() => this.#open(source)); this.#decoded.set(source.id, decoded); }
+    #load(source: DataChunkSource): ChunkLoad {
+        let load = this.#decoded.get(source.id);
+        if (!load) {
+            const controller = new AbortController();
+            const signal = AbortSignal.any([this.#controller.signal, controller.signal]);
+            load = { controller, interest: 0, resource: new LazyResource(() => this.#open(source, signal)) };
+            this.#decoded.set(source.id, load);
+        }
+        return load;
+    }
+
+    /** Aborts a chunk download that every reader has given up on; cached chunks are kept. */
+    #abandon(id: string, load: ChunkLoad): void {
+        if (load.interest || !load.resource.loading || this.#decoded.get(id) !== load) return;
+        this.#decoded.delete(id); this.#arrays.delete(id);
+        load.controller.abort(new DOMException('Chunk is no longer requested', 'AbortError'));
+    }
+
+    #array(source: DataChunkSource, load: ChunkLoad, name: string): Promise<NdDataArray> {
+        const decoded = load.resource;
         let arrays = this.#arrays.get(source.id);
         if (!arrays) { arrays = new Map(); this.#arrays.set(source.id, arrays); }
         let resource = arrays.get(name);
@@ -154,8 +191,10 @@ export class LazyDataCube {
             for (const relation of variable.related ?? []) required.add(relation.column);
         }
         this.#readers.set(id, (this.#readers.get(id) ?? 0) + 1);
+        const load = this.#load(source);
+        load.interest++;
         try {
-            const entries = await waitFor(Promise.all([...required].map(async name => [name, await this.#array(source, name)] as const)), combined);
+            const entries = await waitFor(Promise.all([...required].map(async name => [name, await this.#array(source, load, name)] as const)), combined);
             const variables = new Map(entries);
             const measurements = new Map([...new Set(names)].map(name => [name, {
                 data: variables.get(name)!,
@@ -166,6 +205,8 @@ export class LazyDataCube {
             const remaining = this.#readers.get(id)! - 1;
             if (remaining) this.#readers.set(id, remaining);
             else this.#readers.delete(id);
+            // A macrotask lets a replacement request (e.g. a new time range) claim the download first.
+            if (!--load.interest && load.resource.loading) setTimeout(() => this.#abandon(id, load), 0);
         }
     }
 
@@ -177,30 +218,39 @@ export class LazyDataCube {
         if ((request.start !== undefined && !Number.isFinite(request.start)) || (request.end !== undefined && !Number.isFinite(request.end))
             || (request.start !== undefined && request.end !== undefined && request.end <= request.start)) throw new Error('Invalid requested time interval');
         const sources = this.sources.filter(source => source.end > (request.start ?? -Infinity) && source.start < (request.end ?? Infinity));
-        const pending = new Map<string, Promise<{ id: string; event: ChunkLoadEvent }>>();
+        const ready: ChunkLoadEvent[] = [];
+        let wake: (() => void) | undefined;
         let next = 0;
+        let active = 0;
+        // Schedules on completion rather than on consumption, so slow consumers do not stall downloads.
         const enqueue = () => {
-            while (next < sources.length && pending.size < this.#concurrency) {
+            while (next < sources.length && active < this.#concurrency) {
                 const source = sources[next++]!;
-                pending.set(source.id, this.readChunk(source.id, request.variables, signal).then(
-                    chunk => ({ id: source.id, event: { status: 'loaded' as const, chunk } }),
-                    error => ({ id: source.id, event: { status: 'error' as const, source, error } }),
-                ));
+                active++;
+                this.readChunk(source.id, request.variables, signal).then(
+                    chunk => ({ status: 'loaded' as const, chunk }),
+                    error => ({ status: 'error' as const, source, error }),
+                ).then(event => {
+                    active--;
+                    ready.push(event);
+                    if (!signal.aborted) enqueue();
+                    wake?.();
+                });
             }
         };
         enqueue();
-        while (pending.size) {
-            const { id, event } = await waitFor(Promise.race(pending.values()), signal);
-            pending.delete(id);
-            yield event;
+        for (let delivered = 0; delivered < sources.length; delivered++) {
             signal.throwIfAborted();
-            enqueue();
+            if (!ready.length) await waitFor(new Promise<void>(resolve => { wake = resolve; }), signal);
+            wake = undefined;
+            yield ready.shift()!;
+            signal.throwIfAborted();
         }
     }
 
     /** Invalidates borrowed arrays for a completed chunk. Next access reloads it; in-flight chunks cannot be evicted. */
     async releaseChunk(id: string): Promise<void> {
-        const decoded = this.#decoded.get(id);
+        const decoded = this.#decoded.get(id)?.resource;
         const arrays = this.#arrays.get(id);
         if (this.#readers.has(id) || decoded?.loading || [...arrays?.values() ?? []].some(resource => resource.loading)) throw new Error(`Chunk is still loading: ${id}`);
         this.#decoded.delete(id); this.#arrays.delete(id);
@@ -213,8 +263,7 @@ export class LazyDataCube {
         if (this.#controller.signal.aborted) return;
         this.#controller.abort(new DOMException('Data cube disposed', 'AbortError'));
         for (const arrays of this.#arrays.values()) for (const resource of arrays.values()) resource.reset()?.then(array => array.dispose(), () => {});
-        for (const resource of this.#decoded.values()) resource.reset()?.then(chunk => chunk.dispose?.(), () => {});
+        for (const { resource } of this.#decoded.values()) resource.reset()?.then(chunk => chunk.dispose?.(), () => {});
         this.#arrays.clear(); this.#decoded.clear();
-        for (const release of this.#waiting.splice(0)) release();
     }
 }

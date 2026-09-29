@@ -30,8 +30,7 @@
     "@observatory/blur-halo": "workspace:*",
     "@lucide/vue": "^1.41.0",
     "ol": "^10.10.0",
-    "proj4": "^2.22.0",
-    "uplot": "^1.6.32"
+    "proj4": "^2.22.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.8",

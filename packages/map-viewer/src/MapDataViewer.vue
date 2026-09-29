@@ -21,9 +21,10 @@ const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (prop
 const legacyVariables = ref<string[]>([]);
 const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.variables ?? legacyVariables.value).map(variable => ({ id: variable, featureId: 'source', variable })));
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source);
-const { sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime } = viewer;
+const { series, sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime } = viewer;
 watch(() => sessions.value[0]?.state.variables, variables => { if (props.layers === undefined && props.variables === undefined) legacyVariables.value = variables?.slice(0, 1).map(variable => variable.name) ?? []; });
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id })));
+const loadingSources = computed(() => new Set(sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId)));
 const mapPadding = ref<number[]>();
 const timeExpanded = ref(false);
 const attributionTarget = ref<HTMLElement>();
@@ -46,7 +47,7 @@ function updateLayers(next: ViewerLayer[]) {
     <template #layers><ViewerLayers :layers="layers" :sources="sourceLabels" :label="labels.layers" :remove-label="labels.removeLayer" @update:layers="updateLayers" /></template>
     <template #time><MapSelector v-if="timeBounds[1] > 1" v-model:expanded="timeExpanded" class="time-control" :label="labels.time" :value="rangeLabel"><TimeRangeTimeline v-model="timeRange" :bounds="timeBounds" :locale="locale" :from-label="labels.from" :through-label="labels.through" :invalid-date-label="labels.invalidDate"><template #raster-time="context"><slot name="raster-time" v-bind="context" /></template></TimeRangeTimeline></MapSelector></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :variable="chart.layers[0]!.definition" :chunks="chart.layers[0]!.chunks" :series="chart.layers" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" /></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" /></template>
   </MapOverlayLayout>
 </template>
 

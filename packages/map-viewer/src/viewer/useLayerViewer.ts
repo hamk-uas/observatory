@@ -1,16 +1,18 @@
 import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue';
 import { createFeatureSource, type FeatureSource } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
+import { createSeriesClient } from './series-client';
 import { groupLayerCharts, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { clampRange, type TimeRange } from '../time-range';
 
 export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: (href: string) => string, source: FeatureSource = createFeatureSource()) {
+  const series = createSeriesClient();
   const createState = (entry: ViewerFeature) => {
     const requested = computed(() => {
       const aliases = new Set(features().filter(feature => feature.href === entry.href).map(feature => feature.id));
       return JSON.stringify([...new Set(layers().filter(layer => aliases.has(layer.featureId)).map(layer => layer.variable))].sort());
     });
-    return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source));
+    return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source, series));
   };
   type Session = { href: string; state: ReturnType<typeof createState>; scope: EffectScope };
   const sessions = shallowRef<Session[]>([]);
@@ -56,7 +58,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
-    return state && definition ? [{ ...layer, definition, sourceTitle: state.title, chunks: state.chunks, order }] : [];
+    return state && definition ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
   }));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
   const mapRecords = computed(() => layers().flatMap((layer, order) => {
@@ -64,6 +66,6 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
     return feature ? [{ key: layer.id, record: feature.stac.raw, order }] : [];
   }));
-  onScopeDispose(() => sessions.value.forEach(session => session.scope.stop()));
-  return { sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime };
+  onScopeDispose(() => { sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
+  return { series, sessions, charts, chartLayers, mapRecords, timeRange, timeBounds, cursorTime };
 }

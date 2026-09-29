@@ -20,6 +20,11 @@ starts at the intended sampling-grid origin, or supply an `interval` override. `
 distinguishes inclusive sample coverage from an exclusive interval boundary. With inclusive
 coverage, a month ending at 23:59:59 includes the last half-hour slot, not a sample at 23:59:59.
 
+`createCSVFeatureCube` is `planCSVFeatureCube` followed by `createCSVCube`. The plan resolves chunk
+hrefs, coverage and variables from metadata only and is structured-cloneable, so a main thread can
+plan with the array-backend-free `@observatory/data/csv` entry (which also provides
+`readCSVDocument` and `listFeatureVariables`) and a worker can own the jax-js cube.
+
 ```ts
 import type { DataFeature } from '@observatory/data';
 import { resolveS3Href } from '@observatory/data';
@@ -39,7 +44,6 @@ async function readSeries(
 	const cube = createCSVFeatureCube(feature, {
 		...reviewedOptions,
 		resolveHref: href => resolveS3Href(href, 'https://lake.fmi.fi'),
-		concurrency: 3,
 	});
 	try {
 		for await (const event of cube.stream({ variables: names, signal })) {
@@ -89,10 +93,14 @@ remains lazy even when the document has already been inspected.
 	`releaseChunk(id)` after all consumers release their references to evict a completed month;
 	in-flight eviction is rejected and the next access deliberately reloads it. Session caches
 	otherwise persist until `dispose()`, which aborts work and releases arrays and parsed data.
-- Cancelling a caller stops that caller's wait/iteration, not a fetch shared with another caller.
-	Already-started work can populate the session cache. Dispose the session to cancel all work.
-	Breaking an iterator stops new scheduling. Default concurrency is three asset opens; adapters
-	that perform additional requests while materializing variables must bound those requests too.
+- Cancelling a caller stops that caller's wait/iteration. A chunk still downloading is aborted once
+	no caller wants it; a request issued in the same task (for example a replacement time range)
+	keeps it alive. Completed chunks stay cached. Dispose the session to cancel all work.
+	`stream` refills freed slots as chunks complete rather than when the consumer pulls. Default
+	concurrency is unlimited: every chunk in range is requested at once and the fetch implementation
+	queues them. On HTTP/2 hosts this splits bandwidth across all months, so pass a bound when the
+	first months must appear quickly on slow links. Adapters that perform additional requests while
+	materializing variables must bound those requests themselves.
 - CSV limits default to 32 MiB per file and one million samples per chunk. Override deliberately.
 	The parser currently runs on the calling thread and supports numeric variables on regular,
 	fixed-duration Gregorian time grids. Categorical strings, irregular grids and calendar-month
@@ -114,8 +122,9 @@ it does not establish the timezone or the scientific meaning of the quality code
 `LazyDataCube` and `ChunkDecoder` are format-independent. Future NetCDF/Zarr adapters can return
 the same labelled arrays, keep internal range/chunk caches, and share the session's selection,
 companion, cancellation and ownership contracts. Existing NetCDF/GeoTIFF loaders remain available;
-Zarr support is not implemented. The demo's `/viewer/` route now uses feature geometry,
-`listFeatureVariables` and `stream` to populate per-variable charts as months arrive, in the
+Zarr support is not implemented. The demo's `/viewer/` route plans each feature on the main
+thread and streams it in a module worker (`@observatory/map-viewer` series engine), which keeps
+the jax-js cube and renders SVG chart markup as months arrive, in the
 same draggable overlay layout as the national carbon-balance view. The STAC Browser offers
 inherited-variable checkboxes and an explicit CSV-column verification action. Verification
 and loading share parsed data. Direct viewer links reload collection metadata when linked.

@@ -1,6 +1,6 @@
 # @observatory/map-viewer
 
-Reusable Vue 3 map-based data viewer, controls and responsive overlay layout. The package owns the OpenLayers basemap, uPlot charts, shared time range/cursor, Layers control, collapsible timeline, attribution decoration, and the mobile 48px chart preview. The map has no Source control or source selector; source details remain available through the host's browser preview. The host owns navigation, locale, labels and storage URL resolution.
+Reusable Vue 3 map-based data viewer, controls and responsive overlay layout. The package owns the OpenLayers basemap, worker-rendered SVG time-series charts, shared time range/cursor, Layers control, collapsible timeline, attribution decoration, and the mobile 48px chart preview. The map has no Source control or source selector; source details remain available through the host's browser preview. The host owns navigation, locale, labels and storage URL resolution.
 
 ## Embed
 
@@ -83,7 +83,9 @@ The `raster-time` slot receives `{ bounds, range }` and reserves a location for 
 
 ## Reuse Parts
 
-The root export also provides `MapOverlayLayout`, `MapSelector`, `CatalogMap`, `TimeRangeTimeline`, `useFeatureViewer`, `mountAttribution`, range/date helpers, and their public types. Vue-aware workspace consumers may import SFC source subpaths to retain lazy component boundaries. Import the package stylesheet once when using the built root export.
+The root export also provides `MapOverlayLayout`, `MapSelector`, `CatalogMap`, `TimeRangeTimeline`, `useFeatureViewer`, `createSeriesClient`, `mountAttribution`, range/date helpers, and their public types. Vue-aware workspace consumers may import SFC source subpaths to retain lazy component boundaries. Import the package stylesheet once when using the built root export.
+
+Data loading and chart drawing run in one module worker per viewer (`createSeriesClient`). The main thread reads STAC metadata, inspects the first CSV and sends a structured-cloneable `planCSVFeatureCube` plan. The worker owns the jax-js `LazyDataCube` per feature (the arrays stay available for later analyses), starts every chunk download in the requested range at once, aborts downloads no request needs any longer after zooming, and renders min/max-decimated SVG markup per chart. Only charts whose layers, size, range or data changed are re-rendered; the main thread inserts the markup and draws the cursor and zoom selection. Without module-worker support (e.g. jsdom tests) the same engine runs in-process with identical messages.
 
 `MapOverlayLayout` accepts `OverlayItem` descriptors plus slots named by item ID and emits OpenLayers fit padding. Each of the six chart alignment groups scrolls vertically within the map instead of increasing its height. Groups on the same side share the available height. Charts move below the map without remounting when the viewport is narrower than 72rem, or when a column cannot fit its tallest group-leading chart plus a single 48px preview of another chart (when present). Splitting charts between alignment groups does not add full-chart height requirements. Empty chart lanes remain available as drop targets while dragging. The below-map stack stays in normal page flow, with its first chart overlapping the lower map edge by 48px. Controls remain collapsible, draggable and keyboard-dockable. Existing `.site-header` and `.site-footer` elements, when present, participate in its page-height measurements.
 

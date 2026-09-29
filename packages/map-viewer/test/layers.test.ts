@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupLayerCharts, reorderLayers, type ChartLayer } from '../src/viewer/layers';
-import { alignLayerSamples } from '../src/viewer/series-data';
 import { flushPromises, mount } from '@vue/test-utils';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
@@ -9,7 +8,7 @@ vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '
 afterEach(() => vi.unstubAllGlobals());
 
 const layer = (id: string, featureId: string, standardName?: string, unit = 'mol'): ChartLayer => ({
-  id, featureId, variable: 'flux', definition: { name: 'flux', metadata: { 'cf:standard_name': standardName, unit } }, sourceTitle: featureId, chunks: [], order: 0,
+  id, featureId, variable: 'flux', definition: { name: 'flux', metadata: { 'cf:standard_name': standardName, unit } }, sourceTitle: featureId, source: featureId, order: 0,
 });
 
 it('groups explicit CF definitions across features in layer order, retaining different units', () => {
@@ -27,16 +26,6 @@ it('reorders without mutating or losing layer identities', () => {
   expect(reorderLayers(layers, 'b', 'e').map(layer => layer.id)).toEqual(['d', 'e', 'b']);
   expect(layers.map(layer => layer.id)).toEqual(['b', 'd', 'e']);
   expect(reorderLayers(layers, 'missing', 'e')).toEqual(layers);
-});
-
-it('aligns different feature timestamps without mixing values or quality flags', () => {
-  const first = { ...layer('b', 'a'), chunks: [{ id: 'one', start: 1000, end: 4000, time: new Float64Array([1000, 3000]), values: new Map([['flux', new Float64Array([1, NaN])], ['QC', new Float64Array([0, 2])]]), related: new Map([['flux', ['QC']]]) }] };
-  const second = { ...layer('d', 'c'), chunks: [{ id: 'one', start: 2000, end: 5000, time: new Float64Array([2000, 3000]), values: new Map([['flux', new Float64Array([8, 9])]]), related: new Map() }] };
-  const samples = alignLayerSamples([first, second]);
-  expect(samples.time).toEqual([1, 2, 3]);
-  expect(samples.series.map(series => series.values)).toEqual([[1, undefined, null], [undefined, 8, 9]]);
-  expect(samples.series[0]?.quality[2]).toEqual({ QC: 2 });
-  expect(samples.series[1]?.quality[2]).toEqual({});
 });
 
 it('expands like other map controls, retaining row reordering, removal and Escape dismissal', async () => {

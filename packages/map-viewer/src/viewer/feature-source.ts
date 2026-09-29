@@ -1,11 +1,11 @@
 import { buildDataFrom, DataCollection, DataFeature } from '@observatory/data';
-import type { ChunkVariable, CSVDocument, CSVSampling } from '@observatory/data/ndarray';
-import { ndarray } from './ndarray';
+import { listFeatureVariables, readCSVDocument, type CSVDocument, type CSVSampling } from '@observatory/data/csv';
+import type { ChunkVariable } from '@observatory/data/ndarray';
 
 export interface InspectedCSV {
   key: string;
   document: CSVDocument;
-  loadDocument: typeof import('@observatory/data/ndarray').readCSVDocument;
+  loadDocument: typeof readCSVDocument;
   variables: readonly ChunkVariable[];
   sampling: CSVSampling;
   warnings: string[];
@@ -47,20 +47,19 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
   const entry = remembered.get(feature.href)!;
   if (entry.inspection) return entry.inspection;
   entry.inspection = (async (): Promise<InspectedCSV> => {
-    const api = await ndarray();
     const asset = csvAssets(feature)[0];
     if (!asset) throw new Error('This viewer currently supports time-chunked CSV assets. Zarr and raster adapters are not connected yet.');
     const documents = new Map<string, Promise<CSVDocument>>();
     const loadDocument: InspectedCSV['loadDocument'] = (href, options) => {
       let pending = documents.get(href);
       if (!pending) {
-        pending = api.readCSVDocument(href, { ...options, signal: entry.controller.signal }).catch(error => { documents.delete(href); throw error; });
+        pending = readCSVDocument(href, { ...options, signal: entry.controller.signal }).catch(error => { documents.delete(href); throw error; });
         documents.set(href, pending);
       }
       return pending;
     };
     const document = await loadDocument(resolveHref(asset.href), { signal: entry.controller.signal });
-    const advertised = api.listFeatureVariables(feature);
+    const advertised = listFeatureVariables(feature);
     const warnings: string[] = [];
     const startColumn = document.header.find(name => name === 'TIMESTAMP_START')
       ?? advertised.find(variable => variable.metadata?.['obs:role'] === 'time' && document.header.includes(variable.name))?.name

@@ -11,6 +11,10 @@
       "types": "./dist/metadata.d.ts",
       "import": "./dist/metadata.js"
     },
+    "./csv": {
+      "types": "./dist/csv.d.ts",
+      "import": "./dist/csv.js"
+    },
     "./ndarray": {
       "types": "./dist/ndarray.d.ts",
       "import": "./dist/ndarray.js"

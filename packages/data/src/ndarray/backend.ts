@@ -7,7 +7,8 @@ let ready: Promise<void> | undefined;
 /** Starts the jax-js wasm backend once and selects it as the default device. */
 export function ensureArrayBackend(): Promise<void> {
     ready ??= (async () => {
-        const devices: string[] = await init();
+        // Only wasm is used; probing WebGPU/WebGL as well delayed the first array by seconds.
+        const devices: string[] = await init('wasm');
         if (!devices.includes('wasm')) throw new Error('jax-js wasm backend is unavailable');
         defaultDevice('wasm');
     })();

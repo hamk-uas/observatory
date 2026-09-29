@@ -1,13 +1,13 @@
 import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
-import type { SeriesChunk } from './useFeatureViewer';
 
 export interface ViewerFeature { id: string; href: string; collectionHref?: string; feature?: DataFeature }
 export interface ViewerLayer { id: string; featureId: string; variable: string }
 export interface ChartLayer extends ViewerLayer {
   definition: ChunkVariable;
   sourceTitle: string;
-  chunks: readonly SeriesChunk[];
+  /** Series engine source holding this feature's data. */
+  source: string;
   order: number;
 }
 export interface LayerChart { id: string; title: string; layers: ChartLayer[] }

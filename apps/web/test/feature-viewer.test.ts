@@ -3,10 +3,19 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useFeatureViewer } from '../src/viewer/useFeatureViewer';
 import { createFeatureSource, forgetFeature } from '../src/viewer/feature-source';
 import { useLayerViewer } from '../../../packages/map-viewer/src/viewer/useLayerViewer';
+import { createSeriesClient, type SeriesClient } from '../../../packages/map-viewer/src/viewer/series-client';
+import type { TimeRange } from '../../../packages/map-viewer/src/time-range';
 import type { ViewerFeature, ViewerLayer } from '../../../packages/map-viewer/src/viewer/layers';
 
 const href = 'https://example.org/item.json';
 afterEach(() => { forgetFeature(href); vi.unstubAllGlobals(); });
+
+function chart(series: SeriesClient, range: TimeRange, layers: { id: string; source: string; variable: string }[]) {
+  const handle = series.chart();
+  handle.update({ width: 300, height: 260, range, locale: 'en', scales: [{ key: 'mol', label: 'mol' }],
+    layers: layers.map(layer => ({ ...layer, color: '#000000', scale: 'mol', title: '' })) });
+  return handle;
+}
 
 it('streams a first curve while another asset is pending, inherits companions and shares inspection, selections and retries', async () => {
   const second = Promise.withResolvers<Response>();
@@ -27,40 +36,49 @@ it('streams a first curve while another asset is pending, inherits companions an
     return new Response('TIMESTAMP_START,TIMESTAMP_END,flux,flag\n202001010000,202001010030,1,0\n202001010100,202001010130,3,2\n');
   });
   vi.stubGlobal('fetch', fetcher);
+  const csvRequests = () => fetcher.mock.calls.map(([url]) => String(url)).filter(url => url.startsWith('https://example.org/') && url.endsWith('.csv'));
+  const series = createSeriesClient({ worker: false });
   const selection = ref({ node: href, variable: ['flux'] });
   const scope = effectScope();
-  const viewer = scope.run(() => useFeatureViewer(() => selection.value.node, () => selection.value.variable, () => undefined))!;
+  const viewer = scope.run(() => useFeatureViewer(() => selection.value.node, () => selection.value.variable, () => undefined, undefined, undefined, series))!;
   try {
-    await vi.waitFor(() => expect(viewer.chunks.value, JSON.stringify({ status: viewer.status.value, error: viewer.error.value, failures: viewer.failures.value })).toHaveLength(1));
+    await vi.waitFor(() => expect(viewer.loaded.value, JSON.stringify({ status: viewer.status.value, error: viewer.error.value, failures: viewer.failures.value })).toBe(1));
     expect(viewer.status.value).toBe('loading');
+    expect(viewer.expected.value).toBe(2);
     expect(viewer.timeRange.value).toEqual(viewer.timeBounds.value);
     expect(viewer.timeRange.value[1]).toBeGreaterThan(Date.UTC(2020, 5, 1));
     expect(viewer.variables.value[0]?.metadata?.unit).toBe('mol');
-    expect([...viewer.chunks.value[0]!.values.get('flux')!]).toEqual([1, NaN, 3, NaN]);
-    expect(viewer.chunks.value[0]!.related.get('flux')).toEqual(['flag']);
+    const flux = chart(series, viewer.timeBounds.value, [{ id: 'flux', source: viewer.sourceId, variable: 'flux' }]);
+    expect((await flux.exportCSV()).split('\r\n')).toEqual(['"time","flux","flag"', '2020-01-01T00:00:00.000Z,1,0', '2020-01-01T00:30:00.000Z,,', '2020-01-01T01:00:00.000Z,3,2', '2020-01-01T01:30:00.000Z,,']);
+    expect((await flux.probe(Date.UTC(2020, 0, 1, 1))).layers).toMatchObject([{ id: 'flux', value: 3, quality: { flag: 2 } }]);
+    flux.dispose();
     expect(viewer.warnings.value.filter(value => value.includes('UTC is assumed'))).toHaveLength(1);
     const otherScope = effectScope();
     const other = otherScope.run(() => useFeatureViewer(() => 'https://other.example/item.json', () => ['flux'], () => undefined))!;
     try {
-      await vi.waitFor(() => expect(other.chunks.value).toHaveLength(1));
+      await vi.waitFor(() => expect(other.loaded.value).toBe(1));
+      expect(other.sourceId).not.toBe(viewer.sourceId);
       expect(viewer.status.value).toBe('loading');
     } finally { otherScope.stop(); }
     selection.value = { node: href, variable: ['flux', 'flag'] };
     await vi.waitFor(() => expect(viewer.selected.value).toEqual(['flux', 'flag']));
     second.resolve(new Response('TIMESTAMP_START,TIMESTAMP_END,flux,flag\n202006010000,202006010030,5,1\n'));
     await vi.waitFor(() => expect(viewer.status.value).toBe('ready'));
-    expect(viewer.chunks.value.map(chunk => chunk.id)).toEqual(['jan', 'feb']);
-    expect(fetcher.mock.calls.filter(([url]) => String(url).startsWith('https://example.org/') && String(url).endsWith('.csv')).map(([url]) => String(url))).toEqual(['https://example.org/jan.csv', 'https://example.org/feb.csv']);
+    expect(viewer.loaded.value).toBe(2);
+    expect(csvRequests()).toEqual(['https://example.org/jan.csv', 'https://example.org/feb.csv']);
     await viewer.retry();
-    expect(viewer.chunks.value).toHaveLength(2);
+    expect(viewer.status.value).toBe('ready');
+    expect(viewer.loaded.value).toBe(2);
+    expect(csvRequests()).toHaveLength(2);
     viewer.settings.offset = '0';
     await viewer.apply();
     expect(viewer.warnings.value.some(message => message.includes('UTC is assumed'))).toBe(false);
-    expect(fetcher.mock.calls.filter(([url]) => String(url).startsWith('https://example.org/') && String(url).endsWith('.csv'))).toHaveLength(2);
+    // New sampling settings rebuild the cube; only the inspected document is handed over.
+    expect(csvRequests()).toEqual(['https://example.org/jan.csv', 'https://example.org/feb.csv', 'https://example.org/feb.csv']);
     viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2)];
     await vi.waitFor(() => expect(viewer.expected.value).toBe(1));
     await vi.waitFor(() => expect(viewer.status.value).toBe('ready'));
-    expect(viewer.chunks.value.map(chunk => chunk.id)).toEqual(['jan']);
+    expect(viewer.loaded.value).toBe(1);
     viewer.timeRange.value = viewer.timeBounds.value;
     viewer.cancel();
     await new Promise(resolve => setTimeout(resolve, 150));
@@ -68,7 +86,7 @@ it('streams a first curve while another asset is pending, inherits companions an
     selection.value = { node: href, variable: ['missing'] };
     await vi.waitFor(() => expect(viewer.selected.value).toEqual([]));
     expect(viewer.warnings.value.some(message => message.includes('absent from the CSV'))).toBe(true);
-  } finally { scope.stop(); second.resolve(new Response('')); }
+  } finally { scope.stop(); series.dispose(); second.resolve(new Response('')); }
 });
 
 it('can retry a failed feature preparation', async () => {
@@ -101,27 +119,33 @@ it('loads multiple features independently, groups CF series and preserves sessio
   const layers = ref<ViewerLayer[]>([{ id: 'b', featureId: 'a', variable: 'flux' }, { id: 'd', featureId: 'c', variable: 'flux' }]);
   const scope = effectScope();
   const viewer = scope.run(() => useLayerViewer(() => features.value, () => layers.value, value => value, createFeatureSource()))!;
+  const values = async () => {
+    const handle = chart(viewer.series, viewer.timeRange.value, viewer.charts.value[0]!.layers);
+    const result = await handle.probe(Date.UTC(2020, 0, 1));
+    handle.dispose();
+    return result.layers.map(layer => layer.value);
+  };
   try {
     await vi.waitFor(() => expect(viewer.sessions.value.map(session => session.state.status)).toEqual(['ready', 'ready']));
     expect(viewer.timeRange.value).toEqual(viewer.timeBounds.value);
     expect(viewer.timeRange.value[1]).toBeGreaterThan(Date.UTC(2020, 0, 2));
     expect(viewer.charts.value).toHaveLength(1);
-    expect(viewer.charts.value[0]?.layers.map(layer => layer.chunks[0]?.values.get('flux')?.[0])).toEqual([1, 9]);
+    expect(await values()).toEqual([1, 9]);
     const original = viewer.sessions.value.map(session => session.state);
-    const originalChunks = original.map(state => state.chunks);
+    const sources = original.map(state => state.sourceId);
     layers.value = [...layers.value].reverse();
     await vi.waitFor(() => expect(viewer.charts.value[0]?.layers.map(layer => layer.id)).toEqual(['d', 'b']));
     expect(viewer.mapRecords.value.map(record => record.key)).toEqual(['d', 'b']);
     expect(viewer.sessions.value.map(session => session.state)).toEqual(original);
-    expect(viewer.sessions.value[0]?.state.chunks).toBe(originalChunks[0]);
-    expect(viewer.sessions.value[1]?.state.chunks).toBe(originalChunks[1]);
+    expect(viewer.sessions.value.map(session => session.state.sourceId)).toEqual(sources);
+    expect(await values()).toEqual([9, 1]);
     viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 1, 1)];
     await vi.waitFor(() => expect(viewer.sessions.value.every(session => session.state.timeRange[1] === viewer.timeRange.value[1])).toBe(true));
     features.value = features.value.slice(1);
     layers.value = layers.value.filter(layer => layer.featureId === 'c');
     await vi.waitFor(() => expect(viewer.sessions.value).toHaveLength(1));
     await vi.waitFor(() => expect(viewer.sessions.value[0]?.state.status).toBe('ready'));
-    expect(viewer.sessions.value[0]?.state.chunks[0]?.values.get('flux')?.[0]).toBe(9);
+    expect(await values()).toEqual([9]);
     expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('.csv'))).toHaveLength(2);
   } finally { scope.stop(); }
 });

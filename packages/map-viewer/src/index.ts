@@ -8,6 +8,8 @@ export * from './viewer/feature-source';
 export * from './viewer/useFeatureViewer';
 export * from './viewer/layers';
 export * from './viewer/useLayerViewer';
+export * from './viewer/series-client';
+export type * from './viewer/series-protocol';
 export * from './time-range';
 export * from './labels';
 export { mountAttribution } from './components/attribution';

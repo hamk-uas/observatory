@@ -40,7 +40,7 @@ function choose(name: string, checked: boolean) {
         </form>
         <p v-if="viewer.error" role="alert" class="warning">{{ viewer.error }}</p>
         <details v-if="viewer.failures.length" open><summary>{{ viewer.failures.length }} failed assets</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
-        <div v-if="!embedded" class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ viewer.chunks.length }}/{{ viewer.expected }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
+        <div v-if="!embedded" class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ viewer.loaded }}/{{ viewer.expected }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
         <slot name="actions" />
       </section>
     </component>
