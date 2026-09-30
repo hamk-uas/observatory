@@ -33,6 +33,10 @@ function onExpanded(value: boolean) {
   finish(true);
   if (!value) adding.value = false;
 }
+function openCatalog(event: MouseEvent) {
+  emit('open-catalog', event);
+  closeAdd();
+}
 const moving = ref<string>();
 const target = ref<string>();
 const rows = computed(() => groupLayerRows(props.layers, new Set(props.rasters)));
@@ -109,7 +113,7 @@ function remove(row: LayerRow) {
     </ol>
     <template v-if="addLabels">
       <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding" :title="addLabels.open" @click="adding ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
-      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="rows.map(row => ({ id: row.id, title: rowLabel(row) }))" :labels="addLabels" :catalog-href="catalogHref" @add="add" @close="closeAdd" @open-catalog="emit('open-catalog', $event)" />
+      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="rows.map(row => ({ id: row.id, title: rowLabel(row) }))" :labels="addLabels" :catalog-href="catalogHref" @add="add" @close="closeAdd" @open-catalog="openCatalog" />
     </template>
   </MapSelector>
 </template>

@@ -101,11 +101,15 @@ it('opens an empty viewer with Layers expanded and adds a named builtin on top t
     expect(layers.find('ol').exists()).toBe(false);
     await layers.get('.add-layer').trigger('click');
     expect(layers.classes()).toContain('has-floating-content');
-    const panel = wrapper.get('.add-layer-panel');
+    let panel = wrapper.get('.add-layer-panel');
     expect(panel.classes()).toEqual(expect.arrayContaining(['map-floating-panel', 'map-control-surface']));
+    expect(panel.get('.catalog-link').attributes('href')).toBe('/catalog/');
     await panel.get('.catalog-link').trigger('click');
     expect(openCatalog).toHaveBeenCalledTimes(1);
-    expect(panel.get('.catalog-link').attributes('href')).toBe('/catalog/');
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
+    expect(layers.classes()).not.toContain('has-floating-content');
+    await layers.get('.add-layer').trigger('click');
+    panel = wrapper.get('.add-layer-panel');
     const option = panel.findAll('.option').find(label => label.text() === 'Panel area')!;
     await option.get('input').setValue(true);
     const name = panel.get('.name input');
