@@ -6,6 +6,8 @@ export function buildLocaleHref(target: Locale, routePath: string): string {
 }
 
 export const locale = resolveLocale(window.location.pathname);
+// en-CA keeps English wording but formats numeric dates as YYYY-MM-DD.
+export const formatLocale = locale === 'en' ? 'en-CA' : locale;
 
 export interface UiMessages {
   banner: string;

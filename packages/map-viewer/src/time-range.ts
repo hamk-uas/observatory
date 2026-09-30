@@ -34,6 +34,28 @@ export function parseDate(value: string, locale: string): number | undefined {
   return instant;
 }
 
+/** Completes a date typed character by character at the end of the input with the locale's numeric separators. */
+export function autoDateSeparators(value: string, inserted: string, locale: string): string {
+  const parts = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).formatToParts(Date.UTC(2006, 10, 22));
+  const fields = parts.filter(part => part.type === 'year' || part.type === 'month' || part.type === 'day');
+  const separators = parts.filter(part => part.type === 'literal').map(part => part.value);
+  if (fields.length !== 3 || separators.length !== 2 || separators.some(separator => /\d/.test(separator))) return value;
+  // Typing the separator right after an auto-inserted one would double it.
+  if (separators.includes(inserted) && value.endsWith(inserted + inserted)) return value.slice(0, -inserted.length);
+  const segments: string[] = [];
+  let rest = value;
+  for (const separator of separators) {
+    const index = rest.indexOf(separator);
+    if (index < 0) break;
+    segments.push(rest.slice(0, index));
+    rest = rest.slice(index + separator.length);
+  }
+  segments.push(rest);
+  if (segments.some(segment => !/^\d*$/.test(segment))) return value;
+  const field = segments.length - 1;
+  return /^\d$/.test(inserted) && field < 2 && segments[field]!.length === fields[field]!.value.length ? value + separators[field] : value;
+}
+
 export function clampRange(range: TimeRange, bounds: TimeRange): TimeRange {
   const minimum = Math.max(bounds[0], Math.min(bounds[1] - 1, range[0]));
   return [minimum, Math.max(minimum + 1, Math.min(bounds[1], range[1]))];

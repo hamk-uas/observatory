@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
-import { clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
+import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 
 const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
   { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
@@ -26,6 +26,7 @@ const id = useId();
 const day = 86400000;
 const text = ref(['', '']);
 const invalid = ref([false, false]);
+const edited = [false, false];
 const span = computed(() => Math.max(1, axisBounds.value[1] - axisBounds.value[0]));
 const percent = (value: number) => Math.max(0, Math.min(100, 100 * (value - axisBounds.value[0]) / span.value));
 const positions = computed(() => range.value.map(percent));
@@ -68,6 +69,7 @@ const ticks = computed(() => {
 function display() {
   text.value = [formatDate(range.value[0], props.locale), formatDate(range.value[1] - 1, props.locale)];
   invalid.value = [false, false];
+  edited.fill(false);
 }
 watch([range, () => props.locale], display, { immediate: true });
 function update(index: number, value: number) {
@@ -77,15 +79,22 @@ function update(index: number, value: number) {
   range.value = clampRange(next, props.bounds);
 }
 function commit(index: number) {
+  if (!edited[index]) return;
   const instant = parseDate(text.value[index]!, props.locale);
   invalid.value[index] = instant === undefined;
   if (instant !== undefined) { update(index, instant + (index === 1 ? day : 0)); display(); }
 }
 function typing(index: number, event: Event) {
-  text.value[index] = (event.target as HTMLInputElement).value;
+  const input = event.target as HTMLInputElement;
+  const { data, inputType } = event as InputEvent;
+  // Only single keystrokes at the end are completed, so pasting and mid-text edits stay untouched.
+  if (inputType === 'insertText' && data && input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+    const completed = autoDateSeparators(input.value, data, props.locale);
+    if (completed !== input.value) input.value = completed;
+  }
+  text.value[index] = input.value;
   invalid.value[index] = false;
-  const instant = parseDate(text.value[index]!, props.locale);
-  if (instant !== undefined) update(index, instant + (index === 1 ? day : 0));
+  edited[index] = true;
 }
 async function updateMap(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -185,7 +194,7 @@ onBeforeUnmount(() => resize?.disconnect());
 .handle-date input { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; }
 .handle-date input { color: var(--control-active); background: transparent; border: 0; border-radius: 0; }
 .handle-date input:hover, .handle-date input:focus { box-shadow: inset 0 -1px currentColor; }
-.handle-date [role='alert'] { display: block; background: var(--surface-raised); padding: 0.25rem; }
+.handle-date [role='alert'] { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 14rem; margin-top: 0.25rem; padding: 0.25rem 0.5rem; color: var(--text, #1c2520); background: var(--surface-raised, #fff); border: 1px solid var(--border, currentColor); border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.75rem; line-height: 1.3; text-align: center; white-space: normal; z-index: 5; }
 .map-time-tick { position: absolute; top: calc(var(--map-top) + 26px); width: 2px; height: 32px; pointer-events: none; }
 .map-tick-shape { display: block; position: relative; width: 100%; height: 100%; background: var(--control-active); }
 .range-handle.map-time-handle { top: calc(var(--map-top) - 6px); }
@@ -202,5 +211,5 @@ onBeforeUnmount(() => resize?.disconnect());
 .timeline-years { display: flex; justify-content: space-between; font-size: 0.75rem; line-height: 16px; font-weight: 600; padding-bottom: 0.25rem; font-variant-numeric: tabular-nums; }
 .timeline-years.calendar-years { display: block; position: relative; height: 1.5em; margin: 0 16px; }
 .calendar-years span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-[role='alert'] { max-width: 100%; overflow-wrap: anywhere; }
+[role='alert'] { overflow-wrap: anywhere; }
 </style>

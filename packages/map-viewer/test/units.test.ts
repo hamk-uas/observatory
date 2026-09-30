@@ -3,15 +3,15 @@ import { formatUnit } from '../src/units';
 
 describe('display units', () => {
   it.each([
-    ['mol m-2 year-1', 'mol / (m² year)'],
-    ['mol(CO2) m-2(grid box) s-1', 'mol(CO2) / (m²(grid box) s)'],
-    ['kg m**-2 s**-1', 'kg / (m² s)'],
+    ['mol m-2 year-1', 'mol / m² / year'],
+    ['mol(CO2) m-2(grid box) s-1', 'mol(CO2) / m²(grid box) / s'],
+    ['kg m**-2 s**-1', 'kg / m² / s'],
     ['W m^-2', 'W / m²'],
     ['m^(-2)', '1 / m²'],
     ['m2 s-1', 'm² / s'],
-    ['µmol m⁻² s⁻¹', 'µmol / (m² s)'],
-    ['mol / (m² s)', 'mol / (m² s)'],
-    ['mol/m2/s', 'mol / (m² s)'],
+    ['µmol m⁻² s⁻¹', 'µmol / m² / s'],
+    ['mol / (m² s)', 'mol / m² / s'],
+    ['mol/m2/s', 'mol / m² / s'],
     ['mol / (m^2)', 'mol / m²'],
     ['mol / (m^(-2))', 'mol m²'],
     ['kg CO2 m-2', 'kg CO2 / m²'],

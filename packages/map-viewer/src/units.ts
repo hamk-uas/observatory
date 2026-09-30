@@ -57,5 +57,5 @@ export function formatUnit(value: unknown): string {
   };
   const numerator = factors.filter(factor => factor.power > 0).map(render).join(' ') || '1';
   const denominator = factors.filter(factor => factor.power < 0).map(render);
-  return denominator.length ? `${numerator} / ${denominator.length > 1 ? `(${denominator.join(' ')})` : denominator[0]}` : numerator;
+  return [numerator, ...denominator].join(' / ');
 }

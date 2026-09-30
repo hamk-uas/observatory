@@ -163,15 +163,15 @@ it('formats unit labels and cursor readouts without merging raw unit scale ident
   try {
     await flushPromises();
     expect(charts[0]!.spec!.scales).toEqual([
-      { key: 'mol m-2 year-1', label: 'mol / (m² year)' },
-      { key: 'mol / (m² year)', label: 'mol / (m² year)' },
+      { key: 'mol m-2 year-1', label: 'mol / m² / year' },
+      { key: 'mol / (m² year)', label: 'mol / m² / year' },
     ]);
-    expect(wrapper.get('header').text()).toContain('mol / (m² year)');
-    expect(wrapper.findAll('.series-legend li').every(entry => entry.text().includes('mol / (m² year)'))).toBe(true);
+    expect(wrapper.get('header').text()).toContain('mol / m² / year');
+    expect(wrapper.findAll('.series-legend li').every(entry => entry.text().includes('mol / m² / year'))).toBe(true);
     render();
     await wrapper.setProps({ cursorTime: 1000 });
     await flushPromises();
-    expect(wrapper.get('output').text()).toContain('1.5 mol / (m² year)');
+    expect(wrapper.get('output').text()).toContain('1.5 mol / m² / year');
     expect(series[0]!.definition.metadata?.unit).toBe('mol m-2 year-1');
   } finally { wrapper.unmount(); }
 });

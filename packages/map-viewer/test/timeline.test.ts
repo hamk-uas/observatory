@@ -68,6 +68,8 @@ it('combines the map tick and chart handles on one axis without coupling their s
     await wrapper.get('.range-start').setValue(String(mapBounds[0]));
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([bounds]);
     await wrapper.get('.date-end input').setValue('2022-12-31');
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([bounds]);
+    await wrapper.get('.date-end input').trigger('keydown', { key: 'Enter' });
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([[bounds[0], Date.UTC(2023, 0, 1)]]);
     await wrapper.setProps({ mapTime: undefined, mapBounds: undefined });
     expect(wrapper.find('.map-time-label').exists()).toBe(false);
@@ -131,8 +133,10 @@ it('uses full data bounds, emits live handle changes and validates keyboard date
     expect(input.attributes('aria-invalid')).toBe('true');
     expect(wrapper.emitted('update:modelValue')).toHaveLength(events);
     await input.setValue('29.2.2020');
-    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([Date.UTC(2020, 1, 29), initial[1]]);
+    expect(wrapper.emitted('update:modelValue')).toHaveLength(events);
     expect(input.attributes('aria-invalid')).toBe('false');
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([Date.UTC(2020, 1, 29), initial[1]]);
     await handles[0]!.setValue(String(maximum));
     expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([maximum - 86400000, maximum]);
     await handles[1]!.setValue(String(minimum));
