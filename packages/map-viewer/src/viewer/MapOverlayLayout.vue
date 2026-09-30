@@ -93,8 +93,6 @@ function measure() {
     emit('padding', padding);
   }
   const rootSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const footerHeight = document.querySelector('.site-footer')?.getBoundingClientRect().height ?? 0;
-  const chartBelow = hasBelowCharts.value ? Math.max(0, (below.value?.getBoundingClientRect().height ?? 0) - peek.value) : 0;
   const rows = Array.from(board.value?.querySelectorAll<HTMLElement>(':scope > .overlay-region') ?? []);
   const rowHeight = rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0);
   const gap = board.value ? parseFloat(getComputedStyle(board.value).gap) || 0 : 0;
@@ -149,7 +147,7 @@ function measure() {
     const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
     return groups.reduce((height, group) => height + group.getBoundingClientRect().height, 0) + Math.max(0, groups.length - 1) * gap;
   }));
-  mapMinimum.value = Math.max(22 * rootSize, window.innerHeight - viewerTop.value - footerHeight - chartBelow,
+  mapMinimum.value = Math.max(22 * rootSize, window.innerHeight - viewerTop.value - 32,
     rowHeight + middleHeight + 2 * gap + rootSize + peek.value);
   const panelGap = rootSize / 2;
   const panelTop = Math.max(0, document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0) + panelGap;
@@ -472,8 +470,6 @@ onBeforeUnmount(() => {
 .overlay-middle { display: flex; flex: 1 1 0; min-height: 8rem; min-width: 0; gap: var(--overlay-gap); }
 .overlay-middle > .overlay-region { position: relative; flex-direction: column; max-width: 28%; }
 .overlay-middle > .overlay-charts, .overlay-middle > .overlay-charts-right { flex: 0 1 42%; max-width: 40rem; }
-.chart-overlay .overlay-middle > .overlay-charts:not(:has(.overlay-item)),
-.chart-overlay .overlay-middle > .overlay-charts-right:not(:has(.overlay-item)),
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right):has(.overlay-chart-drop):not(:has(.overlay-item)) { display: flex; flex: 0 0 16%; }
 .overlay-middle .overlay-group { flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex-shrink: 0; }
 .overlay-middle .align-center { margin-block: var(--center-leading, auto) var(--center-trailing, auto); }

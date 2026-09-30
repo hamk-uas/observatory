@@ -113,7 +113,7 @@ function geometryAtPixel(pixel: number[]): string | undefined {
 }
 
 function createView(projection: string) {
-  return new View({ projection, center: transform([25, 65], 'EPSG:4326', projection), zoom: 4, constrainResolution: true, maxZoom: 10,
+  return new View({ projection, center: transform([25, 65], 'EPSG:4326', projection), zoom: 4, maxZoom: 10,
     resolutions: projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined });
 }
 
@@ -146,6 +146,13 @@ function update() {
     });
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
     map.on('movestart', hideTooltip);
+    map.on('change:size', event => {
+      const before = event.oldValue as number[] | undefined;
+      const after = map?.getSize();
+      const center = map?.getView().getCenter();
+      // Keep the top edge geographically fixed when layout changes the map height.
+      if (props.interactive && before?.[1] && after?.[1] && center && before[1] !== after[1]) map!.getView().centerOn(center, after, [after[0]! / 2, before[1] / 2]);
+    });
     placeAttribution();
     updateRasters();
     map.on('singleclick', event => {

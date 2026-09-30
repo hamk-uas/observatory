@@ -823,27 +823,20 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
     roi.mockReturnValue(new DOMRect(110, 160, 1100, 600));
     await resize();
     expect(wrapper.emitted('padding')?.at(-1)).toEqual([[100, 200, 140, 100]]);
-    const footer = document.createElement('footer');
-    footer.className = 'site-footer';
-    document.body.append(footer);
-    const footerBounds = vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 1200, 1400, 180));
     vi.spyOn(wrapper.find('.overlay-below').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 900, 1400, 350));
-    try {
-      vi.stubGlobal('innerHeight', 1400);
-      await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 1160px');
-      footerBounds.mockReturnValue(new DOMRect(0, 1200, 1400, 240.375));
-      vi.stubGlobal('innerHeight', 1500);
-      window.dispatchEvent(new Event('resize'));
-      await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 1199.625px');
-      changeWide({ matches: false });
-      await flushPromises();
-      await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 897.625px');
-      changeWide({ matches: true });
-      await flushPromises();
-    } finally { footer.remove(); }
+    vi.stubGlobal('innerHeight', 1400);
+    await resize();
+    expect(wrapper.attributes('style')).toContain('--map-min: 1308px');
+    vi.stubGlobal('innerHeight', 1500.375);
+    window.dispatchEvent(new Event('resize'));
+    await resize();
+    expect(wrapper.attributes('style')).toContain('--map-min: 1408.375px');
+    changeWide({ matches: false });
+    await flushPromises();
+    await resize();
+    expect(wrapper.attributes('style')).toContain('--map-min: 1408.375px');
+    changeWide({ matches: true });
+    await flushPromises();
     const naturalBounds = [
       vi.spyOn(wrapper.find('.overlay-top').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 100)),
       vi.spyOn(wrapper.find('.overlay-bottom').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 90)),
@@ -854,10 +847,10 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
       vi.stubGlobal('innerHeight', 500);
       Object.defineProperty(wrapper.find('[data-overlay-id="chart"]').element, 'scrollHeight', { configurable: true, value: 9999 });
       await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 440px');
+      expect(wrapper.attributes('style')).toContain('--map-min: 408px');
       naturalBounds[2]!.mockReturnValue(new DOMRect(0, 0, 500, 150));
       await resize();
-      expect(wrapper.attributes('style')).toContain('--map-min: 440px');
+      expect(wrapper.attributes('style')).toContain('--map-min: 408px');
     } finally {
       naturalBounds.forEach(bounds => bounds.mockRestore());
       vi.stubGlobal('innerHeight', 1500);

@@ -3,12 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import View from 'ol/View';
 import CatalogMap from '../src/components/CatalogMap.vue';
 
+const mapHandlers: Record<string, (event: unknown) => void> = {};
+let mapSize: number[] | undefined;
 vi.mock('ol/Map', () => ({ default: class {
   constructor(private options: { view: View; target?: HTMLElement }) {}
-  on() {}
+  on(type: string, handler: (event: unknown) => void) { mapHandlers[type] = handler; }
   un() {}
   render() {}
   updateSize() {}
+  getSize() { return mapSize; }
   getView() { return this.options.view; }
   setView(view: View) { this.options.view = view; }
   getTarget() { return this.options.target; }
@@ -65,6 +68,22 @@ it('fits the viewer only after initial readiness and browser resize, not data or
   } finally { wrapper.unmount(); }
   await vi.advanceTimersByTimeAsync(200);
   expect(fit).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the top edge of the interactive map fixed when layout changes its height', async () => {
+  vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, fitReady: false, records: [{ key: 'first', record }] } });
+  try {
+    intersect(true);
+    const centerOn = vi.spyOn(View.prototype, 'centerOn');
+    mapSize = [800, 600];
+    mapHandlers['change:size']!({ oldValue: [800, 400] });
+    expect(centerOn).toHaveBeenCalledOnce();
+    expect(centerOn.mock.calls[0]!.slice(1)).toEqual([[800, 600], [400, 200]]);
+    mapHandlers['change:size']!({ oldValue: [1000, 600] });
+    mapHandlers['change:size']!({ oldValue: undefined });
+    expect(centerOn).toHaveBeenCalledOnce();
+  } finally { wrapper.unmount(); mapSize = undefined; }
 });
 
 it('continues fitting noninteractive catalog previews when records change', async () => {

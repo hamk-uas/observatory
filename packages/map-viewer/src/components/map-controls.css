@@ -43,7 +43,6 @@
   min-width: 0;
   max-height: var(--map-floating-max-height, calc(100svh - 1rem));
   overflow: auto;
-  overscroll-behavior: contain;
   overflow-wrap: anywhere;
   text-shadow: none;
 }
