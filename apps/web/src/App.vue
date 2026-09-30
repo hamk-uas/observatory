@@ -181,6 +181,7 @@ const navItems: NavItem[] = [
       <RouterLink class="brand" :to="{ name: 'home' }">
         <img class="brand-mark" :src="assetHref('/images/hiket-frieze-with-baseline.svg')" alt="" aria-hidden="true" />
         <img class="brand-wordmark" :src="assetHref('/images/hiket.png')" :alt="messages.siteName" />
+        <span class="wip-badge">{{ messages.demoNotice }}</span>
       </RouterLink>
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item" :class="{ 'menu-dismissed': dismissedMenu === item.key }"
@@ -350,6 +351,15 @@ const navItems: NavItem[] = [
   width: auto;
   height: 1.6rem;
   object-fit: contain;
+}
+
+.wip-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .site-nav {
@@ -575,6 +585,24 @@ const navItems: NavItem[] = [
 
   .brand-wordmark {
     height: 1.25rem;
+  }
+
+  .brand {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: start;
+    row-gap: 0.2rem;
+  }
+
+  .brand-mark {
+    grid-row: span 2;
+  }
+
+  .wip-badge {
+    justify-self: start;
+    font-size: 0.55rem;
+    letter-spacing: 0.03em;
+    white-space: normal;
   }
 
   .site-nav {

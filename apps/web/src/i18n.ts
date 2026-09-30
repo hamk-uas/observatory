@@ -111,6 +111,7 @@ export interface UiMessages {
     alignments: Record<'start' | 'center' | 'end', string>;
   };
   siteName: string;
+  demoNotice: string;
   yearSelectorLabel: string;
   timelineLabel: string;
   previousYear: string;
@@ -228,6 +229,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       alignments: { start: 'Start', center: 'Center', end: 'End' },
     },
     siteName: 'HIKET',
+    demoNotice: 'Project internal demo',
     yearSelectorLabel: 'Year selector',
     timelineLabel: 'Time',
     previousYear: 'Previous year',
@@ -348,6 +350,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       alignments: { start: 'Alku', center: 'Keskikohta', end: 'Loppu' },
     },
     siteName: 'HIKET',
+    demoNotice: 'Hankkeen sisäinen demo',
     yearSelectorLabel: 'Vuoden valinta',
     timelineLabel: 'Aika',
     previousYear: 'Edellinen vuosi',
@@ -468,6 +471,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       alignments: { start: 'Början', center: 'Mitten', end: 'Slutet' },
     },
     siteName: 'HIKET',
+    demoNotice: 'Projektets interna demo',
     yearSelectorLabel: 'Val av år',
     timelineLabel: 'Tid',
     previousYear: 'Föregående år',
