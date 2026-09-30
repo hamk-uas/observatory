@@ -59,7 +59,6 @@
 .ol-attribution.map-control:not(.ol-collapsed) { display: grid; grid-template-columns: minmax(0, 1fr); box-sizing: border-box; width: 22rem; max-width: 100%; min-height: var(--credit-min-height, 0px); height: auto; }
 .ol-attribution.map-control button { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--control-ink); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; cursor: pointer; }
 .ol-attribution.map-control:not(.ol-collapsed) button { grid-area: 1 / 1; align-self: var(--credit-block); justify-self: var(--credit-inline); margin: 0.75rem; z-index: 1; }
-.ol-attribution.map-control:not(.ol-collapsed) > .blur-halo { display: none; }
 @media (prefers-color-scheme: light) {
   .ol-attribution.map-control:not(.ol-collapsed) { --control-ink: var(--text); --control-active: var(--text); }
 }

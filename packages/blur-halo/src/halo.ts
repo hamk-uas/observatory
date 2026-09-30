@@ -1,4 +1,4 @@
-import { collectHaloFragments, HALO_ATTRIBUTE, union, type Box, type HaloFragment } from './fragments';
+import { collectHaloFragments, HALO_ATTRIBUTE, HALO_SOURCE_ATTRIBUTE, isTextInput, union, type Box, type HaloFragment } from './fragments';
 import { renderHaloMask, SVG_NS } from './mask';
 
 /** Shape of the feathered mask a layer is painted through. */
@@ -199,12 +199,47 @@ export function renderHalo(source: Element, layers: HaloLayers, bleed: number): 
   return true;
 }
 
+/** Wrappers holding only a nested halo move it without changing this halo's shapes. */
+function delegated(element: Element) {
+  let nested = false;
+  for (const child of Array.from(element.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE && !child.textContent?.trim()) continue;
+    if (!(child instanceof Element)) return false;
+    if (child.hasAttribute(HALO_SOURCE_ATTRIBUTE)) nested = true;
+    else if (!child.hasAttribute(HALO_ATTRIBUTE)) return false;
+  }
+  return nested;
+}
+
 /** Calls `refresh` whenever `source` changes shape or content; returns a disconnect function. */
 export function observeHalo(source: Element, surface: Element | null, refresh: () => void): () => void {
+  const owned = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement;
+    const boundary = element?.closest(`[${HALO_ATTRIBUTE}], [${HALO_SOURCE_ATTRIBUTE}]`);
+    return (!boundary || boundary === source) && !(element && element !== source && delegated(element));
+  };
+  // Scripts set input values as properties, which no observer reports; compare them each frame.
+  let inputs: [HTMLInputElement, string][] = [];
+  let frame = 0;
+  const watchInputs = () => {
+    inputs = Array.from(source.querySelectorAll('input')).filter(isTextInput).map(input => [input, input.value]);
+    if (inputs.length && !frame) frame = requestAnimationFrame(compareInputs);
+  };
+  const compareInputs = () => {
+    frame = 0;
+    if (!inputs.length) return;
+    if (inputs.some(([input, value]) => input.value !== value)) {
+      for (const entry of inputs) entry[1] = entry[0].value;
+      refresh();
+    }
+    frame = requestAnimationFrame(compareInputs);
+  };
   const mutations = new MutationObserver(records => {
-    if (records.some(record => !(record.target instanceof Element ? record.target : record.target.parentElement)?.closest(`[${HALO_ATTRIBUTE}]`))) refresh();
+    if (records.some(record => record.type === 'childList')) watchInputs();
+    if (records.some(record => record.attributeName === HALO_SOURCE_ATTRIBUTE || owned(record.target))) refresh();
   });
   mutations.observe(source, { subtree: true, childList: true, characterData: true, attributes: true });
+  watchInputs();
   const ancestors = new MutationObserver(() => {
     observeAncestors();
     refresh();
@@ -219,9 +254,11 @@ export function observeHalo(source: Element, surface: Element | null, refresh: (
   const sizes = new ResizeObserver(refresh);
   sizes.observe(source);
   if (surface) sizes.observe(surface);
-  const events = ['scroll', 'input', 'change'];
+  const events = ['scroll', 'input', 'change', 'transitionend', 'animationend'];
   for (const type of events) source.addEventListener(type, refresh, { capture: true, passive: true });
   return () => {
+    inputs = [];
+    cancelAnimationFrame(frame);
     mutations.disconnect();
     ancestors.disconnect();
     sizes.disconnect();
@@ -275,11 +312,13 @@ export function mountBlurHalo(source: Element | null, options: MountBlurHaloOpti
   const setSource = (next: Element | null) => {
     disconnect?.();
     disconnect = undefined;
+    current?.removeAttribute(HALO_SOURCE_ATTRIBUTE);
     current = next;
     if (!next) {
       clearHalo(layers);
       return;
     }
+    next.setAttribute(HALO_SOURCE_ATTRIBUTE, '');
     disconnect = observeHalo(next, layers.layers[0]?.element.offsetParent ?? null, refresh);
     refresh();
   };

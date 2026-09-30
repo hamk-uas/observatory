@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
     <template #theme>
       <section ref="themeController" class="theme-controller map-control" :class="{ 'has-floating-content': thematicExpanded }" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
         <BlurHalo :source="themeController" />
-        <div class="theme-card map-control-surface" data-blur-halo="ignore">
+        <div class="theme-card map-control-surface">
           <div
             ref="strip"
             class="strip"
@@ -201,7 +201,7 @@ onBeforeUnmount(() => {
             </article>
           </div>
         </div>
-        <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content map-floating-panel map-control-surface" data-blur-halo="ignore" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
+        <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content map-floating-panel map-control-surface" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
           <button class="control-button thematic-close" type="button" :aria-label="messages.closeThematic" :title="messages.closeThematic" @click="closeThematic">
             <X :size="20" aria-hidden="true" />
           </button>

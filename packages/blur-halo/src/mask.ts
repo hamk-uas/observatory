@@ -11,9 +11,17 @@ function createShape(fragment: HaloFragment, origin: Box): SVGElement {
     case 'text': {
       const text = document.createElementNS(SVG_NS, 'text');
       const { fontStyle, fontWeight, fontSize, fontFamily, letterSpacing, fontVariantNumeric } = fragment.style;
-      text.setAttribute('x', String(x));
-      text.setAttribute('y', String(y));
-      text.setAttribute('dominant-baseline', 'text-before-edge');
+      if (fragment.align) {
+        // Input values: anchored within the content box and vertically centered like the native field.
+        text.setAttribute('x', String(fragment.align === 'middle' ? x + width / 2 : fragment.align === 'end' ? x + width : x));
+        text.setAttribute('y', String(y + height / 2));
+        text.setAttribute('text-anchor', fragment.align);
+        text.setAttribute('dominant-baseline', 'central');
+      } else {
+        text.setAttribute('x', String(x));
+        text.setAttribute('y', String(y));
+        text.setAttribute('dominant-baseline', 'text-before-edge');
+      }
       text.setAttribute('style', `font: ${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}; letter-spacing: ${letterSpacing}; font-variant-numeric: ${fontVariantNumeric}; white-space: pre`);
       text.textContent = fragment.text;
       return text;

@@ -120,26 +120,25 @@ onBeforeUnmount(() => resize?.disconnect());
       <button v-if="hasMap" class="map-step" type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
       <div class="timeline-axis">
         <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
-          <div class="range-line" /><div v-if="showChartRange" class="range-fill" data-blur-halo="ignore" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }"><BlurHalo :source="rangeFillShape" /><span ref="rangeFillShape" class="range-fill-shape" /></div>
-          <div v-if="hasMap && availabilityPath" class="raster-availability" data-blur-halo="ignore" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path :d="availabilityPath" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" /></svg></div>
+          <div class="range-line" /><div v-if="showChartRange" class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }"><BlurHalo :source="rangeFillShape" /><span ref="rangeFillShape" class="range-fill-shape" /></div>
+          <div v-if="hasMap && availabilityPath" class="raster-availability" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path :d="availabilityPath" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" /></svg></div>
           <template v-for="(label, index) in showChartRange ? [fromLabel, throughLabel] : []" :key="index">
             <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ '--date-width': `${Math.max(10, text[index]!.length)}ch`, left: `clamp(0px, calc(${positions[index]}% - (var(--date-width) + 8px) / 2), calc(100% - var(--date-width) - 8px))` }">
-              <span class="date-halo-text" aria-hidden="true">{{ text[index] }}</span>
-              <input data-blur-halo="ignore" type="text" inputmode="numeric" :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
+              <input type="text" inputmode="numeric" :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
                 :placeholder="formatDate(Date.UTC(2020, 10, 22), locale)" @input="typing(index, $event)" @blur="commit(index)" @keydown.enter.prevent="commit(index)" @keydown.esc.prevent="display" />
               <span v-if="invalid[index]" :id="`${id}-${index}`" role="alert">{{ invalidDateLabel }}</span>
             </label>
-            <input class="range-handle" data-blur-halo="ignore" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
+            <input class="range-handle" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
               :aria-label="label" :aria-valuetext="formatDate(range[index]! - (index === 1 ? 1 : 0), locale)" :min="axisBounds[0]" :max="axisBounds[1]" :step="Math.min(day, span)" :value="range[index]"
               @input="update(index, Number(($event.target as HTMLInputElement).value))" />
-            <span class="chart-handle-icon" data-blur-halo="ignore" :class="index === 0 ? 'icon-start' : 'icon-end'" :style="{ left: `calc(${positions[index]}% - 16px)` }" aria-hidden="true"><BlurHalo :source="chartHandleShapes[index]" /><span :ref="element => { chartHandleShapes[index] = element as HTMLElement | null; }" class="chart-handle-shape"><ChartNoAxesColumnIncreasing :size="16" /></span></span>
+            <span class="chart-handle-icon" :class="index === 0 ? 'icon-start' : 'icon-end'" :style="{ left: `calc(${positions[index]}% - 16px)` }" aria-hidden="true"><BlurHalo :source="chartHandleShapes[index]" /><span :ref="element => { chartHandleShapes[index] = element as HTMLElement | null; }" class="chart-handle-shape"><ChartNoAxesColumnIncreasing :size="16" /></span></span>
           </template>
           <template v-if="hasMap">
-            <div class="map-time-tick" data-blur-halo="ignore" :style="{ left: `calc(${mapPosition}% - 1px)` }" aria-hidden="true"><BlurHalo :source="mapTickShape" /><span ref="mapTickShape" class="map-tick-shape" /></div>
+            <div class="map-time-tick" :style="{ left: `calc(${mapPosition}% - 1px)` }" aria-hidden="true"><BlurHalo :source="mapTickShape" /><span ref="mapTickShape" class="map-tick-shape" /></div>
             <input class="range-handle map-time-handle" type="range" aria-label="Map time" :aria-valuetext="mapTimeLabel ?? formatDate(mapTime!, locale)" :min="axisBounds[0]" :max="axisBounds[1] - 1" step="1" :value="mapTime"
               @input="updateMap($event)" @keydown.left.prevent="!mapPreviousDisabled && emit('step-map-time', -1)" @keydown.right.prevent="!mapNextDisabled && emit('step-map-time', 1)" />
-            <span class="map-handle-icon" data-blur-halo="ignore" :style="{ left: `calc(${mapPosition}% - 16px)` }" aria-hidden="true"><BlurHalo :source="mapIconShape" /><span ref="mapIconShape" class="map-icon-shape"><MapIcon :size="20" /></span></span>
-            <span class="map-time-label" data-blur-halo="ignore" :style="{ left: `${mapDateLeft}px` }"><BlurHalo :source="mapDateText" /><span ref="mapDateText" class="map-date-text">{{ mapDateLabel }}</span></span>
+            <span class="map-handle-icon" :style="{ left: `calc(${mapPosition}% - 16px)` }" aria-hidden="true"><BlurHalo :source="mapIconShape" /><span ref="mapIconShape" class="map-icon-shape"><MapIcon :size="20" /></span></span>
+            <span class="map-time-label" :style="{ left: `${mapDateLeft}px` }"><BlurHalo :source="mapDateText" /><span ref="mapDateText" class="map-date-text">{{ mapDateLabel }}</span></span>
           </template>
         </div>
         <div class="timeline-years" :class="{ 'calendar-years': tickCount === 5 }" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index" :style="tickCount === 5 ? { left: `${percent(instant)}%` } : undefined">{{ tickDate.format(instant) }}</span></div>
@@ -183,10 +182,9 @@ onBeforeUnmount(() => resize?.disconnect());
 .close-handles .icon-end { top: calc(var(--axis-top) - 6px); }
 .handle-date { position: absolute; top: 0; width: calc(var(--date-width) + 8px); font-size: 0.8125rem; z-index: 4; }
 .close-handles .date-end { top: 28px; }
-.handle-date input, .date-halo-text { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; }
+.handle-date input { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; }
 .handle-date input { color: var(--control-active); background: transparent; border: 0; border-radius: 0; }
 .handle-date input:hover, .handle-date input:focus { box-shadow: inset 0 -1px currentColor; }
-.date-halo-text { position: absolute; inset: 0; pointer-events: none; color: transparent; white-space: nowrap; overflow: hidden; }
 .handle-date [role='alert'] { display: block; background: var(--surface-raised); padding: 0.25rem; }
 .map-time-tick { position: absolute; top: calc(var(--map-top) + 26px); width: 2px; height: 32px; pointer-events: none; }
 .map-tick-shape { display: block; position: relative; width: 100%; height: 100%; background: var(--control-active); }

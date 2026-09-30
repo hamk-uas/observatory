@@ -1,4 +1,4 @@
-export { collectHaloFragments, HALO_ATTRIBUTE, type Box, type HaloFragment } from './fragments';
+export { collectHaloFragments, HALO_ATTRIBUTE, HALO_SOURCE_ATTRIBUTE, type Box, type HaloFragment } from './fragments';
 export { renderHaloMask } from './mask';
 export {
   clearHalo,

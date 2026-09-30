@@ -32,7 +32,6 @@ summary { display: grid; grid-template-columns: minmax(0, 1fr) 20px; gap: 0.35re
 summary::-webkit-details-marker { display: none; }
 summary::marker { content: ''; }
 .scale-settings[open] .scale-chevron { transform: rotate(-90deg); }
-.scale-settings:not([open]) > label { display: none; }
 label { display: grid; gap: 0.3rem; max-width: 12rem; }
 input { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.35rem; font: inherit; color: var(--text); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 4px; }
 @media (max-width: 36rem) {

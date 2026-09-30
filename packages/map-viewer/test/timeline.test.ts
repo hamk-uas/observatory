@@ -41,19 +41,15 @@ it('combines the map tick and chart handles on one axis without coupling their s
     expect(wrapper.findAll('.handle-date input')).toHaveLength(2);
     expect(wrapper.get('.range-fill').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.range-fill-shape').element);
     for (const handle of wrapper.findAll('.chart-handle-icon')) {
-      expect(handle.attributes('data-blur-halo')).toBe('ignore');
       expect(handle.findComponent(BlurHalo).props('source')).toBe(handle.get('.chart-handle-shape').element);
+      expect(handle.get('.chart-handle-shape').attributes()).toHaveProperty('data-blur-halo-source');
     }
-    expect(wrapper.findAll('.date-halo-text')).toHaveLength(2);
-    expect(wrapper.get('.handle-date input').attributes('data-blur-halo')).toBe('ignore');
+    expect(wrapper.find('[data-blur-halo="ignore"]').exists()).toBe(false);
     expect(wrapper.findAll('.map-step .lucide-play[fill="currentColor"]')).toHaveLength(2);
     await wrapper.setProps({ mapTimeLabel: '01/01/2021\n12:40:00 UTC' });
     expect(wrapper.get('.map-time-label > span:not([data-blur-halo])').text()).toBe('01/01/2021 12:40:00 UTC');
-    expect(wrapper.get('.map-time-label').attributes('data-blur-halo')).toBe('ignore');
     expect(wrapper.get('.map-time-label').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.map-time-label > span:not([data-blur-halo])').element);
-    expect(wrapper.get('.map-handle-icon').attributes('data-blur-halo')).toBe('ignore');
     expect(wrapper.get('.map-handle-icon').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.map-icon-shape').element);
-    expect(wrapper.get('.map-time-tick').attributes('data-blur-halo')).toBe('ignore');
     expect(wrapper.get('.map-time-tick').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.map-tick-shape').element);
     expect(wrapper.classes()).not.toContain('with-map-clock');
     expect(wrapper.find('.date-fields').exists()).toBe(false);

@@ -40,7 +40,8 @@ export function useBlurHalo(source: Ref<MaybeElement>, host: Ref<MaybeElement>, 
  * `blur` and `shade` each take their own mask options (`spread`, `feather`, `gain`) plus
  * `radius` / `color`; pass `false` to turn a layer off. Renders a `display: contents` host,
  * so place it inside the positioned stacking context whose backdrop should show through —
- * typically as a sibling before `source`.
+ * typically as a sibling before `source`. A halo nested inside another halo's source takes over
+ * its subtree, so elements that move independently can carry their own halo with them.
  */
 export const BlurHalo = defineComponent({
   name: 'BlurHalo',

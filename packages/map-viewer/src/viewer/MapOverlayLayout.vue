@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
 import { GripVertical } from '@lucide/vue';
+import { HALO_ATTRIBUTE } from '@observatory/blur-halo';
 import { allowedOverlayRegions, centeredGroupSpacing, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
 import '../components/map-controls.css';
 
@@ -350,7 +351,7 @@ function cancelMove(event: KeyboardEvent) { if (event.key === 'Escape') finishMo
 onMounted(() => {
   observer = new ResizeObserver(measure);
   mutationObserver = new MutationObserver(records => {
-    if (records.some(record => !(record.target instanceof Element) || !record.target.closest('.blur-halo, .blur-halo-mask'))) observeLayout();
+    if (records.some(record => !(record.target instanceof Element) || !record.target.closest(`[${HALO_ATTRIBUTE}]`))) observeLayout();
   });
   if (board.value) mutationObserver.observe(board.value, { childList: true, subtree: true });
   observeLayout();
