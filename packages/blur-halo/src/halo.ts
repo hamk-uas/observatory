@@ -1,5 +1,5 @@
 import { collectHaloFragments, HALO_ATTRIBUTE, HALO_SOURCE_ATTRIBUTE, isTextInput, union, type Box, type HaloFragment } from './fragments';
-import { renderHaloMask, SVG_NS } from './mask';
+import { haloMaskKey, renderHaloMask, SVG_NS } from './mask';
 
 /** Shape of the feathered mask a layer is painted through. */
 export interface HaloMaskOptions {
@@ -163,6 +163,7 @@ export function measureHalo(source: Element, bleed: number): HaloMeasurement | n
 }
 
 export function clearHalo(layers: HaloLayers) {
+  rendered.delete(layers);
   for (const layer of layers.layers) {
     layer.element.style.width = '0px';
     layer.element.style.height = '0px';
@@ -171,7 +172,9 @@ export function clearHalo(layers: HaloLayers) {
   }
 }
 
-/** Positions the halo layers over the shapes inside `source` and rebuilds their masks. */
+const rendered = new WeakMap<HaloLayers, { key: string; left: string; top: string }>();
+
+/** Positions the halo layers over the shapes inside `source` and rebuilds their masks when the shapes changed. */
 export function renderHalo(source: Element, layers: HaloLayers, bleed: number): boolean {
   // Positioned relative to the offsetParent, so layers are never display:none.
   const surface = layers.layers[0]?.element.offsetParent?.getBoundingClientRect();
@@ -184,18 +187,24 @@ export function renderHalo(source: Element, layers: HaloLayers, bleed: number): 
   const { box, fragments } = measured;
   const width = box.right - box.left;
   const height = box.bottom - box.top;
+  const key = `${width},${height}\n${haloMaskKey(fragments, box)}`;
+  const left = `${box.left - surface.left}px`;
+  const top = `${box.top - surface.top}px`;
+  const previous = rendered.get(layers);
+  // Moving unchanged shapes, such as a dragged marker, only moves the layers.
+  if (previous?.key === key) {
+    if (previous.left === left && previous.top === top) return true;
+    for (const layer of layers.layers) Object.assign(layer.element.style, { left, top });
+    rendered.set(layers, { key, left, top });
+    return true;
+  }
   for (const layer of layers.layers) {
-    Object.assign(layer.element.style, {
-      mask: `url(#${layer.maskId})`,
-      left: `${box.left - surface.left}px`,
-      top: `${box.top - surface.top}px`,
-      width: `${width}px`,
-      height: `${height}px`,
-    });
+    Object.assign(layer.element.style, { mask: `url(#${layer.maskId})`, left, top, width: `${width}px`, height: `${height}px` });
     layer.filter.setAttribute('width', String(width));
     layer.filter.setAttribute('height', String(height));
     renderHaloMask(fragments, box, layer.group, layer.maskId);
   }
+  rendered.set(layers, { key, left, top });
   return true;
 }
 

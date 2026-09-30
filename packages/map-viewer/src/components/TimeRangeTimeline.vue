@@ -4,7 +4,7 @@ import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 
-const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
+const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
   { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
 const range = defineModel<TimeRange>({ required: true });
 const mapTime = defineModel<number>('mapTime');
@@ -41,9 +41,16 @@ watch([mapDateText, mapDateLabel], ([element], _previous, onCleanup) => {
   observer.observe(element);
   onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
-const availableTimes = computed(() => (props.mapTimes ?? []).filter(value => Number.isFinite(value) && value >= axisBounds.value[0] && value <= axisBounds.value[1]));
-const availabilityPath = computed(() => timelinePointGroups(availableTimes.value, axisBounds.value, trackWidth.value)
-  .map(([start, end]) => `M${start.toFixed(3)} 6H${end.toFixed(3)}`).join(''));
+const availabilityLayers = computed(() => props.mapTimeLayers ?? [{ id: '', times: props.mapTimes ?? [] }]);
+const inAxis = (times: readonly number[]) => times.filter(value => Number.isFinite(value) && value >= axisBounds.value[0] && value <= axisBounds.value[1]);
+const availableTimes = computed(() => [...new Set(availabilityLayers.value.flatMap(layer => inAxis(layer.times)))]);
+const dotPath = (times: readonly number[], y: number) => timelinePointGroups(inAxis(times), axisBounds.value, trackWidth.value).map(([start, end]) => `M${start.toFixed(3)} ${y}H${end.toFixed(3)}`).join('');
+// Layers keep separate vertical offsets so overlapping dots of different layers all stay visible; like the map, the first layer is painted on top.
+const laneY = (index: number, count: number) => 1 + 10 / count * (index + 0.5);
+const availabilityPaths = computed(() => availabilityLayers.value.map((layer, index, all) => ({ id: layer.id, color: 'color' in layer ? layer.color : undefined, d: dotPath(layer.times, laneY(index, all.length)) })).reverse());
+// Selected dots are drawn last with a ring, since they need not lie under the map-time cursor.
+const selectedPaths = computed(() => availabilityLayers.value.flatMap((layer, index, all) => 'selected' in layer && layer.selected !== undefined ? [{ id: layer.id, color: layer.color, d: dotPath([layer.selected], laneY(index, all.length)) }] : []).filter(path => path.d).reverse());
+const hasAvailability = computed(() => availabilityPaths.value.some(path => path.d));
 const closeHandles = computed(() => {
   const starts = positions.value.map(position => Math.max(0, Math.min(trackWidth.value - 100, position * trackWidth.value / 100 - 50)));
   return starts[1]! - starts[0]! < 100;
@@ -130,7 +137,7 @@ onBeforeUnmount(() => resize?.disconnect());
       <div class="timeline-axis">
         <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
           <div class="range-line" /><div v-if="showChartRange" class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }"><BlurHalo :source="rangeFillShape" /><span ref="rangeFillShape" class="range-fill-shape" /></div>
-          <div v-if="hasMap && availabilityPath" class="raster-availability" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path :d="availabilityPath" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" /></svg></div>
+          <div v-if="hasMap && hasAvailability" class="raster-availability" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path v-for="path in availabilityPaths" :key="path.id" :d="path.d" fill="none" :stroke="path.color ?? 'currentColor'" stroke-width="10" stroke-linecap="round" /><template v-for="path in selectedPaths" :key="`selected-${path.id}`"><path class="selected-dot-ring" :d="path.d" fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round" /><path class="selected-dot" :d="path.d" fill="none" :stroke="path.color" stroke-width="10" stroke-linecap="round" /></template></svg></div>
           <template v-for="(label, index) in showChartRange ? [fromLabel, throughLabel] : []" :key="index">
             <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ '--date-width': `${Math.max(10, text[index]!.length)}ch`, left: `clamp(0px, calc(${positions[index]}% - (var(--date-width) + 8px) / 2), calc(100% - var(--date-width) - 8px))` }">
               <input type="text" inputmode="numeric" :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
@@ -160,6 +167,8 @@ onBeforeUnmount(() => resize?.disconnect());
 
 <style scoped>
 .range-timeline { border: 0; padding: 0; margin: 0; min-width: 0; width: 100%; }
+/* Hosts that shorten transitions for reduced motion still defer a moved element one frame; positions must follow their labels at once. */
+.range-timeline, .range-timeline :deep(*) { transition-property: none; }
 .timeline-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 .timeline-controls.with-map { grid-template-columns: 2rem minmax(0, 1fr) 2rem; }
 .timeline-axis { min-width: 0; }

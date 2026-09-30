@@ -87,6 +87,39 @@ describe('NetCDF metadata compatibility', () => {
       expect(wrapper.get('[aria-label="Previous map frame"]').attributes('disabled')).toBeDefined();
     } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
   });
+  it('moves the map-time selector at once while frames load, and accumulates quick steps', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const laterInfo: NetCDFInfo = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, attrs: { ...coord.attrs, units: 'hours since 2022-01-01' } } : coord) };
+    const feature = new DataFeature(new STACFeature({ id: 'slow', sourceHref: 'https://example.org/slow.json', properties: {}, assets: {
+      '2020-hourly': { href: '2020.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z', ...cubeMetadata(info) },
+      '2022-hourly': { href: '2022.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2022-01-01T00:00:00Z', end_datetime: '2022-01-01T01:59:59Z', ...cubeMetadata(laterInfo) },
+    } }));
+    let release = () => {};
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const client = { open: vi.fn(async (href: string) => { if (!href.endsWith('2022.nc')) return info; await slow; return laterInfo; }),
+      chunk: vi.fn(async () => ({ values: new Float64Array([1, 2, 3, 4]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() };
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
+    const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: [{ id: 'b', featureId: 'a', variable: 'hourly::flux' }], source }, global: { stubs: { CatalogMap: true } } });
+    const handle = () => wrapper.get('.map-time-handle').element as HTMLInputElement;
+    try {
+      await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
+      await vi.waitFor(() => expect(handle().value).toBe(String(Date.UTC(2020, 0, 1))));
+      const next = wrapper.get('[aria-label="Next map frame"]');
+      await next.trigger('click');
+      await next.trigger('click');
+      // The 2022 file is still opening, yet both steps show at once.
+      expect(handle().value).toBe(String(Date.UTC(2022, 0, 1)));
+      expect(wrapper.get('.map-time-label').text()).toContain('2022');
+      handle().value = String(Date.UTC(2020, 0, 1, 0, 40));
+      await wrapper.get('.map-time-handle').trigger('input');
+      expect(handle().value).toBe(String(Date.UTC(2020, 0, 1, 1)));
+      expect(wrapper.get('.map-time-label').text()).toContain('01:00:00 UTC');
+      expect(client.open.mock.calls.filter(([href]) => String(href).endsWith('2022.nc')).length).toBeLessThanOrEqual(1);
+    } finally { release(); wrapper.unmount(); vi.unstubAllGlobals(); }
+  });
   it('includes all CIF-FLEXPART yearly partitions in one monthly variable without inspecting NetCDF until rendering', async () => {
     const nativeForYear = (year: number): NetCDFInfo => ({ ...info, variables: [{ ...info.variables[0]!, name: 'Optimized_CO2_flux', shape: [12, 2, 2] }],
       coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: Float64Array.from({ length: 12 }, (_, month) => (Date.UTC(year, month, 1) - Date.UTC(year, 0, 1)) / 86400000), attrs: { units: `days since ${year}-01-01` } } : { ...coord, attrs: {} }) });

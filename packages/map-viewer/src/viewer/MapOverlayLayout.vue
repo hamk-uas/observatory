@@ -144,12 +144,32 @@ function measure() {
     column.style.setProperty('--center-leading', `${leading}px`);
     column.style.setProperty('--center-trailing', `${trailing}px`);
   }
-  const middleHeight = Math.max(8 * rootSize, ...columns.filter(column => !column.classList.contains('overlay-charts') && !column.classList.contains('overlay-charts-right')).map(column => {
+  const sideColumns = columns.filter(column => !column.classList.contains('overlay-charts') && !column.classList.contains('overlay-charts-right'));
+  const baseline = Math.max(22 * rootSize, window.innerHeight - viewerTop.value - 32);
+  const baselineMiddle = baseline - rowHeight - 2 * gap - rootSize - peek.value;
+  // Shrinkable items count at their minimum height; a column that still cannot fit in the unextended map puts them side by side.
+  const columnMinimum = (column: HTMLElement, wide: boolean) => {
     const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
-    return groups.reduce((height, group) => height + group.getBoundingClientRect().height, 0) + Math.max(0, groups.length - 1) * gap;
-  }));
-  mapMinimum.value = Math.max(22 * rootSize, window.innerHeight - viewerTop.value - 32,
-    rowHeight + middleHeight + 2 * gap + rootSize + peek.value);
+    const heights = groups.map(group => {
+      const items = Array.from(group.querySelectorAll(':scope > .overlay-item'));
+      if (!items.some(item => item.hasAttribute('data-shrink'))) return group.getBoundingClientRect().height;
+      const minimums = items.map(item => item.hasAttribute('data-shrink') ? parseFloat(getComputedStyle(item).minHeight) || 0 : item.getBoundingClientRect().height);
+      return wide ? Math.max(...minimums) : minimums.reduce((sum, height) => sum + height, 0) + (items.length - 1) * gap;
+    });
+    return heights.reduce((sum, height) => sum + height, 0) + Math.max(0, groups.length - 1) * gap;
+  };
+  for (const column of sideColumns) {
+    const wide = !!column.querySelector('[data-shrink]') && columnMinimum(column, false) > baselineMiddle;
+    if (wide) column.setAttribute('data-wide', ''); else column.removeAttribute('data-wide');
+    // Blur halos overflow their controls, so a group scrolls only once its items are at their minimum and still do not fit.
+    for (const group of Array.from(column.children).filter(child => child.querySelector(':scope > [data-shrink]'))) {
+      const heights = Array.from(group.children).filter(child => child.classList.contains('overlay-item')).map(item => item.getBoundingClientRect().height);
+      const content = wide ? Math.max(0, ...heights) : heights.reduce((sum, height) => sum + height, 0) + Math.max(0, heights.length - 1) * gap;
+      if (content > group.clientHeight + 1) group.setAttribute('data-scroll', ''); else group.removeAttribute('data-scroll');
+    }
+  }
+  const middleHeight = Math.max(8 * rootSize, ...sideColumns.map(column => columnMinimum(column, column.hasAttribute('data-wide'))));
+  mapMinimum.value = Math.max(baseline, rowHeight + middleHeight + 2 * gap + rootSize + peek.value);
   const panelGap = rootSize / 2;
   const panelTop = Math.max(0, document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0) + panelGap;
   for (const panel of board.value?.querySelectorAll<HTMLElement>('.has-floating-content .map-floating-panel') ?? []) {
@@ -419,11 +439,10 @@ onBeforeUnmount(() => {
     <div v-if="insertionMarker" class="overlay-insertion-marker" :style="insertionMarker" aria-hidden="true"></div>
     <template v-for="item in items" :key="item.id">
       <Teleport v-if="target(item)" :to="target(item)!">
-        <div class="overlay-item" :class="{ 'item-grow': item.grow, 'item-moving': moving === item.id }" :data-overlay-id="item.id" :data-kind="item.kind ?? 'control'"
-          :ref="element => { if (element) itemElements[item.id] = element as HTMLElement; else delete itemElements[item.id]; }"
+        <div class="overlay-item" :class="{ 'item-grow': item.grow, 'item-moving': moving === item.id }" :data-overlay-id="item.id"         :data-kind="item.kind ?? 'control'" :data-shrink="item.minHeight ? '' : undefined"          :ref="element => { if (element) itemElements[item.id] = element as HTMLElement; else delete itemElements[item.id]; }"
           :style="{ alignSelf: resolveOverlayCrossAlignment(placement(item).region), order: item.order ?? orderedIds.indexOf(item.id),
             minWidth: item.minWidth ? `min(100%, ${item.minWidth})` : undefined,
-            maxWidth: item.maxWidth ? `min(100%, ${item.maxWidth})` : undefined, maxHeight: item.maxHeight }"
+            maxWidth: item.maxWidth ? `min(100%, ${item.maxWidth})` : undefined, maxHeight: item.maxHeight, minHeight: item.minHeight }"
           @pointerenter="$event.pointerType === 'mouse' && !moving && showGrip(item, $event.currentTarget as HTMLElement)" @pointerleave="deferHideGrip"
           @pointerdown.capture="holdToMove(item, $event)" @pointermove="trackTouch" @pointerup="endTouch()" @pointercancel="endTouch(true)"
           @click.capture="preventHeldClick" @contextmenu="(touchOrigin || touchDragging) && $event.preventDefault()">
@@ -476,6 +495,12 @@ onBeforeUnmount(() => {
 .overlay-middle .align-center { margin-block: var(--center-leading, auto) var(--center-trailing, auto); }
 .overlay-middle .align-end { margin-top: auto; }
 .overlay-middle > .overlay-region:has(> .align-center > .overlay-item) > .align-end { margin-top: 0; }
+.overlay-middle > :is(.overlay-left, .overlay-right) > .overlay-group:has(> [data-shrink]) { flex-shrink: 1; min-height: 0; }
+.overlay-middle > :is(.overlay-left, .overlay-right) > .overlay-group[data-scroll] { overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; scrollbar-width: thin; }
+.overlay-middle > :is(.overlay-left, .overlay-right)[data-wide] { max-width: 60%; }
+.overlay-middle > :is(.overlay-left, .overlay-right)[data-wide] > .overlay-group:has(> [data-shrink]) { flex-direction: row; align-items: flex-end; }
+.overlay-middle > .overlay-right[data-wide] > .overlay-group:has(> [data-shrink]) { flex-direction: row-reverse; }
+.overlay-middle > :is(.overlay-left, .overlay-right)[data-wide] > .overlay-group > [data-shrink] { flex: none; max-height: 100%; }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) { min-height: 0; }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group { flex-shrink: 1; min-height: var(--chart-group-min, 0px); overflow-y: auto; overflow-x: hidden; pointer-events: auto; overscroll-behavior-y: contain; scrollbar-width: var(--chart-scrollbar, none); }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group > .overlay-item { flex: none; }

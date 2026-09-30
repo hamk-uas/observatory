@@ -212,3 +212,15 @@ it('selects the nearest available date on dots and within pills without changing
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
   } finally { wrapper.unmount(); }
 });
+it('draws colored availability dots per raster layer and rings the selected ones', () => {
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds: [0, 100], modelValue: [0, 100], mapBounds: [0, 100], mapTime: 0,
+    mapTimeLayers: [{ id: 'a', color: '#2166ac', times: [0, 50], selected: 50 }, { id: 'b', color: '#aa5900', times: [50, 100] }] } });
+  try {
+    const paths = wrapper.findAll('.raster-availability path:not(.selected-dot):not(.selected-dot-ring)');
+    expect(paths.map(path => path.attributes('stroke'))).toEqual(['#aa5900', '#2166ac']); // first layer painted last, on top
+    expect(paths.map(path => path.attributes('stroke-width'))).toEqual(['10', '10']);
+    expect(wrapper.findAll('.selected-dot')).toHaveLength(1);
+    expect(wrapper.get('.selected-dot').attributes('stroke')).toBe('#2166ac');
+    expect(wrapper.findAll('.selected-dot-ring')).toHaveLength(1);
+  } finally { wrapper.unmount(); }
+});

@@ -97,7 +97,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const next = await Promise.all(rasterLayers.value.map(async (layer): Promise<RasterDisplay | undefined> => {
       try {
         const frame = await layer.source.frame(layer.variable, mapTime.value ?? 0);
-        if (!frame) { if (current === rasterGeneration) rasterErrors.value[layer.id] = `${layer.variable}: no coverage at the selected map time`; return; }
+        if (!frame) return;
         rasterLayout(frame);
         if (!colorMaximum[layer.id]) {
           const href = features().find(feature => feature.id === layer.featureId)?.href;

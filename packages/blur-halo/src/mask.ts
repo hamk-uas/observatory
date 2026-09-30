@@ -50,8 +50,8 @@ function createShape(fragment: HaloFragment, origin: Box): SVGElement {
       clone.setAttribute('y', String(y));
       clone.setAttribute('width', String(width));
       clone.setAttribute('height', String(height));
-      const transform = getComputedStyle(fragment.node).transform;
-      if (transform === 'none') return clone;
+      const { transform } = fragment;
+      if (!transform || transform === 'none') return clone;
       const wrapper = document.createElementNS(SVG_NS, 'g');
       const cx = x + width / 2;
       const cy = y + height / 2;
@@ -64,10 +64,11 @@ function createShape(fragment: HaloFragment, origin: Box): SVGElement {
 
 /** Replaces the children of `group` with shapes for `fragments`, positioned relative to `origin`. */
 export function renderHaloMask(fragments: HaloFragment[], origin: Box, group: SVGGElement, idPrefix: string) {
-  group.replaceChildren();
+  // Built detached and swapped in at once, so the live mask is invalidated only once.
+  const content = document.createDocumentFragment();
   const clipGroups = new Map<string, SVGGElement>();
   for (const fragment of fragments) {
-    let parent: SVGElement = group;
+    let parent: SVGElement | DocumentFragment = content;
     if (fragment.clip) {
       const key = `${fragment.clip.left},${fragment.clip.top},${fragment.clip.right},${fragment.clip.bottom}`;
       let clipped = clipGroups.get(key);
@@ -83,11 +84,30 @@ export function renderHaloMask(fragments: HaloFragment[], origin: Box, group: SV
         clipPath.append(rect);
         clipped = document.createElementNS(SVG_NS, 'g');
         clipped.setAttribute('clip-path', `url(#${id})`);
-        group.append(clipPath, clipped);
+        content.append(clipPath, clipped);
         clipGroups.set(key, clipped);
       }
       parent = clipped;
     }
     parent.append(createShape(fragment, origin));
   }
+  group.replaceChildren(content);
+}
+
+/** Describes the mask `fragments` produce relative to `origin`; equal keys render identical masks. */
+export function haloMaskKey(fragments: HaloFragment[], origin: Box): string {
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const relative = (box: Box) => `${round(box.left - origin.left)},${round(box.top - origin.top)},${round(box.right - origin.left)},${round(box.bottom - origin.top)}`;
+  return fragments.map(fragment => {
+    const base = `${fragment.kind} ${relative(fragment.box)} ${fragment.clip ? relative(fragment.clip) : ''}`;
+    switch (fragment.kind) {
+      case 'text': {
+        const { fontStyle, fontWeight, fontSize, fontFamily, letterSpacing, fontVariantNumeric } = fragment.style;
+        return `${base} ${fragment.align ?? ''} ${fontStyle} ${fontWeight} ${fontSize} ${fontFamily} ${letterSpacing} ${fontVariantNumeric}\u0000${fragment.text}`;
+      }
+      case 'rect': return `${base} ${fragment.radius} ${fragment.clipPath ?? ''}`;
+      case 'svg': return `${base} ${fragment.transform}\u0000${fragment.node.outerHTML}`;
+      case 'circle': return base;
+    }
+  }).join('\n');
 }

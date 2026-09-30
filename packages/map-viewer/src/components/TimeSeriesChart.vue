@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { ChevronLeft, ChevronRight, Download, Maximize2, Map as MapIcon } from '@lucide/vue';
+import { ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Maximize2, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import type { ChartLayer } from '../viewer/layers';
 import type { SeriesClient } from '../viewer/series-client';
@@ -205,7 +205,7 @@ async function download() {
 
 <template>
   <section class="series-chart" :aria-label="title" :aria-busy="loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
-    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">{{ heading }}<ChevronRight :size="18" :class="{ expanded }" aria-hidden="true" /></button></h2><span v-show="expanded">{{ unit }}</span></div>
+    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ heading }}<ChevronRight :size="18" :class="{ expanded }" aria-hidden="true" /></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions"><button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom"><Maximize2 :size="18" /></button><button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples" @click="download"><Download :size="18" /></button></div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
@@ -271,6 +271,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .cursor { stroke: var(--text-muted); stroke-dasharray: 4 3; pointer-events: none; }
 .cursor-point { stroke: var(--surface-raised); stroke-width: 1.5; pointer-events: none; transition-property: none; }
 .map-time-marker { color: var(--heading); pointer-events: none; }
+.map-time-marker, .map-time-marker :deep(*) { transition-property: none; }
 .map-time-marker > line { stroke: currentColor; stroke-width: 1.5; }
 .map-time-outside { fill: currentColor; stroke: var(--surface-raised); stroke-width: 3px; paint-order: stroke; font-size: 11px; }
 .selection { fill: rgb(128 128 128 / 20%); pointer-events: none; }

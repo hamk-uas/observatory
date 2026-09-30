@@ -6,7 +6,7 @@ export type HaloFragment = { box: Box; clip?: Box } & (
   | { kind: 'text'; text: string; style: CSSStyleDeclaration; align?: 'start' | 'middle' | 'end' }
   | { kind: 'circle' }
   | { kind: 'rect'; radius: number; clipPath?: string }
-  | { kind: 'svg'; node: SVGSVGElement }
+  | { kind: 'svg'; node: SVGSVGElement; transform: string }
 );
 
 /**
@@ -95,7 +95,8 @@ export function collectHaloFragments(node: Node, clip: Box | undefined, out: Hal
   if (node.getClientRects().length === 0 || !rendered(node) || ownsBackdrop(style)) return;
   const box = toBox(node.getBoundingClientRect());
   if (node instanceof SVGSVGElement) {
-    out.push({ kind: 'svg', node, box, clip });
+    // Read while measuring: reading computed style after mask writes would force a style recalculation per SVG.
+    out.push({ kind: 'svg', node, box, clip, transform: style.transform });
     return;
   }
   if (node instanceof HTMLInputElement && (node.type === 'radio' || node.type === 'checkbox')) {

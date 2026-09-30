@@ -14,6 +14,8 @@ export interface OverlayItem extends OverlayPlacement {
   minWidth?: string;
   maxWidth?: string;
   maxHeight?: string;
+  /** Lets the item shrink vertically down to this height; its group then shrinks, scrolls or goes side by side before the map grows. */
+  minHeight?: string;
   order?: number;
 }
 export function resolveOverlayCrossAlignment(region: OverlayRegion): 'auto' | 'flex-start' | 'flex-end' {
