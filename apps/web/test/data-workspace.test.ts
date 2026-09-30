@@ -9,15 +9,16 @@ it('adds multiple features with stable aliases and deduplicates repeated additio
   workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', debug: 'true' };
   workspace.catalog.value = { node: 'observations.second' };
   workspace.add(['observations', 'second'], ['CO2', 'CO2']);
-  expect(workspace.viewer.value).toEqual({ debug: 'true', a: 'observations.first', c: 'observations.second', b: 'a.NEE', d: 'c.CO2' });
+  expect(workspace.viewer.value).toEqual({ debug: 'true', a: 'observations.first', c: 'observations.second', d: 'c.CO2', b: 'a.NEE' });
+  expect(Object.keys(workspace.viewer.value).filter(key => key !== 'debug')).toEqual(['a', 'c', 'd', 'b']);
   workspace.add(['observations', 'second'], ['NEE']);
   expect(workspace.selection.value.features).toHaveLength(2);
-  expect(workspace.selection.value.layers.map(layer => layer.id)).toEqual(['b', 'd', 'e']);
+  expect(workspace.selection.value.layers.map(layer => layer.id)).toEqual(['e', 'd', 'b']);
   workspace.add(['observations', 'second'], ['NEE']);
-  expect(workspace.selection.value.layers.map(layer => layer.id)).toEqual(['b', 'd', 'e']);
+  expect(workspace.selection.value.layers.map(layer => layer.id)).toEqual(['e', 'd', 'b']);
   workspace.add(['observations', 'second'], []);
   expect(workspace.selection.value.layers.map(layer => layer.variable)).toEqual(['NEE', 'CO2', 'NEE']);
-  expect(workspace.selection.value.layers.map(layer => layer.id)).toEqual(['b', 'd', 'e']);
+  expect(workspace.selection.value.layers.map(layer => layer.id)).toEqual(['e', 'd', 'b']);
   expect(workspace.catalog.value).toEqual({ node: 'observations.second' });
 });
 

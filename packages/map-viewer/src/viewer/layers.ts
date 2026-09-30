@@ -28,6 +28,29 @@ export function groupLayerCharts(layers: readonly ChartLayer[]): LayerChart[] {
   return [...groups.values()];
 }
 
+/** A Layers row: one raster layer, or all tabular layers of one feature. */
+export interface LayerRow { id: string; featureId: string; raster: boolean; layers: ViewerLayer[] }
+
+export function groupLayerRows(layers: readonly ViewerLayer[], rasterIds: ReadonlySet<string> = new Set()): LayerRow[] {
+  const rows: LayerRow[] = [];
+  for (const layer of layers) {
+    const raster = rasterIds.has(layer.id);
+    const row = raster ? undefined : rows.find(candidate => !candidate.raster && candidate.featureId === layer.featureId);
+    if (row) row.layers.push(layer);
+    else rows.push({ id: layer.id, featureId: layer.featureId, raster, layers: [layer] });
+  }
+  return rows;
+}
+
+/** Moves a row (identified by its first layer) to the position of the target row. */
+export function reorderLayerRows(rows: readonly LayerRow[], moving: string, target: string): ViewerLayer[] {
+  const from = rows.findIndex(row => row.id === moving);
+  const to = rows.findIndex(row => row.id === target);
+  const reordered = [...rows];
+  if (from >= 0 && to >= 0 && from !== to) reordered.splice(to, 0, ...reordered.splice(from, 1));
+  return reordered.flatMap(row => row.layers);
+}
+
 export function reorderLayers(layers: readonly ViewerLayer[], moving: string, target: string): ViewerLayer[] {
   const from = layers.findIndex(layer => layer.id === moving);
   const to = layers.findIndex(layer => layer.id === target);

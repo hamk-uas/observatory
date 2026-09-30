@@ -14,7 +14,7 @@ import { createNumberFormatter, formatNumber } from '../number-format';
 import { markdownText } from '../markdown';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number> }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -37,6 +37,7 @@ let probeRevision = 0;
 let disposed = false;
 
 const tracks = computed(() => props.series);
+const trackColor = (track: { id: string; featureId?: string }) => layerColor(track.featureId || track.id, dark.value, props.colors);
 const rawUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
 const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track));
 const scaleKey = (track: ChartLayer) => rawUnit(track) || `unknown:${track.id}`;
@@ -48,7 +49,7 @@ const number = computed(() => createNumberFormatter(props.locale, { maximumSigni
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
-  layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: layerColor(track.id, dark.value), scale: scaleKey(track), title: track.sourceTitle })),
+  layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track), title: track.sourceTitle })),
   scales: units.value.map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
 // Unchanged charts are not re-rendered when sibling layers change.
 watch(() => JSON.stringify(spec.value), () => { probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
@@ -225,7 +226,7 @@ async function download() {
           </template>
         </g>
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
-        <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="layerColor(tracks[index]!.id, dark)" /></template></template>
+        <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="trackColor(tracks[index]!)" /></template></template>
         <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="selection = undefined" @dblclick="resetZoom" />
         <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined" :aria-pressed="target.year === selectedYear" :tabindex="target.disabled ? -1 : 0"
           :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
@@ -234,7 +235,7 @@ async function download() {
       </svg>
       <LoadingDots v-if="loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
-    <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: layerColor(track.id, dark) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
+    <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
     <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ formatNumber(samples, locale) }} samples</span></output>
     <DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="baseHref" :more="more" :less="less" />
     </div>

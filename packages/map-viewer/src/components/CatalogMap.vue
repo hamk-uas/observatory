@@ -25,15 +25,15 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; colors?: Record<string, number> }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
 }
 
 const shapes = computed(() => [
-  ...spatialGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false })),
-  ...(props.records ?? []).flatMap(entry => spatialGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster }))),
+  ...spatialGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined })),
+  ...(props.records ?? []).flatMap(entry => spatialGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order }))),
 ]);
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
@@ -42,7 +42,7 @@ const number = computed(() => createNumberFormatter(props.locale ?? 'en', { maxi
 let observer: IntersectionObserver | undefined;
 const theme = window.matchMedia?.('(prefers-color-scheme: dark)');
 let dark = theme?.matches ?? false;
-const onTheme = () => { dark = theme?.matches ?? false; vectors.changed(); };
+const onTheme = () => { dark = theme?.matches ?? false; vectorSources.forEach(source => source.changed()); };
 let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
@@ -63,7 +63,8 @@ function reportRasterLoading() {
 function updateRasters() {
   if (!map) return;
   activeRasters.splice(0).forEach(layer => map!.removeLayer(layer));
-  for (const display of [...(props.rasters ?? [])].reverse()) {
+  const displays = props.rasters ?? [];
+  for (const [index, display] of displays.entries()) {
     const key = JSON.stringify([display.id, display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum]);
     let layer = rasterCache.get(key);
     if (!layer) {
@@ -79,8 +80,10 @@ function updateRasters() {
       catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); continue; }
     }
     rasterCache.delete(key); rasterCache.set(key, layer);
-    map.getLayers().insertAt(1 + activeRasters.length, layer); activeRasters.push(layer);
+    layer.setZIndex(stackIndex(displays.length, 2 * index + 1));
+    map.addLayer(layer); activeRasters.push(layer);
   }
+  restackVectors();
   reportRasterLoading();
   for (const [key, layer] of rasterCache) {
     if (rasterCache.size <= Math.max(8, activeRasters.length)) break;
@@ -97,8 +100,33 @@ function placeAttribution() {
   const element = (props.attributionTarget ?? target.value)?.querySelector<HTMLElement>('.ol-attribution');
   if (element) attributionHalo = mountAttribution(element);
 }
-const vectors = new VectorSource();
-const stroke = new Stroke({ color: '#90c8ff', width: 2 });
+const vectorSources: VectorSource[] = [new VectorSource()];
+const vectorLayers: VectorLayer<VectorSource>[] = [];
+// Layers stack top-first as vectors[0], raster[0], vectors[1], raster[1], ..., vectors[n]; z-indexes count up from the basemap.
+const stackIndex = (rasterCount: number, position: number) => Math.max(1, 2 * rasterCount + 2 - position);
+function restackVectors() {
+  const count = props.rasters?.length ?? 0;
+  vectorLayers.forEach((layer, slot) => layer.setZIndex(stackIndex(count, 2 * slot)));
+}
+function ensureVectorSlots(count: number) {
+  while (vectorSources.length < count) vectorSources.push(new VectorSource());
+  while (vectorLayers.length < vectorSources.length) {
+    const layer = new VectorLayer({
+      source: vectorSources[vectorLayers.length]!,
+      className: 'catalog-footprints',
+      renderOrder: (left, right) => Number(right.get('layerOrder')) - Number(left.get('layerOrder')),
+      style: featureStyle,
+    });
+    vectorLayers.push(layer);
+    map?.addLayer(layer);
+  }
+  restackVectors();
+}
+// Vector slot n lies below the n topmost rasters, so shapes ordered under a raster can hide behind it.
+function vectorSlot(order: number | undefined) {
+  if (order === undefined) return 0;
+  return (props.rasters ?? []).filter(display => (props.records?.find(entry => entry.key === display.id)?.order ?? Infinity) < order).length;
+}const stroke = new Stroke({ color: '#90c8ff', width: 2 });
 const fill = new Fill({ color: 'rgb(45 140 240 / 18%)' });
 const normalStyle = new Style({ stroke, fill, image: new Circle({ radius: 5, stroke, fill: new Fill({ color: '#2d8cf0' }) }) });
 const collectionStroke = new Stroke({ color: '#d7f0c7', width: 2 });
@@ -115,8 +143,8 @@ const selectedStyle = new Style({
   zIndex: 1,
 });
 const rasterStyles = new globalThis.Map<string, Style>();
-function rasterStyle(key: string) {
-  const color = layerColor(key, dark);
+function colorStyle(key: string) {
+  const color = layerColor(key, dark, props.colors);
   let style = rasterStyles.get(color);
   if (!style) {
     const line = new Stroke({ color, width: 2 });
@@ -128,7 +156,8 @@ function rasterStyle(key: string) {
 const projected = new WeakMap<object, { resolution: number; geometry: Geometry }>();
 // Polygon edges are straight in the source CRS, so they are refined for the map CRS at the current resolution.
 function featureStyle(feature: FeatureLike, resolution: number): Style {
-  const base = feature.get('raster') ? rasterStyle(feature.get('nodeKey') as string)
+  const colorKey = (feature.get('colorKey') ?? (feature.get('raster') ? feature.get('nodeKey') : undefined)) as string | undefined;
+  const base = colorKey !== undefined ? colorStyle(colorKey)
     : props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
     : feature.get('collection') ? collectionStyle : normalStyle;
   const source = feature.get('sourceGeometry') as Geometry | undefined;
@@ -171,14 +200,9 @@ function update() {
       controls: [attribution],
       layers: [
         new TileLayer({ source: basemap, preload: 0 }),
-        new VectorLayer({
-          source: vectors,
-          className: 'catalog-footprints',
-          renderOrder: (left, right) => Number(right.get('layerOrder')) - Number(left.get('layerOrder')),
-          style: featureStyle,
-        }),
       ],
     });
+    ensureVectorSlots(1);
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
     map.on('movestart', hideTooltip);
     map.on('change:size', event => {
@@ -193,7 +217,7 @@ function update() {
     map.on('singleclick', event => {
       const geometryKey = geometryAtPixel(event.pixel);
       if (geometryKey === undefined) return;
-      const keys = vectors.getFeatures().filter(feature => feature.get('geometryKey') === geometryKey)
+      const keys = vectorSources.flatMap(source => source.getFeatures()).filter(feature => feature.get('geometryKey') === geometryKey)
         .map(feature => feature.get('nodeKey') as string | undefined).filter((key): key is string => key !== undefined);
       emit('select', [...new Set(keys)]);
     });
@@ -207,12 +231,14 @@ function update() {
     map.setView(createView(frame.projection));
   }
   if (dirty) {
-    vectors.clear();
-    vectors.addFeatures(shapes.value.map((shape, layerOrder) => new Feature({
+    ensureVectorSlots((props.rasters?.length ?? 0) + 1);
+    vectorSources.forEach(source => source.clear());
+    shapes.value.forEach((shape, layerOrder) => vectorSources[Math.min(vectorSlot(shape.order), vectorSources.length - 1)]!.addFeature(new Feature({
       geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
       nodeKey: shape.key,
       collection: shape.collection,
       raster: shape.raster,
+      colorKey: shape.colorKey,
       layerOrder,
       sourceGeometry: shape.geometry,
       geometryKey: mapGeometryKey(shape.geometry),
@@ -239,8 +265,9 @@ function resizeViewport() {
   update();
 }
 
-watch(() => props.selectedKeys, () => vectors.changed());
+watch(() => [props.selectedKeys, props.colors], () => vectorSources.forEach(source => source.changed()));
 watch(() => props.rasters, updateRasters);
+watch(() => props.rasters?.map(display => display.id).join('\n'), () => { dirty = true; update(); }, { flush: 'post' });
 watch(() => props.projection, () => { dirty = true; update(); });
 watch(() => props.padding, update, { flush: 'post' });
 watch(() => props.fitReady, update, { flush: 'post' });

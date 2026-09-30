@@ -42,7 +42,7 @@ it('delivers an addition queued before the viewer joins, exactly once', async ()
   expect(browser.workspace.viewer.value).toEqual({ a: 'group.station', b: 'a.NEE', c: 'a.CO2' });
   await browser.connection.add(['group', 'station'], ['NEE']);
   expect(viewer.notify).toHaveBeenCalledTimes(2);
-  expect(viewer.workspace.selection.value.layers.map(layer => layer.variable)).toEqual(['NEE', 'CO2']);
+  expect(viewer.workspace.selection.value.layers.map(layer => layer.variable)).toEqual(['CO2', 'NEE']);
 });
 
 it('serializes simultaneous additions and shares subsequent viewer edits', async () => {
@@ -88,7 +88,7 @@ it('announces viewer departure without discarding the remembered selection', asy
   viewer.connection.announce();
   await Promise.resolve();
   await browser.connection.add(['station'], ['CO2']);
-  expect(browser.workspace.selection.value.layers.map(layer => layer.variable)).toEqual(['NEE', 'CO2']);
+  expect(browser.workspace.selection.value.layers.map(layer => layer.variable)).toEqual(['CO2', 'NEE']);
   viewer.connection.close();
   await Promise.resolve();
   expect(browser.peerClosed).toHaveBeenCalledTimes(2);

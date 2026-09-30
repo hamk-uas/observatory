@@ -131,12 +131,23 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const next = frame.times[frame.timeIndex + direction];
     mapTime.value = next ?? (direction > 0 ? frame.asset.end : frame.asset.start - 1);
   }
-  const mapRecords = computed(() => layers().flatMap((layer, order) => {
-    if (hidden().includes(layer.id)) return [];
-    const entry = features().find(feature => feature.id === layer.featureId);
-    const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
-    return feature ? [{ key: layer.id, record: feature.stac.raw, order, raster: rasterLayers.value.some(raster => raster.id === layer.id) }] : [];
-  }));
-  onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
+  // Tabular layers of one feature share a single map location, ordered and colored like their Layers row.
+  const mapRecords = computed(() => {
+    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string }[] = [];
+    const tabular = new Map<string, number>();
+    layers().forEach((layer, order) => {
+      if (!tabular.has(layer.featureId) && !rasterLayers.value.some(candidate => candidate.id === layer.id)) tabular.set(layer.featureId, order);
+    });
+    layers().forEach((layer, order) => {
+      if (hidden().includes(layer.id)) return;
+      const entry = features().find(feature => feature.id === layer.featureId);
+      const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
+      if (!feature) return;
+      const raster = rasterLayers.value.some(candidate => candidate.id === layer.id);
+      if (raster) records.push({ key: layer.id, record: feature.stac.raw, order, raster, colorKey: layer.id });
+      else if (!records.some(record => !record.raster && record.colorKey === layer.featureId)) records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId });
+    });
+    return records;
+  });  onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
   return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime };
 }

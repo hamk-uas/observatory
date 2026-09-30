@@ -11,6 +11,7 @@ vi.mock('ol/Map', () => ({ default: class {
   un() {}
   render() {}
   updateSize() {}
+  addLayer() {}
   getSize() { return mapSize; }
   getView() { return this.options.view; }
   setView(view: View) { this.options.view = view; }

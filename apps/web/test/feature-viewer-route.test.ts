@@ -52,7 +52,7 @@ it('adds from an independent browser without navigating or remounting either pag
     expect(router.currentRoute.value.query.c).toBe('second');
     expect(router.currentRoute.value.query.d).toBe('c.temperature');
     expect(router.currentRoute.value.query.e).toBe('c.flux');
-    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers').map((layer: { variable: string }) => layer.variable)).toEqual(['NEE', 'temperature', 'flux']);
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers').map((layer: { variable: string }) => layer.variable)).toEqual(['flux', 'NEE', 'temperature']);
     expect(router.currentRoute.value.path).toBe('/viewer/');
     expect(browserRouter.currentRoute.value.fullPath).toBe('/catalog/?node=second');
     expect(browser.get('#tab-variables').attributes('aria-selected')).toBe('true');

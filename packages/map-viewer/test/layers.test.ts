@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { groupLayerCharts, reorderLayers, type ChartLayer } from '../src/viewer/layers';
+import { groupLayerCharts, groupLayerRows, reorderLayerRows, reorderLayers, type ChartLayer } from '../src/viewer/layers';
 import { flushPromises, mount } from '@vue/test-utils';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { DataFeature, STACFeature } from '@observatory/data';
+import { assignLayerColors, layerColor } from '../src/viewer/series-data';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
@@ -82,7 +83,7 @@ it.each([
   { from: 'e', to: 'b', after: false, expected: ['e', 'b', 'd'] },
 ])('shows the insertion marker on the correct side when dragging $from to $to', async ({ from, to, after, expected }) => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const layers = [layer('b', 'a'), layer('d', 'a'), layer('e', 'a')];
+  const layers = [layer('b', 'a'), layer('d', 'c'), layer('e', 'f')];
   const wrapper = mount(ViewerLayers, { props: { layers, sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
   const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
   try {
@@ -103,6 +104,34 @@ it.each([
     if (original) Object.defineProperty(document, 'elementFromPoint', original);
     else Reflect.deleteProperty(document, 'elementFromPoint');
   }
+});
+
+it('groups tabular layers of a feature into one row and keeps raster layers separate', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const layers = [layer('a1', 'a'), layer('r1', 'a'), layer('b1', 'c'), layer('a2', 'a'), layer('r2', 'a')];
+  expect(groupLayerRows(layers, new Set(['r1', 'r2'])).map(row => [row.id, row.raster, row.layers.map(layer => layer.id)])).toEqual([['a1', false, ['a1', 'a2']], ['r1', true, ['r1']], ['b1', false, ['b1']], ['r2', true, ['r2']]]);
+  expect(reorderLayerRows(groupLayerRows(layers, new Set(['r1', 'r2'])), 'a1', 'b1').map(layer => layer.id)).toEqual(['r1', 'b1', 'a1', 'a2', 'r2']);
+  const wrapper = mount(ViewerLayers, { props: { layers, rasters: ['r1', 'r2'], hidden: ['a2'], sources: [{ id: 'a', title: 'First' }], label: 'Layers', removeLabel: 'Remove layer' } });
+  try {
+    expect(wrapper.get('.selector-value').text()).toBe('4');
+    await wrapper.get('.selector-toggle').trigger('click');
+    expect(wrapper.findAll('[data-layer-id]').map(row => row.attributes('data-layer-id'))).toEqual(['a1', 'r1', 'b1', 'r2']);
+    expect(wrapper.find('.layer-swatch').exists()).toBe(false);
+    expect(wrapper.findAll('[data-layer-id="a1"] .lucide-chart-no-axes-column-increasing')).toHaveLength(1);
+    expect(wrapper.findAll('[data-layer-id="a1"] .layer-variable')).toHaveLength(2);
+    expect(wrapper.get('[data-layer-id="a1"] .layer-title strong').text()).toBe('First');
+    const probe = document.createElement('i');
+    probe.style.color = layerColor('a');
+    expect((wrapper.get('[data-layer-id="a1"] .layer-icon').element as SVGElement).style.color).toBe(probe.style.color);
+    expect(wrapper.findAll('[data-layer-id="r1"] .lucide-map')).toHaveLength(1);
+    expect(wrapper.findAll('[data-layer-id="a1"] .layer-variable.is-hidden')).toHaveLength(1);
+    const checkbox = wrapper.get('[data-layer-id="a1"] input[type="checkbox"]').element as HTMLInputElement;
+    expect([checkbox.checked, checkbox.indeterminate]).toEqual([false, true]);
+    await wrapper.get('[data-layer-id="a1"] input[type="checkbox"]').setValue(true);
+    expect(wrapper.emitted('update:hidden')?.[0]?.[0]).toEqual([]);
+    await wrapper.get('[data-layer-id="a1"] button').trigger('click');
+    expect((wrapper.emitted('update:layers')?.[0]?.[0] as ChartLayer[]).map(layer => layer.id)).toEqual(['r1', 'b1', 'r2']);
+  } finally { wrapper.unmount(); }
 });
 
 it('summarizes sampling blockers without expanding Layers or repeating diagnostic details', async () => {
@@ -200,5 +229,23 @@ it.each([true, false])('docks Layers in the outer-right control region with desk
     expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('source');
     expect(wrapper.find('.source-control').exists()).toBe(false);
     expect(wrapper.find('.sources select').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps colors distinct where hashed colors would collide', () => {
+  const keys = ['c', 'h', 'f', 'b'];
+  expect(new Set(keys.map(key => layerColor(key))).size).toBeLessThan(4);
+  const assigned = assignLayerColors(keys);
+  expect(new Set(keys.map(key => layerColor(key, false, assigned))).size).toBe(4);
+});
+
+it('shows no kind icon for layers whose kind is still unknown', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(ViewerLayers, { props: { layers: [layer('r1', 'a')], pending: ['r1'], sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
+  try {
+    expect(wrapper.find('svg.layer-icon').exists()).toBe(false);
+    expect(wrapper.find('span.layer-icon').exists()).toBe(true);
+    await wrapper.setProps({ pending: [], rasters: ['r1'] });
+    expect(wrapper.find('.lucide-map').exists()).toBe(true);
   } finally { wrapper.unmount(); }
 });
