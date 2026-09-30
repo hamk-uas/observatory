@@ -65,7 +65,7 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     running = true;
     try {
       const coordinate = transform(map.getCoordinateFromPixel(map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent)), map.getView().getProjection(), 'EPSG:4326');
-      for (const raster of [...(rasters() ?? [])].reverse()) {
+      for (const raster of rasters() ?? []) {
         let read = probes.get(raster.frame);
         if (!read) { read = createRasterProbe(raster.frame); probes.set(raster.frame, read); }
         const value = await read(coordinate);

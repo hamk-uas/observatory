@@ -10,8 +10,13 @@ import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import { transform, transformExtent } from 'ol/proj';
+import type Geometry from 'ol/geom/Geometry';
+import MultiPolygon from 'ol/geom/MultiPolygon';
+import Polygon from 'ol/geom/Polygon';
+import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style } from 'ol/style';
-import { mapGeometryKey, spatialFrame, spatialGeometries } from '../catalog/spatial';
+import { mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
+import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
 import './map-controls.css';
@@ -35,6 +40,9 @@ let map: Map | undefined;
 const { tooltip, sample, position: tooltipPosition, hide: hideTooltip } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
 const number = computed(() => createNumberFormatter(props.locale ?? 'en', { maximumSignificantDigits: 6 }));
 let observer: IntersectionObserver | undefined;
+const theme = window.matchMedia?.('(prefers-color-scheme: dark)');
+let dark = theme?.matches ?? false;
+const onTheme = () => { dark = theme?.matches ?? false; vectors.changed(); };
 let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
@@ -55,7 +63,7 @@ function reportRasterLoading() {
 function updateRasters() {
   if (!map) return;
   activeRasters.splice(0).forEach(layer => map!.removeLayer(layer));
-  for (const [order, display] of (props.rasters ?? []).entries()) {
+  for (const display of [...(props.rasters ?? [])].reverse()) {
     const key = JSON.stringify([display.id, display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum]);
     let layer = rasterCache.get(key);
     if (!layer) {
@@ -71,7 +79,7 @@ function updateRasters() {
       catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); continue; }
     }
     rasterCache.delete(key); rasterCache.set(key, layer);
-    map.getLayers().insertAt(1 + order, layer); activeRasters.push(layer);
+    map.getLayers().insertAt(1 + activeRasters.length, layer); activeRasters.push(layer);
   }
   reportRasterLoading();
   for (const [key, layer] of rasterCache) {
@@ -106,6 +114,35 @@ const selectedStyle = new Style({
   image: new Circle({ radius: 7, stroke: selectedStroke, fill: new Fill({ color: '#344018' }) }),
   zIndex: 1,
 });
+const rasterStyles = new globalThis.Map<string, Style>();
+function rasterStyle(key: string) {
+  const color = layerColor(key, dark);
+  let style = rasterStyles.get(color);
+  if (!style) {
+    const line = new Stroke({ color, width: 2 });
+    style = new Style({ stroke: line, image: new Circle({ radius: 5, stroke: line, fill: new Fill({ color }) }), zIndex: 1 });
+    rasterStyles.set(color, style);
+  }
+  return style;
+}
+const projected = new WeakMap<object, { resolution: number; geometry: Geometry }>();
+// Polygon edges are straight in the source CRS, so they are refined for the map CRS at the current resolution.
+function featureStyle(feature: FeatureLike, resolution: number): Style {
+  const base = feature.get('raster') ? rasterStyle(feature.get('nodeKey') as string)
+    : props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
+    : feature.get('collection') ? collectionStyle : normalStyle;
+  const source = feature.get('sourceGeometry') as Geometry | undefined;
+  const code = map?.getView().getProjection().getCode();
+  if (!source || !code || code === 'EPSG:4326' || !(source instanceof Polygon || source instanceof MultiPolygon)) return base;
+  let entry = projected.get(feature);
+  if (entry?.resolution !== resolution) {
+    entry = { resolution, geometry: projectGeometry(source, code, resolution) };
+    projected.set(feature, entry);
+  }
+  const style = base.clone();
+  style.setGeometry(entry.geometry);
+  return style;
+}
 
 function geometryAtPixel(pixel: number[]): string | undefined {
   return map?.forEachFeatureAtPixel(pixel, feature => feature.get('nodeKey') !== undefined
@@ -137,10 +174,8 @@ function update() {
         new VectorLayer({
           source: vectors,
           className: 'catalog-footprints',
-          renderOrder: (left, right) => Number(left.get('layerOrder')) - Number(right.get('layerOrder')),
-          style: feature => feature.get('raster') ? undefined
-            : props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
-            : feature.get('collection') ? collectionStyle : normalStyle,
+          renderOrder: (left, right) => Number(right.get('layerOrder')) - Number(left.get('layerOrder')),
+          style: featureStyle,
         }),
       ],
     });
@@ -179,6 +214,7 @@ function update() {
       collection: shape.collection,
       raster: shape.raster,
       layerOrder,
+      sourceGeometry: shape.geometry,
       geometryKey: mapGeometryKey(shape.geometry),
     })));
     target.value.style.cursor = '';
@@ -226,12 +262,14 @@ onMounted(() => {
   observer.observe(target.value);
   resize = new ResizeObserver(update);
   resize.observe(target.value);
+  theme?.addEventListener?.('change', onTheme);
   if (props.interactive) window.addEventListener('resize', resizeViewport);
 });
 
 onBeforeUnmount(() => {
   clearTimeout(fitTimer);
   window.removeEventListener('resize', resizeViewport);
+  theme?.removeEventListener?.('change', onTheme);
   observer?.disconnect();
   resize?.disconnect();
   attributionHalo?.destroy();

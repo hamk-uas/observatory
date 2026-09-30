@@ -1,9 +1,10 @@
 import GeoJSON from 'ol/format/GeoJSON';
 import type Geometry from 'ol/geom/Geometry';
 import Point from 'ol/geom/Point';
-import { fromExtent } from 'ol/geom/Polygon';
+import MultiPolygon from 'ol/geom/MultiPolygon';
+import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import { containsExtent, createEmpty, extend, type Extent } from 'ol/extent';
-import { get as getProjection } from 'ol/proj';
+import { get as getProjection, getTransform } from 'ol/proj';
 import { register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
 
@@ -145,6 +146,48 @@ export function spatialGeometries(value: unknown, inherited?: unknown): Geometry
     }
   }
   return [];
+}
+
+const maxSubdivisions = 5;
+const maxPixelError = 0.5;
+
+/**
+ * Projects a geometry from `source` to `target`. Polygon segments are bisected (at most
+ * `maxSubdivisions` times) until the projected midpoint is within half a pixel of the chord midpoint;
+ * `resolution` is target units per pixel.
+ */
+export function projectGeometry(geometry: Geometry, target: string, resolution: number, source = 'EPSG:4326'): Geometry {
+  const polygons = geometry instanceof Polygon ? [geometry.getCoordinates()]
+    : geometry instanceof MultiPolygon ? geometry.getCoordinates() : undefined;
+  if (!polygons || source === target || !(resolution > 0)) return geometry.clone().transform(source, target);
+  const project = getTransform(source, target);
+  const at = (coordinate: number[]) => project([coordinate[0]!, coordinate[1]!], undefined, 2);
+  const refine = (from: number[], projectedFrom: number[], to: number[], projectedTo: number[], depth: number, out: number[][]) => {
+    if (depth >= maxSubdivisions) return;
+    const middle = [(from[0]! + to[0]!) / 2, (from[1]! + to[1]!) / 2];
+    const projectedMiddle = at(middle);
+    const error = Math.hypot(projectedMiddle[0]! - (projectedFrom[0]! + projectedTo[0]!) / 2, projectedMiddle[1]! - (projectedFrom[1]! + projectedTo[1]!) / 2) / resolution;
+    if (!(error > maxPixelError)) return;
+    refine(from, projectedFrom, middle, projectedMiddle, depth + 1, out);
+    out.push(projectedMiddle);
+    refine(middle, projectedMiddle, to, projectedTo, depth + 1, out);
+  };
+  const ring = (coordinates: number[][]) => {
+    const out: number[][] = [];
+    let previous = coordinates[0]!;
+    let projectedPrevious = at(previous);
+    out.push(projectedPrevious);
+    for (const next of coordinates.slice(1)) {
+      const projectedNext = at(next);
+      refine(previous, projectedPrevious, next, projectedNext, 0, out);
+      out.push(projectedNext);
+      previous = next;
+      projectedPrevious = projectedNext;
+    }
+    return out;
+  };
+  const projected = polygons.map(rings => rings.map(ring));
+  return geometry instanceof Polygon ? new Polygon(projected[0]!) : new MultiPolygon(projected);
 }
 
 export function mapGeometryKey(geometry: Geometry): string {

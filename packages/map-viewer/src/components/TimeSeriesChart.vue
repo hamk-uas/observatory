@@ -33,6 +33,8 @@ let resize: ResizeObserver | undefined;
 let pointerFrame = 0;
 let pointerX = 0;
 let dragged = false;
+let probeRevision = 0;
+let disposed = false;
 
 const tracks = computed(() => props.series);
 const rawUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
@@ -49,7 +51,7 @@ const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), hei
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: layerColor(track.id, dark.value), scale: scaleKey(track), title: track.sourceTitle })),
   scales: units.value.map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
 // Unchanged charts are not re-rendered when sibling layers change.
-watch(() => JSON.stringify(spec.value), () => chart.update(spec.value), { immediate: true });
+watch(() => JSON.stringify(spec.value), () => { probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
 
 const active = computed(() => {
   const result = probe.value;
@@ -166,20 +168,21 @@ function pointerCancel() {
 let probing = false;
 let stale = false;
 async function refreshProbe() {
-  if (probing) { stale = true; return; }
+  if (disposed) return;
   const time = cursorTime.value;
-  if (time === undefined || time < range.value[0] || time > range.value[1]) { probe.value = undefined; return; }
+  if (time === undefined || time < range.value[0] || time > range.value[1]) { probeRevision++; probe.value = undefined; stale = false; return; }
+  if (probing) { stale = true; return; }
+  const revision = probeRevision;
   probing = true;
   try {
     const result = await chart.probe(time);
-    if (cursorTime.value === time) probe.value = result;
-    else stale = true;
+    if (!disposed && revision === probeRevision) probe.value = result;
   } finally {
     probing = false;
     if (stale) { stale = false; void refreshProbe(); }
   }
 }
-chart.onFrame(value => { frame.value = value; void refreshProbe(); });
+chart.onFrame(value => { probeRevision++; probe.value = undefined; frame.value = value; void refreshProbe(); });
 watch(cursorTime, refreshProbe);
 
 watch(host, element => {
@@ -190,7 +193,7 @@ watch(host, element => {
   resize.observe(element);
 }, { flush: 'post' });
 theme.addEventListener('change', onTheme);
-onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); resize?.disconnect(); cancelAnimationFrame(pointerFrame); chart.dispose(); });
+onBeforeUnmount(() => { disposed = true; theme.removeEventListener('change', onTheme); resize?.disconnect(); cancelAnimationFrame(pointerFrame); chart.dispose(); });
 
 async function download() {
   const url = URL.createObjectURL(new Blob([await chart.exportCSV()], { type: 'text/csv;charset=utf-8' }));
@@ -265,7 +268,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .annual-target[aria-disabled='true'] { cursor: default; }
 .selected-column { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
 .cursor { stroke: var(--text-muted); stroke-dasharray: 4 3; pointer-events: none; }
-.cursor-point { stroke: var(--surface-raised); stroke-width: 1.5; pointer-events: none; }
+.cursor-point { stroke: var(--surface-raised); stroke-width: 1.5; pointer-events: none; transition-property: none; }
 .map-time-marker { color: var(--heading); pointer-events: none; }
 .map-time-marker > line { stroke: currentColor; stroke-width: 1.5; }
 .map-time-outside { fill: currentColor; stroke: var(--surface-raised); stroke-width: 3px; paint-order: stroke; font-size: 11px; }

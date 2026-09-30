@@ -5,12 +5,12 @@ import TimeSeriesChart from '../src/components/TimeSeriesChart.vue';
 import { layerColor } from '../src/viewer/series-data';
 import { renderChart } from '../src/viewer/series-render';
 import type { SeriesClient } from '../src/viewer/series-client';
-import type { ChartFrame, ChartSpec } from '../src/viewer/series-protocol';
+import type { ChartFrame, ChartSpec, ProbeResult } from '../src/viewer/series-protocol';
 import type { ChartLayer } from '../src/viewer/layers';
 
 interface FakeChart { spec?: ChartSpec; updates: number; listener?: (frame: ChartFrame) => void; probes: number[]; disposed: boolean }
 
-function fakeClient() {
+function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
   const charts: FakeChart[] = [];
   const client: SeriesClient = {
     open() {}, close() {}, load() {}, cancel() {}, listen: () => () => {}, dispose() {},
@@ -20,7 +20,7 @@ function fakeClient() {
       return {
         update(spec) { entry.spec = spec; entry.updates++; },
         onFrame(listener) { entry.listener = listener; },
-        async probe(time) { entry.probes.push(time); return { time, layers: entry.spec!.layers.map(layer => ({ id: layer.id, value: 1.5, quality: { QC: 0 }, y: 40 })) }; },
+        async probe(time) { entry.probes.push(time); return probe ? probe(time) : { time, layers: entry.spec!.layers.map(layer => ({ id: layer.id, value: 1.5, quality: { QC: 0 }, y: 40 })) }; },
         exportCSV: async () => '',
         dispose() { entry.disposed = true; },
       };
@@ -87,6 +87,55 @@ it('inserts worker frames, synchronizes drag zoom and cursors, and probes values
     expect(charts[1]!.spec!.range).toEqual(initial);
   } finally { wrapper.unmount(); }
   expect(charts.every(chart => chart.disposed)).toBe(true);
+});
+
+it('updates sample dots during continuous movement and coalesces delayed probes without reviving stale cursors', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const replies: (() => void)[] = [];
+  const { client, charts, render } = fakeClient(time => new Promise(resolve => {
+    replies.push(() => resolve({ time, layers: [{ id: 'first', value: time, quality: {}, y: time / 100 }] }));
+  }));
+  const bounds = [0, 10000] as const;
+  const series = [layer('first')];
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds } });
+  try {
+    render();
+    await wrapper.setProps({ cursorTime: 1000 });
+    const { plot } = renderChart(charts[0]!.spec!, []);
+    for (const time of [2000, 3000, 4000]) {
+      await wrapper.setProps({ cursorTime: time - 500 });
+      await wrapper.setProps({ cursorTime: time });
+      expect(charts[0]!.probes.at(-1)).toBe(time - 1000);
+      replies.shift()!();
+      await flushPromises();
+      expect(Number(wrapper.get('.cursor-point').attributes('cx'))).toBeCloseTo(plot.left + plot.width * (time - 1000) / 10000);
+      expect(Number(wrapper.get('.cursor-point').attributes('cy'))).toBe((time - 1000) / 100);
+      expect(charts[0]!.probes.at(-1)).toBe(time);
+      expect(replies).toHaveLength(1);
+    }
+    expect(charts[0]!.probes).toEqual([1000, 2000, 3000, 4000]);
+    await wrapper.setProps({ cursorTime: undefined });
+    expect(wrapper.find('.cursor-point').exists()).toBe(false);
+    replies.shift()!();
+    await flushPromises();
+    expect(wrapper.find('.cursor-point').exists()).toBe(false);
+    await wrapper.setProps({ cursorTime: 5000 });
+    await wrapper.setProps({ range: [0, 8000] });
+    render();
+    replies.shift()!();
+    await flushPromises();
+    expect(wrapper.find('.cursor-point').exists()).toBe(false);
+    replies.shift()!();
+    await flushPromises();
+    expect(wrapper.find('.cursor-point').exists()).toBe(true);
+    await wrapper.setProps({ cursorTime: 6000 });
+    await wrapper.setProps({ cursorTime: 7000 });
+  } finally { wrapper.unmount(); }
+  const requests = charts[0]!.probes.length;
+  replies.shift()!();
+  await flushPromises();
+  expect(charts[0]!.probes).toHaveLength(requests);
+  expect(replies).toHaveLength(0);
 });
 
 it('selects raster years from annual columns without zooming, rejects unavailable years and keeps drag zoom', async () => {
