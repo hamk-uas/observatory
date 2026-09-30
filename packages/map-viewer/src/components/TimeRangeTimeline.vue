@@ -185,6 +185,7 @@ onBeforeUnmount(() => resize?.disconnect());
 .range-handle::-moz-range-thumb { box-sizing: border-box; height: 32px; width: 32px; border-radius: 50%; border: 0; background: transparent; cursor: ew-resize; pointer-events: auto; }
 .chart-handle-icon, .map-handle-icon { position: absolute; top: calc(var(--axis-top) - 16px); width: 32px; height: 32px; display: grid; place-items: center; color: var(--control-active); pointer-events: none; }
 .chart-handle-shape { position: relative; z-index: 3; display: grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--control-ink); background: var(--surface-raised, #202820); }
+@media (prefers-color-scheme: light) { .chart-handle-icon { color: #000; } }
 .close-handles .range-start { top: calc(var(--axis-top) - 28px); }
 .close-handles .range-end { top: calc(var(--axis-top) - 8px); }
 .close-handles .icon-start { top: calc(var(--axis-top) - 26px); }
