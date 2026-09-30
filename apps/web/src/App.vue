@@ -163,6 +163,7 @@ const navItems: NavItem[] = [
         label: thematic.title[locale],
         to: { name: 'data-viewer', params: { thematicId: thematic.id } },
       })),
+      { key: 'viewer', label: messages.nav.viewer, to: { name: 'viewer' } },
       { key: 'catalog', label: messages.nav.catalog, to: { name: 'catalog' } },
       { key: 'catalog-debug', label: `${messages.nav.catalog} (debug)`, to: { name: 'catalog', query: { debug: 'true' } } },
     ],
@@ -186,7 +187,7 @@ const navItems: NavItem[] = [
       <nav class="site-nav" aria-label="Main">
         <div v-for="item of navItems" :key="item.key" class="nav-item" :class="{ 'menu-dismissed': dismissedMenu === item.key }"
           @click="dismissMenu(item.key, $event)" @pointerenter="dismissedMenu = undefined" @focusin="dismissedMenu = undefined">
-          <RouterLink v-if="item.to" class="site-nav-link" :class="{ 'section-active': item.key === 'data' && (route.name === 'catalog' || route.name === 'data-viewer') }" :to="item.to">
+          <RouterLink v-if="item.to" class="site-nav-link" :class="{ 'section-active': item.key === 'data' && (route.name === 'catalog' || route.name === 'data-viewer' || route.name === 'viewer') }" :to="item.to">
             {{ item.label }}
           </RouterLink>
           <a v-else class="site-nav-link" :href="item.href">

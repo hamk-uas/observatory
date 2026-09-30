@@ -1,11 +1,17 @@
+import { isDataLayer, isGeometryLayer, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { parseGeometryDefinition } from '@observatory/map-viewer/viewer/geometry';
+
 export const defaultCatalogHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
 
 export interface FeatureReference { id: string; path: string[] }
-export interface LayerReference { id: string; featureId: string; variable: string }
+/** A feature variable (`<feature alias>.<variable>`) or a standalone geometry such as `builtin(finland_administrative)`, optionally followed by `.<layer name>`. */
+export type LayerReference = ViewerLayer;
 export interface ViewerQuery { features: FeatureReference[]; layers: LayerReference[] }
 
 const aliasPattern = /^[a-z]{1,2}$/;
-const encodePart = (value: string) => encodeURIComponent(value).replaceAll('.', '%2E');
+// Catalog IDs escape parentheses, so an unescaped call form is always a geometry definition.
+const geometryPattern = /^[A-Za-z_]\w*\(/;
+const encodePart = (value: string) => encodeURIComponent(value).replaceAll('.', '%2E').replaceAll('(', '%28').replaceAll(')', '%29');
 
 export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const entries = Object.entries(query).filter(([key]) => aliasPattern.test(key));
@@ -14,6 +20,12 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
+    if (geometryPattern.test(value)) {
+      const [, definition = value, name] = /^([^()]*\([^()]*\))\.(.+)$/.exec(value) ?? [];
+      if (!parseGeometryDefinition(definition)) throw new Error(`Invalid geometry definition in viewer entry ${id}: ${value}`);
+      layers.push(name === undefined ? { id, geometry: definition } : { id, geometry: definition, name: decodeURIComponent(name) });
+      continue;
+    }
     const parts = value.split('.').map(part => decodeURIComponent(part));
     if (parts.some(part => !part)) throw new Error(`Empty ID in viewer entry: ${id}`);
     if (aliases.has(parts[0]!)) {
@@ -23,7 +35,7 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
       features.push({ id, path: parts });
     }
   }
-  for (const layer of layers) {
+  for (const layer of layers.filter(isDataLayer)) {
     if (!features.some(feature => feature.id === layer.featureId)) throw new Error(`Layer ${layer.id} must reference a feature.`);
   }
   return { features, layers };
@@ -37,7 +49,7 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
     used.add(entry.id);
   }
   for (const feature of value.features) query[feature.id] = feature.path.map(encodePart).join('.');
-  for (const layer of value.layers) query[layer.id] = `${layer.featureId}.${encodePart(layer.variable)}`;
+  for (const layer of value.layers) query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
   parseLayerQuery(query);
   return query;
 }

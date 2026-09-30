@@ -217,7 +217,8 @@ it.each([
 it.each([true, false])('docks Layers in the outer-right control region with desktop=%s', async desktop => {
   vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const wrapper = mount(MapDataViewer, { props: { features: [], layers: [] }, global: { stubs: { CatalogMap: true } } });
+  // A nonempty view keeps the viewport-dependent default; empty views always expand Layers.
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: [{ id: 'g', geometry: 'builtin(dock_test)' }] }, global: { stubs: { CatalogMap: true } } });
   try {
     await flushPromises();
     const control = wrapper.get('.overlay-right > .align-start .viewer-layers');

@@ -73,25 +73,47 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
   const href = (target: WorkspaceRole, query?: LocationQuery) => router.resolve({ path: routePaths[target], query: { ...workspace[target].value, ...query, workspace: id } }).href;
   function open(target: WorkspaceRole, query?: LocationQuery, focus = true) {
     checkPeer();
-    if (!peer || peer.closed) peer = window.open('', name(target)) ?? undefined;
+    // A remembered tab that has since taken another role is no longer the peer.
+    try { if (peer && peer.name !== name(target)) peer = undefined; } catch { peer = undefined; }
+    if (peer?.closed) peer = undefined;
+    // Within the click's user activation, window.open by name switches to an existing tab;
+    // focus() alone cannot raise a remembered tab such as window.opener.
+    if (!peer || focus) peer = window.open('', name(target)) ?? peer;
     if (!peer) throw new Error('Allow this site to open the Data viewer and STAC Browser in another tab.');
-    let needsNavigation = true;
-    try { needsNavigation = !new URL(peer.location.href).pathname.replace(/\/$/, '').endsWith(`/${target}`); } catch {}
-    if (needsNavigation) {
-      if (target === 'viewer') {
-        resetPeer();
-        channel?.close();
-        id = crypto.randomUUID();
-        storageKey = `observatory-workspace:${id}:${peerRole}`;
-        try { sessionStorage.setItem('observatory-workspace', id); } catch {}
-        window.name = name(role);
-        peer.name = name(target);
-        channel = connect();
-        void router.replace({ query: { ...router.currentRoute.value.query, workspace: id } });
-      }
-      peer.location.href = new URL(href(target, query), window.location.href).href;
+    let location: URL | undefined;
+    try { location = new URL(peer.location.href); } catch {}
+    if (location?.pathname.replace(/\/$/, '').endsWith(`/${target}`)) {
+      if (query) channel?.navigate({ ...workspace[target].value, ...query, workspace: id });
+      if (focus) peer.focus();
+      return;
     }
-    else if (query) channel?.navigate({ ...workspace[target].value, ...query, workspace: id });
+    // A named tab now showing another page (e.g. a full reload elsewhere in the demo) keeps that page;
+    // its stale name is released and the target opens in a new tab, which the browser brings to the front.
+    if (location && location.href !== 'about:blank') {
+      try { peer.name = ''; } catch {}
+      peer = undefined;
+    }
+    if (target === 'viewer') {
+      resetPeer();
+      channel?.close();
+      id = crypto.randomUUID();
+      storageKey = `observatory-workspace:${id}:${peerRole}`;
+      try { sessionStorage.setItem('observatory-workspace', id); } catch {}
+      window.name = name(role);
+      if (peer) peer.name = name(target);
+      channel = connect();
+      // The new ID is saved in sessionStorage; a stale handoff ID in this tab's URL would win on reload, so it is dropped.
+      if ('workspace' in router.currentRoute.value.query) {
+        const { workspace: _stale, ...rest } = router.currentRoute.value.query;
+        void router.replace({ query: rest });
+      }
+    }
+    const url = new URL(href(target, query), window.location.href).href;
+    if (peer) peer.location.href = url;
+    else {
+      peer = window.open(url, name(target)) ?? undefined;
+      if (!peer) throw new Error('Allow this site to open the Data viewer and STAC Browser in another tab.');
+    }
     if (focus) peer.focus();
   }
   return {
@@ -104,6 +126,8 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     },
     close() {
       stop();
+      // A tab leaving the catalog or viewer page gives up its role name, so the peer cannot target the page shown next.
+      if (window.name === name(role)) window.name = '';
       window.clearInterval(presenceTimer);
       window.removeEventListener('focus', checkPeer);
       window.removeEventListener('pagehide', disconnect);

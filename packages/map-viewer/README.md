@@ -55,13 +55,37 @@ const layers = ref([
 
 Each feature gets an independent loading/sampling session. All sessions share the time range and cursor. Reordering preserves those sessions and parsed data; repeated references to one feature share a session. `ViewerFeature.feature` can supply an already resolved `DataFeature`, retaining inherited catalog metadata. Set `ViewerFeature.catalogHref` to the host's STAC Browser URL for that feature: the viewer then shows only the prominent emergency-fix warning and a link to the catalog's fix details and runtime diffs. Without a catalog URL, the inline details remain available.
 
+### Geometry Layers
+
+Besides data layers (`DataLayer`: a feature variable shown as a chart series or a raster), `ViewerLayer` can be a `GeometryLayer`: a standalone region of interest, typically (multi)polygons, that references no feature:
+
+```ts
+import { registerBuiltinGeometry } from '@observatory/map-viewer/viewer/geometry';
+
+registerBuiltinGeometry('finland_administrative', {
+  title: 'Finland (administrative area)',
+  load: () => fetch('/country-borders.geojson').then(response => response.json()),
+});
+const layers = ref([{ id: 'g', geometry: 'builtin(finland_administrative)' }, { id: 'b', featureId: 'a', variable: 'flux' }]);
+```
+
+The package ships no builtins; the host registers them by name (`[A-Za-z0-9_-]+`) before use, and layers reference them as `builtin(<name>)`. `load` returns a GeoJSON FeatureCollection, Feature or bare Geometry in WGS84 longitude/latitude, synchronously or as a promise. Features without geometries are skipped. A builtin loads once per page and is shared by all viewers and layers using it; a failed load is retried on next use, and re-registering a name replaces it. Unknown names and load failures are shown as errors in Layers. Use `isGeometryLayer`/`isDataLayer` to narrow a `ViewerLayer`.
+
+A geometry layer has its own Layers row with a polygon icon and its `name`, else the registered title (the name when untitled), its own color, and no variable lines. It is outlined in that color on the map, stacked in list order with other layers, hidden by its checkbox, and included in the initial fit. It adds no charts, rasters, legend or time controls. A view may contain only geometry layers.
+
+### Adding Layers
+
+Expanded Layers ends with an **Add layer** (plus) button. It opens a floating panel below the control, styled like other floating map panels (translucent, blurred, shadowed, with an accent tint). The panel lists registered builtins (`listBuiltinLayers()`; geometries now, rasters possibly later), a **Compute from layers** placeholder that lists existing layers as future inputs but cannot be added yet, and a required layer-name field preset to the selected option's title. **Add** inserts the layer on top of the list via `update:layers` with a new `layer-<n>` ID, which hosts may re-alias. A name equal to the preset is not stored, so the registered title remains localized. Escape or the close button closes only the panel; collapsing Layers also closes it.
+
+Set `catalogHref` to show a catalog link in the panel. Clicking it emits `open-catalog` with the `MouseEvent`; call `preventDefault()` to handle navigation yourself, otherwise the link opens in a new tab. An empty viewer expands Layers regardless of viewport width, and becomes expanded again whenever all layers are removed.
+
 Layers is a map control in the outer `right` region, aligned `start`, not a chart-lane item. Drag its rows to reorder layers; ArrowUp/ArrowDown reorder a focused row. Its separate overlay grip moves the entire control among the four map-control regions. The list remains on the map in compact layouts.
 
 Each row has a visibility checkbox. Unchecking hides the layer's map geometry/raster, legend and chart series without removing the row, changing its order or disposing its source session and loaded data. Checking it restores the layer. Visibility is local to the mounted viewer, survives layer reordering and does not change the URL; removing a layer clears its hidden state. All layers are initially visible.
 
 Array order is stacking order, top to bottom, matching the Layers list: the first layer paints over later ones (geometry, series and rasters), and newly added layers append below existing ones. Chart layout order is independent: existing charts retain their positions when layers reorder, new charts are appended, and chart grips control placement and ordering. Variables with the same explicit `cf:standard_name` share a chart, including across features; missing definitions are never inferred from variable names. Different units have separate labelled axes in the same chart, with no implicit conversion. Cursor readouts and CSV exports preserve feature/variable identities and quality columns.
 
-The optional `map` slot receives `{ layers, records, rasters, series, range, padding, projection, fitReady, attributionTarget }`. `layers` is the visible ordered list; `records` and `series` retain numeric `order` from the complete list. Hidden layers are excluded from all four slot collections. `projection` carries the configured target CRS for custom map implementations. `fitReady` indicates that source and frame preparation have settled; pass it to `CatalogMap` to defer the initial or pending resize fit. Its default is `true` for standalone maps, and later readiness changes do not request another fit. The default map draws NetCDF raster layers top to bottom in list order; raster footprints (bounding box or feature geometry) are outlined over the raster in the layer's assigned color, like other footprints. Polygon edges are straight in their source CRS: when the map CRS differs, each segment is bisected (at most 5 times) until its projected midpoint is within 0.5px of the chord, recomputed per zoom resolution. Zarr is not connected.
+The optional `map` slot receives `{ layers, records, rasters, series, range, padding, projection, fitReady, attributionTarget }`. `layers` is the visible ordered list, including geometry layers; `records` (one per GeoJSON feature for geometry layers) and `series` retain numeric `order` from the complete list. Hidden layers are excluded from all four slot collections. `projection` carries the configured target CRS for custom map implementations. `fitReady` indicates that source and frame preparation have settled; pass it to `CatalogMap` to defer the initial or pending resize fit. Its default is `true` for standalone maps, and later readiness changes do not request another fit. The default map draws NetCDF raster layers top to bottom in list order; raster footprints (bounding box or feature geometry) are outlined over the raster in the layer's assigned color, like other footprints. Polygon edges are straight in their source CRS: when the map CRS differs, each segment is bisected (at most 5 times) until its projected midpoint is within 0.5px of the chord, recomputed per zoom resolution. Zarr is not connected.
 
 Map loading uses the same three animated dots as charts, centered in the layout's remaining map flex region without intercepting map gestures or changing layout. They cover host/source preparation, frame preparation and pending tiles from active data rasters. Basemap downloads and inactive cached layers do not keep the data indicator running; tile success and failure both settle loading. `MapOverlayLayout` exposes this central region through its `map-status` slot, and `CatalogMap` emits `loading` for active raster tiles.
 
@@ -71,13 +95,16 @@ A separate four-slot raster queue supplements OpenLayers' shared tile queue so s
 
 ## Demo URLs
 
-The demo `/viewer/` uses one- and two-letter lowercase query aliases. Feature values are dot-separated STAC ID chains starting below the default root catalog; layer values are `<feature alias>.<variable>`. Layer entries retain their query-string order. Catalog links use this format, and reordering/removing layers updates the URL and browser history.
+The demo `/viewer/` uses one- and two-letter lowercase query aliases. Feature values are dot-separated STAC ID chains starting below the default root catalog; layer values are `<feature alias>.<variable>` or a geometry definition such as `builtin(finland_administrative)`, optionally followed by `.<encoded layer name>`. Layer entries retain their query-string order. Catalog links use this format, and reordering/removing layers updates the URL and browser history.
 
 ```text
 /en/viewer/?a=in-situ-observations.uh-inar-data.smear-data.Hyytiala_2_flux&b=a.NEE&c=a.CO2
+/en/viewer/?g=builtin(finland_administrative)&a=inverse-modelling.cif-flexpart-co2&b=a.monthly%253A%253AOptimized_CO2_flux
 ```
 
-IDs are resolved through actual catalog child/item links, not filenames or directory paths. The root ID is omitted. Missing or ambiguous IDs are errors. Encode literal dots and percent signs inside an ID or variable before joining segments (for example `flux.mean` becomes `flux%2Emean` in the query value, then `flux%252Emean` in a serialized URL). A feature with no layer entries loads its source settings without implicitly adding a variable. The old absolute `node`/`collection`/`variable` viewer queries are replaced; catalog `node` bookmarks also use dot-separated IDs.
+IDs are resolved through actual catalog child/item links, not filenames or directory paths. The root ID is omitted. Missing or ambiguous IDs are errors. Encode literal dots, percent signs and parentheses inside an ID or variable before joining segments (for example `flux.mean` becomes `flux%2Emean` in the query value, then `flux%252Emean` in a serialized URL); an unescaped `name(` prefix always denotes a geometry definition. A feature with no layer entries loads its source settings without implicitly adding a variable. The old absolute `node`/`collection`/`variable` viewer queries are replaced; catalog `node` bookmarks also use dot-separated IDs.
+
+The demo registers its builtin geometries at startup in `apps/web/src/viewer/builtin-geometries.ts`: `finland_administrative` is Finland's administrative area from `public/country-borders.geojson`, titled in the page locale. The Data menu's **HIKET data viewer** opens `/viewer/` without layers. The viewer stays mounted when all layers are removed, and its Add layer panel's catalog link switches to the connected STAC Browser tab (opening it if needed); modified clicks keep normal link behavior. A tab that leaves the STAC Browser or viewer page gives up that role, so the other page never replaces what it shows next; a new tab opens instead.
 
 The demo uses separate paired tabs for the browser and viewer, retaining each page's mounted state. The browser's first/default **Variables** tab uses `FeatureSourceControl` with `embedded` and an `actions` slot for **View data**. Embedded mode renders source details directly, with variables expanded and without a Source selector, back button, or load-status/refresh controls; warnings and errors remain visible. Standalone use still supports `inline` and `v-model:expanded`. The web app owns the acknowledged `BroadcastChannel` handoff and background favicon dot; neither is required by the reusable viewer package. Adding appends missing variables without replacing existing layers or remounting charts, and the dot clears when that tab gains focus. Navigation between pages uses the browser's tab controls.
 

@@ -1,18 +1,22 @@
-import { computed, effectScope, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue';
+import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue';
 import { createFeatureSource, type FeatureSource } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { groupLayerCharts, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import { groupLayerCharts, isDataLayer, isGeometryLayer, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { clampRange, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
+import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
+
+export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 
 export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: (href: string) => string, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => []) {
   const series = createSeriesClient();
   const visibleLayers = computed(() => layers().filter(layer => !hidden().includes(layer.id)));
+  const dataLayers = computed(() => layers().filter(isDataLayer));
   const createState = (entry: ViewerFeature) => {
     const requested = computed(() => {
       const aliases = new Set(features().filter(feature => feature.href === entry.href).map(feature => feature.id));
-      return JSON.stringify([...new Set(layers().filter(layer => aliases.has(layer.featureId)).map(layer => layer.variable))].sort());
+      return JSON.stringify([...new Set(dataLayers.value.filter(layer => aliases.has(layer.featureId)).map(layer => layer.variable))].sort());
     });
     return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source, series));
   };
@@ -63,14 +67,14 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     }
   }, { deep: true });
   const chartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
-    if (hidden().includes(layer.id)) return [];
+    if (hidden().includes(layer.id) || isGeometryLayer(layer)) return [];
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
     return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
   }));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
-  const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
+  const rasterLayers = computed(() => visibleLayers.value.filter(isDataLayer).flatMap(layer => {
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const variable = state?.raster?.resolveSelection(layer.variable) ?? layer.variable;
@@ -131,15 +135,39 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const next = frame.times[frame.timeIndex + direction];
     mapTime.value = next ?? (direction > 0 ? frame.asset.end : frame.asset.start - 1);
   }
+  // Geometry layers are loaded once per definition and shared by layers repeating it.
+  const geometries = shallowRef<Record<string, GeometryState>>({});
+  watch(() => [...new Set(layers().filter(isGeometryLayer).map(layer => layer.geometry))].join('\n'), joined => {
+    const definitions = joined ? joined.split('\n') : [];
+    const next: Record<string, GeometryState> = {};
+    for (const definition of definitions) {
+      const existing = geometries.value[definition];
+      if (existing) { next[definition] = existing; continue; }
+      const loading: GeometryState = { status: 'loading', title: geometryTitle(definition), features: [] };
+      next[definition] = loading;
+      loadGeometry(definition).then(
+        result => ({ status: 'ready' as const, title: result.title, features: markRaw(result.features) }),
+        error => ({ status: 'error' as const, title: loading.title, features: [], error: `${loading.title}: ${error instanceof Error ? error.message : String(error)}` }),
+      ).then(state => {
+        if (geometries.value[definition] === loading) geometries.value = { ...geometries.value, [definition]: state };
+      });
+    }
+    geometries.value = next;
+  }, { immediate: true });
+  const geometryLoading = computed(() => Object.values(geometries.value).some(state => state.status === 'loading'));
   // Tabular layers of one feature share a single map location, ordered and colored like their Layers row.
   const mapRecords = computed(() => {
     const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string }[] = [];
     const tabular = new Map<string, number>();
     layers().forEach((layer, order) => {
-      if (!tabular.has(layer.featureId) && !rasterLayers.value.some(candidate => candidate.id === layer.id)) tabular.set(layer.featureId, order);
+      if (isDataLayer(layer) && !tabular.has(layer.featureId) && !rasterLayers.value.some(candidate => candidate.id === layer.id)) tabular.set(layer.featureId, order);
     });
     layers().forEach((layer, order) => {
       if (hidden().includes(layer.id)) return;
+      if (isGeometryLayer(layer)) {
+        for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id });
+        return;
+      }
       const entry = features().find(feature => feature.id === layer.featureId);
       const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
       if (!feature) return;
@@ -148,6 +176,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       else if (!records.some(record => !record.raster && record.colorKey === layer.featureId)) records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId });
     });
     return records;
-  });  onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime };
+  });
+  onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
+  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime, geometries, geometryLoading };
 }

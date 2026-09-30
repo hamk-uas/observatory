@@ -95,6 +95,7 @@ export interface UiMessages {
     data: string;
     news: string;
     project: string;
+    viewer: string;
   };
   nextThematic: string;
   closeThematic: string;
@@ -213,6 +214,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       data: 'Data',
       news: 'News',
       project: 'Project ↗',
+      viewer: 'HIKET data viewer',
     },
     nextThematic: 'Next thematic view',
     closeThematic: 'Close thematic description',
@@ -334,6 +336,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       data: 'Data',
       news: 'Uutiset',
       project: 'Hanke ↗',
+      viewer: 'HIKET-datanäkymä',
     },
     nextThematic: 'Seuraava teemanäkymä',
     closeThematic: 'Sulje teeman kuvaus',
@@ -455,6 +458,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       data: 'Data',
       news: 'Nyheter',
       project: 'Projekt ↗',
+      viewer: 'HIKET-datavy',
     },
     nextThematic: 'Nästa tematiska vy',
     closeThematic: 'Stäng temabeskrivningen',

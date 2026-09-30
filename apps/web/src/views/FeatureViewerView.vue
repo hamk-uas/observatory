@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router';
 import { resolveS3Href } from '@observatory/data';
 import MapDataViewer from '@observatory/map-viewer/MapDataViewer.vue';
 import { featureSource } from '@observatory/map-viewer/viewer/feature-source';
-import type { ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { isDataLayer, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { encodeNodePath } from '../catalog/node-path';
@@ -43,9 +44,14 @@ watch(() => JSON.stringify(parsed.value.features), async () => {
 }, { immediate: true });
 onBeforeUnmount(() => { request?.abort(); document.title = previousTitle; });
 const localized = {
-  en: { source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', from: 'From', through: 'Through', invalidDate: 'Enter a valid date.' },
-  fi: { source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', from: 'Alkaen', through: 'Asti', invalidDate: 'Anna kelvollinen päivämäärä.' },
-  sv: { source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', from: 'Från', through: 'Till', invalidDate: 'Ange ett giltigt datum.' },
+  en: { source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', from: 'From', through: 'Through', invalidDate: 'Enter a valid date.',
+    addLayer: { ...defaultViewerLabels.addLayer, catalog: 'Open HIKET STAC catalog' } },
+  fi: { source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', from: 'Alkaen', through: 'Asti', invalidDate: 'Anna kelvollinen päivämäärä.',
+    addLayer: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa HIKET STAC -katalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
+      builtins: 'Valmiit tasot', compute: 'Laske tasoista', computeInputs: 'Lähtötasot', computePending: 'Laskenta olemassa olevista tasoista on tulossa.', computeName: 'Laskettu taso', name: 'Tason nimi', add: 'Lisää' } },
+  sv: { source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', from: 'Från', through: 'Till', invalidDate: 'Ange ett giltigt datum.',
+    addLayer: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna HIKET STAC-katalogen', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
+      builtins: 'Inbyggda lager', compute: 'Beräkna från lager', computeInputs: 'Indatalager', computePending: 'Beräkningar på befintliga lager kommer snart.', computeName: 'Beräknat lager', name: 'Lagrets namn', add: 'Lägg till' } },
 };
 const labels = { ...localized[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints, back: messages.browser.title,
@@ -61,7 +67,7 @@ function choose(layers: ViewerLayer[]) {
     return { ...layer, id };
   });
   const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog'].includes(key)));
-  const referenced = new Set(next.map(layer => layer.featureId));
+  const referenced = new Set(next.filter(isDataLayer).map(layer => layer.featureId));
   const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
   void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next }) } });
 }
@@ -70,12 +76,20 @@ function back(featureId?: string) {
   try { workspace.tabs.value?.open('catalog', feature ? { node: encodeNodePath(feature.path) } : undefined); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
+const catalogHref = computed(() => workspace.tabs.value?.href('catalog'));
+// Switches to the connected STAC Browser tab, opening it when needed, instead of following the link.
+function openCatalog(event: MouseEvent) {
+  if (!workspace.tabs.value || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  try { workspace.tabs.value.open('catalog'); }
+  catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
+}
 </script>
 
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="features.length || loading" projection="EPSG:3067" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" @update:layers="choose" @back="back" />
+  <MapDataViewer v-if="!parsed.error" projection="EPSG:3067" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

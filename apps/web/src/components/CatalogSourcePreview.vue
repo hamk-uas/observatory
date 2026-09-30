@@ -7,6 +7,7 @@ import FeatureSourceControl from '@observatory/map-viewer/components/FeatureSour
 import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { useFeatureViewer } from '@observatory/map-viewer/viewer/useFeatureViewer';
 import { createFeatureSource } from '@observatory/map-viewer/viewer/feature-source';
+import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { useDataWorkspace } from '../viewer/data-workspace';
 import { locale, messages } from '../i18n';
 
@@ -17,7 +18,7 @@ source.rememberFeature(props.feature);
 const requested: string[] = [];
 const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, href => resolveS3Href(href, 'https://lake.fmi.fi'), source);
 const existing = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
-const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
+const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
 const variables = computed(() => state.variables.value.length ? state.variables.value : props.variables);
 watch(state.variables, values => {
   if (!values.length) return;
@@ -38,7 +39,7 @@ const hasData = computed(() => workspace.peerConnected.value && workspace.select
 const added = computed(() => {
   if (!workspace.peerConnected.value) return false;
   const feature = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
-  const names = workspace.selection.value.layers.filter(layer => layer.featureId === feature?.id).map(layer => layer.variable);
+  const names = workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === feature?.id).map(layer => layer.variable);
   return !!feature && selected.value.length > 0 && selected.value.every(name => names.includes(name));
 });
 async function add() {

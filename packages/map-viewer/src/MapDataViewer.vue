@@ -5,7 +5,7 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import type { ViewerFeature, ViewerLayer } from './viewer/layers';
+import { isDataLayer, isGeometryLayer, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import type { FeatureSource } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import MapSelector from './components/MapSelector.vue';
@@ -15,11 +15,12 @@ import RasterLegend from './components/RasterLegend.vue';
 import LoadingDots from './components/LoadingDots.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
+import { listBuiltinLayers } from './viewer/geometry';
 import { nearestTimeIndex, netCDFAssets, type MetadataRewrite } from './viewer/netcdf-source';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string }>(), { locale: 'en', resolveHref: (href: string) => href });
-const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]] }>();
+const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; catalogHref?: string }>(), { locale: 'en', resolveHref: (href: string) => href });
+const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
 const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (props.href ? [{ id: 'source', href: props.href, collectionHref: props.collectionHref }] : []));
@@ -28,12 +29,13 @@ const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.var
 const hiddenLayers = ref<string[]>([]);
 watch(layers, value => { hiddenLayers.value = hiddenLayers.value.filter(id => value.some(layer => layer.id === id)); });
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
-const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime } = viewer;
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, geometries, geometryLoading } = viewer;
 const tileError = ref('');
 const tilesLoading = ref(false);
-const mapLoading = computed(() => props.loading || sessions.value.some(session => session.state.status === 'preparing') || rasterLoading.value || tilesLoading.value);
-const fitReady = computed(() => !props.loading && sources.value.length > 0 && sessions.value.length > 0
-  && sessions.value.every(session => !['preparing', 'loading'].includes(session.state.status)) && !rasterLoading.value);
+const mapLoading = computed(() => props.loading || sessions.value.some(session => session.state.status === 'preparing') || rasterLoading.value || tilesLoading.value || geometryLoading.value);
+const hasGeometry = computed(() => layers.value.some(isGeometryLayer));
+const fitReady = computed(() => !props.loading && (sources.value.length > 0 ? sessions.value.length > 0 : hasGeometry.value)
+  && sessions.value.every(session => !['preparing', 'loading'].includes(session.state.status)) && !rasterLoading.value && !geometryLoading.value);
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
 const annualMapTime = computed(() => rasterGroups.value.length > 0 && rasterGroups.value.every(group => group.id === 'yearly'));
 const mapAssets = computed(() => [...new Map([...rasterGroups.value.flatMap(group => group.assets), ...rasters.value.map(raster => raster.frame.asset)].map(asset => [asset.href, asset])).values()].filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
@@ -136,8 +138,9 @@ const mapInstantLabel = computed(() => {
   return subdaily ? `${date}\n${new Intl.DateTimeFormat(props.locale, { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', ...(instant % 1000 ? { fractionalSecondDigits: 3 } : {}) }).format(instant)} UTC` : date;
 });
 watch(() => sessions.value[0]?.state.variables, variables => { if (props.layers === undefined && props.variables === undefined) legacyVariables.value = variables?.slice(0, 1).map(variable => variable.name) ?? []; });
-// A layer's kind is known once its STAC Item has loaded; until then it is pending.
+// A layer's kind is known once its STAC Item has loaded; until then it is pending. Geometry layers are pending while their GeoJSON loads.
 const layerKinds = computed(() => layers.value.map(layer => {
+  if (isGeometryLayer(layer)) return { id: layer.id, pending: (geometries.value[layer.geometry]?.status ?? 'loading') === 'loading', raster: false };
   const href = sources.value.find(source => source.id === layer.featureId)?.href;
   const state = sessions.value.find(session => session.href === href)?.state;
   const pending = !state || (!state.feature && ['idle', 'preparing'].includes(state.status));
@@ -145,14 +148,17 @@ const layerKinds = computed(() => layers.value.map(layer => {
 }));
 const rasterLayerIds = computed(() => layerKinds.value.filter(kind => kind.raster).map(kind => kind.id));
 const pendingLayerIds = computed(() => layerKinds.value.filter(kind => kind.pending).map(kind => kind.id));
-// Rasters are colored per layer, tabular layers per feature, matching the Layers list.
+// Rasters and geometries are colored per layer, tabular layers per feature, matching the Layers list.
 const theme = window.matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(theme.matches);
 const onTheme = () => { dark.value = theme.matches; };
 theme.addEventListener('change', onTheme);
 onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
-const layerColors = computed(() => assignLayerColors(layers.value.map(layer => rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
+const layerColors = computed(() => assignLayerColors(layers.value.map(layer => isGeometryLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id })));
+const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({ id: layer.id, title: layer.name ?? geometries.value[layer.geometry]?.title ?? layer.geometry })));
+const builtinLayers = listBuiltinLayers();
+const geometryErrors = computed(() => Object.values(geometries.value).flatMap(state => state.error ? [state.error] : []));
 const loadingSources = computed(() => new Set(sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId)));
 const mapPadding = ref<number[]>();
 const timeExpanded = ref(window.matchMedia('(min-width: 56.501rem)').matches);
@@ -162,7 +168,7 @@ const noticeHrefs = ref<string[]>([]);
 const capturingNotices = ref(false);
 const dismissedNotices = ref(false);
 const notices = ref<{ href: string; title: string; warnings: string[]; failed: boolean; rewrites: MetadataRewrite[]; compatibility: boolean; catalogHref?: string }[]>([]);
-watch(() => ({ hrefs: sources.value.map(source => source.href), selections: layers.value.flatMap(layer => {
+watch(() => ({ hrefs: sources.value.map(source => source.href), selections: layers.value.filter(isDataLayer).flatMap(layer => {
   const source = sources.value.find(source => source.id === layer.featureId);
   return source ? [{ href: source.href, key: JSON.stringify([source.href, layer.variable]) }] : [];
 }) }), (next, previous) => {
@@ -206,7 +212,7 @@ const overlays = computed<OverlayItem[]>(() => [
 ]);
 function updateLayers(next: ViewerLayer[]) {
   emit('update:layers', next);
-  if (props.layers === undefined) { legacyVariables.value = next.map(layer => layer.variable); emit('update:variables', legacyVariables.value); }
+  if (props.layers === undefined) { legacyVariables.value = next.filter(isDataLayer).map(layer => layer.variable); emit('update:variables', legacyVariables.value); }
 }
 </script>
 
@@ -214,7 +220,7 @@ function updateLayers(next: ViewerLayer[]) {
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
     <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-ready="fitReady" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :colors="layerColors" :projection="projection" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-ready="fitReady" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
-    <template #layers><div class="layer-controls"><ViewerLayers v-model:hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :label="labels.layers" :remove-label="labels.removeLayer" @update:layers="updateLayers" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #layers><div class="layer-controls"><ViewerLayers v-model:hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #map-overlay><div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and STAC warnings">
       <button class="notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
       <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">

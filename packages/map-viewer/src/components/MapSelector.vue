@@ -14,10 +14,17 @@ function close() {
   expanded.value = false;
   toggle.value?.focus();
 }
+// Nested dialogs marked data-selector-escape handle Escape themselves, closing only the dialog.
+function escape(event: KeyboardEvent) {
+  if (event.target instanceof Element && event.target.closest('[data-selector-escape]')) return;
+  event.stopPropagation();
+  event.preventDefault();
+  close();
+}
 </script>
 
 <template>
-  <section class="map-selector map-control" :class="{ 'is-expanded': expanded, 'is-floating': floating, 'has-floating-content': floating && expanded }" @keydown.esc.capture.stop.prevent="close">
+  <section class="map-selector map-control" :class="{ 'is-expanded': expanded, 'is-floating': floating, 'has-floating-content': floating && expanded }" @keydown.esc.capture="escape">
     <BlurHalo :source="body" />
     <div ref="body" class="selector-body">
       <button ref="toggle" type="button" class="selector-toggle" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">

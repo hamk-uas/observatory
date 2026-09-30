@@ -1,0 +1,90 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, useId, watch } from 'vue';
+import { ArrowUpRight, Calculator, FolderTree, Pentagon, Plus, X } from '@lucide/vue';
+import type { AddLayerLabels } from '../labels';
+import type { BuiltinLayerOption } from '../viewer/geometry';
+import type { GeometryLayer } from '../viewer/layers';
+
+const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly { id: string; title: string }[]; labels: AddLayerLabels; catalogHref?: string }>();
+const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'>]; close: []; 'open-catalog': [event: MouseEvent] }>();
+const id = useId();
+const panel = ref<HTMLElement>();
+const choice = ref(props.builtins[0] ? `builtin:${props.builtins[0].name}` : 'compute');
+const builtin = computed(() => props.builtins.find(option => choice.value === `builtin:${option.name}`));
+const preset = computed(() => builtin.value?.title ?? props.labels.computeName);
+const name = ref(preset.value);
+const nameEdited = ref(false);
+const inputs = ref<string[]>([]);
+watch(preset, value => { if (!nameEdited.value) name.value = value; });
+const canAdd = computed(() => !!builtin.value && !!name.value.trim());
+function submit() {
+  if (!canAdd.value || !builtin.value) return;
+  const value = name.value.trim();
+  // A preset name is not stored, so the registered title stays localized.
+  emit('add', { geometry: builtin.value.definition, ...(value !== preset.value ? { name: value } : {}) });
+}
+onMounted(() => panel.value?.focus({ preventScroll: true }));
+</script>
+
+<template>
+  <section ref="panel" class="add-layer-panel map-floating-panel map-control-surface" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="emit('close')">
+    <header>
+      <h2 :id="`${id}-title`">{{ labels.title }}</h2>
+      <button class="control-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
+    </header>
+    <div v-if="catalogHref" class="catalog">
+      <a class="catalog-link" :href="catalogHref" target="_blank" @click="emit('open-catalog', $event)"><FolderTree :size="16" aria-hidden="true" /><span>{{ labels.catalog }}</span><ArrowUpRight :size="16" aria-hidden="true" /></a>
+      <p>{{ labels.catalogHint }}</p>
+    </div>
+    <form @submit.prevent="submit">
+      <fieldset v-if="builtins.length">
+        <legend>{{ labels.builtins }}</legend>
+        <label v-for="option in builtins" :key="option.name" class="option">
+          <input v-model="choice" type="radio" :name="`${id}-choice`" :value="`builtin:${option.name}`" />
+          <Pentagon :size="16" aria-hidden="true" /><span>{{ option.title }}</span>
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>{{ labels.compute }}</legend>
+        <label class="option">
+          <input v-model="choice" type="radio" :name="`${id}-choice`" value="compute" />
+          <Calculator :size="16" aria-hidden="true" /><span>{{ labels.compute }}</span>
+        </label>
+        <div v-if="choice === 'compute'" class="compute">
+          <fieldset v-if="layers.length" class="compute-inputs">
+            <legend>{{ labels.computeInputs }}</legend>
+            <label v-for="layer in layers" :key="layer.id" class="option"><input v-model="inputs" type="checkbox" :value="layer.id" /><span>{{ layer.title }}</span></label>
+          </fieldset>
+          <p class="pending" role="status">{{ labels.computePending }}</p>
+        </div>
+      </fieldset>
+      <label class="name">{{ labels.name }}<input v-model="name" type="text" required @input="nameEdited = true" /></label>
+      <button class="add-button" type="submit" :disabled="!canAdd"><Plus :size="16" aria-hidden="true" />{{ labels.add }}</button>
+    </form>
+  </section>
+</template>
+
+<style scoped>
+.add-layer-panel { --control-active: var(--accent); left: auto; right: 0; width: min(20rem, calc(100vw - 1rem)); padding: 0.75rem; color: var(--text); font-size: 0.8125rem; line-height: 1.4; background: color-mix(in srgb, var(--accent) 14%, var(--surface-glass)); cursor: auto; user-select: text; touch-action: auto; }
+:global(.overlay-left) .add-layer-panel { left: 0; right: auto; }
+.add-layer-panel:focus { outline: none; }
+header { display: flex; align-items: center; gap: 0.5rem; }
+h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
+.panel-close { width: 2rem; height: 2rem; margin: -0.25rem -0.25rem 0 0; }
+.catalog { margin-top: 0.5rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--border); }
+.catalog-link { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--link); font-weight: 600; text-decoration: underline; }
+.catalog p { margin: 0.35rem 0 0; color: var(--text-muted); }
+form { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
+fieldset { display: grid; gap: 0.4rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { margin-bottom: 0.4rem; padding: 0; font-size: 0.75rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.option { display: flex; align-items: center; gap: 0.4rem; min-width: 0; cursor: pointer; }
+.option input { flex: none; margin: 0; accent-color: var(--accent); }
+.option svg { flex: none; color: var(--accent); }
+.compute { display: grid; gap: 0.5rem; margin-inline-start: 1.4rem; }
+.compute-inputs legend { text-transform: none; letter-spacing: 0; }
+.pending { margin: 0; color: var(--text-muted); font-style: italic; }
+.name { display: grid; gap: 0.3rem; font-weight: 600; }
+.name input { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 400; }
+.add-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; justify-self: end; min-height: 2.25rem; padding: 0.4rem 0.9rem; border: 0; border-radius: 4px; background: var(--accent); color: var(--surface-raised); font: inherit; font-weight: 700; cursor: pointer; }
+.add-button:disabled { opacity: 0.45; cursor: default; }
+</style>

@@ -78,3 +78,19 @@ it('allocates one-letter then two-letter aliases and preserves an empty layer li
   expect(nextViewerAlias('abcdefghijklmnopqrstuvwxyz')).toBe('aa');
   expect(parseLayerQuery(featureViewerQuery(['station'], [])).layers).toEqual([]);
 });
+
+it('reads standalone geometry layers in query order and keeps parenthesized catalog IDs as paths', () => {
+  const query = { c: 'builtin(finland_administrative)', a: 'observations.station', b: 'a.NEE' };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers).toEqual([{ id: 'c', geometry: 'builtin(finland_administrative)' }, { id: 'b', featureId: 'a', variable: 'NEE' }]);
+  expect(parsed.features).toEqual([{ id: 'a', path: ['observations', 'station'] }]);
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  expect(parseLayerQuery({ g: 'builtin(finland_administrative)' })).toEqual({ features: [], layers: [{ id: 'g', geometry: 'builtin(finland_administrative)' }] });
+  const path = ['builtin(finland_administrative)'];
+  expect(parseLayerQuery(featureViewerQuery(path, ['f(x)']))).toEqual({ features: [{ id: 'a', path }], layers: [{ id: 'b', featureId: 'a', variable: 'f(x)' }] });
+  for (const value of ['builtin()', 'other(finland)', 'builtin(a b)']) expect(() => parseLayerQuery({ a: value })).toThrow('Invalid geometry definition');
+  const named = serializeLayerQuery({ features: [], layers: [{ id: 'g', geometry: 'builtin(finland_administrative)', name: 'Region. (50%)' }] });
+  expect(named).toEqual({ g: 'builtin(finland_administrative).Region%2E%20%2850%25%29' });
+  expect(parseLayerQuery(named).layers).toEqual([{ id: 'g', geometry: 'builtin(finland_administrative)', name: 'Region. (50%)' }]);
+  expect(() => parseLayerQuery({ g: 'builtin(finland_administrative).' })).toThrow('Invalid geometry definition');
+});

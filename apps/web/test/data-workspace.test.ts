@@ -77,7 +77,7 @@ it('clears a closed viewer even without a departure message and opens it without
     expect(newId).toBeTruthy();
     expect(newId).not.toBe(oldId);
     expect(sessionStorage.getItem('observatory-workspace')).toBe(newId);
-    await vi.waitFor(() => expect(router.currentRoute.value.query.workspace).toBe(newId));
+    expect(router.currentRoute.value.query).not.toHaveProperty('workspace');
     expect(window.name).toBe(`observatory-${newId}-catalog`);
     expect(peer).toHaveProperty('name', `observatory-${newId}-viewer`);
     const newAdd = vi.fn(async () => {});
@@ -118,4 +118,70 @@ it('does not restore a closed viewer from an older saved query', async () => {
     expect(workspace.selection.value.layers).toEqual([]);
     expect(sessionStorage.getItem(key)).toBeNull();
   } finally { tabs.close(); }
+});
+
+it('drops a stale handoff workspace from the catalog URL when starting a new viewer workspace', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
+  await router.push('/catalog/?node=station&workspace=old-handoff');
+  const blank = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
+  const open = vi.spyOn(window, 'open').mockReturnValue(blank as unknown as Window);
+  const tabs = createWorkspaceTabs(createDataWorkspace(), router, 'catalog');
+  try {
+    tabs.open('viewer');
+    const newId = new URL(blank.location.href).searchParams.get('workspace');
+    expect(newId).not.toBe('old-handoff');
+    expect(sessionStorage.getItem('observatory-workspace')).toBe(newId);
+    await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ node: 'station' }));
+    expect(window.name).toBe(`observatory-${newId}-catalog`);
+  } finally { tabs.close(); open.mockRestore(); }
+});
+it('opens the catalog in a new tab instead of taking over a demo tab that left the catalog role', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
+  await router.push('/viewer/');
+  const workspace = createDataWorkspace();
+  const tabs = createWorkspaceTabs(workspace, router, 'viewer');
+  const id = sessionStorage.getItem('observatory-workspace');
+  const catalogName = `observatory-${id}-catalog`;
+  const stale = { closed: false, name: catalogName, location: { href: 'https://example.org/en/data/' }, focus: vi.fn() };
+  const fresh = { closed: false, name: catalogName, location: { href: 'https://example.org/en/catalog/' }, focus: vi.fn() };
+  const open = vi.spyOn(window, 'open').mockImplementation((url, target) => (url ? fresh : [stale, fresh].find(tab => tab.name === target)) as unknown as Window);
+  try {
+    tabs.open('catalog');
+    expect(open).toHaveBeenNthCalledWith(1, '', catalogName);
+    expect(open).toHaveBeenNthCalledWith(2, expect.stringMatching(new RegExp(`/catalog/\\?workspace=${id}$`)), catalogName);
+    expect(stale).toMatchObject({ name: '', location: { href: 'https://example.org/en/data/' } });
+    expect(stale.focus).not.toHaveBeenCalled();
+    expect(fresh.focus).toHaveBeenCalledTimes(1);
+    open.mockClear();
+    tabs.open('catalog');
+    expect(open).toHaveBeenCalledExactlyOnceWith('', catalogName);
+    expect(fresh.focus).toHaveBeenCalledTimes(2);
+    // A remembered peer that has since taken another role is looked up by name again.
+    fresh.name = `observatory-${id}-viewer`;
+    const blank = { closed: false, name: catalogName, location: { href: 'about:blank' }, focus: vi.fn() };
+    open.mockReturnValue(blank as unknown as Window);
+    open.mockClear();
+    tabs.open('catalog');
+    expect(open).toHaveBeenCalledExactlyOnceWith('', catalogName);
+    expect(fresh.location.href).toBe('https://example.org/en/catalog/');
+    expect(blank.location.href).toMatch(/\/catalog\/\?workspace=/);
+    expect(window.name).toBe(`observatory-${id}-viewer`);
+  } finally { tabs.close(); open.mockRestore(); }
+  expect(window.name).toBe('');
+});
+
+it('switches from a catalog tab to the viewer that opened it through a user-activated named lookup', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
+  await router.push('/catalog/?workspace=opener-test');
+  const viewer = { closed: false, name: 'observatory-opener-test-viewer', location: { href: 'https://example.org/en/viewer/' }, focus: vi.fn() };
+  Object.defineProperty(window, 'opener', { configurable: true, value: viewer });
+  const open = vi.spyOn(window, 'open').mockImplementation((_url, target) => (target === viewer.name ? viewer : null) as unknown as Window);
+  const tabs = createWorkspaceTabs(createDataWorkspace(), router, 'catalog');
+  try {
+    tabs.open('viewer');
+    expect(open).toHaveBeenCalledExactlyOnceWith('', 'observatory-opener-test-viewer');
+    expect(viewer.focus).toHaveBeenCalledTimes(1);
+    expect(viewer.location.href).toBe('https://example.org/en/viewer/');
+    expect(router.currentRoute.value.query.workspace).toBe('opener-test');
+  } finally { tabs.close(); open.mockRestore(); Reflect.deleteProperty(window, 'opener'); }
 });

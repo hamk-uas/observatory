@@ -76,6 +76,29 @@ it('adds from an independent browser without navigating or remounting either pag
   } finally { browser.unmount(); if (viewerMounted) wrapper.unmount(); }
 });
 
+it('opens an empty viewer and switches to the connected catalog tab from its catalog link', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    expect(viewer.props('layers')).toEqual([]);
+    expect(viewer.attributes('catalog-href')).toMatch(/^\/catalog\/\?workspace=/);
+    const click = new MouseEvent('click', { button: 0, cancelable: true });
+    viewer.vm.$emit('open-catalog', click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-catalog$/));
+    expect(tab.focus).toHaveBeenCalledTimes(1);
+    const modified = new MouseEvent('click', { button: 0, ctrlKey: true, cancelable: true });
+    viewer.vm.$emit('open-catalog', modified);
+    expect(modified.defaultPrevented).toBe(false);
+    viewer.vm.$emit('update:layers', [{ id: 'layer-1', geometry: 'builtin(finland_administrative)', name: 'Region' }]);
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ a: 'builtin(finland_administrative).Region' });
+  } finally { wrapper.unmount(); }
+});
+
 it('keeps aliases stable through ordering, additions, reload-style navigation and catalog back links', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/?a=observations.station&b=a.NEE&c=a.CO2');
@@ -124,7 +147,8 @@ it('prunes unused one- and two-letter aliases on removal while retaining shared 
       await flushPromises();
       expect(router.currentRoute.value.query).toEqual({ ...extra, ...expected });
     }
-    expect(wrapper.findComponent({ name: 'ViewerStub' }).exists()).toBe(false);
+    // Removing every layer leaves an empty viewer ready for adding layers.
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers')).toEqual([]);
   } finally { wrapper.unmount(); }
 });
 

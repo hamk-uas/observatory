@@ -66,7 +66,7 @@ describe('deployment configuration', () => {
   });
 
   it('renders partner labels and dismisses the filtered header menu after selection', async () => {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/data/', name: 'data', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/data/:thematicId/', name: 'data-viewer', component: { template: '<div />' } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/data/', name: 'data', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/viewer/', name: 'viewer', component: { template: '<div />' } }, { path: '/data/:thematicId/', name: 'data-viewer', component: { template: '<div />' } }] });
     await router.push('/data/');
     const wrapper = mount(App, { global: { plugins: [router] } });
     const labels = wrapper.findAll('.partner-logo').map(image => image.attributes('alt'));
@@ -80,6 +80,7 @@ describe('deployment configuration', () => {
       ['HIKET STAC catalog', '/catalog/'],
       ['HIKET STAC catalog (debug)', '/catalog/?debug=true'],
     ]);
+    expect(wrapper.findAll('.dropdown-link').map(link => [link.text(), link.attributes('href')])).toContainEqual(['HIKET data viewer', '/viewer/']);
     const menu = wrapper.find('.nav-item');
     await thematicLinks[0]!.trigger('click');
     await flushPromises();

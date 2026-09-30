@@ -2,7 +2,10 @@ import { createApp } from 'vue';
 
 import App from './App.vue';
 import { router } from './router';
+import { registerBuiltinGeometries } from './viewer/builtin-geometries';
 import './style.css';
+
+registerBuiltinGeometries();
 
 // A tab opened before a deployment may request hashed chunks that no longer exist.
 window.addEventListener('vite:preloadError', (event) => {

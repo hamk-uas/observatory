@@ -2,8 +2,18 @@ import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 
 export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
-export interface ViewerLayer { id: string; featureId: string; variable: string }
-export interface ChartLayer extends ViewerLayer {
+/** A variable of a feature, shown as a chart series or a raster. */
+export interface DataLayer { id: string; featureId: string; variable: string }
+/** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
+export interface GeometryLayer { id: string; geometry: string; name?: string }
+export type ViewerLayer = DataLayer | GeometryLayer;
+export function isGeometryLayer(layer: ViewerLayer): layer is GeometryLayer {
+  return typeof (layer as Partial<GeometryLayer>).geometry === 'string';
+}
+export function isDataLayer(layer: ViewerLayer): layer is DataLayer {
+  return !isGeometryLayer(layer);
+}
+export interface ChartLayer extends DataLayer {
   definition: ChunkVariable;
   sourceTitle: string;
   /** Series engine source holding this feature's data. */
@@ -28,16 +38,17 @@ export function groupLayerCharts(layers: readonly ChartLayer[]): LayerChart[] {
   return [...groups.values()];
 }
 
-/** A Layers row: one raster layer, or all tabular layers of one feature. */
-export interface LayerRow { id: string; featureId: string; raster: boolean; layers: ViewerLayer[] }
+/** A Layers row: one raster layer, one geometry layer, or all tabular layers of one feature. Geometry rows have no `featureId`. */
+export interface LayerRow { id: string; featureId?: string; raster: boolean; geometry: boolean; layers: ViewerLayer[] }
 
 export function groupLayerRows(layers: readonly ViewerLayer[], rasterIds: ReadonlySet<string> = new Set()): LayerRow[] {
   const rows: LayerRow[] = [];
   for (const layer of layers) {
+    if (isGeometryLayer(layer)) { rows.push({ id: layer.id, raster: false, geometry: true, layers: [layer] }); continue; }
     const raster = rasterIds.has(layer.id);
-    const row = raster ? undefined : rows.find(candidate => !candidate.raster && candidate.featureId === layer.featureId);
+    const row = raster ? undefined : rows.find(candidate => !candidate.raster && !candidate.geometry && candidate.featureId === layer.featureId);
     if (row) row.layers.push(layer);
-    else rows.push({ id: layer.id, featureId: layer.featureId, raster, layers: [layer] });
+    else rows.push({ id: layer.id, featureId: layer.featureId, raster, geometry: false, layers: [layer] });
   }
   return rows;
 }
@@ -51,7 +62,7 @@ export function reorderLayerRows(rows: readonly LayerRow[], moving: string, targ
   return reordered.flatMap(row => row.layers);
 }
 
-export function reorderLayers(layers: readonly ViewerLayer[], moving: string, target: string): ViewerLayer[] {
+export function reorderLayers<Layer extends ViewerLayer>(layers: readonly Layer[], moving: string, target: string): Layer[] {
   const from = layers.findIndex(layer => layer.id === moving);
   const to = layers.findIndex(layer => layer.id === target);
   if (from < 0 || to < 0 || from === to) return [...layers];

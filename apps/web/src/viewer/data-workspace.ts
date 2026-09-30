@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import { useRoute, useRouter, type LocationQuery, type Router } from 'vue-router';
+import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type LayerReference } from './layer-query';
 import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
 
@@ -21,7 +22,7 @@ export function createDataWorkspace() {
     const features = existing ? current.features : [...current.features, feature];
     const added: LayerReference[] = [];
     for (const variable of new Set(variables)) {
-      if (!current.layers.some(layer => layer.featureId === feature.id && layer.variable === variable)) added.push({ id: allocate(), featureId: feature.id, variable });
+      if (!current.layers.some(layer => isDataLayer(layer) && layer.featureId === feature.id && layer.variable === variable)) added.push({ id: allocate(), featureId: feature.id, variable });
     }
     // The first layers in the URL are topmost, so new ones go in front.
     const layers = [...added, ...current.layers];
