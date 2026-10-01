@@ -1,5 +1,6 @@
 import type { NdAttributes, NdAttributeValue, NdCoordinate, NdDataArray, NdDataset, NdDType, NdTypedArray } from './types.js';
 import { createDataArray, createDataset } from './data-array.js';
+import { createTimeAxis, decodeCFTime, readVariableTemporalMetadata } from '../temporal.js';
 
 /** Attribute shape as exposed by h5wasm. */
 interface H5Attribute {
@@ -114,13 +115,16 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
         const isPlaceholder = typeof attrs.NAME === 'string' && attrs.NAME.startsWith(DIMENSION_PLACEHOLDER);
         const info: DimensionInfo = { name, length: dataset.shape[0] ?? 0, dimid };
         if (!isPlaceholder && dataset.shape.length === 1 && isNumericDtype(dataset.dtype)) {
-            info.coordinate = { name, dim: name, values: Float64Array.from(numericValues(dataset)), attrs: publicAttributes(attrs) };
+            const values = Float64Array.from(numericValues(dataset));
+            applyCFPacking(values, attrs);
+            info.coordinate = { name, dim: name, values, attrs: publicAttributes(attrs) };
         }
         dimensions.push(info);
     }
 
     const coords = new Map<string, NdCoordinate>();
     for (const dim of dimensions) if (dim.coordinate) coords.set(dim.name, dim.coordinate);
+    attachTimeBounds(coords, datasets, dimensions);
 
     const variables = new Map<string, NdDataArray>();
     const created: NdDataArray[] = [];
@@ -141,6 +145,26 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
     }
 
     return createDataset({ attrs: publicAttributes(decodeAttributes(file.attrs)), variables: created, coords: coords.values() });
+}
+
+function attachTimeBounds(coords: Map<string, NdCoordinate>, datasets: Map<string, H5Dataset>, dimensions: DimensionInfo[]): void {
+    for (const [name, coordinate] of coords) {
+        if (!/ since /i.test(String(coordinate.attrs.units)) || coordinate.attrs.bounds === undefined) continue;
+        const dataset = datasets.get(String(coordinate.attrs.bounds));
+        if (!dataset || !isNumericDtype(dataset.dtype)) throw new Error(`Missing numeric CF time bounds: ${coordinate.attrs.bounds}`);
+        const attrs = decodeAttributes(dataset.attrs);
+        const dims = resolveDims(dataset, attrs, dimensions, true);
+        const axis = dims.indexOf(coordinate.dim);
+        if (dataset.shape.length !== 2 || axis < 0 || dataset.shape[1 - axis] !== 2 || dataset.shape[axis] !== coordinate.values.length) throw new Error('CF time bounds must have shape (time, 2) or (2, time)');
+        const raw = Float64Array.from(numericValues(dataset));
+        applyCFPacking(raw, attrs);
+        const decoded = decodeCFTime(raw, String(attrs.units ?? coordinate.attrs.units), String(attrs.calendar ?? coordinate.attrs.calendar ?? 'standard'));
+        const count = coordinate.values.length;
+        const bounds = { start: Float64Array.from({ length: count }, (_, index) => decoded[axis === 0 ? index * 2 : index]!),
+            end: Float64Array.from({ length: count }, (_, index) => decoded[axis === 0 ? index * 2 + 1 : count + index]!) };
+        createTimeAxis(decodeCFTime(coordinate.values, String(coordinate.attrs.units), String(coordinate.attrs.calendar ?? 'standard')), { cellBounds: bounds });
+        coords.set(name, { ...coordinate, cellBounds: bounds });
+    }
 }
 
 function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[], strict = false): string[] {
@@ -167,7 +191,16 @@ async function toDataArray(name: string, dataset: H5Dataset, attrs: NdAttributes
     const raw = numericValues(dataset);
     const buffer: NdTypedArray = dtype === 'float64' ? Float64Array.from(raw) : Float32Array.from(raw);
     applyCFPacking(buffer, attrs);
-    return createDataArray({ name, values: buffer, shape: [...dataset.shape], dims, attrs: publicAttributes(attrs), coords: coords.values() });
+    return createDataArray({ name, values: buffer, shape: [...dataset.shape], dims, attrs: publicAttributes(attrs),
+        coords: [...coords.values()].map(coordinate => variableTimeCoordinate(coordinate, attrs)) });
+}
+
+function variableTimeCoordinate(coordinate: NdCoordinate, attrs: NdAttributes): NdCoordinate {
+    if (!/ since /i.test(String(coordinate.attrs.units))) return coordinate;
+    const semantics = readVariableTemporalMetadata(attrs, coordinate.dim);
+    const axis = createTimeAxis(decodeCFTime(coordinate.values, String(coordinate.attrs.units), String(coordinate.attrs.calendar ?? 'standard')),
+        { cellBounds: coordinate.cellBounds, ...semantics });
+    return { ...coordinate, bounds: axis.bounds, integration: axis.integration };
 }
 
 /** Maps fill/missing values to NaN and applies `scale_factor`/`add_offset` in place. */
@@ -334,6 +367,7 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
                 coords.set(name, { name, dim: name, values, attrs: publicAttributes(attrs) });
             }
         }
+        attachTimeBounds(coords, datasets, dimensions);
         const variables = new Map<string, NetCDFVariable>();
         for (const [name, dataset] of datasets) {
             const attrs = decodeAttributes(dataset.attrs);
@@ -359,7 +393,9 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
                 applyCFPacking(values, variable.attrs);
                 const chunkCoords = variable.dims.flatMap((dim, axis) => {
                     const coordinate = coords.get(dim);
-                    return coordinate ? [{ ...coordinate, values: coordinate.values.slice(origin[axis]!, origin[axis]! + shape[axis]!) }] : [];
+                    const start = origin[axis]!, end = start + shape[axis]!;
+                    return coordinate ? [variableTimeCoordinate({ ...coordinate, values: coordinate.values.slice(start, end),
+                        ...(coordinate.cellBounds ? { cellBounds: { start: coordinate.cellBounds.start.slice(start, end), end: coordinate.cellBounds.end.slice(start, end) } } : {}) }, variable.attrs)] : [];
                 });
                 const data = await createDataArray({ name, dims: variable.dims, shape, values, coords: chunkCoords, attrs: variable.attrs });
                 if (disposed || signal?.aborted) { data.dispose(); throw signal?.reason ?? new Error('NetCDF session disposed'); }

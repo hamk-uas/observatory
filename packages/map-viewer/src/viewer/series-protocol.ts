@@ -14,7 +14,7 @@ export interface ChartScaleSpec { key: string; label: string }
 export interface ChartSpec { width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[] }
 
 export interface PlotArea { left: number; top: number; width: number; height: number }
-export interface ChartColumn { layer: string; time: number; value: number; x: number; y: number; width: number; height: number }
+export interface ChartColumn { layer: string; time: number; value: number; x: number; y: number; width: number; height: number; interval?: readonly [number, number] }
 export interface ChartFrame {
   svg: string;
   plot: PlotArea;
@@ -41,7 +41,7 @@ export type SeriesRequest =
   | { type: 'export'; id: number; chart: string };
 
 export type SourceEvent =
-  | { type: 'loaded'; source: string; generation: number; chunk: string }
+  | { type: 'loaded'; source: string; generation: number; chunk: string; coverage?: TimeRange }
   | { type: 'failed'; source: string; generation: number; chunk: string; message: string }
   | { type: 'done'; source: string; generation: number }
   | { type: 'error'; source: string; generation: number; message: string }

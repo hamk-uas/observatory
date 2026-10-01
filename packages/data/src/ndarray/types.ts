@@ -1,3 +1,5 @@
+import type { TemporalAggregationState, TimeBounds } from '../temporal.js';
+
 /** Element type of an in-memory array buffer. */
 export type NdDType = 'float32' | 'float64';
 
@@ -30,6 +32,16 @@ export interface NdCoordinate {
     readonly dim: string;
     readonly values: Float64Array;
     readonly attrs: NdAttributes;
+    /** Effective variable-specific integration intervals in UTC, with exclusive ends. */
+    readonly bounds?: TimeBounds;
+    /** Native coordinate cells in UTC; not necessarily this variable's integration support. */
+    readonly cellBounds?: TimeBounds;
+    readonly nominalValues?: Float64Array;
+    /** Explicitly non-integrated observations; absence leaves integration semantics unspecified. */
+    readonly integration?: 'instantaneous';
+    /** Calendar's fixed minutes east of UTC; time bounds remain Unix milliseconds. */
+    readonly timezoneOffsetMinutes?: number;
+    readonly requiresAggregationState?: true;
 }
 
 /** Labelled N-dimensional array: dims, coords and attrs alongside a backend buffer. */
@@ -41,6 +53,8 @@ export interface NdDataArray {
     readonly attrs: NdAttributes;
     /** Coordinates keyed by dimension name; dimensions without a coordinate variable are absent. */
     readonly coords: ReadonlyMap<string, NdCoordinate>;
+    /** Sufficient statistics in time-major order, carried with this variable's values. */
+    readonly temporalAggregation?: { readonly dimension: string; readonly state: TemporalAggregationState };
     /** Backing buffer in row-major order; fill values are already NaN, scale/offset applied. */
     readonly values: NdBackendArray;
     /** Copies the buffer out of the backend as a flat typed array. */

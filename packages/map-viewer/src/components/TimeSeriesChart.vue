@@ -70,15 +70,18 @@ const columnTargets = computed(() => {
     const year = new Date(time).getUTCFullYear();
     const previous = new Date(time); previous.setUTCFullYear(year - 1);
     const next = new Date(time); next.setUTCFullYear(year + 1);
-    const left = Math.max(plot.left, xOf((previous.getTime() + time) / 2));
-    const right = Math.min(plot.left + plot.width, xOf((next.getTime() + time) / 2));
     const columns = frame.value!.columns!.filter(column => column.time === time);
+    const bounded = columns.some(column => column.interval);
+    const left = bounded ? Math.min(...columns.map(column => column.x)) : Math.max(plot.left, xOf((previous.getTime() + time) / 2));
+    const right = bounded ? Math.max(...columns.map(column => column.x + column.width)) : Math.min(plot.left + plot.width, xOf((next.getTime() + time) / 2));
     const label = columns.map(column => {
       const track = tracks.value.find(track => track.id === column.layer)!;
       return `${tracks.value.length > 1 ? `${track.sourceTitle}: ` : ''}${number.value.format(column.value)} ${trackUnit(track)}`;
     }).join(', ');
     const disabled = props.rasterYears !== undefined && !props.rasterYears.includes(year);
-    return { time, year, x: left, width: Math.max(0, right - left), disabled, label: `${year}: ${label}${disabled ? ' (no raster coverage)' : ''}` };
+    const stamp = bounded && props.rasterYears === undefined ? new Date(time).toISOString() : year;
+    return { time, year, selected: props.rasterYears === undefined ? time === (props.mapTime ?? cursorTime.value) : year === selectedYear.value,
+      x: left, width: Math.max(0, right - left), disabled, label: `${stamp}: ${label}${disabled ? ' (no raster coverage)' : ''}` };
   });
 });
 const selectedYear = computed(() => {
@@ -228,7 +231,8 @@ async function download() {
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
         <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="trackColor(tracks[index]!)" /></template></template>
         <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="selection = undefined" @dblclick="resetZoom" />
-        <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined" :aria-pressed="target.year === selectedYear" :tabindex="target.disabled ? -1 : 0"
+        <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined"
+          :aria-pressed="target.selected" :tabindex="target.disabled ? -1 : 0"
           :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
           @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerCancel" @dblclick="resetZoom"
           @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="cursorTime = target.time" />

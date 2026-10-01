@@ -3,14 +3,22 @@ import Papa from 'papaparse';
 import type { DataAsset, DataFeature } from './data.js';
 import { isRecord } from './document-fields.js';
 import type { ChunkVariable, DataChunkSource, VariableRelation } from './ndarray/chunked.js';
+import { floorSampleIndex, offsetTime, parseTimeStep, parseUTC, readVariableTemporalMetadata, sampleIndex, sampleTime, validateTimeSampling, validateTimezoneOffset, type TimeIntegration, type TimeSampling } from './temporal.js';
 
 export interface CSVSampling {
     readonly startColumn: string;
     readonly endColumn?: string;
     readonly periodMilliseconds: number;
-    readonly calendarStep?: 'P1Y';
-    readonly timestampFormat: 'iso8601' | 'yyyyMMddHHmm' | 'yyyy';
-    /** Minutes east of UTC. Defaults to UTC with a warning. */
+    /** Legacy alias for step; retained for existing callers. */
+    readonly calendarStep?: string;
+    readonly step?: string;
+    readonly origin?: number;
+    readonly irregular?: boolean;
+    readonly toleranceMilliseconds?: number;
+    readonly integration?: TimeIntegration;
+    readonly boundsColumns?: readonly [string, string];
+    readonly timestampFormat: 'iso8601' | 'yyyyMMddHHmm' | 'yyyy' | 'yyyy-MM';
+    /** Fixed minutes east of UTC, for timezone-free labels and calendar arithmetic. No DST. */
     readonly timezoneOffsetMinutes?: number;
 }
 
@@ -40,18 +48,29 @@ export async function readCSVDocument(href: string, options: { signal: AbortSign
 
 /** Parses a sample label to Unix milliseconds; `warn` is called when UTC is assumed. */
 export function parseCSVTimestamp(value: string, sampling: CSVSampling, warn: () => void): number {
-    if (sampling.timestampFormat === 'yyyy') {
-        if (!/^\d{4}$/.test(value)) throw new Error(`Invalid year timestamp: ${value}`);
-        if (sampling.calendarStep !== 'P1Y' || (sampling.timezoneOffsetMinutes ?? 0) !== 0) throw new Error('Year labels require calendar-year sampling in UTC');
-        return Date.parse(`${value}-01-01T00:00:00Z`);
+    const timezoneOffsetMinutes = sampling.timezoneOffsetMinutes ?? 0;
+    validateTimezoneOffset(timezoneOffsetMinutes);
+    const offsetMilliseconds = timezoneOffsetMinutes * 60000;
+    if (sampling.timestampFormat === 'yyyy' || sampling.timestampFormat === 'yyyy-MM') {
+        const yearly = sampling.timestampFormat === 'yyyy';
+        if (!(yearly ? /^\d{4}$/ : /^\d{4}-\d{2}$/).test(value)) throw new Error(`Invalid ${yearly ? 'year timestamp' : 'month timestamp'}: ${value}`);
+        const step = parseTimeStep(sampling.step ?? sampling.calendarStep ?? '');
+        if (step.unit !== (yearly ? 'year' : 'month')) throw new Error('Year labels require calendar-year sampling; month labels require calendar-month sampling');
+        const midnight = parseUTC(`${value}${yearly ? '-01' : ''}-01T00:00:00Z`) - offsetMilliseconds;
+        if (sampling.origin === undefined) return midnight;
+        const grid = csvTimeSampling(sampling, midnight);
+        const index = floorSampleIndex(grid, midnight);
+        const candidate = sampleTime(grid, index) < midnight ? sampleTime(grid, index + 1) : sampleTime(grid, index);
+        if (new Date(candidate + offsetMilliseconds).toISOString().slice(0, yearly ? 4 : 7) !== value) throw new Error(`Calendar label outside sampling grid: ${value}`);
+        return candidate;
     }
     if (sampling.timestampFormat === 'yyyyMMddHHmm') {
         if (!/^\d{12}$/.test(value)) throw new Error(`Invalid compact timestamp: ${value}`);
         const date = `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T${value.slice(8, 10)}:${value.slice(10, 12)}:00.000Z`;
-        const parsed = Date.parse(date);
-        if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== date) throw new Error(`Invalid calendar timestamp: ${value}`);
+        let parsed: number;
+        try { parsed = parseUTC(date); } catch (cause) { throw new Error(`Invalid calendar timestamp: ${value}`, { cause }); }
         if (sampling.timezoneOffsetMinutes === undefined) warn();
-        return parsed - (sampling.timezoneOffsetMinutes ?? 0) * 60000;
+        return parsed - offsetMilliseconds;
     }
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) value += 'T00:00:00';
     let offset = 0;
@@ -60,13 +79,7 @@ export function parseCSVTimestamp(value: string, sampling: CSVSampling, warn: ()
         offset = sampling.timezoneOffsetMinutes ?? 0;
         value += 'Z';
     }
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) throw new Error(`Invalid timestamp: ${value}`);
-    const date = value.slice(0, 10);
-    const midnight = Date.parse(`${date}T00:00:00Z`);
-    const parsed = Date.parse(value);
-    if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date || !Number.isFinite(parsed)
-        || Number(value.slice(11, 13)) > 23 || Number(value.slice(14, 16)) > 59 || Number(value.slice(17, 19)) > 59) throw new Error(`Invalid timestamp: ${value}`);
-    return parsed - offset * 60000;
+    return parseUTC(value) - offset * 60000;
 }
 
 async function readText(response: Response, maxBytes: number, signal: AbortSignal): Promise<string> {
@@ -98,17 +111,39 @@ async function readText(response: Response, maxBytes: number, signal: AbortSigna
 }
 
 export function csvSampleTime(origin: number, index: number, sampling: CSVSampling): number {
-    if (sampling.calendarStep !== 'P1Y') return origin + index * sampling.periodMilliseconds;
-    const date = new Date(origin);
-    if (!Number.isFinite(origin) || date.getUTCMonth() !== 0 || date.getUTCDate() !== 1 || date.getUTCHours() || date.getUTCMinutes() || date.getUTCSeconds() || date.getUTCMilliseconds()) throw new Error('Calendar-year sampling requires January 1 at 00:00 UTC');
-    date.setUTCFullYear(date.getUTCFullYear() + index);
-    return date.getTime();
+    return sampleTime({ ...csvTimeSampling(sampling, origin), origin }, index);
 }
 
 export function csvSampleIndex(instant: number, origin: number, sampling: CSVSampling): number {
-    if (sampling.calendarStep !== 'P1Y') return (instant - origin) / sampling.periodMilliseconds;
-    const index = new Date(instant).getUTCFullYear() - new Date(origin).getUTCFullYear();
-    return csvSampleTime(origin, index, sampling) === instant ? index : NaN;
+    return sampleIndex({ ...csvTimeSampling(sampling, origin), origin }, instant);
+}
+
+export function csvTimeSampling(sampling: CSVSampling, fallbackOrigin: number): TimeSampling {
+    if (sampling.irregular) throw new Error('Irregular sampling has no uniform grid');
+    const step = sampling.step ?? sampling.calendarStep ?? `PT${sampling.periodMilliseconds / 1000}S`;
+    const grid = { step, origin: sampling.origin ?? fallbackOrigin, toleranceMilliseconds: sampling.toleranceMilliseconds, timezoneOffsetMinutes: sampling.timezoneOffsetMinutes };
+    validateTimeSampling(grid);
+    return grid;
+}
+
+/** Conservative loading envelope; unknown per-row bounds must not prevent a chunk from loading. */
+export function csvSourceCoverage(source: DataChunkSource, sampling: CSVSampling, variables: readonly ChunkVariable[]): DataChunkSource {
+    if (source.coverage !== undefined) return source;
+    let start = source.start, end = source.end;
+    const last = sampling.irregular ? source.end : csvSampleTime(source.start, csvSampleIndex(source.end, source.start, { ...sampling, toleranceMilliseconds: 0 }) - 1, sampling);
+    for (const variable of variables) {
+        const semantics = readVariableTemporalMetadata(variable.metadata ?? {}, 'time', sampling);
+        if (semantics.boundsColumns || (sampling.irregular && sampling.endColumn && semantics.integration !== 'instantaneous')) return { ...source, coverage: null };
+        const integration = semantics.integration;
+        if (!integration || integration === 'instantaneous') continue;
+        if (sampling.irregular && (integration.start.months || integration.start.years || integration.end.months || integration.end.years)
+            || sampling.toleranceMilliseconds && integration.reference !== 'nominal') return { ...source, coverage: null };
+        for (const instant of [source.start, last]) {
+            start = Math.min(start, offsetTime(instant, integration.start, sampling.timezoneOffsetMinutes));
+            end = Math.max(end, offsetTime(instant, integration.end, sampling.timezoneOffsetMinutes));
+        }
+    }
+    return start === source.start && end === source.end ? source : { ...source, coverage: [start, end] };
 }
 
 function assetMetadata(feature: DataFeature, asset: DataAsset): Record<string, unknown> {
@@ -181,16 +216,23 @@ export function planCSVFeatureCube(feature: DataFeature, options: CSVCubePlanOpt
                 if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})?$/.test(value)) throw new Error(`Asset requires start/end coverage: ${asset.key}`);
                 if (!/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
                     (options.onWarning ?? console.warn)('Asset coverage has no timezone; UTC is assumed. Confirm the source timezone before interpreting results.');
-                    return Date.parse(`${value}Z`);
+                    return parseUTC(`${value}Z`);
                 }
-                return Date.parse(value);
+                return parseUTC(value);
             };
             const start = coverage(metadata.start_datetime);
             const last = coverage(metadata.end_datetime);
             if (!Number.isFinite(start) || !Number.isFinite(last) || last < start) throw new Error(`Invalid asset coverage: ${asset.key}`);
-            const lastIndex = options.sampling.calendarStep === 'P1Y' ? new Date(last).getUTCFullYear() - new Date(start).getUTCFullYear() : (last - start) / options.sampling.periodMilliseconds;
-            const end = options.assetEnd === 'inclusive' ? csvSampleTime(start, Math.floor(lastIndex) + 1, options.sampling) : last;
-            interval = { start, end };
+            if (options.sampling.irregular) {
+                interval = { start, end: options.assetEnd === 'inclusive' ? last + 1 : last };
+            } else {
+                const grid = csvTimeSampling(options.sampling, start);
+                const firstMatch = sampleIndex(grid, start), lastMatch = sampleIndex(grid, last);
+                const first = floorSampleIndex(grid, start);
+                const alignedStart = Number.isFinite(firstMatch) ? sampleTime(grid, firstMatch) : sampleTime(grid, first) < start ? sampleTime(grid, first + 1) : sampleTime(grid, first);
+                const end = options.assetEnd === 'inclusive' ? sampleTime(grid, (Number.isFinite(lastMatch) ? lastMatch : floorSampleIndex(grid, last)) + 1) : last;
+                interval = { start: alignedStart, end };
+            }
         }
         const localVariables = options.variables ?? variablesFrom(metadata);
         for (const variable of localVariables) {
@@ -198,9 +240,9 @@ export function planCSVFeatureCube(feature: DataFeature, options: CSVCubePlanOpt
             if (global && (JSON.stringify(variable.related ?? []) !== JSON.stringify(global.related ?? []) || variable.metadata?.unit !== global.metadata?.unit)) throw new Error(`Inconsistent variable metadata across assets: ${variable.name}; supply reviewed overrides`);
         }
         chunkVariables[asset.key] = localVariables.length ? localVariables : variables;
-        return { id: asset.key, href, ...interval };
+        return csvSourceCoverage({ id: asset.key, href, ...interval }, options.sampling, chunkVariables[asset.key]!);
     });
     const origin = sources[0]!.start;
-    for (const source of sources) if (!Number.isInteger(csvSampleIndex(source.start, origin, options.sampling))) throw new Error(`Asset starts off the common sampling grid: ${source.id}`);
+    if (!options.sampling.irregular) for (const source of sources) if (!Number.isInteger(csvSampleIndex(source.start, origin, options.sampling))) throw new Error(`Asset starts off the common sampling grid: ${source.id}`);
     return { sources, variables, chunkVariables };
 }

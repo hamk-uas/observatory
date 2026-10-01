@@ -102,16 +102,138 @@ remains lazy even when the document has already been inspected.
 	first months must appear quickly on slow links. Adapters that perform additional requests while
 	materializing variables must bound those requests themselves.
 - CSV limits default to 32 MiB per file and one million samples per chunk. Override deliberately.
-	The parser currently runs on the calling thread and supports numeric variables on regular,
-	fixed-duration Gregorian time grids. Categorical strings, irregular grids and calendar-month
-	periods require further adapters. Missing data roles, headers or coverage produce errors.
+	The parser runs on the calling thread and supports numeric variables on UTC/fixed-offset calendar grids
+	or explicitly irregular timestamps. Categorical measurement strings require another adapter.
+	Missing data roles, headers or coverage produce errors.
+
+### Shared UTC Sampling And Aggregation
+
+[`@observatory/data/temporal`](modules/temporal.html) is backend-free and works in
+Node.js, browser main threads and workers. Its time axis keeps exact Unix-millisecond
+timestamps, optional nominal coordinates and half-open integration bounds separate.
+
+- `TimeSampling` has an `origin` (Unix milliseconds), ISO `step`, optional
+  `timezoneOffsetMinutes` (fixed minutes east of UTC, -840 through 840) and
+  `toleranceMilliseconds`. Seconds through years and integer multiples, including
+  months, are supported; milliseconds use fractional seconds. Month origins require
+  day 1-28 in that calendar; yearly origins cannot be February 29 in that calendar.
+  Weeks are unsupported.
+- `parseUTC` requires RFC 3339 with a known offset and at most millisecond precision.
+  It rejects impossible dates and leap-second timestamps rather than normalizing them.
+- `sampleTime`/`sampleIndex`/`floorSampleIndex` use calendar arithmetic for months and
+  years in the declared fixed-offset calendar, retaining the origin's phase even
+  before the origin. Days/hours are elapsed durations, never machine-local
+  timezone or DST.
+- `createTimeAxis` retains observations alongside a nominal grid; explicit
+  tolerances must be less than half a step and no two observations can occupy one
+  nominal slot. Integration can be sample/nominal-relative calendar offsets or
+  explicit bounds. `cellBounds` retains native coordinate cells separately;
+  `cellMethod: 'point'` keeps a variable instantaneous even on bounded coordinates.
+  Overlapping observations are accepted; aggregation enforces its own partition
+  requirement.
+- `integration: 'instantaneous'` explicitly declares non-integrated samples and
+  is preserved on time axes and decoded coordinates. It is distinct from omitted,
+  unknown integration semantics and cannot coexist with integration bounds.
+  CSV sampling options accept the same value; STAC declares it as
+  `"obs:integration": "instantaneous"` on a variable/Table column, or as a
+  temporal-dimension default. Even yearly
+  shorthand samples then remain point/line data, not annual integration bars.
+- `regularTimeAxis` builds calendar bins; `alignTimeAxes` returns matching nominal
+  or integration-cell indices, with `-1` for unmatched coordinates.
+- `aggregateTime` accepts scalar values or time-major raster buffers (`width` =
+  cells per timestamp). Interval means are duration-weighted; sums treat inputs as
+  totals; integrals treat inputs as rates per second. Points support sample means
+  and sums only. Missing values are `NaN`; incomplete interval coverage defaults to
+  `NaN` unless `partial: 'allow'` is selected. Results always include counts and
+  coverage fractions (coverage is `NaN` for points), plus `aggregation` sufficient
+  statistics. Reaggregation requires `sourceAggregation: first.aggregation`;
+  derived axes reject attempts to silently drop the statistics. Methods and
+  weights are preserved, and derived bins cannot be split without raw observations.
+- Splitting totals needs `splitTotals: 'proportional'`, explicitly assuming uniform
+  within-cell distribution. No interpolation, quality filtering or unit conversion
+  is implied. The ndarray adapter `aggregateTimeArray` preserves spatial dimension
+  order, non-temporal CF cell methods and per-variable sufficient statistics.
+  Initial rate integration requires an explicit output unit; later reaggregation
+  sums the accumulated integrals rather than multiplying by seconds again.
+
+```ts
+import { aggregateTime, parseUTC, regularTimeAxis } from '@observatory/data/temporal';
+
+const origin = parseUTC('2020-01-01T00:00:00Z');
+const monthly = regularTimeAxis({ origin, step: 'P1M' }, 12);
+const yearly = regularTimeAxis({ origin, step: 'P1Y' }, 1);
+const result = aggregateTime(new Float64Array(12).fill(1), monthly, yearly, {
+  method: 'integral',
+});
+// result.values[0] === 366 * 86400; coverage[0] === 1.
+```
+
+CSV options now accept `step`, `origin`, `timezoneOffsetMinutes`, `integration`, `boundsColumns`,
+`toleranceMilliseconds` and `irregular: true`. `calendarStep` and
+`periodMilliseconds` remain compatible aliases. `yyyy`/`yyyy-MM` labels expand
+to the grid phase, not necessarily midnight. Irregular rows remain irregular;
+uniform gaps are still padded with `NaN`. Per-row bounds must actually exist:
+use offsets to define integration cells for unobserved uniform slots.
+Do not configure an interval-end column or bounds columns for explicitly
+instantaneous observations. Point-sample mean/sum aggregation works normally;
+rate integration still fails without an explicit integration model.
+Decoded coordinates publish `sampling_step` from any supported input alias;
+month/year grids additionally expose `sampling_calendar_step`, never a fictitious
+`sampling_period_ms: 0`. Positive provider alignment tolerance requires
+`obs:nominal_step` with actual Datacube `step: null`.
+
+CSV variables can override dimension integration defaults using their metadata.
+`DataChunkSource.start/end` remain coordinate/index bounds; optional `coverage`
+is a support envelope used for loading. `coverage: null` means not yet known
+(for example per-row bounds) and causes conservative loading rather than skipped
+data. A sample's timestamp can lie outside the requested range while its
+integration support still intersects it.
+
+Providers set `obs:timezone_offset` on the Datacube temporal dimension to supply
+`timezoneOffsetMinutes` for both label decoding and calendar stepping.
+Timezone-free compact/year/month/ISO labels and CSV bounds use that offset.
+Embedded timestamp offsets remain authoritative and are never applied twice.
+STAC coverage and native CF coordinate decoding are unaffected. For example:
+
+```ts
+const localMonths = regularTimeAxis({
+  origin: parseUTC('2020-01-01T00:00:00+02:00'),
+  step: 'P1M',
+  timezoneOffsetMinutes: 120,
+}, 3);
+// UTC values: Dec 31 22:00, Jan 31 22:00, Feb 29 22:00.
+```
+
+`offsetTime(instant, offsets, timezoneOffsetMinutes)` uses the same calendar.
+`createTimeAxis` inherits it from sampling or accepts `timezoneOffsetMinutes`
+directly for irregular samples with integration offsets; conflicting declarations
+are errors. Decoded coordinates and derived axes retain the offset as calendar
+context, but their numeric instants and bounds remain UTC-normalized.
+
+`readTemporalMetadata` reads Datacube dimension defaults;
+`readVariableTemporalMetadata` resolves per-variable overrides and CF methods,
+with CF point overriding inherited interval defaults. These use the Observatory additions
+documented in the [development extension](https://sklvarjo.github.io/observatory-stac-extension/).
+The viewer consumes these fields; caller-supplied decoder settings remain explicit
+for library users. NetCDF loaders retain native CF cells as UTC milliseconds on
+the coordinate's `cellBounds`, including correctly sliced lazy chunks. Each
+variable's coordinate additionally has effective `bounds` only when integration
+semantics establish them. Dataset-level coordinates remain shared cell geometry.
+Raster frames expose the selected variable's effective `timeAxis`; an asset's
+`timeAxis` describes coordinate cells, not every variable's integration.
+
+**Time-scale limitation:** this is Gregorian fixed-offset calendar arithmetic on Unix time, not a
+leap-aware SI-second clock. Leap days work; `:60`, microseconds, non-Gregorian
+calendars and CF leap-aware calendars are explicitly rejected. Integrations across
+leap seconds are not SI-second-exact. No leap smear or unknown local timezone is
+silently introduced.
 
 ### Metadata And Viewer
 
 The `sampling-metadata` STAC scan rule recommends Datacube temporal `extent` and ISO-duration
 `step` (`PT30M` for confirmed half-hourly data), with explicit timestamp encoding, timezone and
-interval-label semantics. This is a conditional recommendation, not a fabricated Observatory
-field. Decoder options remain explicit; metadata descriptions are not executable configuration.
+interval-label semantics. Free-text descriptions are not executable configuration;
+machine-readable Observatory temporal fields can now supply those missing semantics.
 
 The downloaded January Hyytiälä CSV has `TIMESTAMP_START`, `TIMESTAMP_END`, `NEE` and `NEE_QC`,
 among other fields; its headers differ from the collection's advertised column set. The engine

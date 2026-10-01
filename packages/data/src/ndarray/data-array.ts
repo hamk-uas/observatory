@@ -10,6 +10,7 @@ export interface DataArraySpec {
     attrs?: NdAttributes;
     /** Candidate coordinates; only those labelling one of `dims` are attached. */
     coords?: Iterable<NdCoordinate>;
+    temporalAggregation?: NdDataArray['temporalAggregation'];
 }
 
 export interface BackendArraySpec {
@@ -20,6 +21,7 @@ export interface BackendArraySpec {
     dtype: NdDType;
     attrs?: NdAttributes;
     coords?: Iterable<NdCoordinate>;
+    temporalAggregation?: NdDataArray['temporalAggregation'];
 }
 
 export interface DatasetSpec {
@@ -35,7 +37,7 @@ export async function createDataArray(spec: DataArraySpec): Promise<NdDataArray>
     if (size !== spec.values.length) throw new Error(`Shape [${spec.shape.join(', ')}] does not match ${spec.values.length} values`);
     const dtype: NdDType = spec.values instanceof Float64Array ? 'float64' : 'float32';
     const values = await createBackendArray(spec.values, spec.shape, dtype);
-    return wrapBackendArray({ name: spec.name, values, dims: spec.dims, dtype, attrs: spec.attrs, coords: spec.coords });
+    return wrapBackendArray({ name: spec.name, values, dims: spec.dims, dtype, attrs: spec.attrs, coords: spec.coords, temporalAggregation: spec.temporalAggregation });
 }
 
 /** Labels an existing backend array; the returned array disposes it. */
@@ -55,6 +57,7 @@ export function wrapBackendArray(spec: BackendArraySpec): NdDataArray {
         dtype: spec.dtype,
         attrs: spec.attrs ?? {},
         coords,
+        ...(spec.temporalAggregation ? { temporalAggregation: spec.temporalAggregation } : {}),
         values,
         toTypedArray: () => values.data(),
         dispose() {

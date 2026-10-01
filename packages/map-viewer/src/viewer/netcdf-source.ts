@@ -1,10 +1,11 @@
 import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
+import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import { createPatch } from 'diff';
 import { createNetCDFClient, type NetCDFClient, type NetCDFInfo } from './netcdf-client';
 
 export interface MetadataRewrite { asset: string; message: string; diff: string }
-export interface RasterAsset { key: string; href: string; start: number; end: number; metadata: Record<string, unknown>; times?: readonly number[] }
+export interface RasterAsset { key: string; href: string; start: number; end: number; metadata: Record<string, unknown>; times?: readonly number[]; timeAxis?: TimeAxis; timeAxes?: ReadonlyMap<string, TimeAxis>; coverage?: readonly [number, number] }
 export interface RasterGroup { id: string; label: string; assets: RasterAsset[]; variables: ChunkVariable[] }
 export interface RasterVariable extends ChunkVariable { group: string; variable: string }
 const datacube = 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json';
@@ -35,16 +36,7 @@ export function coordinateAxis(coordinate: NdCoordinate): 'x' | 'y' | 'time' | u
 }
 
 export function netCDFTimes(coordinate: NdCoordinate): number[] {
-  const calendar = String(coordinate.attrs.calendar ?? 'standard');
-  if (!['standard', 'gregorian', 'proleptic_gregorian'].includes(calendar)) throw new Error(`Unsupported CF calendar: ${calendar}. No Gregorian dates have been invented.`);
-  const units = /^(seconds?|minutes?|hours?|days?|milliseconds?) since (\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d+)?))?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(String(coordinate.attrs.units));
-  if (!units) throw new Error(`Unsupported CF time units: ${coordinate.attrs.units}`);
-  const epoch = Date.parse(`${units[2]}-${units[3]!.padStart(2, '0')}-${units[4]!.padStart(2, '0')}T${(units[5] ?? '00').padStart(2, '0')}:${units[6] ?? '00'}:${units[7] ?? '00'}${units[8] ?? 'Z'}`);
-  if (!Number.isFinite(epoch) || (calendar !== 'proleptic_gregorian' && epoch < Date.UTC(1582, 9, 15))) throw new Error('Unsupported CF time epoch');
-  const multiplier = units[1]!.toLowerCase().startsWith('millisecond') ? 1 : units[1]!.toLowerCase().startsWith('second') ? 1000 : units[1]!.toLowerCase().startsWith('minute') ? 60000 : units[1]!.toLowerCase().startsWith('hour') ? 3600000 : 86400000;
-  const times = Array.from(coordinate.values, value => Math.round(epoch + value * multiplier));
-  if (times.some((value, index) => !Number.isFinite(value) || (index > 0 && value <= times[index - 1]!))) throw new Error('NetCDF time coordinates must be finite and strictly increasing');
-  return times;
+  return Array.from(createTimeAxis(decodeCFTime(coordinate.values, String(coordinate.attrs.units), String(coordinate.attrs.calendar ?? 'standard'))).values);
 }
 
 export function nearestTimeIndex(times: readonly number[], instant: number): number {
@@ -97,12 +89,16 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
   const compatibility = assets.some(asset => /^\d{4}-(hourly|yearly)$/.test(asset.key));
   for (const asset of assets) {
     const match = /^(\d{4})-(hourly|yearly)$/.exec(asset.key);
-    const id = cifMonthly ? 'monthly' : match?.[2] ?? asset.key;
+    let id = cifMonthly ? 'monthly' : match?.[2] ?? asset.key;
+    const candidate = groups.get(id)?.assets[0];
+    if (candidate && validCubeVariables(candidate.metadata['cube:variables']) && validCubeVariables(asset.metadata['cube:variables'])
+      && JSON.stringify(candidate.metadata['cube:variables']) !== JSON.stringify(asset.metadata['cube:variables'])) id = asset.key;
     let group = groups.get(id);
     if (!group) groups.set(id, group = { id, label: id === 'yearly' ? 'YEAR (annual)' : id === 'hourly' ? 'HOUR (hourly)' : cifMonthly ? 'MONTH (monthly)' : String(asset.metadata.title ?? id), assets: [], variables: [] });
     group.assets.push({ ...asset, href: resolveHref(asset.href) });
   }
   const infos = new Map<string, Promise<NetCDFInfo>>();
+  const groupGrids = new Map<string, string>();
   const rewrittenAssets: Record<string, unknown> = {};
   const rewrites: MetadataRewrite[] = [];
   const originalAssets = record(feature.stac.raw.assets) ?? {};
@@ -154,18 +150,61 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     rewrites.push(rewrite); report(rewrite);
     console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
   }
+  function variableAxis(asset: RasterAsset, info: NetCDFInfo, variable: NetCDFVariable): TimeAxis | undefined {
+    const coordinate = info.coords.find(coord => variable.dims.includes(coord.dim) && coordinateAxis(coord) === 'time');
+    if (!coordinate) return undefined;
+    const primaryMetadata = assets.find(candidate => candidate.key === asset.key)!.metadata;
+    const declared = readTemporalMetadata(primaryMetadata, coordinate.name) ?? readTemporalMetadata(primaryMetadata);
+    const definition = record(record(primaryMetadata['cube:variables'])?.[variable.name]) ?? {};
+    const semantics = readVariableTemporalMetadata({ ...variable.attrs, ...definition }, coordinate.dim, declared);
+    const times = netCDFTimes(coordinate);
+    const sampling = declared?.step ? { step: declared.step, origin: declared.origin ?? times[0]!,
+      timezoneOffsetMinutes: declared.timezoneOffsetMinutes, toleranceMilliseconds: declared.toleranceMilliseconds } : undefined;
+    if (semantics.boundsColumns) throw new Error('Raster integration requires native CF bounds or offsets, not CSV column names');
+    return createTimeAxis(times, { sampling, timezoneOffsetMinutes: declared?.timezoneOffsetMinutes,
+      cellBounds: coordinate.cellBounds ?? coordinate.bounds, ...semantics });
+  }
   async function open(asset: RasterAsset) {
     let pending = infos.get(asset.href);
     if (!pending) {
       pending = client.open(asset.href).then(async info => {
+        const group = [...groups.values()].find(group => group.assets.includes(asset));
+        if (group && group.assets.length > 1) {
+          const grid = JSON.stringify({
+            coordinates: info.coords.filter(coord => coordinateAxis(coord) !== 'time').map(coord => ({ name: coord.name, dim: coord.dim, attrs: coord.attrs, values: Array.from(coord.values) })),
+            variables: info.variables.filter(variable => rasterAxes(info, variable)).map(variable => ({ name: variable.name, dims: variable.dims, unit: variable.attrs.units, cellMethods: variable.attrs.cell_methods })),
+          });
+          const previous = groupGrids.get(group.id);
+          if (previous !== undefined && previous !== grid) throw new Error(`Raster partitions in ${group.id} have incompatible grids or variable semantics; keep them as separate series`);
+          groupGrids.set(group.id, grid);
+        }
         const coverage: Record<string, string> = {};
         const temporal = info.coords.find(coord => coordinateAxis(coord) === 'time');
-        if (temporal) asset.times = netCDFTimes(temporal);
+        if (temporal) {
+          const times = netCDFTimes(temporal);
+          const primaryMetadata = assets.find(candidate => candidate.key === asset.key)!.metadata;
+          const declared = readTemporalMetadata(primaryMetadata, temporal.name) ?? readTemporalMetadata(primaryMetadata);
+          const sampling = declared?.step ? { step: declared.step, origin: declared.origin ?? times[0]!,
+            timezoneOffsetMinutes: declared.timezoneOffsetMinutes, toleranceMilliseconds: declared.toleranceMilliseconds } : undefined;
+          asset.timeAxis = createTimeAxis(times, { sampling, timezoneOffsetMinutes: declared?.timezoneOffsetMinutes, cellBounds: temporal.cellBounds ?? temporal.bounds });
+          asset.times = times;
+        }
+        const timeAxes = new Map<string, TimeAxis>();
+        for (const variable of info.variables.filter(variable => rasterAxes(info, variable, record(asset.metadata['cube:dimensions'])))) {
+          const axis = variableAxis(asset, info, variable);
+          if (axis) timeAxes.set(variable.name, axis);
+          const extent = axis && timeAxisCoverage(axis);
+          if (extent) asset.coverage = asset.coverage ? [Math.min(asset.coverage[0], extent[0]), Math.max(asset.coverage[1], extent[1])] : extent;
+        }
+        asset.timeAxes = timeAxes;
         if (temporal && (!Number.isFinite(asset.start) || !Number.isFinite(asset.end) || asset.end <= asset.start)) {
           const bounds = info.variables.find(variable => variable.name === temporal.attrs.bounds && variable.dims.includes(temporal.dim)
             && variable.shape.length === 2 && variable.shape[variable.dims.findIndex(dim => dim !== temporal.dim)] === 2);
           let extent: number[];
-          if (bounds) {
+          const nativeBounds = temporal.cellBounds ?? temporal.bounds;
+          if (nativeBounds) {
+            extent = [nativeBounds.start.reduce((min, value) => Math.min(min, value), Infinity), nativeBounds.end.reduce((max, value) => Math.max(max, value), -Infinity)];
+          } else if (bounds) {
             const firstIndices = bounds.dims.map(() => 0);
             const lastIndices = bounds.shape.map((size, axis) => Math.floor((size - 1) / bounds.chunks[axis]!));
             const first = await client.chunk(asset.href, bounds.name, firstIndices);
@@ -266,16 +305,34 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       if (!group) throw new Error(`Unknown raster selection: ${selection}`);
       const variableName = selection.slice(group.id.length + 2);
       const timed = group.variables.find(variable => variable.name === selection)?.metadata?.['viewer:time-dependent'];
-      const asset = timed ? group.assets.find(asset => instant >= asset.start && instant < asset.end) ?? (!Number.isFinite(group.assets[0]!.start) ? group.assets[0] : undefined) : group.assets[0];
-      if (!asset) return undefined;
-      const info = await open(asset);
-      const variable = info.variables.find(variable => variable.name === variableName);
-      if (!variable) throw new Error(`${asset.key} lacks variable ${variableName}`);
-      const axes = rasterAxes(info, variable, record(asset.metadata['cube:dimensions']));
-      if (!axes) throw new Error(`${variableName}: only regular geographic rasters with optional time and singleton extra axes are supported`);
-      const times = axes.time < 0 ? [] : netCDFTimes(info.coords.find(coord => coord.dim === variable.dims[axes.time])!);
-      const timeIndex = times.length ? nearestTimeIndex(times, instant) : 0;
-      return { asset, info, variable, axes, timeIndex, times, selection, client };
+      const covers = (asset: RasterAsset) => instant >= asset.start && instant < asset.end;
+      const candidates = timed ? [...group.assets].sort((left, right) => Number(covers(right)) - Number(covers(left))) : group.assets.slice(0, 1);
+      for (const asset of candidates) {
+        if (timed && asset.coverage && !covers(asset) && (instant < asset.coverage[0] || instant >= asset.coverage[1])) continue;
+        const info = await open(asset);
+        const variable = info.variables.find(variable => variable.name === variableName);
+        if (!variable) throw new Error(`${asset.key} lacks variable ${variableName}`);
+        const axes = rasterAxes(info, variable, record(asset.metadata['cube:dimensions']));
+        if (!axes) throw new Error(`${variableName}: only regular geographic rasters with optional time and singleton extra axes are supported`);
+        const timeAxis = asset.timeAxes?.get(variable.name);
+        const times = timeAxis ? Array.from(timeAxis.values) : [];
+        const bounds = timeAxis?.bounds;
+        let timeIndex = times.length ? nearestTimeIndex(times, instant) : 0;
+        if (times.length && bounds && times[timeIndex] !== instant) {
+          let best = -1;
+          for (let index = 0; index < times.length; index++) {
+            if (bounds.start[index]! <= instant && instant < bounds.end[index]!
+              && (best < 0 || Math.abs(times[index]! - instant) < Math.abs(times[best]! - instant))) best = index;
+          }
+          if (best < 0) continue;
+          timeIndex = best;
+        } else if (timed && !bounds && !covers(asset)) {
+          const coverage = timeAxis && timeAxisCoverage(timeAxis);
+          if (coverage && (instant < coverage[0] || instant >= coverage[1])) continue;
+        }
+        return { asset, info, variable, axes, timeIndex, times, timeAxis, selection, client };
+      }
+      return undefined;
     },
   };
 }

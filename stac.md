@@ -278,6 +278,71 @@ Regression tests cover placements, valid sibling alternatives, summaries, partia
 
 ## Observatory variable metadata extension
 
+### Shared UTC time-series contract
+
+Raster and table time handling is shared by the backend-free
+[`@observatory/data/temporal`](packages/data/src/temporal.ts) entry point.
+The development extension's
+[UTC time-series specification](schemas/observatory/README.md#utc-time-series-development)
+defines provider metadata, examples, interval semantics, aggregation and limits.
+
+* Use Datacube `cube:dimensions` for actual cadence, coordinate extent and exact
+  timestamps; use `step: null` for irregular observations. CF `cf:cell_methods`
+  describes the variable statistic. Native CF time `bounds` supplies coordinate
+  cells, which are integration support only for variables whose semantics use
+  those cells. CF point variables may share bounded coordinates.
+  STAC core's inclusive coverage is not a sample integration interval.
+* Observatory adds only the missing temporal-dimension fields: `obs:origin`,
+  `obs:nominal_step`, `obs:alignment_tolerance`, `obs:timestamp_column`,
+  `obs:timestamp_format`, `obs:timezone_offset`, `obs:integration`. The schema source is in the existing
+  submodule; it must be published separately before remote providers adopt it.
+  `"obs:integration": "instantaneous"` explicitly identifies non-integrated
+  observations, unlike omission (unspecified). It can override a dimension
+  default on `cube:variables` or `table:columns`; CF point also overrides interval
+  defaults. It conflicts with this variable's integration intervals or non-point
+  cell methods, not with shared native coordinate cells, and suppresses legacy annual bars,
+  including for year-only CSV labels. See the extension's
+  [instantaneous example](schemas/observatory/README.md#explicitly-instantaneous-measurements).
+* Seconds through years, including integer month/year multiples, use one
+  UTC-normalized origin with a declared fixed-offset calendar (`obs:timezone_offset`,
+  integer minutes east of UTC; default zero). Timezone-free year/month/compact/ISO
+  labels use that offset; explicit timestamp offsets still identify their own
+  instants. Month origins have days 1-28 in the declared calendar; annual origins
+  cannot be February 29 in it. No solar time, machine-local timezone or DST rules
+  are inferred.
+  Milliseconds are supported, weeks and microseconds are not. Keep exact
+  acquisition times alongside approximate sampling metadata, never overwrite them.
+* Computational intervals are half-open `[start,end)` with explicit offsets or
+  per-sample bounds. Calendar stepping, not fixed 365-day/30-day approximations,
+  defines bins. Native NetCDF bounds are decoded to the same UTC intervals as CSV
+  bounds. Overlapping observations are retained; the aggregation reducer requires
+  ordered non-overlapping input/output bins. Metadata disagreements are errors.
+* `aggregateTime` supports sample mean/sum, duration-weighted interval means,
+  interval totals and rate integration for scalar or raster buffers.
+  `aggregateTimeArray` preserves labelled spatial dimensions, spatial CF methods
+  and sufficient statistics for later aggregation. Derived arrays retain sample/
+  duration weights and coverage; dropping statistics or splitting derived bins
+  is an error. These are browser/Node APIs, not an
+  automatic viewer resampling policy or an aggregation UI.
+* Interval bars, including the demo annual chart, use actual calendar bounds,
+  without decorative gaps. Missing samples are still missing. The legacy annual
+  chart flag continues to mean whole-calendar-year bars. Existing HIKET repairs
+  remain visible compatibility paths, not generalized scientific metadata.
+  Overlapping observations use line rendering. Chunk loading uses integration
+  support envelopes rather than only sample-coordinate ranges. Generic raster
+  assets are not grouped merely because their cadences match.
+* UTC here uses the Unix-millisecond axis. Leap years work; **leap-second
+  timestamps and SI-second-exact integration across leap seconds are not yet
+  supported**. Unsupported calendars/time scales fail explicitly. A leap-aware
+  representation is a separate future addition, not something JavaScript `Date`
+  or a fixed duration can correctly approximate.
+
+Generic CSV settings now accept ISO single-unit steps, an explicit origin, the
+provider's fixed offset (including for year/month labels) and non-uniform sampling.
+Dataset-specific missing-timezone assumptions still issue
+warnings; the shared parser never reads machine-local time. No provider catalogs
+are automatically rewritten.
+
 The unreleased Observatory development schema is maintained in the
 [schemas/observatory](schemas/observatory) Git submodule.
 The source schema and specification are
@@ -407,7 +472,7 @@ Spatial preview update (2026-09-21): the browser now interprets location metadat
 
 The 2026-09-17 schema-driven browser audit predates the spatial previews and recommendation rules. Field labels still come from STAC core/Common Metadata for the declared version and registered declared extensions. Unrecognised fields retain their raw keys and the "non-standard" marker; custom properties may nevertheless be valid. The new linter interprets selected field names and values to provide conditional advice, separately from labels and Ajv validation. Unavailable declarations produce schema warnings on `/stac_extensions/<i>`; recognised but unloaded extensions suppress duplicate orphan recommendations, not the underlying raw-field marker. A candidate extension is a name match, not value validation against an undeclared schema. The vendored schemas are unchanged by this work; their existing `$id` normalisation and `x-i18n` annotations remain.
 
-The data viewer, however, encodes HIKET-specific conventions in code. Each convention in the table below has a standard STAC counterpart, so **no custom extension is needed for those dashboard conventions**. This does not cover the ICOS station/acquisition properties requiring the [Observatory in situ schema](#icos-metadata-and-the-observatory-in-situ-schema). The counterparts are split between two catalogs with different owners; the table below says which one each field lives in. New extensions to vendor are marked ⬇️.
+The data viewer, however, encodes HIKET-specific conventions in code. The conventions in the table below have standard STAC counterparts. Sampling origins, nominal alignment and integration offsets additionally use the Observatory temporal fields described above. This does not cover the ICOS station/acquisition properties requiring the [Observatory in situ schema](#icos-metadata-and-the-observatory-in-situ-schema). The counterparts are split between two catalogs with different owners; the table below says which one each field lives in. New extensions to vendor are marked ⬇️.
 
 ### Two catalogs: primary and navigation
 
@@ -486,4 +551,3 @@ The [LU_30 Collection](https://lake.fmi.fi/hiket-stac/in-situ-observations/luke/
 | `version` | Versioning `version` |
 | `spatial[].geolocations[].bbox`, `temporal[].start_date`/`end_date` | `extent.spatial.bbox` / `extent.temporal.interval` **only if the Collection has none** — the provider's extent computed from the Items is more precise |
 | `spatial[].custom_wkt`, `remote_resources[]`, `metadata_owner`, internal ids | not copied (Collections carry no geometry; the data is reached through the Collection's own `items`/`child` links) |
-

@@ -1,6 +1,7 @@
 import { onScopeDispose, reactive, watch, type Ref } from 'vue';
 import { DataItemNode } from '@observatory/data';
 import type { NdDataArray, NdDataset } from '@observatory/data/ndarray';
+import { createTimeAxis, parseUTC } from '@observatory/data/temporal';
 import { timelineYears } from '../years';
 import type { LocalCatalog } from './local-catalog';
 import { ndarray } from './ndarray';
@@ -66,7 +67,9 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
         mass.dispose();
       }
     }
-    const time = { name: 'time', dim: 'time', values: Float64Array.from(years), attrs: { units: 'year' } };
+    const axis = createTimeAxis(years.map(year => parseUTC(`${String(year).padStart(4, '0')}-01-01T00:00:00Z`)),
+      { integration: { start: {}, end: { years: 1 } } });
+    const time = { name: 'time', dim: 'time', ...axis, attrs: { units: 'milliseconds since 1970-01-01T00:00:00Z', calendar: 'proleptic_gregorian' } };
     const series = await stage('Building the annual series', () => nd.createDataArray({
       name: 'CO2_flux_net',
       values: totals,

@@ -10,12 +10,118 @@ import type { ViewerFeature, ViewerLayer } from '../../../packages/map-viewer/sr
 const href = 'https://example.org/item.json';
 afterEach(() => { forgetFeature(href); vi.unstubAllGlobals(); });
 
+it.each([
+  { format: 'yyyy', step: 'P1Y', offset: 120, origin: '2020-01-01T00:40:00+02:00',
+    labels: ['2020', '2021'], expected: ['2019-12-31T22:40:00.000Z', '2020-12-31T22:40:00.000Z'] },
+  { format: 'yyyy-MM', step: 'P1M', offset: 345, origin: '2020-01-01T00:40:00+05:45',
+    labels: ['2020-01', '2020-02', '2020-03'], expected: ['2019-12-31T18:55:00.000Z', '2020-01-31T18:55:00.000Z', '2020-02-29T18:55:00.000Z'] },
+  { format: 'yyyyMMddHHmm', step: 'PT1H', offset: -300, origin: '2020-01-01T00:00:00-05:00',
+    labels: ['202001010000', '202001010100'], expected: ['2020-01-01T05:00:00.000Z', '2020-01-01T06:00:00.000Z'] },
+])('initializes $format source offsets from STAC and exports exact UTC samples', async ({ format, step, offset, origin, labels, expected }) => {
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'local-time', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: expected[0], end_datetime: expected.at(-1),
+      'cube:dimensions': { time: { type: 'temporal', extent: [expected[0], expected.at(-1)], step,
+        'obs:origin': origin, 'obs:timezone_offset': offset, 'obs:timestamp_column': 'sample',
+        'obs:timestamp_format': format, 'obs:integration': 'instantaneous' } } },
+    assets: { data: { href: 'local.csv', type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'v', type: 'number' }] } } };
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => new Response(String(input).endsWith('.csv')
+    ? `sample,v\n${labels.map((label, index) => `${label},${index + 1}`).join('\n')}` : JSON.stringify(item))));
+  const series = createSeriesClient({ worker: false });
+  const source = createFeatureSource();
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['v'], () => undefined, undefined, source, series))!;
+  let handle: ReturnType<typeof chart> | undefined;
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value + JSON.stringify(viewer.failures.value)).toBe('ready'), { timeout: 5000 });
+    expect(viewer.settings.offset).toBe(String(offset));
+    expect(viewer.sampling.timezoneOffsetMinutes).toBe(offset);
+    expect(viewer.warnings.value.join(' ')).not.toContain('UTC is assumed');
+    handle = chart(series, viewer.timeBounds.value, [{ id: 'v', source: viewer.sourceId, variable: 'v' }]);
+    const csv = await handle.exportCSV();
+    expected.forEach((instant, index) => expect(csv).toContain(`${instant},${index + 1}`));
+    await viewer.apply();
+    expect(viewer.sampling.timezoneOffsetMinutes).toBe(offset);
+    expect(viewer.failures.value).toEqual([]);
+  } finally { handle?.dispose(); scope.stop(); series.dispose(); }
+});
+
+it('recomputes inferred yearly CSV coverage after a fixed-offset setting changes', async () => {
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'local-years', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2021-12-31T23:59:59Z',
+      'cube:dimensions': { time: { type: 'temporal', extent: ['2020', '2021'], 'obs:timezone_offset': 120 } } },
+    assets: { data: { href: 'years.csv', type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'v', type: 'number' }] } } };
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => new Response(String(input).endsWith('.csv')
+    ? 'year,v\n2020,1\n2021,2\n' : JSON.stringify(item))));
+  const series = createSeriesClient({ worker: false });
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['v'], () => undefined, undefined, createFeatureSource(), series))!;
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value + JSON.stringify(viewer.failures.value)).toBe('ready'), { timeout: 5000 });
+    expect(viewer.timeBounds.value).toEqual([Date.UTC(2019, 11, 31, 22), Date.UTC(2021, 11, 31, 22)]);
+    viewer.settings.offset = '-300';
+    await viewer.apply();
+    expect(viewer.status.value).toBe('ready');
+    expect(viewer.failures.value).toEqual([]);
+    expect(viewer.timeBounds.value).toEqual([Date.UTC(2020, 0, 1, 5), Date.UTC(2022, 0, 1, 5)]);
+  } finally { scope.stop(); series.dispose(); }
+});
+
+it.each([
+  { step: 'P1M', format: 'yyyy-MM', stamps: ['2020-01', '2020-02', '2020-03'], irregular: false },
+  { step: null, format: 'iso8601', stamps: ['2020-01-01T00:00:00Z', '2020-01-03T04:01:03Z', '2020-03-05T01:02:03Z'], irregular: true },
+])('loads declared $format/$step CSV sampling without fixed-minute guesses', async ({ step, format, stamps, irregular }) => {
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'temporal', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-03-31T23:59:59Z',
+      'cube:dimensions': { time: { type: 'temporal', extent: [stamps[0], stamps.at(-1)], step,
+        'obs:timestamp_column': 'sample', 'obs:timestamp_format': format,
+        ...(!irregular ? { 'obs:origin': '2020-01-01T00:40:00Z', 'obs:integration': { start: { minutes: -40 }, end: { months: 1, minutes: -40 } } } : {}) } } },
+    assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'flux', type: 'number' }] } } };
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => new Response(String(input).endsWith('.csv')
+    ? `sample,flux\n${stamps.map((stamp, index) => `${stamp},${index + 1}`).join('\n')}` : JSON.stringify(item))));
+  const series = createSeriesClient({ worker: false });
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['flux'], () => undefined, undefined, createFeatureSource(), series))!;
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value + JSON.stringify(viewer.failures.value)).toBe('ready'));
+    expect(viewer.loaded.value).toBe(1);
+    expect(viewer.settings.irregular).toBe(irregular);
+    expect(viewer.settings.calendarStep).toBe(step ?? '');
+    expect(viewer.warnings.value.join(' ')).not.toContain('Sampling period is not defined');
+  } finally { scope.stop(); series.dispose(); }
+});
+
 function chart(series: SeriesClient, range: TimeRange, layers: { id: string; source: string; variable: string }[]) {
   const handle = series.chart();
   handle.update({ width: 300, height: 260, range, locale: 'en', scales: [{ key: 'mol', label: 'mol' }],
     layers: layers.map(layer => ({ ...layer, color: '#000000', scale: 'mol', title: '' })) });
   return handle;
 }
+
+it('preserves an explicit instantaneous declaration from STAC through annual CSV loading and chart rendering', async () => {
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'annual-points', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2021-12-31T23:59:59Z',
+      'cube:dimensions': { time: { type: 'temporal', extent: ['2020-01-01T00:40:00Z', '2021-01-01T00:40:00Z'], step: 'P1Y',
+        'obs:origin': '2020-01-01T00:40:00Z', 'obs:timestamp_column': 'year', 'obs:timestamp_format': 'yyyy', 'obs:integration': 'instantaneous' } } },
+    assets: { data: { href: 'points.csv', type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'v', type: 'number' }] } } };
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => new Response(String(input).endsWith('.csv')
+    ? 'year,v\n2020,1\n2021,2\n' : JSON.stringify(item))));
+  const series = createSeriesClient({ worker: false });
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['v'], () => undefined, undefined, createFeatureSource(), series))!;
+  const handle = series.chart();
+  const frames: { samples: number; columns?: unknown[]; svg: string }[] = [];
+  handle.onFrame(frame => frames.push(frame));
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value).toBe('ready'), { timeout: 5000 });
+    expect(viewer.sampling.integration).toBe('instantaneous');
+    handle.update({ width: 500, height: 250, range: viewer.timeBounds.value, locale: 'en', scales: [{ key: 's', label: '' }],
+      layers: [{ id: 'v', source: viewer.sourceId, variable: 'v', color: '#123456', scale: 's', title: '' }] });
+    await vi.waitFor(() => expect(frames.at(-1)?.samples).toBe(2));
+    expect(frames.at(-1)?.columns).toHaveLength(0);
+    expect(frames.at(-1)?.svg).toContain('<path class="series"');
+    expect(await handle.exportCSV()).toContain('2020-01-01T00:40:00.000Z,1');
+  } finally { handle.dispose(); scope.stop(); series.dispose(); }
+});
 
 it('streams a first curve while another asset is pending, inherits companions and shares inspection, selections and retries', async () => {
   const second = Promise.withResolvers<Response>();

@@ -1,4 +1,5 @@
 import type { LazyDataCube, LoadedDataChunk, NdTypedArray } from '@observatory/data/ndarray';
+import { timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import type { TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
 import { lowerBound, renderChart, type RenderLayer } from './series-render';
@@ -7,11 +8,13 @@ import type { ChartFrame, ChartLayerSpec, ChartSpec, ProbeResult, SeriesRequest,
 interface StoredChunk {
   start: number;
   time: Float64Array;
+  axes: Map<string, TimeAxis>;
   /** Render copies of the cube's jax-js arrays; the cube keeps the arrays themselves. */
   values: Map<string, NdTypedArray>;
   arrays: Map<string, unknown>;
   related: Map<string, readonly string[]>;
 }
+interface SampleHit { chunk: StoredChunk; axis: TimeAxis; index: number }
 interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
 interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame }
 
@@ -66,7 +69,9 @@ export class SeriesEngine {
 
   #open(source: string, spec: SeriesSourceSpec): void {
     this.#close(source);
-    const state: SourceState = { chunks: new Map(), closed: false, loading: false, annual: spec.sampling.calendarStep === 'P1Y', cube: ndarray().then(api => api.createCSVCube(spec.plan, {
+    const state: SourceState = { chunks: new Map(), closed: false, loading: false,
+      annual: spec.sampling.integration !== 'instantaneous' && (spec.sampling.step ?? spec.sampling.calendarStep) === 'P1Y'
+        && (spec.sampling.timestampFormat === 'yyyy' || !!spec.sampling.integration), cube: ndarray().then(api => api.createCSVCube(spec.plan, {
       sampling: spec.sampling, documents: new Map(Object.entries(spec.documents)),
       onWarning: message => this.#post({ type: 'warning', source, message }) })) };
     state.cube.catch(() => {});
@@ -98,7 +103,9 @@ export class SeriesEngine {
           if (event.status === 'error') { this.#post({ type: 'failed', source, generation, chunk: event.source.id, message: messageOf(event.error) }); continue; }
           const changed = await this.#store(state, event.chunk);
           if (signal.aborted || state.closed) return;
-          this.#post({ type: 'loaded', source, generation, chunk: event.chunk.source.id });
+          const coverage = [...state.chunks.get(event.chunk.source.id)!.axes.values()].map(timeAxisCoverage).filter(value => value !== undefined)
+            .reduce<[number, number] | undefined>((extent, value) => extent ? [Math.min(extent[0], value[0]), Math.max(extent[1], value[1])] : [...value], undefined);
+          this.#post({ type: 'loaded', source, generation, chunk: event.chunk.source.id, coverage });
           if (changed.size) this.#invalidate(source, changed);
         }
         if (!signal.aborted) { this.#post({ type: 'done', source, generation }); finish(); }
@@ -111,11 +118,12 @@ export class SeriesEngine {
   }
 
   async #store(state: SourceState, chunk: LoadedDataChunk): Promise<Set<string>> {
-    const time = chunk.variables.values().next().value?.coords.get('time')?.values;
+    const coordinate = chunk.variables.values().next().value?.coords.get('time');
+    const time = coordinate?.values;
     if (!time) throw new Error('The loaded variable has no time coordinate.');
     let stored = state.chunks.get(chunk.source.id);
     if (!stored) {
-      stored = { start: chunk.source.start, time, values: new Map(), arrays: new Map(), related: new Map() };
+      stored = { start: chunk.source.start, time, axes: new Map(), values: new Map(), arrays: new Map(), related: new Map() };
       state.chunks.set(chunk.source.id, stored);
       state.sorted = undefined;
     }
@@ -123,6 +131,9 @@ export class SeriesEngine {
     const changed = new Set<string>();
     await Promise.all([...chunk.variables].map(async ([name, array]) => {
       if (target.arrays.get(name) === array) return;
+      const axis = array.coords.get('time');
+      if (!axis) throw new Error(`${name} has no time coordinate`);
+      target.axes.set(name, axis);
       target.arrays.set(name, array);
       target.values.set(name, await array.toTypedArray());
       changed.add(name);
@@ -171,7 +182,8 @@ export class SeriesEngine {
       if (!chart) continue;
       const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
         annual: this.#sources.get(layer.source)?.annual,
-        segments: this.#chunks(layer).map(chunk => ({ time: chunk.time, values: chunk.values.get(layer.variable)! })) }));
+        segments: this.#chunks(layer).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.values,
+          values: chunk.values.get(layer.variable)! })) }));
       chart.frame = { ...renderChart(chart.spec, layers), pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
       this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
     }
@@ -186,18 +198,44 @@ export class SeriesEngine {
   }
 
   /** Nearest sample within one sampling step (or half a step when `strict`). */
-  #nearest(layer: ChartLayerSpec, time: number, strict = false): { chunk: StoredChunk; index: number } | undefined {
-    let best: { chunk: StoredChunk; index: number; distance: number } | undefined;
+  #nearest(layer: ChartLayerSpec, time: number, strict = false): SampleHit | undefined {
+    let best: (SampleHit & { distance: number }) | undefined;
     for (const chunk of this.#chunks(layer)) {
-      const step = chunk.time.length > 1 ? chunk.time[1]! - chunk.time[0]! : Infinity;
-      const at = lowerBound(chunk.time, time);
+      const axis = chunk.axes.get(layer.variable)!;
+      const exact = lowerBound(axis.values, time);
+      if (axis.values[exact] === time) return { chunk, axis, index: exact };
+      if (axis.bounds) {
+        for (let index = 0; index < axis.values.length; index++) {
+          const distance = Math.abs(axis.values[index]! - time);
+          if (axis.bounds.start[index]! <= time && time < axis.bounds.end[index]! && (!best || distance < best.distance)) best = { chunk, axis, index, distance };
+        }
+        continue;
+      }
+      const step = axis.values.length > 1 ? axis.values[1]! - axis.values[0]! : Infinity;
+      const at = lowerBound(axis.values, time);
       for (const index of [at - 1, at]) {
-        if (index < 0 || index >= chunk.time.length) continue;
-        const distance = Math.abs(chunk.time[index]! - time);
-        if (distance <= (strict ? step / 2 : step) && (!best || distance < best.distance)) best = { chunk, index, distance };
+        if (index < 0 || index >= axis.values.length) continue;
+        const distance = Math.abs(axis.values[index]! - time);
+        if (distance <= (strict ? step / 2 : step) && (!best || distance < best.distance)) best = { chunk, axis, index, distance };
       }
     }
     return best;
+  }
+
+  #aligned(layer: ChartLayerSpec, anchor: SampleHit): SampleHit | undefined {
+    for (const chunk of this.#chunks(layer)) {
+      const axis = chunk.axes.get(layer.variable)!;
+      if (axis === anchor.axis) return anchor;
+      if (axis.bounds && anchor.axis.bounds) {
+        const index = axis.bounds.start.findIndex((start, at) => start === anchor.axis.bounds!.start[anchor.index] && axis.bounds!.end[at] === anchor.axis.bounds!.end[anchor.index]);
+        if (index >= 0) return { chunk, axis, index };
+      }
+      if (axis.nominalValues && anchor.axis.nominalValues) {
+        const index = lowerBound(axis.nominalValues, anchor.axis.nominalValues[anchor.index]!);
+        if (axis.nominalValues[index] === anchor.axis.nominalValues[anchor.index]) return { chunk, axis, index };
+      }
+    }
+    if (!anchor.axis.bounds && !anchor.axis.nominalValues) return this.#nearest(layer, anchor.axis.values[anchor.index]!, true);
   }
 
   #probe(id: string, time: number): ProbeResult {
@@ -205,12 +243,13 @@ export class SeriesEngine {
     if (!chart) return { layers: [] };
     const { spec, frame } = chart;
     let snapped: number | undefined;
+    let anchor: SampleHit | undefined;
     for (const layer of spec.layers) {
       const hit = this.#nearest(layer, time);
-      if (hit) { snapped = hit.chunk.time[hit.index]; break; }
+      if (hit) { anchor = hit; snapped = hit.axis.values[hit.index]; break; }
     }
     return { time: snapped, layers: spec.layers.map(layer => {
-      const hit = snapped === undefined ? undefined : this.#nearest(layer, snapped, true);
+      const hit = anchor ? this.#aligned(layer, anchor) : undefined;
       if (!hit) return { id: layer.id, value: null, quality: {} };
       const raw = hit.chunk.values.get(layer.variable)![hit.index]!;
       const value = Number.isFinite(raw) ? raw : null;
@@ -233,7 +272,11 @@ export class SeriesEngine {
       const samples = new Map<number, [StoredChunk, number]>();
       const names = new Set<string>();
       for (const chunk of this.#chunks(layer)) {
-        for (let index = lowerBound(chunk.time, range[0]), to = lowerBound(chunk.time, range[1]); index < to; index++) samples.set(chunk.time[index]!, [chunk, index]);
+        const axis = chunk.axes.get(layer.variable)!;
+        for (let index = 0; index < axis.values.length; index++) {
+          if (axis.bounds ? axis.bounds.start[index]! < range[1] && axis.bounds.end[index]! > range[0]
+            : axis.values[index]! >= range[0] && axis.values[index]! < range[1]) samples.set(axis.values[index]!, [chunk, index]);
+        }
         for (const name of chunk.related.get(layer.variable) ?? []) names.add(name);
       }
       return { layer, samples, names: [...names] };

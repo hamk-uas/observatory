@@ -1,9 +1,10 @@
 import type { TimeRange } from '../time-range';
 import type { ChartColumn, ChartFrame, ChartSpec, PlotArea } from './series-protocol';
 import { createNumberFormatter } from '../number-format';
+import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
-export interface SeriesSegment { time: Float64Array; values: ArrayLike<number> }
+export interface SeriesSegment { time: Float64Array; values: ArrayLike<number>; bounds?: TimeBounds; integration?: 'instantaneous'; timezoneOffsetMinutes?: number }
 export interface RenderLayer { id: string; color: string; scale: string; segments: readonly SeriesSegment[]; annual?: boolean }
 export interface ScaleDomain { key: string; min: number; max: number; step: number }
 
@@ -11,7 +12,7 @@ const AXIS_WIDTH = 56;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const FIXED_STEPS = [MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY];
+const FIXED_STEPS = [1, 10, 100, 1000, 5000, 15000, 30000, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY];
 const MONTH_STEPS = [1, 2, 3, 6];
 const YEAR_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const TICK_FORMATS = {
@@ -19,6 +20,8 @@ const TICK_FORMATS = {
   month: { year: 'numeric', month: 'short' },
   day: { month: 'short', day: 'numeric' },
   time: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },
+  second: { hour: '2-digit', minute: '2-digit', second: '2-digit' },
+  millisecond: { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 },
 } as const satisfies Record<string, Intl.DateTimeFormatOptions>;
 type TickUnit = keyof typeof TICK_FORMATS;
 
@@ -86,7 +89,7 @@ export function timeTicks(range: TimeRange, width: number, spacing = 100): { tic
     if (span / step > limit) continue;
     const ticks: number[] = [];
     for (let tick = Math.ceil(start / step) * step; tick < end; tick += step) ticks.push(tick);
-    return { ticks, unit: step >= DAY ? 'day' : 'time' };
+    return { ticks, unit: step >= DAY ? 'day' : step >= MINUTE ? 'time' : step >= 1000 ? 'second' : 'millisecond' };
   }
   const first = new Date(start);
   const monthStart = (index: number) => Date.UTC(Math.floor(index / 12), index % 12);
@@ -108,11 +111,12 @@ function visibleExtent(layer: RenderLayer, range: TimeRange): [number, number, n
   let minimum = Infinity;
   let maximum = -Infinity;
   let count = 0;
-  for (const { time, values } of layer.segments) {
-    const to = lowerBound(time, range[1]);
-    const from = lowerBound(time, range[0]);
-    count += Math.max(0, to - from);
+  for (const { time, values, bounds } of layer.segments) {
+    const to = bounds ? time.length : lowerBound(time, range[1]);
+    const from = bounds ? 0 : lowerBound(time, range[0]);
     for (let index = from; index < to; index++) {
+      if (bounds && (bounds.start[index]! >= range[1] || bounds.end[index]! <= range[0])) continue;
+      count++;
       const value = values[index]!;
       if (value < minimum) minimum = value;
       if (value > maximum) maximum = value;
@@ -174,11 +178,17 @@ export function linePath(layer: RenderLayer, range: TimeRange, area: PlotArea, s
 
 /** Renders a complete chart as SVG markup; all text is escaped and numbers are formatted here. */
 export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): ChartFrame {
+  // The legacy annual flag explicitly requests whole-year bars; newer callers supply bounds.
+  for (const layer of layers) for (const segment of layer.segments) {
+    if (segment.integration === 'instantaneous' && segment.bounds) throw new Error('Instantaneous samples cannot have integration bounds');
+  }
+  layers = layers.map(layer => layer.annual && !layer.segments.some(segment => segment.integration === 'instantaneous') ? { ...layer, segments: layer.segments.map(segment => segment.bounds ? segment : {
+    ...segment, bounds: { start: segment.time.slice(), end: segment.time.map(origin => sampleTime({ origin, step: 'P1Y', timezoneOffsetMinutes: segment.timezoneOffsetMinutes }, 1)) },
+  }) } : layer);
   const area = plotArea(spec);
   const annualLayers = layers.filter(layer => layer.annual);
-  const annualOnly = layers.length > 0 && annualLayers.length === layers.length;
-  const padding = Math.min(183 * DAY, (spec.range[1] - spec.range[0]) / 2);
-  const range: TimeRange = annualOnly ? [spec.range[0] - padding, spec.range[1]] : spec.range;
+  const annualOnly = layers.length > 0 && annualLayers.length === layers.length && layers.every(layer => layer.segments.every(segment => !segment.timezoneOffsetMinutes));
+  const range: TimeRange = spec.range;
   const bottom = area.top + area.height;
   const right = area.left + area.width;
   const extents = new Map(spec.scales.map(scale => [scale.key, [Infinity, -Infinity]]));
@@ -187,7 +197,8 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     const [minimum, maximum, count] = visibleExtent(layer, spec.range);
     const extent = extents.get(layer.scale);
     const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
-    if (extent) { extent[0] = Math.min(extent[0]!, layer.annual && Number.isFinite(limit) ? -limit : minimum); extent[1] = Math.max(extent[1]!, layer.annual && Number.isFinite(limit) ? limit : maximum); }
+    const bars = layer.segments.some(segment => segment.bounds);
+    if (extent) { extent[0] = Math.min(extent[0]!, layer.annual && Number.isFinite(limit) ? -limit : bars ? Math.min(0, minimum) : minimum); extent[1] = Math.max(extent[1]!, layer.annual && Number.isFinite(limit) ? limit : bars ? Math.max(0, maximum) : maximum); }
     samples = Math.max(samples, count);
   }
   const scales = spec.scales.map(scale => scaleDomain(scale.key, extents.get(scale.key)![0]!, extents.get(scale.key)![1]!, area.height));
@@ -224,30 +235,37 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const columns: ChartColumn[] = [];
   const lines = layers.map(layer => {
     const scale = scales.find(candidate => candidate.key === layer.scale);
-    if (scale && layer.annual) {
+    let previousEnd = -Infinity;
+    const partition = layer.segments.every(segment => {
+      if (!segment.bounds) return false;
+      validateTimeBounds(segment.bounds, segment.time.length);
+      return segment.bounds.start.every((start, index) => {
+        const valid = start >= previousEnd;
+        previousEnd = segment.bounds!.end[index]!;
+        return valid;
+      });
+    });
+    if (scale && partition && visibleExtent(layer, range)[2] <= area.width) {
       const ky = area.height / (scale.max - scale.min);
       const zero = bottom + scale.min * ky;
-      const groupIndex = annualLayers.indexOf(layer);
-      return layer.segments.flatMap(({ time, values }) => {
+      return layer.segments.map(segment => {
+        const { time, values, bounds } = segment;
+        if (!bounds) throw new Error('A bar series must provide integration bounds for every segment');
+        validateTimeBounds(bounds, time.length);
         const bars: string[] = [];
-        for (let index = lowerBound(time, spec.range[0]), end = lowerBound(time, spec.range[1]); index < end; index++) {
+        for (let index = 0; index < time.length; index++) {
+          if (bounds.start[index]! >= range[1] || bounds.end[index]! <= range[0]) continue;
           const value = values[index]!;
           if (!Number.isFinite(value)) continue;
-          const instant = time[index]!;
-          const next = new Date(instant);
-          next.setUTCFullYear(next.getUTCFullYear() + 1);
-          const slot = Math.min(40, (next.getTime() - instant) * kx * 0.7) / annualLayers.length;
-          const width = Math.max(0.5, slot * 0.8);
-          const center = area.left + (instant - range[0]) * kx + (groupIndex - (annualLayers.length - 1) / 2) * slot;
-          const x = Math.max(area.left, center - width / 2);
-          const clippedWidth = Math.min(right, center + width / 2) - x;
-          if (clippedWidth <= 0) continue;
+          const x = Math.max(area.left, area.left + (bounds.start[index]! - range[0]) * kx);
+          const edge = Math.min(right, area.left + (bounds.end[index]! - range[0]) * kx);
           const y = bottom - (value - scale.min) * ky;
-          const column = { layer: layer.id, time: instant, value, x, y: Math.min(zero, y), width: clippedWidth, height: Math.max(1, Math.abs(y - zero)) };
+          const column = { layer: layer.id, time: time[index]!, value, x, y: Math.min(zero, y), width: edge - x, height: Math.max(1, Math.abs(y - zero)),
+            interval: [bounds.start[index]!, bounds.end[index]!] as const };
           columns.push(column);
-          bars.push(`<rect class="series-column" x="${column.x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(layer.color)}"/>`);
+          bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(layer.color)}" fill-opacity="${1 / Math.max(1, layers.filter(candidate => candidate.segments.some(part => part.bounds)).length)}"/>`);
         }
-        return bars;
+        return bars.join('');
       }).join('');
     }
     const d = scale ? linePath(layer, range, area, scale) : '';

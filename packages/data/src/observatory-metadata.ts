@@ -2,6 +2,7 @@ import { isRecord } from './document-fields.js';
 import hints from './observatory-variable-hints.json';
 import schema from './schemas/observatory/schema.json';
 import type { STACLintFinding } from './stac-lint.js';
+import { createTimeAxis, readTemporalMetadata, readVariableTemporalMetadata, sampleTime } from './temporal.js';
 
 export const OBSERVATORY_SCHEMA_URI = schema.$id;
 const CF_URI = 'https://stac-extensions.github.io/cf/v1.0.0/schema.json';
@@ -94,6 +95,25 @@ export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintF
         });
     }
     function checkContainer(container: Record<string, unknown>, basePath: string): void {
+        const dimensions = container['cube:dimensions'];
+        if (isRecord(dimensions)) for (const [name, dimension] of Object.entries(dimensions)) {
+            if (!isRecord(dimension) || dimension.type !== 'temporal' || !Object.keys(dimension).some(key => key.startsWith('obs:'))) continue;
+            needed.add(OBSERVATORY_SCHEMA_URI);
+            const path = `${basePath}/cube:dimensions/${pointer(name)}`;
+            try {
+                const temporal = readTemporalMetadata(container, name)!;
+                if (temporal.step && temporal.origin !== undefined) {
+                    const sampling = { step: temporal.step, origin: temporal.origin, toleranceMilliseconds: temporal.toleranceMilliseconds, timezoneOffsetMinutes: temporal.timezoneOffsetMinutes };
+                    createTimeAxis([sampling.origin, sampleTime(sampling, 1)], { sampling, integration: temporal.integration });
+                }
+                if (temporal.boundsColumns && Array.isArray(container['table:columns'])) {
+                    const names = container['table:columns'].filter(isRecord).map(column => column.name);
+                    if (temporal.boundsColumns.some(column => !names.includes(column))) throw new Error('Integration bound columns must exist in table:columns');
+                }
+            } catch (error) {
+                add(path, error instanceof Error ? error.message : String(error), 'Correct the UTC origin, cadence, nominal alignment or integration bounds. Do not infer bounds from STAC coverage or silently clamp impossible calendar dates.', true);
+            }
+        }
         for (const kind of ['table:columns', 'cube:variables']) {
             const raw = container[kind];
             if (!Array.isArray(raw) && !isRecord(raw)) continue;
@@ -110,6 +130,21 @@ export function lintObservatoryMetadata(doc: Record<string, unknown>): STACLintF
             };
             columns.forEach((column, index) => {
                 const path = `${base}/${pointer(entries[index]![0])}`;
+                if (Object.keys(column).some(key => key.startsWith('obs:'))) needed.add(OBSERVATORY_SCHEMA_URI);
+                const timeDimensions = isRecord(dimensions) ? Object.entries(dimensions).filter(([, value]) => isRecord(value) && value.type === 'temporal')
+                    .map(([name]) => name).filter(name => !Array.isArray(column.dimensions) || column.dimensions.includes(name)) : [];
+                for (const name of timeDimensions.length ? timeDimensions : ['time']) {
+                    try {
+                        const defaults = timeDimensions.length ? readTemporalMetadata(container, name) : undefined;
+                        const temporal = readVariableTemporalMetadata(column, name, defaults);
+                        if (temporal.boundsColumns && table && temporal.boundsColumns.some(target => !columns.some(candidate => candidate.name === target))) throw new Error('Integration bound columns must exist in this table');
+                        if (temporal.cellMethod && temporal.cellMethod !== 'point' && !temporal.integration && !temporal.boundsColumns) add(`${path}/cf:cell_methods`,
+                            'Time-aggregated values require integration bounds, not just cadence or coverage.',
+                            'Publish native CF coordinate bounds with the variable cell method, or obs:integration on this variable/column. Verify native bounds before adding redundant metadata.');
+                    } catch (error) {
+                        add(`${path}/obs:integration`, error instanceof Error ? error.message : String(error), 'Correct this variable temporal declaration, retaining shared coordinate cells and other variables.', true);
+                    }
+                }
                 const hint = match?.columns[index];
                 const patches: Patch[] = [];
                 const notes: string[] = [];

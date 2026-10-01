@@ -1,5 +1,5 @@
 import type { DataFeature } from '../data.js';
-import { planCSVFeatureCube, type CSVCubePlan, type CSVCubePlanOptions, type CSVDocument } from '../csv.js';
+import { csvSourceCoverage, planCSVFeatureCube, type CSVCubePlan, type CSVCubePlanOptions, type CSVDocument } from '../csv.js';
 import { LazyDataCube } from './chunked.js';
 import { createCSVDecoder, type CSVDecoderOptions } from './csv.js';
 
@@ -15,7 +15,7 @@ export interface CSVCubeOptions extends Omit<CSVDecoderOptions, 'variables' | 'd
 /** Builds a lazy CSV cube from a plan, for example one received from another thread. */
 export function createCSVCube(plan: CSVCubePlan, options: CSVCubeOptions): LazyDataCube {
     const decoders = new Map(plan.sources.map(source => [source.id, createCSVDecoder({ ...options, document: options.documents?.get(source.id), variables: plan.chunkVariables[source.id] ?? plan.variables })]));
-    return new LazyDataCube({ sources: plan.sources, variables: plan.variables, concurrency: options.concurrency, fetch: options.fetch,
+    return new LazyDataCube({ sources: plan.sources.map(source => csvSourceCoverage(source, options.sampling, plan.chunkVariables[source.id] ?? plan.variables)), variables: plan.variables, concurrency: options.concurrency, fetch: options.fetch,
         decoder: { open: (source, context) => decoders.get(source.id)!.open(source, context) } });
 }
 

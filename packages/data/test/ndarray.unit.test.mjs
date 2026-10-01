@@ -65,7 +65,8 @@ test('annual CSV sampling preserves calendar years, missing years and leap-year 
   await assert.rejects(open('date,flux\n2020-02-30,1'), /Invalid year timestamp/);
   await assert.rejects(open('date,flux\n2023,1'), /outside chunk/);
   await assert.rejects(decoder.open({ ...plan.sources[0], start: Date.UTC(2019, 1, 1) }, { signal: new AbortController().signal }), /January 1/);
-  assert.throws(() => createCSVDecoder({ variables: [], sampling: { ...sampling, timezoneOffsetMinutes: 60 } }), /calendar-year sampling in UTC/);
+  assert.doesNotThrow(() => createCSVDecoder({ variables: [], sampling: { ...sampling, timezoneOffsetMinutes: 60 } }));
+  assert.throws(() => createCSVDecoder({ variables: [], sampling: { ...sampling, timezoneOffsetMinutes: 841 } }), /timezoneOffsetMinutes/);
 });
 
 test('lazy cube cancellation is per caller and disposal releases arrays after shared work', async () => {
@@ -360,6 +361,44 @@ test('lazy NetCDF reads bounded hyperslabs with CF packing and disposes the file
   await assert.rejects(session.readChunk('flux', [1, 0, 0]), /Invalid/);
   session.dispose(); session.dispose();
   await assert.rejects(session.readChunk('flux', [0, 0, 0]), /disposed/);
+});
+
+test('eager and lazy NetCDF distinguish shared cells from variable integration, including sliced chunks', async () => {
+  const { openNetCDF } = await import('../dist/ndarray.js');
+  for (const transposed of [false, true]) {
+    const path = join(dir, `time-bounds-${transposed}.nc`);
+    const file = new h5.File(path, 'w');
+    file.create_dataset({ name: 'time', data: [15.5, 45.5, 75.5], dtype: '<d' });
+    scale(file.get('time'), 'time', 0);
+    file.get('time').create_attribute('units', 'days since 2020-01-01');
+    file.get('time').create_attribute('bounds', 'time_bounds');
+    file.create_dataset({ name: 'nv', data: [0, 1], dtype: '<i' });
+    scale(file.get('nv'), 'nv', 1);
+    file.create_dataset({ name: 'time_bounds', data: transposed ? [0, 31, 60, 31, 60, 91] : [0, 31, 31, 60, 60, 91], shape: transposed ? [2, 3] : [3, 2], dtype: '<d' });
+    file.get('time_bounds').create_attribute('_Netcdf4Coordinates', new Int32Array(transposed ? [1, 0] : [0, 1]), [2], '<i');
+    file.create_dataset({ name: 'flux', data: [1, 2, 3], chunks: [1], dtype: '<d' });
+    file.get('flux').create_attribute('_Netcdf4Coordinates', new Int32Array([0]), [1], '<i');
+    file.get('flux').create_attribute('cell_methods', 'time: mean');
+    file.create_dataset({ name: 'point', data: [4, 5, 6], chunks: [1], dtype: '<d' });
+    file.get('point').create_attribute('_Netcdf4Coordinates', new Int32Array([0]), [1], '<i');
+    file.get('point').create_attribute('cell_methods', 'time: point');
+    file.close();
+    const bytes = await readFile(path);
+    const dataset = await loadNetCDF(bytes, { h5, scratchDir: dir, variables: ['flux', 'point'] });
+    const lazy = await openNetCDF(bytes, { h5, scratchDir: dir, variables: ['flux', 'point'] });
+    let chunk;
+    try {
+      const expected = [Date.UTC(2020, 1, 1), Date.UTC(2020, 2, 1), Date.UTC(2020, 3, 1)];
+      assert.deepEqual([...dataset.coords.get('time').cellBounds.end], expected);
+      assert.deepEqual([...lazy.coords.get('time').cellBounds.end], expected);
+      assert.equal(dataset.variables.get('point').coords.get('time').integration, 'instantaneous');
+      assert.equal(dataset.variables.get('point').coords.get('time').bounds, undefined);
+      assert.deepEqual([...dataset.variables.get('flux').coords.get('time').bounds.end], expected);
+      chunk = await lazy.readChunk('flux', [1]);
+      assert.deepEqual([...chunk.data.coords.get('time').bounds.start], [expected[0]]);
+      assert.deepEqual([...chunk.data.coords.get('time').bounds.end], [expected[1]]);
+    } finally { chunk?.data.dispose(); dataset.dispose(); lazy.dispose(); }
+  }
 });
 
 test('NetCDF range reads cancel the initial body, cache blocks and reject full responses', async () => {

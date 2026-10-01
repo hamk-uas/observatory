@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { linePath, renderChart, scaleDomain, timeTicks, type RenderLayer } from '../src/viewer/series-render';
 import { SeriesEngine } from '../src/viewer/series-engine';
 import type { ChartSpec, SeriesResponse } from '../src/viewer/series-protocol';
+import { createTimeAxis, regularTimeAxis } from '@observatory/data/temporal';
 
 const area = { left: 0, top: 0, width: 10, height: 100 };
 const segment = (start: number, values: number[], step = 1) => ({ time: Float64Array.from(values, (_, index) => start + index * step), values });
@@ -62,7 +63,107 @@ it('renders annual samples as zero-based columns with calendar spacing and no ba
   expect(mixed.range).toEqual(spec.range);
 });
 
+it('does not invent annual bars when samples are explicitly instantaneous', () => {
+  const time = Float64Array.from([2020, 2021].map(year => Date.UTC(year, 0, 1)));
+  const spec: ChartSpec = { width: 500, height: 260, range: [time[0]!, Date.UTC(2022, 0, 1)], locale: 'en', scales: [{ key: 'mol', label: 'mol' }], layers: [] };
+  const point: RenderLayer = { ...layer(), annual: true, segments: [{ time, values: [1, 2], integration: 'instantaneous' }] };
+  const frame = renderChart(spec, [point]);
+  expect(frame.columns).toHaveLength(0);
+  expect(frame.svg).toContain('<path class="series"');
+  expect(() => renderChart(spec, [{ ...point, segments: [{ ...point.segments[0]!, bounds: { start: time, end: time.map(value => value + 1) } }] }])).toThrow(/Instantaneous/);
+});
+
 afterEach(() => vi.unstubAllGlobals());
+
+it('renders overlapping observations as a line without rejecting or altering their support', () => {
+  const time = new Float64Array([1000, 2000]);
+  const bounds = { start: new Float64Array([0, 500]), end: new Float64Array([2000, 3000]) };
+  const spec: ChartSpec = { width: 500, height: 250, range: [0, 4000], locale: 'en', scales: [{ key: 'mol', label: '' }], layers: [] };
+  const frame = renderChart(spec, [{ ...layer(), segments: [{ time, bounds, values: [1, 2] }] }]);
+  expect(frame.columns).toHaveLength(0);
+  expect(frame.samples).toBe(2);
+  expect(frame.svg).toContain('<path class="series"');
+});
+
+it('loads end-labelled support, renders variable-specific intervals and exports visible interval samples', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  try {
+    engine.handle({ type: 'open', source: 'mixed', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT1H', periodMilliseconds: 0 },
+      documents: { a: { header: ['t', 'point', 'mean'], rows: [['1970-01-01T01:00:00Z', '5', '7']] } },
+      plan: { sources: [{ id: 'a', href: 'https://example.org/a.csv', start: 3600000, end: 7200000 }], variables: [
+        { name: 'point', metadata: { 'cf:cell_methods': ['point'] } },
+        { name: 'mean', metadata: { 'obs:integration': { start: { hours: -1 }, end: {} } } },
+      ], chunkVariables: {} },
+    } });
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: { width: 500, height: 250, range: [0, 3600000], locale: 'en', scales: [{ key: 's', label: '' }],
+      layers: ['point', 'mean'].map(variable => ({ id: variable, source: 'mixed', variable, color: '#123456', scale: 's', title: '' })) } });
+    engine.handle({ type: 'load', source: 'mixed', generation: 1, variables: ['point', 'mean'], range: [0, 3600000] });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'loaded'), JSON.stringify(messages)).toBe(true), { timeout: 5000 });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.frame.columns?.length === 1)).toBe(true));
+    const frame = messages.findLast(message => message.type === 'frame');
+    if (frame?.type !== 'frame') throw new Error('Missing chart frame');
+    expect(frame.frame.columns?.[0]?.layer).toBe('mean');
+    engine.handle({ type: 'export', id: 1, chart: 'c' });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('1970-01-01T01:00:00.000Z,,7') });
+  } finally { engine.dispose(); }
+});
+
+it('uses integration edges for gapless monthly bars, including a label outside the visible range', () => {
+  const axis = regularTimeAxis({ origin: Date.UTC(2020, 0, 1), step: 'P1M' }, 3);
+  const values = [1, 2, 3];
+  const monthly = createTimeAxis(axis.bounds!.end, { bounds: axis.bounds });
+  const spec: ChartSpec = { width: 600, height: 260, range: [axis.bounds!.start[0]!, axis.bounds!.end[2]!], locale: 'en', scales: [{ key: 'mol', label: 'mol' }], layers: [] };
+  const frame = renderChart(spec, [{ ...layer(), segments: [{ time: monthly.values, bounds: monthly.bounds, values }] }]);
+  expect(frame.columns).toHaveLength(3);
+  expect(frame.columns![0]!.x).toBe(frame.plot.left);
+  expect(frame.columns![1]!.x).toBeCloseTo(frame.columns![0]!.x + frame.columns![0]!.width, 12);
+  expect(frame.columns![2]!.x).toBeCloseTo(frame.columns![1]!.x + frame.columns![1]!.width, 12);
+  expect(frame.columns![0]!.width / frame.columns![1]!.width).toBeCloseTo(31 / 29, 12);
+  expect(frame.columns![2]!.x + frame.columns![2]!.width).toBe(frame.plot.left + frame.plot.width);
+  const clipped = renderChart({ ...spec, range: [Date.UTC(2020, 0, 15), Date.UTC(2020, 0, 20)] }, [{ ...layer(), segments: [{ time: monthly.values, bounds: monthly.bounds, values }] }]);
+  expect(clipped.columns).toHaveLength(1);
+  expect(clipped.columns![0]!.width).toBe(clipped.plot.width);
+});
+
+it('uses fixed-offset year boundaries for legacy annual bars without labelling a local year as the previous UTC year', () => {
+  const axis = regularTimeAxis({ origin: Date.parse('2020-01-01T00:00:00+02:00'), step: 'P1Y', timezoneOffsetMinutes: 120 }, 2);
+  const spec: ChartSpec = { width: 500, height: 260, range: [axis.values[0]!, axis.bounds!.end[1]!], locale: 'en', scales: [{ key: 'mol', label: 'mol' }], layers: [] };
+  const annual: RenderLayer = { ...layer(), annual: true, segments: [{ time: axis.values, values: [1, 2], timezoneOffsetMinutes: 120 }] };
+  const frame = renderChart(spec, [annual]);
+  expect(frame.columns).toHaveLength(2);
+  expect(frame.columns![0]!.interval).toEqual([Date.parse('2019-12-31T22:00:00Z'), Date.parse('2020-12-31T22:00:00Z')]);
+  expect(frame.columns![1]!.x).toBeCloseTo(frame.columns![0]!.x + frame.columns![0]!.width, 12);
+  expect(frame.columns![0]!.width / frame.columns![1]!.width).toBeCloseTo(366 / 365, 12);
+  expect(frame.svg).not.toContain('>2019</text>');
+});
+
+it.each(['nominal', 'interval'] as const)('probes different acquisition timestamps by shared %s coordinates', async by => {
+  const day = 86400000;
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const waitDone = (source: string) => vi.waitFor(() => expect(messages.find(message => message.type === 'done' && message.source === source), JSON.stringify(messages)).toBeDefined(), { timeout: 5000 });
+  try {
+    for (const [index, source] of ['a', 'b'].entries()) {
+      const origin = by === 'interval' && index === 1 ? day / 2 : 0;
+      const times = [origin + index * 10000, origin + day + index * 20000];
+      engine.handle({ type: 'open', source, spec: {
+        sampling: { startColumn: 'time', timestampFormat: 'iso8601', step: 'P1D', origin, periodMilliseconds: 0,
+          toleranceMilliseconds: 60000, ...(by === 'interval' ? { integration: { reference: 'nominal' as const, start: { milliseconds: -origin }, end: { milliseconds: day - origin } } } : {}) },
+        plan: { sources: [{ id: 'data', href: `https://example.org/${source}.csv`, start: origin, end: origin + 2 * day }], variables: [{ name: 'v' }], chunkVariables: {} },
+        documents: { data: { header: ['time', 'v'], rows: times.map((time, sample) => [new Date(time).toISOString(), String(index * 10 + sample + 1)]) } },
+      } });
+      engine.handle({ type: 'load', source, generation: 1, variables: ['v'], range: [0, 3 * day] });
+      await waitDone(source);
+    }
+    engine.handle({ type: 'chart', chart: 'compare', revision: 1, spec: { width: 500, height: 250, range: [0, 2 * day], locale: 'en', scales: [{ key: 's', label: '' }],
+      layers: ['a', 'b'].map(source => ({ id: source, source, variable: 'v', color: '#123456', scale: 's', title: '' })) } });
+    engine.handle({ type: 'probe', chart: 'compare', id: 100, time: day });
+    const result = messages.at(-1);
+    expect(result).toMatchObject({ type: 'probe', result: { time: day, layers: [{ id: 'a', value: 2 }, { id: 'b', value: 12 }] } });
+  } finally { engine.dispose(); }
+});
 
 it('loads CSV chunks into jax-js cubes, renders only affected charts and aborts unrequested downloads', async () => {
   const start = Date.UTC(2020, 0, 1);

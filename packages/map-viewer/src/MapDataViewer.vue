@@ -17,6 +17,7 @@ import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
 import { listBuiltinLayers } from './viewer/geometry';
 import { nearestTimeIndex, netCDFAssets, type MetadataRewrite } from './viewer/netcdf-source';
+import { readTemporalMetadata } from '@observatory/data/temporal';
 import './theme.css';
 
 const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; catalogHref?: string }>(), { locale: 'en', resolveHref: (href: string) => href });
@@ -37,7 +38,12 @@ const hasGeometry = computed(() => layers.value.some(isGeometryLayer));
 const fitReady = computed(() => !props.loading && (sources.value.length > 0 ? sessions.value.length > 0 : hasGeometry.value)
   && sessions.value.every(session => !['preparing', 'loading'].includes(session.state.status)) && !rasterLoading.value && !geometryLoading.value);
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
-const annualMapTime = computed(() => rasterGroups.value.length > 0 && rasterGroups.value.every(group => group.id === 'yearly'));
+const annualGroups = computed(() => new Set(rasterGroups.value.filter(group => group.id === 'yearly'
+  && group.assets.every(asset => {
+    const temporal = readTemporalMetadata(asset.metadata);
+    return temporal?.origin === undefined && temporal?.integration !== 'instantaneous' && !temporal?.timezoneOffsetMinutes;
+  }))));
+const annualMapTime = computed(() => rasterGroups.value.length > 0 && rasterGroups.value.every(group => annualGroups.value.has(group)));
 const mapAssets = computed(() => [...new Map([...rasterGroups.value.flatMap(group => group.assets), ...rasters.value.map(raster => raster.frame.asset)].map(asset => [asset.href, asset])).values()].filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
 const mapYears = computed(() => {
   const years = new Set<number>();
@@ -64,7 +70,7 @@ const displayedMapFrame = computed(() => [...rasters.value].filter(raster => ras
 // True when the displayed frame comes from an annual asset, alone or in a mix with finer rasters.
 const displayedFrameAnnual = computed(() => {
   const frame = displayedMapFrame.value;
-  return annualMapTime.value || (!!frame && rasterGroups.value.some(group => group.id === 'yearly' && group.assets.some(asset => asset.href === frame.asset.href)));
+  return annualMapTime.value || (!!frame && rasterGroups.value.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === frame.asset.href)));
 });
 const displayedMapTime = computed(() => {
   const frame = displayedMapFrame.value;
@@ -76,20 +82,20 @@ const mapTimeLayers = computed(() => {
   return rasterLayers.value.map(layer => {
     const groups = layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable));
     const points = groups.flatMap(group => group.assets.flatMap(asset => {
-      if (group.id !== 'yearly') return loaded.get(asset.href) ?? asset.times ?? [asset.start];
+      if (!annualGroups.value.has(group)) return loaded.get(asset.href) ?? asset.times ?? [asset.start];
       const years: number[] = [];
       for (let year = new Date(asset.start).getUTCFullYear(); year <= new Date(asset.end - 1).getUTCFullYear(); year++) years.push(Date.UTC(year, 0, 1));
       return years;
     }));
     const frame = rasters.value.find(raster => raster.id === layer.id)?.frame;
     const instant = frame?.times[frame.timeIndex];
-    const annual = !!frame && groups.some(group => group.id === 'yearly' && group.assets.some(asset => asset.href === frame.asset.href));
+    const annual = !!frame && groups.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === frame.asset.href));
     const selected = instant === undefined ? undefined : annual ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
     return { id: layer.id, color: layerColor(layer.id, dark.value, layerColors.value), times: [...new Set(points.filter(Number.isFinite))].sort((left, right) => left - right), selected };
   });
 });
 const mapTimePoints = computed(() => [...new Set(mapTimeLayers.value.flatMap(layer => layer.times))].sort((left, right) => left - right));
-const yearlyHrefs = computed(() => new Set(rasterGroups.value.filter(group => group.id === 'yearly').flatMap(group => group.assets.map(asset => asset.href))));
+const yearlyHrefs = computed(() => new Set([...annualGroups.value].flatMap(group => group.assets.map(asset => asset.href))));
 // While frames load, the selector shows the requested time, snapped to an available point of the covering assets, so it follows dragging at once.
 const pendingMapTime = computed(() => {
   const instant = mapTime.value;

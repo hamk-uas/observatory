@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue';
 import type { DataFeature } from '@observatory/data';
-import { planCSVFeatureCube, type CSVSampling } from '@observatory/data/csv';
+import { csvSampleTime, parseCSVTimestamp, planCSVFeatureCube, type CSVSampling } from '@observatory/data/csv';
+import { parseUTC } from '@observatory/data/temporal';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assetMetadata, csvAssets, createFeatureSource, type InspectedCSV } from './feature-source';
 import { createSeriesClient, type SeriesClient } from './series-client';
@@ -38,7 +39,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const expected = ref(0);
   const quality = reactive<Record<string, string>>({});
   const sampling = reactive<CSVSampling>({ startColumn: '', periodMilliseconds: 0, timestampFormat: 'iso8601' });
-  const settings = reactive({ minutes: 0, calendarStep: '' as '' | 'P1Y', offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
+  const settings = reactive({ minutes: 0, calendarStep: '', irregular: false, origin: '', offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
   let inspection: InspectedCSV | undefined;
   let rangeInitialized = false;
   let spec: SeriesSourceSpec | undefined;
@@ -73,7 +74,17 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   function receive(event: SourceEvent) {
     if (event.type === 'warning') { warn(event.message); return; }
     if (event.generation !== generation) return;
-    if (event.type === 'loaded') loaded.value++;
+    if (event.type === 'loaded') {
+      loaded.value++;
+      if (event.coverage) {
+        const entireRange = timeRange.value[0] === timeBounds.value[0] && timeRange.value[1] === timeBounds.value[1];
+        const expanded: TimeRange = [Math.min(timeBounds.value[0], event.coverage[0]), Math.max(timeBounds.value[1], event.coverage[1])];
+        if (expanded[0] !== timeBounds.value[0] || expanded[1] !== timeBounds.value[1]) {
+          timeBounds.value = expanded;
+          if (entireRange) timeRange.value = expanded;
+        }
+      }
+    }
     else if (event.type === 'failed') failures.value = [...failures.value, { id: event.chunk, message: event.message }];
     else if (event.type === 'done') { status.value = 'ready'; settle(); }
     else { error.value = event.message; status.value = 'error'; settle(); }
@@ -98,7 +109,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     const [from, until] = timeRange.value;
     if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from) { error.value = 'Choose a valid date range.'; return stop('error'); }
     status.value = 'loading'; error.value = ''; failures.value = [];
-    expected.value = spec.plan.sources.filter(chunk => chunk.start < until && chunk.end > from).length;
+    expected.value = spec.plan.sources.filter(chunk => chunk.coverage === null || (chunk.coverage?.[0] ?? chunk.start) < until && (chunk.coverage?.[1] ?? chunk.end) > from).length;
     unlisten ??= client().listen(sourceId, receive);
     if (!opened) { client().open(sourceId, spec); opened = true; }
     const done = new Promise<void>(resolve => { finish = resolve; });
@@ -112,18 +123,27 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     try {
       const offset = settings.offset.trim() === '' ? undefined : Number(settings.offset);
       if (offset !== undefined) warnings.value = warnings.value.filter(message => !message.startsWith('CSV timestamps have no timezone'));
-      const configured = { startColumn: settings.startColumn, endColumn: settings.endColumn || undefined,
-        timestampFormat: settings.timestampFormat, periodMilliseconds: settings.minutes * 60000, calendarStep: settings.calendarStep || undefined, timezoneOffsetMinutes: offset };
+      const configured: CSVSampling = { ...inspection.sampling, startColumn: settings.startColumn, endColumn: settings.endColumn || undefined,
+        timestampFormat: settings.timestampFormat, periodMilliseconds: settings.minutes * 60000,
+        calendarStep: settings.irregular ? undefined : settings.calendarStep || undefined, step: undefined, irregular: settings.irregular,
+        origin: settings.irregular || !settings.origin.trim() ? undefined : parseUTC(settings.origin.trim()),
+        toleranceMilliseconds: settings.irregular ? undefined : inspection.sampling.toleranceMilliseconds, timezoneOffsetMinutes: offset };
       Object.assign(sampling, configured);
       const plan = planCSVFeatureCube(feature.value, { sampling: configured, assetEnd: settings.assetEnd, resolveHref, onWarning: warn,
         interval: asset => {
-          if (asset.key === inspection!.key && configured.calendarStep === 'P1Y' && configured.timestampFormat === 'yyyy' && configured.startColumn === inspection!.sampling.startColumn && inspection!.interval) return inspection!.interval;
+          if (asset.key === inspection!.key && configured.calendarStep === 'P1Y' && configured.timestampFormat === 'yyyy' && configured.startColumn === inspection!.sampling.startColumn && inspection!.interval) {
+            const column = inspection!.document.header.indexOf(configured.startColumn);
+            const times = inspection!.document.rows.map(row => row[column]!.trim()).filter(Boolean).map(value => parseCSVTimestamp(value, configured, () => warn('CSV timestamps have no timezone; UTC is assumed.')));
+            const start = times.reduce((minimum, time) => Math.min(minimum, time), Infinity);
+            const last = times.reduce((maximum, time) => Math.max(maximum, time), -Infinity);
+            return { start, end: csvSampleTime(last, 1, configured) };
+          }
           return undefined;
         },
         variables: variables.value.map(variable => ({ ...variable, related: [...(variable.related ?? []),
           ...(quality[variable.name] && !variable.related?.some(relation => relation.column === quality[variable.name]) ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : [])] })) });
       spec = { plan, sampling: configured, documents: { [inspection.key]: inspection.document } };
-      timeBounds.value = plan.sources.reduce<TimeRange>((bounds, chunk) => [Math.min(bounds[0], chunk.start), Math.max(bounds[1], chunk.end)], [Infinity, -Infinity]);
+      timeBounds.value = plan.sources.reduce<TimeRange>((bounds, chunk) => [Math.min(bounds[0], chunk.coverage?.[0] ?? chunk.start), Math.max(bounds[1], chunk.coverage?.[1] ?? chunk.end)], [Infinity, -Infinity]);
       timeRange.value = rangeInitialized ? clampRange(timeRange.value, timeBounds.value) : timeBounds.value;
       rangeInitialized = true;
       clearTimeout(rangeTimer);
@@ -179,7 +199,10 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       variables.value = inspection.variables;
       inspection.warnings.forEach(warn);
       Object.assign(settings, { startColumn: inspection.sampling.startColumn, endColumn: inspection.sampling.endColumn ?? '',
-        timestampFormat: inspection.sampling.timestampFormat, minutes: inspection.sampling.periodMilliseconds / 60000, calendarStep: inspection.sampling.calendarStep ?? '', offset: '' });
+        timestampFormat: inspection.sampling.timestampFormat, minutes: inspection.sampling.periodMilliseconds / 60000,
+        calendarStep: inspection.sampling.step ?? inspection.sampling.calendarStep ?? '', irregular: inspection.sampling.irregular ?? false,
+        origin: inspection.sampling.origin === undefined ? '' : new Date(inspection.sampling.origin).toISOString(),
+        offset: inspection.sampling.timezoneOffsetMinutes === undefined ? '' : String(inspection.sampling.timezoneOffsetMinutes) });
       const assets = csvAssets(item);
       minimum.value = dateValue(assetMetadata(item, assets[0]!.key).start_datetime);
       maximum.value = dateValue(assetMetadata(item, assets.at(-1)!.key).end_datetime);
@@ -188,7 +211,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       timeRange.value = [Date.parse(`${start.value}T00:00:00Z`), Date.parse(`${end.value}T00:00:00Z`) + 86400000];
       cursorTime.value = undefined;
       choose(requested());
-      if (settings.minutes > 0 || settings.calendarStep) await apply();
+      if (settings.irregular || settings.minutes > 0 || settings.calendarStep) await apply();
       else { error.value = 'Data loading blocked: CSV sampling period is not defined. Set the sampling interval in the STAC Browser for this viewer session.'; status.value = 'error'; }
     } catch (cause) {
       if (disposed || current !== featureGeneration) return;

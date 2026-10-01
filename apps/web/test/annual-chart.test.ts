@@ -63,6 +63,8 @@ it('plots signed totals, preserves gaps, and marks the selected year', async () 
   const wrapper = mount(AnnualFluxChart, { props: { series, modelValue: '2024-01-01T00:00:00.000Z' } });
   const bars = wrapper.findAll('.bar');
   expect(bars).toHaveLength(3);
+  expect(Number(bars[1]!.attributes('x'))).toBeCloseTo(Number(bars[0]!.attributes('x')) + Number(bars[0]!.attributes('width')), 12);
+  expect(Number(bars[2]!.attributes('width')) / Number(bars[0]!.attributes('width'))).toBeCloseTo(366 / 365, 12);
   expect(Number(bars[0]!.attributes('y'))).toBe(140);
   expect(Number(bars[1]!.attributes('y'))).toBeLessThan(140);
   expect(wrapper.find('[aria-pressed="true"]').text()).toContain('2024');

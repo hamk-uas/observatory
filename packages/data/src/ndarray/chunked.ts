@@ -7,6 +7,8 @@ export interface DataChunkSource {
     /** Inclusive start and exclusive end, in Unix milliseconds. */
     readonly start: number;
     readonly end: number;
+    /** Data-support envelope, independent of the coordinate/index range. null means not yet known. */
+    readonly coverage?: readonly [number, number] | null;
 }
 
 export interface VariableRelation {
@@ -98,6 +100,7 @@ export class LazyDataCube {
         const hrefs = new Set<string>();
         for (const [index, source] of this.sources.entries()) {
             if (!Number.isFinite(source.start) || !Number.isFinite(source.end) || source.end <= source.start) throw new Error(`Invalid chunk interval: ${source.id}`);
+            if (source.coverage && (!Number.isFinite(source.coverage[0]) || !Number.isFinite(source.coverage[1]) || source.coverage[1] <= source.coverage[0])) throw new Error(`Invalid chunk coverage: ${source.id}`);
             if (ids.has(source.id) || hrefs.has(source.href)) throw new Error(`Duplicate chunk id or href: ${source.id}`);
             if (index && this.sources[index - 1]!.end > source.start) throw new Error(`Overlapping chunks: ${source.id}`);
             ids.add(source.id); hrefs.add(source.href);
@@ -217,7 +220,8 @@ export class LazyDataCube {
         for (const name of request.variables) if (!this.variables.has(name)) throw new Error(`Unknown variable: ${name}`);
         if ((request.start !== undefined && !Number.isFinite(request.start)) || (request.end !== undefined && !Number.isFinite(request.end))
             || (request.start !== undefined && request.end !== undefined && request.end <= request.start)) throw new Error('Invalid requested time interval');
-        const sources = this.sources.filter(source => source.end > (request.start ?? -Infinity) && source.start < (request.end ?? Infinity));
+        const sources = this.sources.filter(source => source.coverage === null
+            || (source.coverage?.[1] ?? source.end) > (request.start ?? -Infinity) && (source.coverage?.[0] ?? source.start) < (request.end ?? Infinity));
         const ready: ChunkLoadEvent[] = [];
         let wake: (() => void) | undefined;
         let next = 0;

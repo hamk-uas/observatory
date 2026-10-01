@@ -9,7 +9,243 @@
 <div class="tsd-page-title">
 <h1>@observatory/data - v0.1.0</h1></div>
 <div class="tsd-panel tsd-typography"><h1 id="observatorydata-at-a-glance" class="tsd-anchor-link">@observatory/data at a glance<a href="#observatorydata-at-a-glance" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h1>
-<p>This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The <a href="modules/ndarray.html"><code>@observatory/data/ndarray</code></a> subpath adds in-memory N-dimensional array loading (NetCDF4) backed by jax-js wasm buffers.</p>
+<p>This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The <a href="modules/ndarray.html"><code>@observatory/data/ndarray</code></a> subpath adds N-dimensional array loading and lazy, time-chunked CSV cubes backed by jax-js-nonconsuming wasm buffers.</p>
+<h2 id="lazy-feature-data" class="tsd-anchor-link">Lazy Feature Data<a href="#lazy-feature-data" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
+<p><code>listFeatureVariables(feature)</code> discovers variables without fetching data. Collection-level
+<code>table:columns</code>, <code>cube:variables</code>, <code>cube:dimensions</code> and <code>item_assets</code> defaults flow to Items
+loaded through <code>DataCollection.itemNodes</code>. Item values override defaults; asset definitions
+and asset-local metadata override feature defaults. Loading an Item directly does not fetch
+its collection automatically: navigate through the collection or supply reviewed metadata.
+Raw STAC documents and extension declarations are never rewritten by this inheritance.</p>
+<p><code>createCSVFeatureCube(feature, options)</code> creates a lazy session. Its <code>sources</code> are sorted,
+non-overlapping, half-open time chunks; monthly chunks can have different sample counts.
+Sampling period and timestamp column/format are explicit decoder settings. Missing timezones
+default to UTC with a warning through <code>onWarning</code> (or <code>console.warn</code> when no callback is supplied).
+The caller must confirm that asset coverage
+starts at the intended sampling-grid origin, or supply an <code>interval</code> override. <code>assetEnd</code>
+distinguishes inclusive sample coverage from an exclusive interval boundary. With inclusive
+coverage, a month ending at 23:59:59 includes the last half-hour slot, not a sample at 23:59:59.</p>
+<p><code>createCSVFeatureCube</code> is <code>planCSVFeatureCube</code> followed by <code>createCSVCube</code>. The plan resolves chunk
+hrefs, coverage and variables from metadata only and is structured-cloneable, so a main thread can
+plan with the array-backend-free <code>@observatory/data/csv</code> entry (which also provides
+<code>readCSVDocument</code> and <code>listFeatureVariables</code>) and a worker can own the jax-js cube.</p>
+<pre><code class="ts"><span class="hl-0">import</span><span class="hl-1"> </span><span class="hl-0">type</span><span class="hl-1"> { </span><span class="hl-2">DataFeature</span><span class="hl-1"> } </span><span class="hl-0">from</span><span class="hl-1"> </span><span class="hl-3">&#39;@observatory/data&#39;</span><span class="hl-1">;</span><br/><span class="hl-0">import</span><span class="hl-1"> { </span><span class="hl-2">resolveS3Href</span><span class="hl-1"> } </span><span class="hl-0">from</span><span class="hl-1"> </span><span class="hl-3">&#39;@observatory/data&#39;</span><span class="hl-1">;</span><br/><span class="hl-0">import</span><span class="hl-1"> {</span><br/><span class="hl-1">	</span><span class="hl-2">createCSVFeatureCube</span><span class="hl-1">,</span><br/><span class="hl-1">	</span><span class="hl-0">type</span><span class="hl-1"> </span><span class="hl-2">CSVFeatureCubeOptions</span><span class="hl-1">,</span><br/><span class="hl-1">	</span><span class="hl-0">type</span><span class="hl-1"> </span><span class="hl-2">LoadedDataChunk</span><span class="hl-1">,</span><br/><span class="hl-1">} </span><span class="hl-0">from</span><span class="hl-1"> </span><span class="hl-3">&#39;@observatory/data/ndarray&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">async</span><span class="hl-1"> </span><span class="hl-4">function</span><span class="hl-1"> </span><span class="hl-5">readSeries</span><span class="hl-1">(</span><br/><span class="hl-1">	</span><span class="hl-2">feature</span><span class="hl-1">: </span><span class="hl-6">DataFeature</span><span class="hl-1">,</span><br/><span class="hl-1">	</span><span class="hl-2">names</span><span class="hl-1">: </span><span class="hl-4">readonly</span><span class="hl-1"> </span><span class="hl-6">string</span><span class="hl-1">[],</span><br/><span class="hl-1">	</span><span class="hl-2">reviewedOptions</span><span class="hl-1">: </span><span class="hl-6">CSVFeatureCubeOptions</span><span class="hl-1">,</span><br/><span class="hl-1">	</span><span class="hl-5">onChunk</span><span class="hl-1">: (</span><span class="hl-2">chunk</span><span class="hl-1">: </span><span class="hl-6">LoadedDataChunk</span><span class="hl-1">) </span><span class="hl-4">=&gt;</span><span class="hl-1"> </span><span class="hl-6">Promise</span><span class="hl-1">&lt;</span><span class="hl-6">void</span><span class="hl-1">&gt;,</span><br/><span class="hl-1">	</span><span class="hl-2">signal</span><span class="hl-1">?: </span><span class="hl-6">AbortSignal</span><span class="hl-1">,</span><br/><span class="hl-1">) {</span><br/><span class="hl-1">	</span><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">cube</span><span class="hl-1"> = </span><span class="hl-5">createCSVFeatureCube</span><span class="hl-1">(</span><span class="hl-2">feature</span><span class="hl-1">, {</span><br/><span class="hl-1">		...</span><span class="hl-2">reviewedOptions</span><span class="hl-1">,</span><br/><span class="hl-1">		</span><span class="hl-5">resolveHref</span><span class="hl-2">:</span><span class="hl-1"> </span><span class="hl-2">href</span><span class="hl-1"> </span><span class="hl-4">=&gt;</span><span class="hl-1"> </span><span class="hl-5">resolveS3Href</span><span class="hl-1">(</span><span class="hl-2">href</span><span class="hl-1">, </span><span class="hl-3">&#39;https://lake.fmi.fi&#39;</span><span class="hl-1">),</span><br/><span class="hl-1">	});</span><br/><span class="hl-1">	</span><span class="hl-0">try</span><span class="hl-1"> {</span><br/><span class="hl-1">		</span><span class="hl-0">for</span><span class="hl-1"> </span><span class="hl-0">await</span><span class="hl-1"> (</span><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">event</span><span class="hl-1"> </span><span class="hl-4">of</span><span class="hl-1"> </span><span class="hl-2">cube</span><span class="hl-1">.</span><span class="hl-5">stream</span><span class="hl-1">({ </span><span class="hl-2">variables:</span><span class="hl-1"> </span><span class="hl-2">names</span><span class="hl-1">, </span><span class="hl-2">signal</span><span class="hl-1"> })) {</span><br/><span class="hl-1">			</span><span class="hl-0">if</span><span class="hl-1"> (</span><span class="hl-2">event</span><span class="hl-1">.</span><span class="hl-2">status</span><span class="hl-1"> === </span><span class="hl-3">&#39;error&#39;</span><span class="hl-1">) </span><span class="hl-0">throw</span><span class="hl-1"> </span><span class="hl-2">event</span><span class="hl-1">.</span><span class="hl-2">error</span><span class="hl-1">;</span><br/><span class="hl-1">			</span><span class="hl-0">await</span><span class="hl-1"> </span><span class="hl-5">onChunk</span><span class="hl-1">(</span><span class="hl-2">event</span><span class="hl-1">.</span><span class="hl-2">chunk</span><span class="hl-1">);</span><br/><span class="hl-1">		}</span><br/><span class="hl-1">	} </span><span class="hl-0">finally</span><span class="hl-1"> {</span><br/><span class="hl-1">		</span><span class="hl-2">cube</span><span class="hl-1">.</span><span class="hl-5">dispose</span><span class="hl-1">();</span><br/><span class="hl-1">	}</span><br/><span class="hl-1">}</span>
+</code><button type="button">Copy</button></pre>
+
+<p>For a verified half-hourly compact timestamp source, settings can be
+<code>{ startColumn: 'TIMESTAMP_START', endColumn: 'TIMESTAMP_END', timestampFormat: 'yyyyMMddHHmm', periodMilliseconds: 1800000 }</code>. The missing offset assumes UTC and emits a warning. Supply
+<code>timezoneOffsetMinutes: 0</code> for confirmed UTC. Fixed offsets are minutes east of UTC; local
+timestamps with DST ambiguities need normalization or a different decoder. Explicit offsets
+in ISO timestamps take precedence; offset-free ISO timestamps use the configured offset or UTC.
+Offset-free asset coverage also assumes UTC with a warning.</p>
+<p><code>readCSVDocument(href, options)</code> exposes a parsed header and rows for column inspection. Pass
+an inspected document via the feature cube's <code>documents</code> map (asset key to document), or supply
+<code>loadDocument</code> to share parsed documents across cube configurations. A custom document loader
+owns its cache and cancellation policy; clear it when the feature session ends. Array creation
+remains lazy even when the document has already been inspected.</p>
+<h3 id="loading-and-ownership" class="tsd-anchor-link">Loading And Ownership<a href="#loading-and-ownership" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul>
+<li><code>readChunk(id, names, signal?)</code> returns the selected arrays and explicitly linked companions.
+<code>chunk.measurements.get(name).related</code> keeps each companion's relationship metadata alongside
+its array. Links come from <code>obs:related</code> or reviewed <code>variables</code> overrides, never suffix guesses.
+Category meanings remain in the cube's variable metadata; quality filtering is not automatic.</li>
+<li>Concurrent readers share one fetch/parse per source and one jax array per requested variable.
+Other numeric columns are not uploaded. The CSV parser handles quoted fields; invalid row widths,
+duplicate headers/timestamps, off-grid samples and invalid numeric values are explicit errors.</li>
+<li>Regular time slots absent from a CSV, empty numeric cells and declared <code>nodata</code>/<code>_FillValue</code>
+values become <code>NaN</code>. A row with no timestamp cannot be placed; it is skipped and counted in
+<code>missing_timestamp_rows</code>. Blank or absent quality values become <code>NaN</code> too, not a valid flag.</li>
+<li><code>stream</code> yields complete chunks in completion order for incremental chart updates. Range filters
+select overlapping chunks; they do not crop arrays. Sort by <code>source.start</code> or time coordinates
+when joining results. Asset failures yield explicit error events and are retryable; they must
+not be confused with missing samples. There is no row-by-row streaming within a file yet.</li>
+<li>Each chunk has a <code>time</code> coordinate in Unix milliseconds. CSV variables have shape <code>[time]</code>:
+point-location spatial dimensions are collapsed, and geometry stays on the source feature.
+Missing entire asset intervals remain manifest gaps; no nonexistent files are synthesized.</li>
+<li>Returned arrays are borrowed from the cube. Do not dispose them individually. Use
+<code>releaseChunk(id)</code> after all consumers release their references to evict a completed month;
+in-flight eviction is rejected and the next access deliberately reloads it. Session caches
+otherwise persist until <code>dispose()</code>, which aborts work and releases arrays and parsed data.</li>
+<li>Cancelling a caller stops that caller's wait/iteration. A chunk still downloading is aborted once
+no caller wants it; a request issued in the same task (for example a replacement time range)
+keeps it alive. Completed chunks stay cached. Dispose the session to cancel all work.
+<code>stream</code> refills freed slots as chunks complete rather than when the consumer pulls. Default
+concurrency is unlimited: every chunk in range is requested at once and the fetch implementation
+queues them. On HTTP/2 hosts this splits bandwidth across all months, so pass a bound when the
+first months must appear quickly on slow links. Adapters that perform additional requests while
+materializing variables must bound those requests themselves.</li>
+<li>CSV limits default to 32 MiB per file and one million samples per chunk. Override deliberately.
+The parser runs on the calling thread and supports numeric variables on UTC/fixed-offset calendar grids
+or explicitly irregular timestamps. Categorical measurement strings require another adapter.
+Missing data roles, headers or coverage produce errors.</li>
+</ul>
+<h3 id="shared-utc-sampling-and-aggregation" class="tsd-anchor-link">Shared UTC Sampling And Aggregation<a href="#shared-utc-sampling-and-aggregation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<p><a href="modules/temporal.html"><code>@observatory/data/temporal</code></a> is backend-free and works in
+Node.js, browser main threads and workers. Its time axis keeps exact Unix-millisecond
+timestamps, optional nominal coordinates and half-open integration bounds separate.</p>
+<ul>
+<li><code>TimeSampling</code> has an <code>origin</code> (Unix milliseconds), ISO <code>step</code>, optional
+<code>timezoneOffsetMinutes</code> (fixed minutes east of UTC, -840 through 840) and
+<code>toleranceMilliseconds</code>. Seconds through years and integer multiples, including
+months, are supported; milliseconds use fractional seconds. Month origins require
+day 1-28 in that calendar; yearly origins cannot be February 29 in that calendar.
+Weeks are unsupported.</li>
+<li><code>parseUTC</code> requires RFC 3339 with a known offset and at most millisecond precision.
+It rejects impossible dates and leap-second timestamps rather than normalizing them.</li>
+<li><code>sampleTime</code>/<code>sampleIndex</code>/<code>floorSampleIndex</code> use calendar arithmetic for months and
+years in the declared fixed-offset calendar, retaining the origin's phase even
+before the origin. Days/hours are elapsed durations, never machine-local
+timezone or DST.</li>
+<li><code>createTimeAxis</code> retains observations alongside a nominal grid; explicit
+tolerances must be less than half a step and no two observations can occupy one
+nominal slot. Integration can be sample/nominal-relative calendar offsets or
+explicit bounds. <code>cellBounds</code> retains native coordinate cells separately;
+<code>cellMethod: 'point'</code> keeps a variable instantaneous even on bounded coordinates.
+Overlapping observations are accepted; aggregation enforces its own partition
+requirement.</li>
+<li><code>integration: 'instantaneous'</code> explicitly declares non-integrated samples and
+is preserved on time axes and decoded coordinates. It is distinct from omitted,
+unknown integration semantics and cannot coexist with integration bounds.
+CSV sampling options accept the same value; STAC declares it as
+<code>&quot;obs:integration&quot;: &quot;instantaneous&quot;</code> on a variable/Table column, or as a
+temporal-dimension default. Even yearly
+shorthand samples then remain point/line data, not annual integration bars.</li>
+<li><code>regularTimeAxis</code> builds calendar bins; <code>alignTimeAxes</code> returns matching nominal
+or integration-cell indices, with <code>-1</code> for unmatched coordinates.</li>
+<li><code>aggregateTime</code> accepts scalar values or time-major raster buffers (<code>width</code> =
+cells per timestamp). Interval means are duration-weighted; sums treat inputs as
+totals; integrals treat inputs as rates per second. Points support sample means
+and sums only. Missing values are <code>NaN</code>; incomplete interval coverage defaults to
+<code>NaN</code> unless <code>partial: 'allow'</code> is selected. Results always include counts and
+coverage fractions (coverage is <code>NaN</code> for points), plus <code>aggregation</code> sufficient
+statistics. Reaggregation requires <code>sourceAggregation: first.aggregation</code>;
+derived axes reject attempts to silently drop the statistics. Methods and
+weights are preserved, and derived bins cannot be split without raw observations.</li>
+<li>Splitting totals needs <code>splitTotals: 'proportional'</code>, explicitly assuming uniform
+within-cell distribution. No interpolation, quality filtering or unit conversion
+is implied. The ndarray adapter <code>aggregateTimeArray</code> preserves spatial dimension
+order, non-temporal CF cell methods and per-variable sufficient statistics.
+Initial rate integration requires an explicit output unit; later reaggregation
+sums the accumulated integrals rather than multiplying by seconds again.</li>
+</ul>
+<pre><code class="ts"><span class="hl-0">import</span><span class="hl-1"> { </span><span class="hl-2">aggregateTime</span><span class="hl-1">, </span><span class="hl-2">parseUTC</span><span class="hl-1">, </span><span class="hl-2">regularTimeAxis</span><span class="hl-1"> } </span><span class="hl-0">from</span><span class="hl-1"> </span><span class="hl-3">&#39;@observatory/data/temporal&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">origin</span><span class="hl-1"> = </span><span class="hl-5">parseUTC</span><span class="hl-1">(</span><span class="hl-3">&#39;2020-01-01T00:00:00Z&#39;</span><span class="hl-1">);</span><br/><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">monthly</span><span class="hl-1"> = </span><span class="hl-5">regularTimeAxis</span><span class="hl-1">({ </span><span class="hl-2">origin</span><span class="hl-1">, </span><span class="hl-2">step:</span><span class="hl-1"> </span><span class="hl-3">&#39;P1M&#39;</span><span class="hl-1"> }, </span><span class="hl-8">12</span><span class="hl-1">);</span><br/><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">yearly</span><span class="hl-1"> = </span><span class="hl-5">regularTimeAxis</span><span class="hl-1">({ </span><span class="hl-2">origin</span><span class="hl-1">, </span><span class="hl-2">step:</span><span class="hl-1"> </span><span class="hl-3">&#39;P1Y&#39;</span><span class="hl-1"> }, </span><span class="hl-8">1</span><span class="hl-1">);</span><br/><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">result</span><span class="hl-1"> = </span><span class="hl-5">aggregateTime</span><span class="hl-1">(</span><span class="hl-4">new</span><span class="hl-1"> </span><span class="hl-5">Float64Array</span><span class="hl-1">(</span><span class="hl-8">12</span><span class="hl-1">).</span><span class="hl-5">fill</span><span class="hl-1">(</span><span class="hl-8">1</span><span class="hl-1">), </span><span class="hl-2">monthly</span><span class="hl-1">, </span><span class="hl-2">yearly</span><span class="hl-1">, {</span><br/><span class="hl-1">  </span><span class="hl-2">method:</span><span class="hl-1"> </span><span class="hl-3">&#39;integral&#39;</span><span class="hl-1">,</span><br/><span class="hl-1">});</span><br/><span class="hl-9">// result.values[0] === 366 * 86400; coverage[0] === 1.</span>
+</code><button type="button">Copy</button></pre>
+
+<p>CSV options now accept <code>step</code>, <code>origin</code>, <code>timezoneOffsetMinutes</code>, <code>integration</code>, <code>boundsColumns</code>,
+<code>toleranceMilliseconds</code> and <code>irregular: true</code>. <code>calendarStep</code> and
+<code>periodMilliseconds</code> remain compatible aliases. <code>yyyy</code>/<code>yyyy-MM</code> labels expand
+to the grid phase, not necessarily midnight. Irregular rows remain irregular;
+uniform gaps are still padded with <code>NaN</code>. Per-row bounds must actually exist:
+use offsets to define integration cells for unobserved uniform slots.
+Do not configure an interval-end column or bounds columns for explicitly
+instantaneous observations. Point-sample mean/sum aggregation works normally;
+rate integration still fails without an explicit integration model.
+Decoded coordinates publish <code>sampling_step</code> from any supported input alias;
+month/year grids additionally expose <code>sampling_calendar_step</code>, never a fictitious
+<code>sampling_period_ms: 0</code>. Positive provider alignment tolerance requires
+<code>obs:nominal_step</code> with actual Datacube <code>step: null</code>.</p>
+<p>CSV variables can override dimension integration defaults using their metadata.
+<code>DataChunkSource.start/end</code> remain coordinate/index bounds; optional <code>coverage</code>
+is a support envelope used for loading. <code>coverage: null</code> means not yet known
+(for example per-row bounds) and causes conservative loading rather than skipped
+data. A sample's timestamp can lie outside the requested range while its
+integration support still intersects it.</p>
+<p>Providers set <code>obs:timezone_offset</code> on the Datacube temporal dimension to supply
+<code>timezoneOffsetMinutes</code> for both label decoding and calendar stepping.
+Timezone-free compact/year/month/ISO labels and CSV bounds use that offset.
+Embedded timestamp offsets remain authoritative and are never applied twice.
+STAC coverage and native CF coordinate decoding are unaffected. For example:</p>
+<pre><code class="ts"><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">localMonths</span><span class="hl-1"> = </span><span class="hl-5">regularTimeAxis</span><span class="hl-1">({</span><br/><span class="hl-1">  </span><span class="hl-2">origin:</span><span class="hl-1"> </span><span class="hl-5">parseUTC</span><span class="hl-1">(</span><span class="hl-3">&#39;2020-01-01T00:00:00+02:00&#39;</span><span class="hl-1">),</span><br/><span class="hl-1">  </span><span class="hl-2">step:</span><span class="hl-1"> </span><span class="hl-3">&#39;P1M&#39;</span><span class="hl-1">,</span><br/><span class="hl-1">  </span><span class="hl-2">timezoneOffsetMinutes:</span><span class="hl-1"> </span><span class="hl-8">120</span><span class="hl-1">,</span><br/><span class="hl-1">}, </span><span class="hl-8">3</span><span class="hl-1">);</span><br/><span class="hl-9">// UTC values: Dec 31 22:00, Jan 31 22:00, Feb 29 22:00.</span>
+</code><button type="button">Copy</button></pre>
+
+<p><code>offsetTime(instant, offsets, timezoneOffsetMinutes)</code> uses the same calendar.
+<code>createTimeAxis</code> inherits it from sampling or accepts <code>timezoneOffsetMinutes</code>
+directly for irregular samples with integration offsets; conflicting declarations
+are errors. Decoded coordinates and derived axes retain the offset as calendar
+context, but their numeric instants and bounds remain UTC-normalized.</p>
+<p><code>readTemporalMetadata</code> reads Datacube dimension defaults;
+<code>readVariableTemporalMetadata</code> resolves per-variable overrides and CF methods,
+with CF point overriding inherited interval defaults. These use the Observatory additions
+documented in the <a href="https://sklvarjo.github.io/observatory-stac-extension/">development extension</a>.
+The viewer consumes these fields; caller-supplied decoder settings remain explicit
+for library users. NetCDF loaders retain native CF cells as UTC milliseconds on
+the coordinate's <code>cellBounds</code>, including correctly sliced lazy chunks. Each
+variable's coordinate additionally has effective <code>bounds</code> only when integration
+semantics establish them. Dataset-level coordinates remain shared cell geometry.
+Raster frames expose the selected variable's effective <code>timeAxis</code>; an asset's
+<code>timeAxis</code> describes coordinate cells, not every variable's integration.</p>
+<p><strong>Time-scale limitation:</strong> this is Gregorian fixed-offset calendar arithmetic on Unix time, not a
+leap-aware SI-second clock. Leap days work; <code>:60</code>, microseconds, non-Gregorian
+calendars and CF leap-aware calendars are explicitly rejected. Integrations across
+leap seconds are not SI-second-exact. No leap smear or unknown local timezone is
+silently introduced.</p>
+<h3 id="metadata-and-viewer" class="tsd-anchor-link">Metadata And Viewer<a href="#metadata-and-viewer" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<p>The <code>sampling-metadata</code> STAC scan rule recommends Datacube temporal <code>extent</code> and ISO-duration
+<code>step</code> (<code>PT30M</code> for confirmed half-hourly data), with explicit timestamp encoding, timezone and
+interval-label semantics. Free-text descriptions are not executable configuration;
+machine-readable Observatory temporal fields can now supply those missing semantics.</p>
+<p>The downloaded January Hyytiälä CSV has <code>TIMESTAMP_START</code>, <code>TIMESTAMP_END</code>, <code>NEE</code> and <code>NEE_QC</code>,
+among other fields; its headers differ from the collection's advertised column set. The engine
+does not silently alias them. Use reviewed variable overrides until the provider metadata matches
+the file. A mechanical check loaded 1,488 samples and shared NEE/NEE_QC arrays from one read;
+it does not establish the timezone or the scientific meaning of the quality codes.</p>
+<p><code>LazyDataCube</code> and <code>ChunkDecoder</code> are format-independent temporal chunk APIs. The spatial NetCDF
+session described below returns the same labelled arrays while retaining native chunk shapes.
+Existing eager NetCDF/GeoTIFF loaders remain available. Zarr has a store layer (below) but no labelled-array session yet.
+The demo's <code>/viewer/</code> route plans each CSV feature on the main
+thread and streams it in a module worker (<code>@observatory/map-viewer</code> series engine), which keeps
+the jax-js cube and renders SVG chart markup as months arrive, in the
+same draggable overlay layout as the national carbon-balance view. The STAC Browser offers
+inherited-variable checkboxes and an explicit CSV-column verification action. Verification
+and loading share parsed data. Direct viewer links reload collection metadata when linked.</p>
+<p>The generic viewer now lives in the reusable <code>@observatory/map-viewer</code> package; the demo route
+is a thin navigation/locale adapter. It supports CSV charts and NetCDF4 rasters; Zarr is not connected.
+Charts share their current range and cursor. The collapsible dual-handle timeline spans all asset
+coverage and updates the view live; keyboard dates use locale formatting and calendar validation.
+Sampling settings, inclusive/exclusive coverage and explicit quality-column associations are
+editable. When a Datacube step is absent, the UI can propose the first row's start/end interval
+with a warning; every decoded row must agree. Without a usable interval it requires user input.
+The default range is the first three months. Date ranges, variable selections and retries share
+the active cube; changing sampling/quality settings rebuilds arrays but reuses parsed documents.
+Leaving the viewer disposes arrays and releases its document cache. Quality codes remain raw:
+no quality filtering or scientific interpretation is silently applied. CSV downloads contain
+loaded samples, not an assertion that the selected period is complete.</p>
+<h3 id="zarr-stores" class="tsd-anchor-link">Zarr stores<a href="#zarr-stores" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<p><code>@observatory/data/zarr</code> opens Zarr v3 stores over HTTP with <a href="https://github.com/manzt/zarrita.js">zarrita</a>; it has
+no jax dependency, so renderers can use it directly. <code>openZarrStore(url, options)</code> reads the root <code>zarr.json</code> once and
+uses its consolidated metadata, so opening groups and arrays needs no further requests; Zarr v2 metadata is not
+probed. <code>group(path)</code> and <code>array(path)</code> are cached per store, so concurrent readers share one array and its shard
+index cache. <code>array.getChunk(coords)</code> reads one native chunk (the inner chunk of a sharded array) as <code>{ data, shape, stride }</code>; chunks missing from a shard come back filled with the array's <code>fill_value</code>.</p>
+<p>Each store has a bounded byte cache (default 96 responses, 24 MiB; <code>cache: false</code> disables it) that shares concurrent
+downloads of the same object or range and does not keep failures. Shared downloads ignore the callers' abort signals.
+<code>options.fetch</code> replaces the fetch implementation, e.g. for signed URLs.</p>
+<p>Sharded arrays whose index is at the start of the shard (<code>index_location: &quot;start&quot;</code>) are read with ordinary range
+requests, which Azure Blob Storage needs because it ignores suffix ranges; this relies on the workspace's zarrita patch
+(<code>patches/README.md</code>). zstd chunks of fixed-size data types are decoded with zstddec, which is much smaller than
+zarrita's default numcodecs build; other cases, and encoding, fall back to the numcodecs codec.</p>
+<p><code>readZarrMultiscales(store, path?)</code> reads a pyramid described by the
+<a href="https://github.com/zarr-conventions">zarr-conventions</a> <code>multiscales</code>, <code>proj</code> and <code>spatial</code> attributes and returns
+<code>proj:code</code>, <code>spatial:dimensions</code> and each level's group path, <code>spatial:transform</code> and <code>spatial:shape</code>, from coarsest
+to finest. A lazy <code>openZarr</code> session returning labelled jax arrays, like <code>openNetCDF</code> below, can build on this layer.</p>
+<h3 id="lazy-netcdf4" class="tsd-anchor-link">Lazy NetCDF4<a href="#lazy-netcdf4" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<p><code>openNetCDF(source, options)</code> opens a NetCDF4/HDF5 session without materializing raster variables.
+<code>variables</code> exposes names, dimensions, shapes, attributes and native <code>chunks</code>; <code>coords</code> contains
+coordinate vectors. <code>readChunk(name, chunkIndices, signal?)</code> reads an aligned hyperslab, returns
+<code>{ origin, data }</code>, maps CF fill values to NaN, and applies packing. <code>data</code> is a labelled jax-backed
+array owned by the caller: dispose it after use. Partial edge chunks retain their actual shape.
+Native HDF5 chunk dimensions are preserved; contiguous files use one time cell and up to 256
+cells on other axes. Ambiguous dimension identities are rejected by the lazy reader.</p>
+<p>With <code>rangeRequests: true</code>, URL access runs in a browser worker using a bounded HTTP byte cache.
+It cancels an initial GET after reading Content-Length, then requires exact HTTP 206 block reads.
+There is no silent whole-file fallback. Disposing closes the HDF5 handle and unlinks its file;
+the viewer terminates the worker to cancel synchronous range reads. Without this option, a URL
+or supplied bytes use an in-memory file, suitable for Node with injected <code>h5wasm/node</code> and
+<code>scratchDir</code>. The existing <code>loadNetCDF</code> remains the eager API.</p>
+<p>The generic viewer caches jax chunks in its worker and draws chunk-aligned OpenLayers tiles,
+retaining reprojected tiles while panning/zooming. It inspects NetCDF metadata only when STAC's
+effective variable map is unusable, exposes a session-only asset metadata rewrite with visible
+warnings and JSON diffs, and never changes the published raw STAC. HOUR/YEAR selections are
+separate. No automatic spatial reduction or annual Finland-area series is performed.</p>
 <h2 id="functions" class="tsd-anchor-link">Functions<a href="#functions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
 	<dt style="margin:0;"><a href="functions/index.buildDataFrom.html"><code>buildDataFrom</code></a></dt><dd style="margin:0;">Loads a STAC document and wraps it in the lazy data hierarchy used by the web app.</dd>
@@ -33,7 +269,7 @@
 	<dt style="margin:0;"><a href="classes/index.DataCollection.html"><code>DataCollection</code></a></dt><dd style="margin:0;">A loaded STAC collection with lazy child and item navigation.</dd>
 	<dt style="margin:0;"><a href="classes/index.DataComponent.html"><code>DataComponent</code></a></dt><dd style="margin:0;">Base wrapper for loaded data hierarchy nodes.</dd>
 	<dt style="margin:0;"><a href="classes/index.DataFeature.html"><code>DataFeature</code></a></dt><dd style="margin:0;">A loaded STAC feature with inherited metadata and filtered data assets.</dd>
-	<dt style="margin:0;"><a href="classes/index.DataItemNode.html"><code>DataItemNode</code></a></dt><dd style="margin:0;">Lazy navigation node for a single STAC item link.</dd>
+	<dt style="margin:0;"><a href="classes/index.DataItemNode.html"><code>DataItemNode</code></a></dt><dd style="margin:0;">Lazy navigation node for a single STAC item link; <code>local()</code>/<code>synthetic()</code> wrap out-of-STAC files and computed products with cached array data.</dd>
 	<dt style="margin:0;"><a href="classes/index.STACCatalog.html"><code>STACCatalog</code></a></dt><dd style="margin:0;">A top-level STAC Catalog that groups collections or other catalogs.</dd>
 	<dt style="margin:0;"><a href="classes/index.STACCatalogLike.html"><code>STACCatalogLike</code></a></dt><dd style="margin:0;">Abstract base for STAC components that carry a links array.</dd>
 	<dt style="margin:0;"><a href="classes/index.STACCollection.html"><code>STACCollection</code></a></dt><dd style="margin:0;">A pure STAC Collection, typically grouping related features under shared metadata.</dd>
@@ -56,6 +292,11 @@
 <h2 id="n-dimensional-arrays-" class="tsd-anchor-link">N-dimensional arrays (<code>@observatory/data/ndarray</code>)<a href="#n-dimensional-arrays-" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
 	<dt style="margin:0;"><a href="functions/ndarray.loadNetCDF.html"><code>loadNetCDF</code></a></dt><dd style="margin:0;">Decodes a NetCDF4 (HDF5) file from bytes or a URL into an <code>NdDataset</code> of labelled arrays.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.loadGeoTIFF.html"><code>loadGeoTIFF</code></a></dt><dd style="margin:0;">Decodes a single-band GeoTIFF into an <code>NdDataset</code> with cell-centre coordinates.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.createDataArray.html"><code>createDataArray</code></a></dt><dd style="margin:0;">Uploads a typed array to the backend as a labelled array; <code>createDataset</code> groups arrays.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.alignGrid.html"><code>alignGrid</code></a></dt><dd style="margin:0;">Re-orients one grid to broadcast against another by comparing coordinates.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.co2MassRaster.html"><code>co2MassRaster</code></a></dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using a cell-area grid.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.sumMasked.html"><code>sumMasked</code></a></dt><dd style="margin:0;">Multiplies by a mask and sums over its dimensions, treating NaN as 0.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.gridGeometry.html"><code>gridGeometry</code></a></dt><dd style="margin:0;">Derives the cell-edge extent and row order of a 2-D array from its coordinate variables.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.selectDisplayVariable.html"><code>selectDisplayVariable</code></a></dt><dd style="margin:0;">Picks the first variable with exactly two non-trivial dimensions.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.ensureArrayBackend.html"><code>ensureArrayBackend</code></a></dt><dd style="margin:0;">Initialises the jax-js wasm device once.</dd>
@@ -78,6 +319,14 @@
 <h3>On This Page</h3></summary>
 <div class="tsd-accordion-details"><a href="#observatorydata-at-a-glance"><span>@observatory/data at a glance</span></a>
 <ul>
+<li><a href="#lazy-feature-data"><span>Lazy <wbr/>Feature <wbr/>Data</span></a></li>
+<li>
+<ul>
+<li><a href="#loading-and-ownership"><span>Loading <wbr/>And <wbr/>Ownership</span></a></li>
+<li><a href="#shared-utc-sampling-and-aggregation"><span>Shared <wbr/>UTC <wbr/>Sampling <wbr/>And <wbr/>Aggregation</span></a></li>
+<li><a href="#metadata-and-viewer"><span>Metadata <wbr/>And <wbr/>Viewer</span></a></li>
+<li><a href="#zarr-stores"><span>Zarr stores</span></a></li>
+<li><a href="#lazy-netcdf4"><span>Lazy <wbr/>Net<wbr/>CDF4</span></a></li></ul></li>
 <li><a href="#functions"><span>Functions</span></a></li>
 <li><a href="#classes"><span>Classes</span></a></li>
 <li><a href="#interfaces"><span>Interfaces</span></a></li>

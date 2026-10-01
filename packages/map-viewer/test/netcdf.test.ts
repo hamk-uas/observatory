@@ -29,6 +29,116 @@ const info: NetCDFInfo = {
 };
 
 describe('NetCDF metadata compatibility', () => {
+  it('does not merge independent raster assets merely because their cadence matches', async () => {
+    const make = (name: string) => ({ href: `${name}.nc`, type: 'application/netcdf', roles: ['data'],
+      start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z',
+      'cube:dimensions': { time: { type: 'temporal', step: 'PT1H', extent: ['2020-01-01T00:00:00Z', '2020-01-01T01:00:00Z'] } },
+      'cube:variables': { [name]: { type: 'data', dimensions: ['time', 'lat', 'lon'] } } });
+    const feature = new DataFeature(new STACFeature({ id: 'independent', sourceHref: 'https://example.org/independent.json', properties: {},
+      assets: { temperature: make('temperature'), humidity: make('humidity') } }));
+    const client = { open: vi.fn(async (href: string) => ({ ...info, variables: [{ ...info.variables[0]!, name: href.includes('humidity') ? 'humidity' : 'temperature' }] })),
+      chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    expect(source.groups).toHaveLength(2);
+    expect(source.variables.map(variable => variable.name)).toEqual(['temperature::temperature', 'humidity::humidity']);
+    const frame = await source.frame('humidity::humidity', Date.UTC(2020, 0, 1));
+    expect(frame?.variable.name).toBe('humidity');
+  });
+
+  it('rejects incompatible native grids inside an explicit legacy partition group', async () => {
+    const metadata = cubeMetadata(info);
+    const feature = new DataFeature(new STACFeature({ id: 'partition-grid', sourceHref: 'https://example.org/grid.json', properties: {}, assets: Object.fromEntries([2020, 2021].map(year => [
+      `${year}-hourly`, { href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], ...metadata,
+        start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-01-01T01:59:59Z` },
+    ])) }));
+    const client = { open: vi.fn(async (href: string): Promise<NetCDFInfo> => href.includes('2021') ? { ...info, coords: info.coords.map(coord => coord.name === 'lon'
+      ? { ...coord, values: new Float64Array([30, 31]) } : coord.name === 'time' ? { ...coord, attrs: { ...coord.attrs, units: 'hours since 2021-01-01' } } : coord) } : info),
+      chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    await source.frame('hourly::flux', Date.UTC(2020, 0, 1));
+    await expect(source.frame('hourly::flux', Date.UTC(2021, 0, 1))).rejects.toThrow(/incompatible grids/);
+  });
+
+  it('selects raster integration support before its end label and keeps CF point variables independent', async () => {
+    const begin = Date.UTC(2020, 0, 1);
+    const native: NetCDFInfo = { ...info,
+      coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: new Float64Array([1, 2]),
+        cellBounds: { start: new Float64Array([begin, begin + 3600000]), end: new Float64Array([begin + 3600000, begin + 7200000]) } } : coord),
+      variables: ['point', 'mean'].map(name => ({ ...info.variables[0]!, name, attrs: { units: 'K', cell_methods: `time: ${name}` } })) };
+    const feature = new DataFeature(new STACFeature({ id: 'mixed', sourceHref: 'https://example.org/mixed.json', properties: {}, assets: {
+      data: { href: 'mixed.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T01:00:00Z', end_datetime: '2020-01-01T02:00:00Z',
+        'cube:dimensions': { time: { type: 'temporal', step: 'PT1H', extent: ['2020-01-01T01:00:00Z', '2020-01-01T02:00:00Z'], 'obs:integration': { start: { hours: -1 }, end: {} } } },
+        'cube:variables': Object.fromEntries(['point', 'mean'].map(name => [name, { type: 'data', dimensions: ['time', 'lat', 'lon'] }])) },
+    } }));
+    const client = { open: vi.fn(async () => native), chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    expect((await source.frame('data::mean', begin + 1800000))?.timeIndex).toBe(0);
+    expect(await source.frame('data::point', begin + 1800000)).toBeUndefined();
+    const point = await source.frame('data::point', begin + 3600000);
+    expect(point?.timeAxis?.integration).toBe('instantaneous');
+    expect(point?.timeAxis?.bounds).toBeUndefined();
+    expect(point?.timeAxis?.cellBounds).toBeDefined();
+  });
+  it('uses producer fixed-offset monthly sampling and integration without shifting decoded CF timestamps twice', async () => {
+    const expected = ['2019-12-31T22:00:00Z', '2020-01-31T22:00:00Z', '2020-02-29T22:00:00Z'].map(Date.parse);
+    const native: NetCDFInfo = { coords: info.coords.map(coord => coord.name === 'time'
+      ? { ...coord, values: new Float64Array([0, 744, 1440]), attrs: { units: 'hours since 2020-01-01 00:00:00+02:00', calendar: 'proleptic_gregorian' } } : coord),
+      variables: [{ ...info.variables[0]!, shape: [3, 2, 2] }] };
+    const feature = new DataFeature(new STACFeature({ id: 'local-months', sourceHref: 'https://example.org/months.json', properties: {}, assets: {
+      data: { href: 'months.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00+02:00', end_datetime: '2020-03-31T23:59:59+02:00',
+        'cube:variables': { flux: { type: 'data', dimensions: ['time', 'lat', 'lon'] } },
+        'cube:dimensions': { time: { type: 'temporal', extent: [new Date(expected[0]!).toISOString(), new Date(expected[2]!).toISOString()], step: 'P1M',
+          'obs:origin': '2020-01-01T00:00:00+02:00', 'obs:timezone_offset': 120, 'obs:integration': { start: {}, end: { months: 1 } } } } },
+    } }));
+    const client = { open: vi.fn(async () => native), chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    const frame = await source.frame(source.variables[0]!.name, expected[1]!);
+    expect(frame?.times).toEqual(expected);
+    expect(frame?.timeIndex).toBe(1);
+    expect(frame?.asset.timeAxis?.timezoneOffsetMinutes).toBe(120);
+    expect(Array.from(frame!.timeAxis!.bounds!.end)).toEqual([...expected.slice(1), Date.parse('2020-03-31T22:00:00Z')]);
+  });
+  it('preserves instantaneous raster metadata alongside shared native coordinate cells', async () => {
+    const metadata = cubeMetadata(info);
+    metadata['cube:dimensions'].time = { type: 'temporal', extent: ['2020-01-01T00:00:00Z', '2020-01-01T01:00:00Z'], step: 'PT1H', 'obs:integration': 'instantaneous' };
+    const feature = new DataFeature(new STACFeature({ id: 'points', sourceHref: 'https://example.org/points.json', properties: {}, assets: {
+      data: { href: 'points.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z', ...metadata },
+    } }));
+    for (const bounded of [false, true]) {
+      const native: NetCDFInfo = { ...info, coords: info.coords.map(coord => coord.name === 'time' && bounded
+        ? { ...coord, cellBounds: { start: new Float64Array([Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 1, 1)]), end: new Float64Array([Date.UTC(2020, 0, 1, 1), Date.UTC(2020, 0, 1, 2)]) } } : coord) };
+      const client = { open: vi.fn(async () => native), chunk: vi.fn(), dispose: vi.fn() };
+      const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+      const asset = source.groups[0]!.assets[0]!;
+      const frame = await source.frame(source.variables[0]!.name, Date.UTC(2020, 0, 1));
+      expect(frame?.timeAxis?.integration).toBe('instantaneous');
+      expect(frame?.timeAxis?.bounds).toBeUndefined();
+      expect(!!asset.timeAxis?.cellBounds).toBe(bounded);
+    }
+  });
+  it.each(['origin', 'instantaneous'] as const)('retains annual timestamps with explicit %s metadata instead of snapping to New Year midnight', async declaration => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const instant = Date.UTC(2020, 0, 1, 0, 40);
+    const native: NetCDFInfo = { coords: info.coords.map(coord => coord.name === 'time'
+      ? { ...coord, values: new Float64Array([2400]), attrs: { units: 'seconds since 2020-01-01', calendar: 'proleptic_gregorian' } } : coord),
+      variables: [{ ...info.variables[0]!, shape: [1, 2, 2] }] };
+    const metadata = cubeMetadata(native);
+    metadata['cube:dimensions'].time = { type: 'temporal', extent: [new Date(instant).toISOString(), new Date(instant).toISOString()], step: 'P1Y',
+      ...(declaration === 'origin' ? { 'obs:origin': new Date(instant).toISOString() } : { 'obs:integration': 'instantaneous' }) };
+    const feature = new DataFeature(new STACFeature({ id: 'phase', sourceHref: 'https://example.org/phase.json', properties: {}, assets: {
+      '2020-yearly': { href: '2020.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z', ...metadata },
+    } }));
+    const client = { open: vi.fn(async () => native), chunk: vi.fn(async () => ({ values: new Float64Array([1, 2, 3, 4]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() };
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
+    const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: [{ id: 'b', featureId: 'a', variable: 'yearly::flux' }], source }, global: { stubs: { CatalogMap: true } } });
+    try {
+      await vi.waitFor(() => expect(wrapper.find('.map-time-label').text()).toContain('00:40:00 UTC'));
+      expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(instant));
+    } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
+  });
   it.each([
     { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.00001 },
     { id: 'other', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.0000011 },

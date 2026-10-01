@@ -6,6 +6,7 @@ import { createNumberFormatter } from '@observatory/map-viewer/number-format';
 import { useClampedText } from '../clamped-text';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 import type { AnnualSeriesState } from '../viewer/useAnnualCO2Series';
+import { createTimeAxis, parseUTC } from '@observatory/data/temporal';
 
 const props = defineProps<{ series: AnnualSeriesState; description?: string }>();
 const selectedDate = defineModel<string>({ required: true });
@@ -29,10 +30,18 @@ const limit = computed(() => {
   const step = 10 ** Math.floor(Math.log10(maximum));
   return Math.ceil(maximum / step) * step;
 });
-const points = computed(() => props.series.years.map((year, index) => ({
-  year, value: props.series.values[index],
-  x: 64 + (index + 0.5) * 616 / Math.max(1, props.series.years.length),
-})));
+const points = computed(() => {
+  const axis = createTimeAxis(props.series.years.map(year => parseUTC(`${String(year).padStart(4, '0')}-01-01T00:00:00Z`)),
+    { integration: { start: {}, end: { years: 1 } } });
+  const bounds = axis.bounds!;
+  const start = bounds.start[0] ?? 0;
+  const span = (bounds.end.at(-1) ?? 1) - start;
+  return props.series.years.map((year, index) => {
+    const left = 64 + (bounds.start[index]! - start) / span * 616;
+    const right = 64 + (bounds.end[index]! - start) / span * 616;
+    return { year, value: props.series.values[index], left, width: right - left, x: (left + right) / 2 };
+  });
+});
 const active = computed(() => points.value.find(point => point.year === (hovered.value ?? selectedYear.value)));
 const format = (value: number | undefined) => Number.isFinite(value) ? formatter.format(value!) : messages.chart.missing;
 const ordinate = (value: number) => 140 - value / limit.value * 110;
@@ -69,8 +78,8 @@ function navigate(event: KeyboardEvent, index: number) {
             @click="select(point.year)" @keydown.enter.prevent="select(point.year)" @keydown.space.prevent="select(point.year)"
             @keydown="navigate($event, index)" @pointerenter="hovered = point.year" @focus="hovered = point.year" @blur="hovered = undefined">
             <title>{{ point.year }}: {{ format(point.value) }} Mt CO₂/a</title>
-            <rect class="hit-area" :x="point.x - 616 / Math.max(1, points.length) / 2" y="12" :width="616 / Math.max(1, points.length)" height="278" />
-            <rect v-if="Number.isFinite(point.value)" :x="point.x - 16" :y="Math.min(140, ordinate(point.value!))" width="32" :height="Math.max(1, Math.abs(ordinate(point.value!) - 140))" :fill="point.value! < 0 ? '#2166ac' : '#b2182b'" class="bar" />
+            <rect class="hit-area" :x="point.left" y="12" :width="point.width" height="278" />
+            <rect v-if="Number.isFinite(point.value)" :x="point.left" :y="Math.min(140, ordinate(point.value!))" :width="point.width" :height="Math.max(1, Math.abs(ordinate(point.value!) - 140))" :fill="point.value! < 0 ? '#2166ac' : '#b2182b'" class="bar" />
             <text v-else :x="point.x" y="144" text-anchor="middle">–</text>
             <text :x="point.x" y="278" text-anchor="middle" class="year-label" :class="{ alternate: index % 2 === 1 && index !== points.length - 1 }">{{ point.year }}</text>
             <circle v-if="point.year === selectedYear" :cx="point.x" cy="289" r="3" />
