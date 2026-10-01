@@ -17,7 +17,7 @@ import { getUid } from 'ol/util';
 import type { FrameState } from 'ol/Map';
 import { cubeMetadata, inspectNetCDFFeature, nearestTimeIndex, netCDFTimes, rasterAxes, validCubeVariables } from '../src/viewer/netcdf-source';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
-import { createRasterProbe, createRasterTileQueue, rasterLayout, rasterTilePixels, rasterVariableLabel } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterTileQueue, rasterLayout, rasterTilePixels, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
 import type { NetCDFFrame } from '../src/viewer/netcdf-source';
 
 const info: NetCDFInfo = {
@@ -115,6 +115,44 @@ describe('NetCDF metadata compatibility', () => {
       expect(frame?.timeAxis?.bounds).toBeUndefined();
       expect(!!asset.timeAxis?.cellBounds).toBe(bounded);
     }
+  });
+  it('renders annual frames and their legend from nominal year dots despite offset native bounds', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const native = (year: number): NetCDFInfo => ({ coords: info.coords.map(coord => coord.name === 'time'
+      ? { ...coord, values: new Float64Array([182.5 * 86400 + 600]), attrs: { units: `seconds since ${year}-01-01` },
+        cellBounds: { start: new Float64Array([Date.UTC(year, 0, 1, 0, 40)]), end: new Float64Array([Date.UTC(year, 11, 31, 23, 40)]) } } : coord),
+      variables: [{ ...info.variables[0]!, shape: [1, 2, 2], attrs: { units: 'mol m-2 year-1', cell_methods: 'time: sum' } }] });
+    const feature = new DataFeature(new STACFeature({ id: 'annual-offset', sourceHref: 'https://example.org/annual.json', properties: {},
+      assets: Object.fromEntries([2020, 2021].map(year => [`${year}-yearly`, { href: `${year}.nc`, type: 'application/netcdf', roles: ['data'],
+        start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(native(year)) }])) }));
+    const client = { open: vi.fn(async (href: string) => native(href.endsWith('2021.nc') ? 2021 : 2020)), chunk: vi.fn(async () => ({
+      values: new Float64Array([-5, 0, 5, NaN]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() };
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
+    const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: [{ id: 'b', featureId: 'a', variable: 'yearly::flux' }], source },
+      global: { stubs: { CatalogMap: true } } });
+    try {
+      const display = () => wrapper.getComponent({ name: 'RasterLegend' }).props('raster') as RasterDisplay;
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Emergency metadata fix applied'));
+      await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
+      expect(display().frame.asset.key).toBe('2020-yearly');
+      expect(display().maximum).toBe(15);
+      expect(Array.from(await rasterTilePixels(display().frame, 0, 0, 15)).filter((value, index) => index % 4 === 3 && value === 255)).toHaveLength(3);
+      expect(display().frame.timeAxis!.bounds!.start[0]).toBe(Date.UTC(2020, 0, 1, 0, 40));
+      await wrapper.get('[aria-label="Next map frame"]').trigger('click');
+      await vi.waitFor(() => expect(display().frame.asset.key).toBe('2021-yearly'));
+      expect(wrapper.find('.raster-legend').exists()).toBe(true);
+      await wrapper.get('[aria-label="Previous map frame"]').trigger('click');
+      await vi.waitFor(() => expect(display().frame.asset.key).toBe('2020-yearly'));
+      const raster = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+      expect(await raster.frame('yearly::flux', Date.UTC(2020, 0, 1, 0, 20))).toBeUndefined();
+      expect(await raster.frame('yearly::flux', Date.UTC(2022, 0, 1))).toBeUndefined();
+      raster.groups[0]!.id = 'hourly';
+      raster.groups[0]!.variables[0]!.name = 'hourly::flux';
+      expect(await raster.frame('hourly::flux', Date.UTC(2020, 0, 1))).toBeUndefined();
+    } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
   });
   it.each(['origin', 'instantaneous'] as const)('retains annual timestamps with explicit %s metadata instead of snapping to New Year midnight', async declaration => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));

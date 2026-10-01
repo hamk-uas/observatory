@@ -11,6 +11,13 @@ export interface RasterVariable extends ChunkVariable { group: string; variable:
 const datacube = 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json';
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
+export function isAnnualRasterGroup(group: RasterGroup): boolean {
+  return group.id === 'yearly' && group.assets.every(asset => {
+    const temporal = readTemporalMetadata(asset.metadata);
+    return temporal?.origin === undefined && temporal?.integration !== 'instantaneous' && !temporal?.timezoneOffsetMinutes;
+  });
+}
+
 export function netCDFAssets(feature: DataFeature): RasterAsset[] {
   const templates = record(feature.effectiveProperties.item_assets);
   return feature.dataAssets.flatMap(asset => {
@@ -101,6 +108,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
   const groupGrids = new Map<string, string>();
   const rewrittenAssets: Record<string, unknown> = {};
   const rewrites: MetadataRewrite[] = [];
+  const nominalYearReported = new Set<string>();
   const originalAssets = record(feature.stac.raw.assets) ?? {};
   const declaredVariables = feature.effectiveProperties['cube:variables'];
   const declaredDimensions = record(feature.effectiveProperties['cube:dimensions']);
@@ -318,7 +326,11 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
         const times = timeAxis ? Array.from(timeAxis.values) : [];
         const bounds = timeAxis?.bounds;
         let timeIndex = times.length ? nearestTimeIndex(times, instant) : 0;
-        if (times.length && bounds && times[timeIndex] !== instant) {
+        // Annual timeline dots denote a year, not necessarily the start of its native integration interval.
+        const nominalYear = isAnnualRasterGroup(group) && covers(asset) && times.length === 1
+          && timeAxis?.integration !== 'instantaneous'
+          && instant === Date.UTC(new Date(times[0]!).getUTCFullYear(), 0, 1);
+        if (!nominalYear && times.length && bounds && times[timeIndex] !== instant) {
           let best = -1;
           for (let index = 0; index < times.length; index++) {
             if (bounds.start[index]! <= instant && instant < bounds.end[index]!
@@ -329,6 +341,16 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
         } else if (timed && !bounds && !covers(asset)) {
           const coverage = timeAxis && timeAxisCoverage(timeAxis);
           if (coverage && (instant < coverage[0] || instant >= coverage[1])) continue;
+        }
+        if (nominalYear && bounds && !(bounds.start[0]! <= instant && instant < bounds.end[0]!) && !nominalYearReported.has(asset.key)) {
+          nominalYearReported.add(asset.key);
+          const iso = (time: number) => new Date(time).toISOString();
+          const rewrite = { asset: asset.key, message: `Emergency STAC metadata fix for this viewer session: ${asset.key} is catalogued as a whole calendar year, but its native time bounds (${iso(bounds.start[0]!)} to ${iso(bounds.end[0]!)}) do not cover it. Under the legacy annual compatibility rule the year is selected as one frame at its nominal start; native timestamps, bounds, data and units are unchanged. The producer should declare matching asset coverage or explicit obs:origin / obs:integration metadata. The source STAC has NOT been changed.`,
+            diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (annual coverage excerpt)`,
+              JSON.stringify({ assets: { [asset.key]: { start_datetime: iso(asset.start), end_datetime: iso(asset.end - 1000) } } }, null, 2) + '\n',
+              JSON.stringify({ assets: { [asset.key]: { 'native time bounds': [iso(bounds.start[0]!), iso(bounds.end[0]!)] } } }, null, 2) + '\n') };
+          rewrites.push(rewrite); report(rewrite);
+          console.warn(rewrite.message, { source: feature.href, asset: asset.href, diff: rewrite.diff });
         }
         return { asset, info, variable, axes, timeIndex, times, timeAxis, selection, client };
       }

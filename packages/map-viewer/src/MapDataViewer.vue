@@ -17,8 +17,7 @@ import LoadingDots from './components/LoadingDots.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
 import { listBuiltinLayers } from './viewer/geometry';
-import { nearestTimeIndex, netCDFAssets, type MetadataRewrite } from './viewer/netcdf-source';
-import { readTemporalMetadata } from '@observatory/data/temporal';
+import { isAnnualRasterGroup, nearestTimeIndex, netCDFAssets, type MetadataRewrite } from './viewer/netcdf-source';
 import './theme.css';
 
 const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[] }>(), { locale: 'en', resolveHref: (href: string) => href });
@@ -38,11 +37,7 @@ const mapLoading = computed(() => props.loading || sessions.value.some(session =
 const fitReady = computed(() => !props.loading && (sources.value.length === 0 || sessions.value.length > 0)
   && sessions.value.every(session => !['preparing', 'loading'].includes(session.state.status)) && !rasterLoading.value && !geometryLoading.value);
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
-const annualGroups = computed(() => new Set(rasterGroups.value.filter(group => group.id === 'yearly'
-  && group.assets.every(asset => {
-    const temporal = readTemporalMetadata(asset.metadata);
-    return temporal?.origin === undefined && temporal?.integration !== 'instantaneous' && !temporal?.timezoneOffsetMinutes;
-  }))));
+const annualGroups = computed(() => new Set(rasterGroups.value.filter(isAnnualRasterGroup)));
 const annualMapTime = computed(() => rasterGroups.value.length > 0 && rasterGroups.value.every(group => annualGroups.value.has(group)));
 const mapAssets = computed(() => [...new Map([...rasterGroups.value.flatMap(group => group.assets), ...rasters.value.map(raster => raster.frame.asset)].map(asset => [asset.href, asset])).values()].filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
 const mapYears = computed(() => {
