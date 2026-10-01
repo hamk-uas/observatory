@@ -49,6 +49,7 @@ let dirty = true;
 let fitPending = true;
 let fitTimer: ReturnType<typeof setTimeout> | undefined;
 let attribution: Attribution | undefined;
+const basemapLayer = new TileLayer<ReturnType<typeof createBlueMarbleSource>>({ preload: 0 });
 let attributionHalo: ReturnType<typeof mountAttribution> | undefined;
 const rasterCache = new globalThis.Map<string, TileLayer<ReturnType<typeof createRasterTileSource>>>();
 const activeRasters: TileLayer<ReturnType<typeof createRasterTileSource>>[] = [];
@@ -178,6 +179,14 @@ function geometryAtPixel(pixel: number[]): string | undefined {
     ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5 });
 }
 
+// The basemap uses the Blue Marble pyramid in the view projection when one exists; a reprojected EPSG:4326
+// pyramid otherwise falls on the Finland grid in EPSG:3067.
+function setBasemap(projection: string) {
+  const basemap = createBlueMarbleSource(projection);
+  basemap.setTileGridForProjection('EPSG:3067', finlandTileGrid);
+  basemapLayer.setSource(basemap);
+}
+
 function createView(projection: string) {
   return new View({ projection, center: transform([25, 65], 'EPSG:4326', projection), zoom: 4, maxZoom: 10,
     resolutions: projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined });
@@ -189,8 +198,7 @@ function update() {
   try { frame = spatialFrame(shapes.value.map(shape => shape.geometry), props.projection ?? (props.interactive ? map?.getView().getProjection().getCode() : undefined)); }
   catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); return; }
   if (!map) {
-    const basemap = createBlueMarbleSource();
-    basemap.setTileGridForProjection('EPSG:3067', finlandTileGrid);
+    setBasemap(frame.projection);
     attribution = new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' });
     map = new Map({
       target: target.value,
@@ -198,9 +206,7 @@ function update() {
       pixelRatio: 1,
       interactions: props.interactive ? defaultInteractions() : [],
       controls: [attribution],
-      layers: [
-        new TileLayer({ source: basemap, preload: 0 }),
-      ],
+      layers: [basemapLayer],
     });
     ensureVectorSlots(1);
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
@@ -229,6 +235,7 @@ function update() {
   map.updateSize();
   if (dirty && map.getView().getProjection().getCode() !== frame.projection) {
     map.setView(createView(frame.projection));
+    setBasemap(frame.projection);
   }
   if (dirty) {
     ensureVectorSlots((props.rasters?.length ?? 0) + 1);

@@ -1,0 +1,20 @@
+# Patches
+
+## `zarrita@0.7.5.patch`
+
+Adds support for the `index_location` option of the Zarr v3 `sharding_indexed` codec
+(https://zarr-specs.readthedocs.io/en/latest/v3/codecs/sharding-indexed/). zarrita 0.7.5 always reads the shard
+index from the end of the shard with a suffix range, so stores written with `index_location: "start"` fail to
+decode. Azure Blob Storage ignores suffix ranges, which is why the Blue Marble pyramid keeps its index at the
+start.
+
+With `index_location: "start"` the index is read with `{ offset: 0, length: <index size> }`. `"end"` (the default
+when the option is absent) behaves as before, and any other value throws `InvalidMetadataError`.
+
+The patch applies to every consumer of zarrita in the workspace, including `ol/source/GeoZarr`. It changes both
+`src/` and the compiled `dist/` that is actually loaded. Tests: `packages/data/test/zarr.unit.test.mjs`. The Blue
+Marble basemap reads through it (`@observatory/data/zarr`); `pnpm --filter @observatory/map-viewer bench` measures that
+reader against the live store.
+
+Remove the patch, and the exact `zarrita` version pin in `packages/data/package.json`, once zarrita releases
+`index_location` support (the patch applies only to the matching version).

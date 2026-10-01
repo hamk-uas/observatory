@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  zarrita@0.7.5: 55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105
+
 importers:
 
   .:
@@ -114,6 +117,12 @@ importers:
       papaparse:
         specifier: ^5.7.0
         version: 5.7.0
+      zarrita:
+        specifier: 0.7.5
+        version: 0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)
+      zstddec:
+        specifier: ^0.2.0
+        version: 0.2.0
     devDependencies:
       '@types/papaparse':
         specifier: ^5.5.2
@@ -2958,7 +2967,7 @@ snapshots:
       geotiff: 3.1.0-beta.0
       pbf: 5.1.2
       rbush: 4.0.1
-      zarrita: 0.7.5
+      zarrita: 0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)
 
   onnx-buf@1.20.0-1:
     dependencies:
@@ -3448,7 +3457,7 @@ snapshots:
 
   yaml@2.9.0: {}
 
-  zarrita@0.7.5:
+  zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105):
     dependencies:
       '@zarrita/storage': 0.2.0
       numcodecs: 0.3.2

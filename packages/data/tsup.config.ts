@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: { index: 'src/index.ts', metadata: 'src/metadata.ts', csv: 'src/csv.ts', ndarray: 'src/ndarray/index.ts' },
+  entry: { index: 'src/index.ts', metadata: 'src/metadata.ts', csv: 'src/csv.ts', ndarray: 'src/ndarray/index.ts', zarr: 'src/zarr.ts' },
   format: ['esm'],
   dts: true,
   sourcemap: true,

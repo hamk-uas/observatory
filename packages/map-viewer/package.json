@@ -34,7 +34,8 @@
   "scripts": {
     "build": "vue-tsc -p tsconfig.build.json && vite build",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "bench": "vitest run -c vitest.bench.config.ts"
   },
   "peerDependencies": {
     "vue": "^3.5.0"

@@ -4,3 +4,6 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+patchedDependencies:
+  zarrita@0.7.5: patches/zarrita@0.7.5.patch

@@ -60,9 +60,10 @@ register(proj4);
 
 onMounted(async () => {
   const borderSource = new VectorSource();
+  const projection = props.fitRaster ? 'EPSG:4326' : 'EPSG:3067';
   const view = new View({
     center: props.fitRaster ? [25, 64] : [500000, 7000000],
-    projection: props.fitRaster ? 'EPSG:4326' : 'EPSG:3067',
+    projection,
     zoom: 1,
   });
 
@@ -71,7 +72,7 @@ onMounted(async () => {
     controls: [attributionControl],
     layers: [
       new TileLayer({
-        source: createBlueMarbleSource(),
+        source: createBlueMarbleSource(projection),
       }),
       rasterLayer,
       new VectorLayer({

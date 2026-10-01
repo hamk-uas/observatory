@@ -121,7 +121,7 @@ it does not establish the timezone or the scientific meaning of the quality code
 
 `LazyDataCube` and `ChunkDecoder` are format-independent temporal chunk APIs. The spatial NetCDF
 session described below returns the same labelled arrays while retaining native chunk shapes.
-Existing eager NetCDF/GeoTIFF loaders remain available; Zarr support is not implemented.
+Existing eager NetCDF/GeoTIFF loaders remain available. Zarr has a store layer (below) but no labelled-array session yet.
 The demo's `/viewer/` route plans each CSV feature on the main
 thread and streams it in a module worker (`@observatory/map-viewer` series engine), which keeps
 the jax-js cube and renders SVG chart markup as months arrive, in the
@@ -141,6 +141,29 @@ the active cube; changing sampling/quality settings rebuilds arrays but reuses p
 Leaving the viewer disposes arrays and releases its document cache. Quality codes remain raw:
 no quality filtering or scientific interpretation is silently applied. CSV downloads contain
 loaded samples, not an assertion that the selected period is complete.
+
+### Zarr stores
+
+`@observatory/data/zarr` opens Zarr v3 stores over HTTP with [zarrita](https://github.com/manzt/zarrita.js); it has
+no jax dependency, so renderers can use it directly. `openZarrStore(url, options)` reads the root `zarr.json` once and
+uses its consolidated metadata, so opening groups and arrays needs no further requests; Zarr v2 metadata is not
+probed. `group(path)` and `array(path)` are cached per store, so concurrent readers share one array and its shard
+index cache. `array.getChunk(coords)` reads one native chunk (the inner chunk of a sharded array) as `{ data, shape,
+stride }`; chunks missing from a shard come back filled with the array's `fill_value`.
+
+Each store has a bounded byte cache (default 96 responses, 24 MiB; `cache: false` disables it) that shares concurrent
+downloads of the same object or range and does not keep failures. Shared downloads ignore the callers' abort signals.
+`options.fetch` replaces the fetch implementation, e.g. for signed URLs.
+
+Sharded arrays whose index is at the start of the shard (`index_location: "start"`) are read with ordinary range
+requests, which Azure Blob Storage needs because it ignores suffix ranges; this relies on the workspace's zarrita patch
+(`patches/README.md`). zstd chunks of fixed-size data types are decoded with zstddec, which is much smaller than
+zarrita's default numcodecs build; other cases, and encoding, fall back to the numcodecs codec.
+
+`readZarrMultiscales(store, path?)` reads a pyramid described by the
+[zarr-conventions](https://github.com/zarr-conventions) `multiscales`, `proj` and `spatial` attributes and returns
+`proj:code`, `spatial:dimensions` and each level's group path, `spatial:transform` and `spatial:shape`, from coarsest
+to finest. A lazy `openZarr` session returning labelled jax arrays, like `openNetCDF` below, can build on this layer.
 
 ### Lazy NetCDF4
 

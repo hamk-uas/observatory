@@ -69,7 +69,7 @@ try {
 }
 ```
 
-Chunked loading and Zarr v3 are planned; the `NdDataset`/`NdDataArray` shapes are designed so those can be added without API changes.
+Chunked loading of Zarr v3 into `NdDataset`/`NdDataArray` is planned; the shapes are designed so it can be added without API changes. `@observatory/data/zarr` already opens Zarr v3 stores over HTTP with [zarrita](https://github.com/manzt/zarrita.js) (patched for shard indexes at the start, see [patches/README.md](patches/README.md)) and reads the multiscales/proj/spatial conventions; the map basemap uses it.
 
 `loadGeoTIFF` decodes single-band GeoTIFFs (via [geotiff.js](https://github.com/geotiffjs/geotiff.js)) into the same shapes, and `createDataArray`/`createDataset` build datasets from typed arrays. `alignGrid`, `co2MassRaster` and `sumMasked` run on jax-js: they re-orient one grid onto another by coordinates (flipping north-up rasters against ascending-latitude NetCDF grids), convert an areal flux (mol m⁻² a⁻¹) to mass per cell (Mt a⁻¹) with a cell-area raster, and reduce a masked grid over its spatial dimensions with NaN treated as 0.
 

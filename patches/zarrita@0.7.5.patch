@@ -1,0 +1,102 @@
+diff --git a/dist/src/codecs/sharding.js b/dist/src/codecs/sharding.js
+index 3ea6bb83634b4525c7212ec6678fe26c98d4d6f7..2219d42c2b8e28d6bd43639b295d47b463c2d141 100644
+--- a/dist/src/codecs/sharding.js
++++ b/dist/src/codecs/sharding.js
+@@ -1,11 +1,16 @@
+ import { createCodecPipeline } from "../codecs.js";
+-import { UnsupportedError } from "../errors.js";
++import { InvalidMetadataError, UnsupportedError } from "../errors.js";
+ const MAX_BIG_UINT = 18446744073709551615n;
+ export function createShardedChunkGetter(location, shardShape, encodeShardKey, shardingConfig) {
+     if (!location.store.getRange) {
+         throw new UnsupportedError("sharding requires a store with getRange");
+     }
+     let getRange = location.store.getRange.bind(location.store);
++    // Per the sharding_indexed spec the index is at the end unless configured otherwise.
++    let indexLocation = shardingConfig.index_location ?? "end";
++    if (indexLocation !== "start" && indexLocation !== "end") {
++        throw new InvalidMetadataError(`Invalid sharding index_location: ${indexLocation}`);
++    }
+     let indexShape = shardShape.map((d, i) => d / shardingConfig.chunk_shape[i]);
+     let indexCodec = createCodecPipeline({
+         dataType: "uint64",
+@@ -24,8 +29,11 @@ export function createShardedChunkGetter(location, shardShape, encodeShardKey, s
+         let shardPath = location.resolve(encodeShardKey(shardCoord)).path;
+         if (!(shardPath in cache)) {
+             cache[shardPath] = (async () => {
+-                let suffixLength = await indexCodec.computeEncodedSize(rawIndexSize);
+-                let bytes = await getRange(shardPath, { suffixLength }, options);
++                let indexSize = await indexCodec.computeEncodedSize(rawIndexSize);
++                // Suffix ranges are avoided for a leading index: not every server supports them.
++                let bytes = await getRange(shardPath, indexLocation === "start"
++                    ? { offset: 0, length: indexSize }
++                    : { suffixLength: indexSize }, options);
+                 return bytes ? await indexCodec.decode(bytes) : null;
+             })().catch((err) => {
+                 delete cache[shardPath];
+diff --git a/dist/src/util.d.ts b/dist/src/util.d.ts
+index a61e05d88c48aaec769d445c2d8311801a26b5c7..3a30cb6d307979fa0696ec42857c0d813376babe 100644
+--- a/dist/src/util.d.ts
++++ b/dist/src/util.d.ts
+@@ -19,6 +19,7 @@ export type ShardingCodecMetadata = {
+         chunk_shape: number[];
+         codecs: CodecMetadata[];
+         index_codecs: CodecMetadata[];
++        index_location?: "start" | "end";
+     };
+ };
+ export declare function isShardingCodec(codec: CodecMetadata): codec is ShardingCodecMetadata;
+diff --git a/src/codecs/sharding.ts b/src/codecs/sharding.ts
+index 4562b018f0e76789cd5fa5304331c8711b5b5332..5fe2f7f1e16e39ad45fa70dfaeffef993bbf5a64 100644
+--- a/src/codecs/sharding.ts
++++ b/src/codecs/sharding.ts
+@@ -1,6 +1,6 @@
+ import type { GetOptions, Readable } from "@zarrita/storage";
+ import { createCodecPipeline } from "../codecs.js";
+-import { UnsupportedError } from "../errors.js";
++import { InvalidMetadataError, UnsupportedError } from "../errors.js";
+ import type { Location } from "../hierarchy.js";
+ import type { Chunk } from "../metadata.js";
+ import type { ShardingCodecMetadata } from "../util.js";
+@@ -17,6 +17,11 @@ export function createShardedChunkGetter(
+ 		throw new UnsupportedError("sharding requires a store with getRange");
+ 	}
+ 	let getRange = location.store.getRange.bind(location.store);
++	// Per the sharding_indexed spec the index is at the end unless configured otherwise.
++	let indexLocation = shardingConfig.index_location ?? "end";
++	if (indexLocation !== "start" && indexLocation !== "end") {
++		throw new InvalidMetadataError(`Invalid sharding index_location: ${indexLocation}`);
++	}
+ 	let indexShape = shardShape.map((d, i) => d / shardingConfig.chunk_shape[i]);
+ 	let indexCodec = createCodecPipeline({
+ 		dataType: "uint64",
+@@ -37,8 +42,15 @@ export function createShardedChunkGetter(
+ 
+ 		if (!(shardPath in cache)) {
+ 			cache[shardPath] = (async () => {
+-				let suffixLength = await indexCodec.computeEncodedSize(rawIndexSize);
+-				let bytes = await getRange(shardPath, { suffixLength }, options);
++				let indexSize = await indexCodec.computeEncodedSize(rawIndexSize);
++				// Suffix ranges are avoided for a leading index: not every server supports them.
++				let bytes = await getRange(
++					shardPath,
++					indexLocation === "start"
++						? { offset: 0, length: indexSize }
++						: { suffixLength: indexSize },
++					options,
++				);
+ 				return bytes ? await indexCodec.decode(bytes) : null;
+ 			})().catch((err) => {
+ 				delete cache[shardPath];
+diff --git a/src/util.ts b/src/util.ts
+index 95d83e317baa17154cb386845b8f999951c9fa97..ab2b9b03024b99ce6250be038e473074768931c8 100644
+--- a/src/util.ts
++++ b/src/util.ts
+@@ -402,6 +402,7 @@ export type ShardingCodecMetadata = {
+ 		chunk_shape: number[];
+ 		codecs: CodecMetadata[];
+ 		index_codecs: CodecMetadata[];
++		index_location?: "start" | "end";
+ 	};
+ };
+ 
