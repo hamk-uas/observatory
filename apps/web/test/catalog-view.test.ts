@@ -24,6 +24,8 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
   await router.push('/catalog/');
   const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
   try {
+    expect(wrapper.get('h1').text()).toBe('HIKET data catalog');
+    expect(document.title).toBe('HIKET data catalog');
     await vi.waitFor(() => expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')).toHaveLength(14));
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('root');
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')[13].record.geometry).toEqual(items[13]!.geometry);

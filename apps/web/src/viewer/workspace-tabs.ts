@@ -79,7 +79,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     // Within the click's user activation, window.open by name switches to an existing tab;
     // focus() alone cannot raise a remembered tab such as window.opener.
     if (!peer || focus) peer = window.open('', name(target)) ?? peer;
-    if (!peer) throw new Error('Allow this site to open the Data viewer and STAC Browser in another tab.');
+    if (!peer) throw new Error('Allow this site to open the Data viewer and HIKET data catalog in another tab.');
     let location: URL | undefined;
     try { location = new URL(peer.location.href); } catch {}
     if (location?.pathname.replace(/\/$/, '').endsWith(`/${target}`)) {
@@ -112,7 +112,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     if (peer) peer.location.href = url;
     else {
       peer = window.open(url, name(target)) ?? undefined;
-      if (!peer) throw new Error('Allow this site to open the Data viewer and STAC Browser in another tab.');
+      if (!peer) throw new Error('Allow this site to open the Data viewer and HIKET data catalog in another tab.');
     }
     if (focus) peer.focus();
   }

@@ -63,10 +63,12 @@ it('draws a geometry-only view in layer color, listed with its title and hidden 
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await flushPromises();
     expect(viewer.geometryLoading.value).toBe(true);
+    expect(wrapper.getComponent({ name: 'CatalogMap' }).attributes('fit-ready')).toBe('false');
     expect(wrapper.find('[data-layer-id="g"] span.layer-icon').exists()).toBe(true);
     resolve(collection);
     await flushPromises();
     expect(viewer.geometryLoading.value).toBe(false);
+    expect(wrapper.getComponent({ name: 'CatalogMap' }).attributes('fit-ready')).toBe('true');
     expect(viewer.mapRecords.value.map(record => [record.key, record.colorKey, record.raster, (record.record as { geometry: { type: string } }).geometry.type])).toEqual([['g', 'g', false, 'MultiPolygon'], ['g', 'g', false, 'Polygon']]);
     const row = wrapper.get('[data-layer-id="g"]');
     expect(row.get('.layer-title strong').text()).toBe('Region');
@@ -96,6 +98,7 @@ it('opens an empty viewer with Layers expanded and adds a named builtin on top t
   const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [], catalogHref: '/catalog/', onOpenCatalog: openCatalog }, global: { stubs: { CatalogMap: true } } });
   try {
     await flushPromises();
+    expect(wrapper.getComponent({ name: 'CatalogMap' }).attributes('fit-ready')).toBe('true');
     const layers = wrapper.get('.viewer-layers');
     expect(layers.get('.selector-toggle').attributes('aria-expanded')).toBe('true');
     expect(layers.find('ol').exists()).toBe(false);

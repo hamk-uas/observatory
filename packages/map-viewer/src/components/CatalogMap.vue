@@ -256,7 +256,6 @@ function update() {
   const fit = () => {
     if (!map || !visible || props.fitReady === false) return;
     fitPending = false;
-    if (!shapes.value.length) return;
     const extent = transformExtent(frame.extent, 'EPSG:4326', frame.projection, 16);
     if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
   };

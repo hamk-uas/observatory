@@ -35,8 +35,7 @@ const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRa
 const tileError = ref('');
 const tilesLoading = ref(false);
 const mapLoading = computed(() => props.loading || sessions.value.some(session => session.state.status === 'preparing') || rasterLoading.value || tilesLoading.value || geometryLoading.value);
-const hasGeometry = computed(() => layers.value.some(isGeometryLayer));
-const fitReady = computed(() => !props.loading && (sources.value.length > 0 ? sessions.value.length > 0 : hasGeometry.value)
+const fitReady = computed(() => !props.loading && (sources.value.length === 0 || sessions.value.length > 0)
   && sessions.value.every(session => !['preparing', 'loading'].includes(session.state.status)) && !rasterLoading.value && !geometryLoading.value);
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
 const annualGroups = computed(() => new Set(rasterGroups.value.filter(group => group.id === 'yearly'

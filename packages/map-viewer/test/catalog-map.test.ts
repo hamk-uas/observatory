@@ -1,12 +1,17 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import View from 'ol/View';
+import { containsExtent } from 'ol/extent';
+import { transformExtent } from 'ol/proj';
 import CatalogMap from '../src/components/CatalogMap.vue';
+import { finlandExtent } from '../src/catalog/spatial';
 
 const mapHandlers: Record<string, (event: unknown) => void> = {};
 let mapSize: number[] | undefined;
 vi.mock('ol/Map', () => ({ default: class {
-  constructor(private options: { view: View; target?: HTMLElement }) {}
+  constructor(private options: { view: View; target?: HTMLElement }) {
+    if (mapSize) options.view.setViewportSize(mapSize);
+  }
   on(type: string, handler: (event: unknown) => void) { mapHandlers[type] = handler; }
   un() {}
   render() {}
@@ -36,8 +41,28 @@ beforeEach(() => {
     disconnect() {}
   });
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { mapSize = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 const record = { type: 'Feature', geometry: { type: 'Point', coordinates: [25, 65] }, properties: {} };
+
+it.each([[390, 600], [1440, 800]])('fits all of Finland in an empty %i by %i viewer', async (width, height) => {
+  mapSize = [width, height];
+  const fit = vi.spyOn(View.prototype, 'fit');
+  const padding = [24, 100, 40, 24];
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, projection: 'EPSG:3067', records: [], padding } });
+  try {
+    intersect(true);
+    resizeElement();
+    await vi.advanceTimersByTimeAsync(200);
+    const extent = transformExtent(finlandExtent, 'EPSG:4326', 'EPSG:3067', 16);
+    expect(fit).toHaveBeenCalledExactlyOnceWith(extent, { padding, maxZoom: 8, nearest: false });
+    const view = fit.mock.contexts[0]!;
+    expect(containsExtent(view.calculateExtent(mapSize), extent)).toBe(true);
+    await wrapper.setProps({ records: [{ key: 'added', record }] });
+    resizeElement();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fit).toHaveBeenCalledTimes(1);
+  } finally { wrapper.unmount(); }
+});
 
 it('fits the viewer only after initial readiness and browser resize, not data or layout updates', async () => {
   const fit = vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});

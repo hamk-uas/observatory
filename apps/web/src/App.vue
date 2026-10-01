@@ -31,9 +31,21 @@ async function copyShareLink() {
 function selectShareLink(event: FocusEvent) {
   if (event.target instanceof HTMLInputElement) event.target.select();
 }
-const dismissedMenu = ref<string>();
-function dismissMenu(key: string, event: MouseEvent) {
-  if (event.target instanceof Element && event.target.closest('a')) dismissedMenu.value = key;
+const openMenu = ref<string>();
+const siteNavRef = ref<HTMLElement | null>(null);
+watch(() => route.fullPath, () => { openMenu.value = undefined; });
+function dismissMenu(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('a')) openMenu.value = undefined;
+}
+function dismissOutsideMenu(event: Event) {
+  if (event.target instanceof Node && !siteNavRef.value?.contains(event.target)) openMenu.value = undefined;
+}
+function closeMenuOnEscape(event: KeyboardEvent) {
+  if (!openMenu.value) return;
+  const trigger = siteNavRef.value?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]');
+  openMenu.value = undefined;
+  trigger?.focus();
+  event.preventDefault();
 }
 const friezeRef = ref<HTMLElement | null>(null);
 const friezeTileCount = ref(1);
@@ -81,6 +93,8 @@ function updateFriezeTileCount() {
 }
 
 onMounted(() => {
+  document.addEventListener('pointerdown', dismissOutsideMenu);
+  document.addEventListener('focusin', dismissOutsideMenu);
   updateFriezeTileCount();
 
   if (typeof ResizeObserver === 'undefined' || !friezeRef.value) {
@@ -93,6 +107,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', dismissOutsideMenu);
+  document.removeEventListener('focusin', dismissOutsideMenu);
   friezeResizeObserver?.disconnect();
   window.removeEventListener('resize', updateFriezeTileCount);
 });
@@ -169,7 +185,6 @@ const navItems: NavItem[] = [
     ],
     key: 'data',
     label: messages.nav.data,
-    to: { name: 'data' },
   },
   { href: hiketProjectHref, key: 'project', label: messages.nav.project }
 ];
@@ -184,16 +199,21 @@ const navItems: NavItem[] = [
         <img class="brand-wordmark" :src="assetHref('/images/hiket.png')" :alt="messages.siteName" />
         <span class="wip-badge">{{ messages.demoNotice }}</span>
       </RouterLink>
-      <nav class="site-nav" aria-label="Main">
-        <div v-for="item of navItems" :key="item.key" class="nav-item" :class="{ 'menu-dismissed': dismissedMenu === item.key }"
-          @click="dismissMenu(item.key, $event)" @pointerenter="dismissedMenu = undefined" @focusin="dismissedMenu = undefined">
-          <RouterLink v-if="item.to" class="site-nav-link" :class="{ 'section-active': item.key === 'data' && (route.name === 'catalog' || route.name === 'data-viewer' || route.name === 'viewer') }" :to="item.to">
+      <nav ref="siteNavRef" class="site-nav" aria-label="Main" @keydown.esc="closeMenuOnEscape">
+        <div v-for="item of navItems" :key="item.key" class="nav-item" @click="dismissMenu">
+          <button v-if="item.children" type="button" class="site-nav-link"
+            :class="{ 'section-active': item.key === 'data' && (route.name === 'home' || route.name === 'catalog' || route.name === 'data-viewer' || route.name === 'viewer') }"
+            :aria-expanded="openMenu === item.key" :aria-controls="`nav-${item.key}`"
+            @click="openMenu = openMenu === item.key ? undefined : item.key">
+            {{ item.label }}
+          </button>
+          <RouterLink v-else-if="item.to" class="site-nav-link" :to="item.to">
             {{ item.label }}
           </RouterLink>
           <a v-else class="site-nav-link" :href="item.href">
             {{ item.label }}
           </a>
-          <div v-if="item.children" class="dropdown">
+          <div v-if="item.children" v-show="openMenu === item.key" :id="`nav-${item.key}`" class="dropdown">
             <template v-for="child of item.children" :key="child.key">
               <RouterLink v-if="child.to" class="dropdown-link" :to="child.to">
                 {{ child.label }}
@@ -377,10 +397,14 @@ const navItems: NavItem[] = [
 .site-nav-link {
   display: inline-block;
   padding: 0.45rem 0.85rem;
+  border: 0;
   border-radius: var(--radius-pill);
+  background: transparent;
   color: rgb(255 255 255 / 85%);
+  font: inherit;
   font-size: 0.9rem;
   font-weight: 500;
+  cursor: pointer;
   text-decoration: none;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -398,7 +422,7 @@ const navItems: NavItem[] = [
   top: calc(100% + 0.35rem);
   left: 0;
   z-index: 10;
-  display: none;
+  display: flex;
   flex-direction: column;
   min-width: 16rem;
   max-width: calc(100vw - 3rem);
@@ -407,21 +431,6 @@ const navItems: NavItem[] = [
   border: 1px solid rgb(255 255 255 / 10%);
   border-radius: var(--radius-md);
   box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
-}
-
-/* Hover-driven dropdown is desktop-only; touch users tap through to the grid page. */
-@media (hover: hover) {
-  .nav-item:not(.menu-dismissed):hover .dropdown,
-  .nav-item:not(.menu-dismissed):focus-within .dropdown {
-    display: flex;
-  }
-
-  /* Bridges the hover gap between trigger and menu. */
-  .nav-item:not(.menu-dismissed):hover::after {
-    content: '';
-    position: absolute;
-    inset: 100% 0 -0.4rem;
-  }
 }
 
 .dropdown-link {

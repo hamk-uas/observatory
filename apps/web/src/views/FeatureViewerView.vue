@@ -47,16 +47,16 @@ onBeforeUnmount(() => { request?.abort(); document.title = previousTitle; });
 const localized = {
   en: { source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', from: 'From', through: 'Through', invalidDate: 'Enter a valid date.',
     aggregation: defaultViewerLabels.aggregation,
-    addLayer: { ...defaultViewerLabels.addLayer, catalog: 'Open HIKET STAC catalog' } },
+    addLayer: { ...defaultViewerLabels.addLayer, catalog: 'Open HIKET data catalog' } },
   fi: { source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', from: 'Alkaen', through: 'Asti', invalidDate: 'Anna kelvollinen päivämäärä.',
     aggregation: { title: 'Aika-aggregointi', native: 'Alkuperäinen', previous: 'Edellinen aggregointitaso', next: 'Seuraava aggregointitaso', mean: 'Keskiarvo',
       hint: 'Ladattujen havaintojen keskiarvo; vajaat aikavälit käyttävät saatavilla olevia tietoja. Määrät ja ajallinen kattavuus näkyvät osoittamalla tai lataamalla.' },
-    addLayer: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa HIKET STAC -katalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
+    addLayer: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa HIKET-datakatalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
       builtins: 'Valmiit tasot', compute: 'Laske tasoista', computeInputs: 'Lähtötasot', computePending: 'Laskenta olemassa olevista tasoista on tulossa.', computeName: 'Laskettu taso', name: 'Tason nimi', add: 'Lisää' } },
   sv: { source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', from: 'Från', through: 'Till', invalidDate: 'Ange ett giltigt datum.',
     aggregation: { title: 'Tidsaggregering', native: 'Ursprunglig', previous: 'Föregående aggregeringsnivå', next: 'Nästa aggregeringsnivå', mean: 'Medelvärde',
       hint: 'Medelvärde av inlästa observationer; ofullständiga intervall använder tillgängliga data. Antal och tidstäckning visas vid hovring eller nedladdning.' },
-    addLayer: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna HIKET STAC-katalogen', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
+    addLayer: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna HIKETs datakatalog', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
       builtins: 'Inbyggda lager', compute: 'Beräkna från lager', computeInputs: 'Indatalager', computePending: 'Beräkningar på befintliga lager kommer snart.', computeName: 'Beräknat lager', name: 'Lagrets namn', add: 'Lägg till' } },
 };
 const labels = { ...localized[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
@@ -83,7 +83,7 @@ function back(featureId?: string) {
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 const catalogHref = computed(() => workspace.tabs.value?.href('catalog'));
-// Switches to the connected STAC Browser tab, opening it when needed, instead of following the link.
+// Switches to the connected data catalog tab, opening it when needed, instead of following the link.
 function openCatalog(event: MouseEvent) {
   if (!workspace.tabs.value || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
