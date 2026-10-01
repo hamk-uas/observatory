@@ -2,6 +2,81 @@
 
 This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The [`@observatory/data/ndarray`](modules/ndarray.html) subpath adds N-dimensional array loading and lazy, time-chunked CSV cubes backed by jax-js-nonconsuming wasm buffers.
 
+## Computation graphs
+
+`@observatory/data/computation` adds a backend-free, browser/worker/Node.js temporal
+computation runtime. A `ComputationGraph` is serializable data: source nodes refer to
+registered adapters, variable nodes select source variables, and temporal-mean nodes
+reference other variable-producing nodes. Node IDs describe dependencies, not executable
+JavaScript. Duplicate IDs, missing dependencies and cycles are rejected.
+
+```ts
+import {
+    ComputationRuntime, createMemoryComputationSource,
+    type ComputationGraph, type TemporalSeries,
+} from '@observatory/data/computation';
+
+async function monthlyView(observations: TemporalSeries, signal: AbortSignal) {
+    const runtime = new ComputationRuntime({ maxCacheBytes: 64 * 1024 * 1024 });
+    runtime.setSource('station', createMemoryComputationSource(new Map([['flux', observations]])));
+    const graph: ComputationGraph = {
+        nodes: [
+            { id: 'source', kind: 'source', source: 'station' },
+            { id: 'flux', kind: 'variable', input: 'source', variable: 'flux' },
+            { id: 'monthly', kind: 'temporal-mean', input: 'flux',
+                sampling: { origin: Date.UTC(1970, 0, 1), step: 'P1M' }, partial: 'allow' },
+        ],
+        output: 'monthly',
+    };
+    try {
+        return await runtime.evaluate(graph, {
+            range: [Date.UTC(2020, 0, 15), Date.UTC(2020, 1, 15)], signal,
+            onProgress: ({ completed, total, status }) => console.log(completed, total, status),
+        });
+    } finally { runtime.dispose(); }
+}
+```
+
+Requests are half-open time windows. Temporal means expand demand to **whole output
+bins**, even when only part of a bin is visible, and request the corresponding input
+support. Only requested output bins are computed; overlapping windows, equivalent
+graphs and multiple consumers share cached bins and in-flight work. Cached identities
+include the source, variable, upstream operation, origin, step, fixed UTC offset and
+partial-coverage policy, not chart styling or graph-local node IDs.
+
+The runtime defaults to a 64 MiB / 4096-entry LRU cache of result buffers. Source
+adapter storage and results retained by consumers are outside that cache budget.
+`invalidateSource(id, variables?)` invalidates dependent results and cancels obsolete
+work; call it whenever a source's data or metadata changes. `setSource` replaces and
+invalidates a source, and `removeSource` releases it. Cancelling one request does not
+cancel work another consumer still needs; the last cancelled consumer releases its
+pending work. Errors propagate and failed results are not cached. Cancellation is
+cooperative between reads and bins, not within a synchronous numerical kernel.
+Scheduling uses an approximately 8 ms work budget, with intermediate progress updates
+at most every 50 ms, rather than one timer per fixed number of bins. This avoids
+accumulating browsers' minimum timer delays on densely sampled histories.
+
+Adapters implement `read(variable, range, signal)`, returning all intersecting support,
+not just timestamps inside the window. They must preserve time semantics and metadata
+even for empty results, and coordinate invalidation with snapshot changes. Adapters can
+perform lazy I/O; `createMemoryComputationSource` indexes already-loaded observations.
+Buffers are borrowed and must not be mutated. `width` supports scalar series (`1`) or
+fixed-width, time-major raster cells; the first runtime evaluates time regions only,
+not spatial tiles.
+
+Means preserve units, non-temporal CF cell methods, explicit integration bounds,
+coverage, counts and sufficient statistics. Reaggregating a graph result therefore
+does not take an unweighted mean of means. Derived bins cannot be split without
+original observations. Partial interval coverage defaults to missing values;
+`partial: 'allow'` returns the available-data mean alongside coverage. Point means
+are sample-weighted and have undefined duration coverage.
+Counts represent contributions: an original interval split across bins may contribute
+to more than one bin.
+
+The shared charts are the first consumer. Arithmetic, spatial reductions, a
+computed-layer editor and evaluation of STAC `processing:expression` are not included
+in this first graph implementation.
+
 ## Lazy Feature Data
 
 `listFeatureVariables(feature)` discovers variables without fetching data. Collection-level

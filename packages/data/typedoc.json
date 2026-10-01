@@ -1,5 +1,5 @@
 {
-  "entryPoints": ["./src/index.ts", "./src/ndarray/index.ts", "./src/temporal.ts", "./src/zarr.ts"],
+  "entryPoints": ["./src/index.ts", "./src/ndarray/index.ts", "./src/temporal.ts", "./src/computation.ts", "./src/zarr.ts"],
   "out": "../../apps/web/public/api/data",
   "tsconfig": "./tsconfig.json",
   "name": "@observatory/data",

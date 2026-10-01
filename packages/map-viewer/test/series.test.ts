@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { linePath, renderChart, scaleDomain, timeTicks, type RenderLayer } from '../src/viewer/series-render';
 import { SeriesEngine } from '../src/viewer/series-engine';
-import type { ChartSpec, SeriesResponse } from '../src/viewer/series-protocol';
+import { createSeriesClient } from '../src/viewer/series-client';
+import * as chartAggregation from '../src/viewer/chart-aggregation';
+import { ComputationRuntime, type ComputationGraph, type ComputationRequest } from '@observatory/data/computation';
+import type { ChartSpec, SeriesRequest, SeriesResponse } from '../src/viewer/series-protocol';
 import { createTimeAxis, regularTimeAxis } from '@observatory/data/temporal';
 
 const area = { left: 0, top: 0, width: 10, height: 100 };
@@ -74,6 +77,219 @@ it('does not invent annual bars when samples are explicitly instantaneous', () =
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('reuses aggregation for view-only changes and invalidates it when data or computation inputs change', async () => {
+  const merge = vi.spyOn(chartAggregation, 'mergeAggregationSeries');
+  const target = vi.spyOn(chartAggregation, 'chartAggregationSampling');
+  const evaluate = ComputationRuntime.prototype.evaluate;
+  let runtime: ComputationRuntime | undefined;
+  const aggregate = vi.spyOn(ComputationRuntime.prototype, 'evaluate').mockImplementation(function (this: ComputationRuntime, graph: ComputationGraph, request: ComputationRequest) {
+    runtime = this;
+    return evaluate.call(this, graph, request);
+  });
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const hour = 3600000;
+  let spec: ChartSpec = {
+    width: 500, height: 260, range: [0, 6 * hour], locale: 'en',
+    layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 'mol', title: '' }],
+    scales: [{ key: 'mol', label: 'mol' }], aggregationSteps: ['PT3H', 'PT6H'], aggregationStep: 'PT3H',
+  };
+  let revision = 0;
+  const update = async (patch: Partial<ChartSpec> = {}) => {
+    spec = { ...spec, ...patch };
+    const current = ++revision;
+    engine.handle({ type: 'chart', chart: 'c', revision: current, spec: structuredClone(spec) });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.revision === current)).toBe(true));
+  };
+  const load = async (generation: number, end: number, variables = ['flux']) => {
+    engine.handle({ type: 'load', source: 's', generation, variables, range: [0, end] });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'done' && message.generation === generation)).toBe(true), { timeout: 5000 });
+  };
+  const calls = () => [merge.mock.calls.length, target.mock.calls.length, runtime?.cacheInfo.computations ?? 0];
+  try {
+    engine.handle({ type: 'open', source: 's', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT1H', periodMilliseconds: hour,
+        integration: { start: {}, end: { hours: 1 } } },
+      documents: {
+        a: { header: ['t', 'flux', 'other'], rows: [0, 1, 2].map(i => [new Date(i * hour).toISOString(), '2', '10']) },
+        b: { header: ['t', 'flux', 'other'], rows: [3, 4, 5].map(i => [new Date(i * hour).toISOString(), '6', '20']) },
+      },
+      plan: { sources: [
+        { id: 'a', href: 'https://example.org/a.csv', start: 0, end: 3 * hour },
+        { id: 'b', href: 'https://example.org/b.csv', start: 3 * hour, end: 6 * hour },
+      ], variables: [{ name: 'flux' }, { name: 'other' }], chunkVariables: {} },
+    } });
+    await load(1, 3 * hour);
+    await update();
+    expect(calls()).toEqual([1, 2, 2]);
+    await update({ range: [hour, 2 * hour] });
+    await update({ width: 800, height: 300, locale: 'fi', layers: [{ ...spec.layers[0]!, color: '#abcdef', title: 'New title', scale: 'new' }], scales: [{ key: 'new', label: 'Same unit' }] });
+    await update({ range: [0, 6 * hour] });
+    expect(calls()).toEqual([1, 2, 2]);
+    engine.handle({ type: 'probe', chart: 'c', id: 1, time: hour });
+    expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: 2 }] } });
+    await load(2, 3 * hour);
+    await update();
+    expect(calls()).toEqual([1, 2, 2]);
+    await load(3, 3 * hour, ['flux', 'other']);
+    await update();
+    expect(calls()).toEqual([1, 2, 2]);
+    await load(4, 6 * hour);
+    await update();
+    expect(calls()).toEqual([2, 4, 6]);
+    engine.handle({ type: 'probe', chart: 'c', id: 2, time: 4 * hour });
+    expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: 6 }] } });
+    await update({ aggregationStep: 'PT6H' });
+    expect(calls()).toEqual([2, 4, 8]);
+    engine.handle({ type: 'probe', chart: 'c', id: 3, time: hour });
+    expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: 4, quality: { 'flux:count': 6 } }] } });
+    await update({ aggregationSteps: ['PT6H'] });
+    expect(calls()).toEqual([2, 4, 8]);
+    await update({ layers: [{ ...spec.layers[0]!, variable: 'other' }] });
+    expect(calls()).toEqual([3, 5, 10]);
+    engine.handle({ type: 'probe', chart: 'c', id: 4, time: hour });
+    expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: 10 }] } });
+    engine.handle({ type: 'close', source: 's' });
+    await update();
+    expect(runtime?.cacheInfo.computations).toBe(10);
+    expect(runtime?.cacheInfo.entries).toBe(0);
+    engine.handle({ type: 'probe', chart: 'c', id: 5, time: hour });
+    expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: null }] } });
+  } finally { engine.dispose(); merge.mockRestore(); target.mockRestore(); aggregate.mockRestore(); }
+});
+
+it('ignores stale worker frames while a newer aggregation revision is being computed', () => {
+  const events = new EventTarget();
+  const requests: SeriesRequest[] = [];
+  vi.stubGlobal('Worker', class {
+    addEventListener = events.addEventListener.bind(events);
+    postMessage(message: SeriesRequest) { requests.push(message); }
+    terminate() {}
+  });
+  const client = createSeriesClient({ worker: true });
+  try {
+    const chart = client.chart();
+    const receive = vi.fn();
+    const working = vi.fn();
+    chart.onFrame(receive);
+    chart.onWorking?.(working);
+    const spec: ChartSpec = { width: 500, height: 260, range: [0, 86400000], locale: 'en', scales: [], layers: [], aggregationSteps: ['P1Y', 'P1M'] };
+    chart.update({ ...spec, aggregationStep: 'P1Y' });
+    const first = requests.at(-1);
+    if (first?.type !== 'chart') throw new Error('Missing chart request');
+    chart.update({ ...spec, aggregationStep: 'P1M' });
+    const second = requests.at(-1);
+    if (second?.type !== 'chart') throw new Error('Missing chart request');
+    const frame = renderChart(spec, []);
+    const deliver = (revision: number) => {
+      const data: SeriesResponse = { type: 'frame', chart: first.chart, revision, frame };
+      events.dispatchEvent(new MessageEvent('message', { data }));
+    };
+    events.dispatchEvent(new MessageEvent('message', { data: { type: 'working', chart: first.chart, revision: first.revision } }));
+    expect(working).not.toHaveBeenCalled();
+    events.dispatchEvent(new MessageEvent('message', { data: { type: 'working', chart: first.chart, revision: second.revision } }));
+    expect(working).toHaveBeenCalledTimes(1);
+    deliver(first.revision);
+    expect(receive).not.toHaveBeenCalled();
+    deliver(second.revision);
+    expect(receive).toHaveBeenCalledExactlyOnceWith(frame);
+    deliver(first.revision);
+    expect(receive).toHaveBeenCalledTimes(1);
+    deliver(second.revision);
+    expect(receive).toHaveBeenCalledTimes(2);
+    chart.dispose();
+    deliver(second.revision);
+    expect(receive).toHaveBeenCalledTimes(2);
+  } finally { client.dispose(); }
+});
+
+it('lazily computes visible bins and shares them between charts and overlapping ranges', async () => {
+  const evaluate = ComputationRuntime.prototype.evaluate;
+  let runtime: ComputationRuntime | undefined;
+  const spy = vi.spyOn(ComputationRuntime.prototype, 'evaluate').mockImplementation(function (this: ComputationRuntime, graph, request) {
+    runtime = this;
+    return evaluate.call(this, graph, request);
+  });
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const hour = 3600000;
+  let revision = 0;
+  const update = async (chart: string, range: readonly [number, number]) => {
+    const current = ++revision;
+    engine.handle({ type: 'chart', chart, revision: current, spec: {
+      width: 500, height: 260, range, locale: 'en', scales: [{ key: 'mol', label: 'mol' }],
+      layers: [{ id: chart, source: 's', variable: 'flux', color: '#123456', scale: 'mol', title: '' }],
+      aggregationSteps: ['PT3H'], aggregationStep: 'PT3H',
+    } });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.chart === chart && message.revision === current)).toBe(true));
+    const frame = messages.findLast(message => message.type === 'frame' && message.chart === chart);
+    if (frame?.type !== 'frame') throw new Error('No chart frame');
+    expect(frame.frame.aggregationError).toBeUndefined();
+    return frame.frame;
+  };
+  try {
+    engine.handle({ type: 'open', source: 's', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT1H', periodMilliseconds: hour, integration: { start: {}, end: { hours: 1 } } },
+      documents: { a: { header: ['t', 'flux'], rows: Array.from({ length: 24 }, (_, i) => [new Date(i * hour).toISOString(), String(i)]) } },
+      plan: { sources: [{ id: 'a', href: 'https://example.org/a.csv', start: 0, end: 24 * hour }], variables: [{ name: 'flux' }], chunkVariables: {} },
+    } });
+    engine.handle({ type: 'load', source: 's', generation: 1, variables: ['flux'], range: [0, 24 * hour] });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'done')).toBe(true), { timeout: 5000 });
+    expect((await update('one', [hour, 2 * hour])).columns?.map(column => column.value)).toEqual([1]);
+    expect(runtime?.cacheInfo.computations).toBe(2);
+    expect((await update('two', [hour, 2 * hour])).columns?.map(column => column.value)).toEqual([1]);
+    expect(runtime?.cacheInfo.computations).toBe(2);
+    expect((await update('one', [2 * hour, 4 * hour])).columns?.map(column => column.value)).toEqual([1, 4]);
+    expect(runtime?.cacheInfo.computations).toBe(4);
+    expect((await update('one', [6 * hour, 7 * hour])).columns?.map(column => column.value)).toEqual([7]);
+    expect(runtime?.cacheInfo.computations).toBe(6);
+    expect((await update('one', [hour, 2 * hour])).columns?.map(column => column.value)).toEqual([1]);
+    expect(runtime?.cacheInfo.computations).toBe(6);
+    engine.handle({ type: 'export', chart: 'one', id: 50 });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('1970-01-01T00:00:00.000Z,1,3,1,1970-01-01T00:00:00.000Z,1970-01-01T03:00:00.000Z') });
+    expect(messages.some(message => message.type === 'working' && message.progress?.status === 'completed')).toBe(true);
+  } finally { engine.dispose(); spy.mockRestore(); }
+});
+
+it('cancels superseded graph evaluations without publishing stale frames', async () => {
+  const evaluate = ComputationRuntime.prototype.evaluate;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let oldRequest: ComputationRequest | undefined;
+  let oldSettled = false;
+  const spy = vi.spyOn(ComputationRuntime.prototype, 'evaluate').mockImplementation(async function (this: ComputationRuntime, graph, request) {
+    if (!oldRequest) {
+      oldRequest = request;
+      await gate;
+      try { return await evaluate.call(this, graph, request); }
+      finally { oldSettled = true; }
+    }
+    return evaluate.call(this, graph, request);
+  });
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const hour = 3600000;
+  try {
+    engine.handle({ type: 'open', source: 's', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT1H', periodMilliseconds: hour },
+      documents: { a: { header: ['t', 'flux'], rows: [0, 1, 2].map(i => [new Date(i * hour).toISOString(), String(i)]) } },
+      plan: { sources: [{ id: 'a', href: 'https://example.org/a.csv', start: 0, end: 3 * hour }], variables: [{ name: 'flux' }], chunkVariables: {} },
+    } });
+    engine.handle({ type: 'load', source: 's', generation: 1, variables: ['flux'], range: [0, 3 * hour] });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'done')).toBe(true), { timeout: 5000 });
+    const spec: ChartSpec = { width: 500, height: 260, range: [0, hour], locale: 'en', scales: [{ key: 's', label: 'mol' }],
+      layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 's', title: '' }], aggregationSteps: ['PT3H'], aggregationStep: 'PT3H' };
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec });
+    await vi.waitFor(() => expect(oldRequest).toBeDefined());
+    engine.handle({ type: 'chart', chart: 'c', revision: 2, spec: { ...spec, range: [hour, 2 * hour] } });
+    expect(oldRequest!.signal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.revision === 2)).toBe(true));
+    release();
+    await vi.waitFor(() => expect(oldSettled).toBe(true));
+    expect(messages.some(message => message.type === 'frame' && message.revision === 1)).toBe(false);
+  } finally { release(); engine.dispose(); spy.mockRestore(); }
+});
 
 it('aggregates across chunks consistently for rendering, probing and export, then restores native samples', async () => {
   const messages: SeriesResponse[] = [];

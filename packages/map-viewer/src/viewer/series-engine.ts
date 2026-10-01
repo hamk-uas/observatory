@@ -1,8 +1,9 @@
-import type { LazyDataCube, LoadedDataChunk } from '@observatory/data/ndarray';
-import { timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
+import type { LazyDataCube, LoadedDataChunk, NdDataArray } from '@observatory/data/ndarray';
+import { timeAxisCoverage, type TimeAxis, type TimeSampling } from '@observatory/data/temporal';
+import { ComputationRuntime, createMemoryComputationSource, type ComputationGraph, type ComputationSource, type TemporalSeries } from '@observatory/data/computation';
 import type { TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
-import { aggregateChartSeries, chartAggregationTarget, mergeAggregationSeries } from './chart-aggregation';
+import { chartAggregationSampling, mergeAggregationSeries } from './chart-aggregation';
 import { lowerBound, renderChart, type RenderLayer } from './series-render';
 import type { ChartFrame, ChartLayerSpec, ChartSpec, ProbeResult, SeriesRequest, SeriesResponse, SeriesSourceSpec } from './series-protocol';
 
@@ -12,23 +13,34 @@ interface StoredChunk {
   axes: Map<string, TimeAxis>;
   /** Render copies of the cube's jax-js arrays; the cube keeps the arrays themselves. */
   values: Map<string, ArrayLike<number>>;
-  arrays: Map<string, unknown>;
+  arrays: Map<string, NdDataArray>;
   related: Map<string, readonly string[]>;
 }
 interface SampleHit { chunk: StoredChunk; axis: TimeAxis; index: number }
-interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
-interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame; display?: Map<string, StoredChunk[]> }
+interface GraphVariable { series: TemporalSeries; reader: ComputationSource; sampling: Map<string, TimeSampling | undefined> }
+interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; graphVariables: Map<string, GraphVariable>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
+interface PreparedChart {
+  display: Map<string, StoredChunk[]>;
+  graphs: Map<string, { graph: ComputationGraph; coverage: TimeRange }>;
+  availableAggregationSteps: string[];
+  aggregationError?: string;
+}
+interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame; prepared?: PreparedChart; controller?: AbortController }
 
 const THROTTLE_MS = 50;
 /** Cadence for redrawing charts that already show data while more chunks arrive. */
 const PROGRESS_MS = 500;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+const aggregationKey = (spec: ChartSpec) => JSON.stringify([
+  spec.layers.map(layer => [layer.id, layer.source, layer.variable]), spec.aggregationSteps ?? [], spec.aggregationStep,
+]);
 
 /** Owns jax-js cubes, loading and SVG rendering; runs in a worker or, as a fallback, in-process. */
 export class SeriesEngine {
   readonly #post: (message: SeriesResponse) => void;
   readonly #sources = new Map<string, SourceState>();
   readonly #charts = new Map<string, ChartState>();
+  readonly #computation = new ComputationRuntime();
   readonly #dirty = new Set<string>();
   readonly #stale = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -51,11 +63,17 @@ export class SeriesEngine {
         this.#settle(message.source);
         break;
       }
-      case 'chart':
-        this.#charts.set(message.chart, { spec: message.spec, revision: message.revision, frame: this.#charts.get(message.chart)?.frame });
+      case 'chart': {
+        const previous = this.#charts.get(message.chart);
+        previous?.controller?.abort();
+        this.#charts.set(message.chart, {
+          spec: message.spec, revision: message.revision, frame: previous?.frame,
+          prepared: previous && aggregationKey(previous.spec) === aggregationKey(message.spec) ? previous.prepared : undefined,
+        });
         this.#schedule(message.chart);
         break;
-      case 'drop-chart': this.#charts.delete(message.chart); this.#dirty.delete(message.chart); this.#stale.delete(message.chart); break;
+      }
+      case 'drop-chart': this.#charts.get(message.chart)?.controller?.abort(); this.#charts.delete(message.chart); this.#dirty.delete(message.chart); this.#stale.delete(message.chart); break;
       case 'probe': this.#post({ type: 'probe', id: message.id, result: this.#probe(message.chart, message.time) }); break;
       case 'export': this.#post({ type: 'export', id: message.id, csv: this.#export(message.chart) }); break;
     }
@@ -65,18 +83,27 @@ export class SeriesEngine {
     clearTimeout(this.#timer);
     clearTimeout(this.#progressTimer);
     for (const source of [...this.#sources.keys()]) this.#close(source);
+    for (const chart of this.#charts.values()) chart.controller?.abort();
+    this.#computation.dispose();
     this.#charts.clear(); this.#dirty.clear(); this.#stale.clear();
   }
 
   #open(source: string, spec: SeriesSourceSpec): void {
     this.#close(source);
-    const state: SourceState = { chunks: new Map(), closed: false, loading: false,
+    const state: SourceState = { chunks: new Map(), graphVariables: new Map(), closed: false, loading: false,
       annual: spec.sampling.integration !== 'instantaneous' && (spec.sampling.step ?? spec.sampling.calendarStep) === 'P1Y'
         && (spec.sampling.timestampFormat === 'yyyy' || !!spec.sampling.integration), cube: ndarray().then(api => api.createCSVCube(spec.plan, {
       sampling: spec.sampling, documents: new Map(Object.entries(spec.documents)),
       onWarning: message => this.#post({ type: 'warning', source, message }) })) };
     state.cube.catch(() => {});
     this.#sources.set(source, state);
+    this.#computation.setSource(source, {
+      read: (variable, range, signal) => {
+        const snapshot = this.#graphVariable({ source, variable });
+        if (!snapshot) throw new Error(`No loaded observations for ${source}:${variable}`);
+        return snapshot.reader.read(variable, range, signal);
+      },
+    });
   }
 
   #close(source: string): void {
@@ -86,6 +113,7 @@ export class SeriesEngine {
     state.controller?.abort();
     void state.cube.then(cube => cube.dispose(), () => {});
     this.#sources.delete(source);
+    this.#computation.removeSource(source);
     this.#invalidate(source, undefined, true);
   }
 
@@ -103,11 +131,11 @@ export class SeriesEngine {
           if (signal.aborted) return;
           if (event.status === 'error') { this.#post({ type: 'failed', source, generation, chunk: event.source.id, message: messageOf(event.error) }); continue; }
           const changed = await this.#store(state, event.chunk);
+          if (changed.size && !state.closed) this.#invalidate(source, changed);
           if (signal.aborted || state.closed) return;
           const coverage = [...state.chunks.get(event.chunk.source.id)!.axes.values()].map(timeAxisCoverage).filter(value => value !== undefined)
             .reduce<[number, number] | undefined>((extent, value) => extent ? [Math.min(extent[0], value[0]), Math.max(extent[1], value[1])] : [...value], undefined);
           this.#post({ type: 'loaded', source, generation, chunk: event.chunk.source.id, coverage });
-          if (changed.size) this.#invalidate(source, changed);
         }
         if (!signal.aborted) { this.#post({ type: 'done', source, generation }); finish(); }
       } catch (error) {
@@ -144,8 +172,14 @@ export class SeriesEngine {
   }
 
   #invalidate(source: string, variables?: ReadonlySet<string>, immediate = false): void {
+    const snapshots = this.#sources.get(source)?.graphVariables;
+    if (variables) for (const variable of variables) snapshots?.delete(variable);
+    else snapshots?.clear();
+    this.#computation.invalidateSource(source, variables);
     for (const [id, chart] of this.#charts) {
       if (!chart.spec.layers.some(layer => layer.source === source && (!variables || variables.has(layer.variable)))) continue;
+      chart.prepared = undefined;
+      chart.controller?.abort();
       if (immediate || !chart.frame?.samples) this.#schedule(id);
       else this.#defer(id);
     }
@@ -181,46 +215,111 @@ export class SeriesEngine {
       this.#stale.delete(id);
       const chart = this.#charts.get(id);
       if (!chart) continue;
-      let availableAggregationSteps: string[] = [];
-      let aggregationError: string | undefined;
-      chart.display = new Map(chart.spec.layers.map(layer => [layer.id, this.#chunks(layer)]));
-      try {
-        if (chart.spec.aggregationSteps?.length || chart.spec.aggregationStep) {
-          const sources = chart.spec.layers.map(layer => mergeAggregationSeries(this.#chunks(layer).map(chunk => ({
-            axis: chunk.axes.get(layer.variable)!, values: chunk.values.get(layer.variable)!,
-          }))));
-          const targets = new Map((chart.spec.aggregationSteps ?? []).map(step => [step, sources.map(source => source && chartAggregationTarget(source.axis, step))]));
-          availableAggregationSteps = [...targets].filter(([, axes]) => axes.length && axes.every(Boolean)).map(([step]) => step);
-          if (chart.spec.aggregationStep) {
-            const step = chart.spec.aggregationStep;
-            if (!availableAggregationSteps.includes(step)) throw new Error('Selected aggregation is unavailable for the loaded observations. Choose Native or another level.');
-            chart.spec.layers.forEach((layer, index) => {
-              const result = aggregateChartSeries(sources[index]!, targets.get(step)![index]!);
-              chart.display!.set(layer.id, [{
-                start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
-                values: new Map<string, ArrayLike<number>>([[layer.variable, result.values], [`${layer.variable}:count`, result.counts], [`${layer.variable}:coverage`, result.coverage]]),
-                arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
-              }]);
-            });
-          }
-        }
-      } catch (error) {
-        aggregationError = messageOf(error);
-        if (chart.spec.aggregationStep) chart.display.clear();
-      }
-      const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
-        annual: !chart.spec.aggregationStep && this.#sources.get(layer.source)?.annual,
-        segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.values,
-          values: chunk.values.get(layer.variable)! })) }));
-      chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps, aggregationStep: chart.spec.aggregationStep, aggregationError,
-        pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
-      this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
+      void this.#render(id, chart);
     }
     if (!this.#stale.size) { clearTimeout(this.#progressTimer); this.#progressTimer = undefined; }
   }
 
-  #chunks(layer: ChartLayerSpec, chart?: ChartState): StoredChunk[] {
-    if (chart?.spec.aggregationStep) return chart.display?.get(layer.id) ?? [];
+  async #render(id: string, chart: ChartState): Promise<void> {
+    chart.controller?.abort();
+    const controller = new AbortController();
+    chart.controller = controller;
+    this.#post({ type: 'working', chart: id, revision: chart.revision });
+    chart.prepared ??= this.#prepare(chart.spec);
+    const prepared = chart.prepared;
+    let aggregationError = prepared.aggregationError;
+    let failed = false;
+    try {
+      if (chart.spec.aggregationStep && !aggregationError) {
+        const display = new Map<string, StoredChunk[]>();
+        await Promise.all(chart.spec.layers.map(async layer => {
+          const { graph, coverage } = prepared.graphs.get(layer.id)!;
+          const range: TimeRange = [Math.max(coverage[0], chart.spec.range[0]), Math.min(coverage[1], chart.spec.range[1])];
+          if (range[0] >= range[1]) { display.set(layer.id, []); return; }
+          const result = await this.#computation.evaluate(graph, { range, signal: controller.signal,
+            onProgress: progress => {
+              if (!controller.signal.aborted) this.#post({ type: 'working', chart: id, revision: chart.revision, progress });
+            },
+          });
+          display.set(layer.id, [{
+            start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
+            values: new Map<string, ArrayLike<number>>([[layer.variable, result.values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
+            arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
+          }]);
+        }));
+        if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
+        prepared.display = display;
+      }
+    } catch (error) {
+      if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
+      aggregationError = messageOf(error);
+      prepared.display.clear();
+      failed = true;
+      controller.abort();
+    }
+    if ((!failed && controller.signal.aborted) || this.#charts.get(id) !== chart) return;
+    const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
+      annual: !chart.spec.aggregationStep && this.#sources.get(layer.source)?.annual,
+      segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.values,
+        values: chunk.values.get(layer.variable)! })) }));
+    chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
+      aggregationStep: chart.spec.aggregationStep, aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
+    this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
+  }
+
+  #graphVariable(layer: Pick<ChartLayerSpec, 'source' | 'variable'>): GraphVariable | undefined {
+    const state = this.#sources.get(layer.source);
+    if (!state) return undefined;
+    const cached = state.graphVariables.get(layer.variable);
+    if (cached) return cached;
+    const chunks = this.#chunks(layer);
+    const merged = mergeAggregationSeries(chunks.map(chunk => ({
+      axis: chunk.axes.get(layer.variable)!, values: chunk.values.get(layer.variable)!,
+    })));
+    if (!merged) return undefined;
+    const series: TemporalSeries = { ...merged, values: Float64Array.from(merged.values), width: 1, attrs: chunks[0]?.arrays.get(layer.variable)?.attrs ?? {} };
+    const snapshot = { series, reader: createMemoryComputationSource(new Map([[layer.variable, series]])), sampling: new Map<string, TimeSampling | undefined>() };
+    state.graphVariables.set(layer.variable, snapshot);
+    return snapshot;
+  }
+
+  #prepare(spec: ChartSpec): PreparedChart {
+    const prepared: PreparedChart = {
+      display: new Map(spec.layers.map(layer => [layer.id, this.#chunks(layer)])), graphs: new Map(), availableAggregationSteps: [],
+    };
+    try {
+      if (spec.aggregationSteps?.length || spec.aggregationStep) {
+        const sources = spec.layers.map(layer => this.#graphVariable(layer));
+        const targets = new Map((spec.aggregationSteps ?? []).map(step => [step, sources.map(source => {
+          if (!source) return undefined;
+          if (!source.sampling.has(step)) source.sampling.set(step, chartAggregationSampling(source.series.axis, step));
+          return source.sampling.get(step);
+        })]));
+        prepared.availableAggregationSteps = [...targets].filter(([, axes]) => axes.length && axes.every(Boolean)).map(([step]) => step);
+        if (spec.aggregationStep) {
+          const step = spec.aggregationStep;
+          if (!prepared.availableAggregationSteps.includes(step)) throw new Error('Selected aggregation is unavailable for the loaded observations. Choose Native or another level.');
+          spec.layers.forEach((layer, index) => {
+            prepared.graphs.set(layer.id, {
+              coverage: timeAxisCoverage(sources[index]!.series.axis)!,
+              graph: { nodes: [
+                { id: 'source', kind: 'source', source: layer.source },
+                { id: 'variable', kind: 'variable', input: 'source', variable: layer.variable },
+                { id: 'mean', kind: 'temporal-mean', input: 'variable', sampling: targets.get(step)![index]!, partial: 'allow' },
+              ], output: 'mean' },
+            });
+          });
+        }
+      }
+    } catch (error) {
+      prepared.aggregationError = messageOf(error);
+      if (spec.aggregationStep) prepared.display.clear();
+    }
+    return prepared;
+  }
+
+  #chunks(layer: Pick<ChartLayerSpec, 'source' | 'variable'> & { id?: string }, chart?: ChartState): StoredChunk[] {
+    if (chart?.spec.aggregationStep) return chart.prepared?.display.get(layer.id!) ?? [];
     const state = this.#sources.get(layer.source);
     if (!state) return [];
     state.sorted ??= [...state.chunks.values()].sort((left, right) => left.start - right.start);

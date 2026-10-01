@@ -1,5 +1,6 @@
 import type { CSVCubePlan, CSVDocument, CSVSampling } from '@observatory/data/csv';
 import type { TimeRange } from '../time-range';
+import type { ComputationProgress } from '@observatory/data/computation';
 
 /** Everything the series thread needs to build a lazy jax-js cube for one feature. */
 export interface SeriesSourceSpec {
@@ -55,6 +56,7 @@ export type SourceEvent =
   | { type: 'warning'; source: string; message: string };
 
 export type SeriesResponse = SourceEvent
+  | { type: 'working'; chart: string; revision: number; progress?: ComputationProgress }
   | { type: 'frame'; chart: string; revision: number; frame: ChartFrame }
   | { type: 'probe'; id: number; result: ProbeResult }
   | { type: 'export'; id: number; csv: string };

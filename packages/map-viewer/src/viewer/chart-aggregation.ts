@@ -43,7 +43,7 @@ function samplingFor(axis: TimeAxis, step: string): TimeSampling {
 }
 
 /** Only offer reductions, never interpolation or subdivision of coarser observations. */
-export function chartAggregationTarget(axis: TimeAxis, step: string): TimeAxis | undefined {
+function aggregationExtent(axis: TimeAxis, step: string) {
   const sampling = samplingFor(axis, step);
   sampleTime(sampling, 0); // Validate app configuration even before observations arrive.
   if (axis.values.length < 2) return undefined;
@@ -64,8 +64,17 @@ export function chartAggregationTarget(axis: TimeAxis, step: string): TimeAxis |
     first = Math.min(first, floorSampleIndex(sampling, start));
     last = Math.max(last, floorSampleIndex(sampling, end));
   }
-  if (!combines || last - first + 1 > 100_000) return undefined;
-  return regularTimeAxis(sampling, last - first + 1, first);
+  return combines ? { sampling, first, count: last - first + 1 } : undefined;
+}
+
+/** Availability does not materialize bins; graph consumers request only the visible output region. */
+export function chartAggregationSampling(axis: TimeAxis, step: string): TimeSampling | undefined {
+  return aggregationExtent(axis, step)?.sampling;
+}
+
+export function chartAggregationTarget(axis: TimeAxis, step: string): TimeAxis | undefined {
+  const extent = aggregationExtent(axis, step);
+  return extent && extent.count <= 100_000 ? regularTimeAxis(extent.sampling, extent.count, extent.first) : undefined;
 }
 
 export function aggregateChartSeries(source: AggregationSeries, target: TimeAxis) {

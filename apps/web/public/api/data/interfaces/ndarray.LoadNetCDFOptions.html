@@ -13,7 +13,7 @@
 <h1>Interface LoadNetCDFOptions</h1></div>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">LoadNetCDFOptions</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#fetch">fetch</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span><br/>        <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">input</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">URL</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">RequestInfo</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">init</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">RequestInit</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>        <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">input</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">URL</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">Request</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">init</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">RequestInit</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#h5">h5</a><span class="tsd-signature-symbol">?:</span> <a href="ndarray.H5Module.html" class="tsd-signature-type tsd-kind-interface">H5Module</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#rangerequests">rangeRequests</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#scratchdir">scratchDir</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#signal">signal</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">AbortSignal</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#variables">variables</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-keyword">readonly</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L39">packages/data/src/ndarray/netcdf.ts:39</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L39">packages/data/src/ndarray/netcdf.ts:39</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -62,40 +62,40 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">init</span>: <span class="tsd-signature-type">RequestInit</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Response</span><span class="tsd-signature-symbol">&gt;</span></h4></li></ul></li></ul></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L46">packages/data/src/ndarray/netcdf.ts:46</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L46">packages/data/src/ndarray/netcdf.ts:46</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="h5"><code class="tsd-tag">Optional</code><span>h5</span><a href="#h5" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">h5</span><span class="tsd-signature-symbol">?:</span> <a href="ndarray.H5Module.html" class="tsd-signature-type tsd-kind-interface">H5Module</a></div>
 <div class="tsd-comment tsd-typography"><p>h5wasm module; defaults to the bundled browser build.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L48">packages/data/src/ndarray/netcdf.ts:48</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L48">packages/data/src/ndarray/netcdf.ts:48</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="rangerequests"><code class="tsd-tag">Optional</code><span>range<wbr/>Requests</span><a href="#rangerequests" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">rangeRequests</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
 <div class="tsd-comment tsd-typography"><p>Worker-only HTTP range access. Requires Content-Length and byte-range responses, never falls back to a full download.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L42">packages/data/src/ndarray/netcdf.ts:42</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L42">packages/data/src/ndarray/netcdf.ts:42</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="scratchdir"><code class="tsd-tag">Optional</code><span>scratch<wbr/>Dir</span><a href="#scratchdir" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">scratchDir</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>Directory inside the h5wasm filesystem for the scratch copy of the file.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L50">packages/data/src/ndarray/netcdf.ts:50</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L50">packages/data/src/ndarray/netcdf.ts:50</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="signal"><code class="tsd-tag">Optional</code><span>signal</span><a href="#signal" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">signal</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">AbortSignal</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L40">packages/data/src/ndarray/netcdf.ts:40</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L40">packages/data/src/ndarray/netcdf.ts:40</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="variables"><code class="tsd-tag">Optional</code><span>variables</span><a href="#variables" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">variables</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-keyword">readonly</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span></div>
 <div class="tsd-comment tsd-typography"><p>Restrict decoding to these variables (coordinates are always decoded).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/7a3aff0900cd33134c3c2557d26bcd68f88c5be8/packages/data/src/ndarray/netcdf.ts#L44">packages/data/src/ndarray/netcdf.ts:44</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/ndarray/netcdf.ts#L44">packages/data/src/ndarray/netcdf.ts:44</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

@@ -7,8 +7,9 @@ import { renderChart } from '../src/viewer/series-render';
 import type { SeriesClient } from '../src/viewer/series-client';
 import type { ChartFrame, ChartSpec, ProbeResult } from '../src/viewer/series-protocol';
 import type { ChartLayer } from '../src/viewer/layers';
+import { regularTimeAxis } from '@observatory/data/temporal';
 
-interface FakeChart { spec?: ChartSpec; updates: number; listener?: (frame: ChartFrame) => void; probes: number[]; disposed: boolean }
+interface FakeChart { spec?: ChartSpec; updates: number; listener?: (frame: ChartFrame) => void; working?: () => void; probes: number[]; disposed: boolean }
 
 function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
   const charts: FakeChart[] = [];
@@ -20,6 +21,7 @@ function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
       return {
         update(spec) { entry.spec = spec; entry.updates++; },
         onFrame(listener) { entry.listener = listener; },
+        onWorking(listener) { entry.working = listener; },
         async probe(time) { entry.probes.push(time); return probe ? probe(time) : { time, layers: entry.spec!.layers.map(layer => ({ id: layer.id, value: 1.5, quality: { QC: 0 }, y: 40 })) }; },
         exportCSV: async () => '',
         dispose() { entry.disposed = true; },
@@ -116,12 +118,99 @@ it('identifies default and custom aggregation units in the compact icon', async 
   } finally { wrapper.unmount(); }
 });
 
+it('shows working dots until aggregation finishes, including returning to native and errors', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds: [0, 86400000], range: [0, 86400000],
+  } });
+  try {
+    await flushPromises();
+    const chart = charts[0]!;
+    const deliver = async (extra: Partial<ChartFrame> = {}) => {
+      chart.listener?.({ ...renderChart(chart.spec!, []), availableAggregationSteps: ['P1Y', 'P1M'], ...extra });
+      await flushPromises();
+    };
+    const expectWorking = (working: boolean) => {
+      expect(wrapper.find('.loading-dots').exists()).toBe(working);
+      expect(wrapper.get('.series-chart').attributes('aria-busy')).toBe(working ? 'true' : undefined);
+    };
+    expectWorking(true);
+    await deliver();
+    expectWorking(false);
+    const updates = chart.updates;
+    chart.working?.();
+    await flushPromises();
+    expectWorking(true);
+    expect(chart.updates).toBe(updates);
+    await deliver();
+    expectWorking(false);
+    await wrapper.get('.aggregation-select').setValue('P1Y');
+    expectWorking(true);
+    await wrapper.get('.aggregation-select').setValue('P1M');
+    expectWorking(true);
+    await deliver({ aggregationStep: 'P1M', pending: true });
+    expectWorking(true);
+    await deliver({ aggregationStep: 'P1M' });
+    expectWorking(false);
+    await wrapper.get('.aggregation-select').setValue('');
+    expectWorking(true);
+    await deliver();
+    expectWorking(false);
+    await wrapper.get('.aggregation-select').setValue('P1Y');
+    expectWorking(true);
+    await deliver({ aggregationError: 'Aggregation unavailable' });
+    expectWorking(false);
+    expect(wrapper.get('[role="alert"]').text()).toBe('Aggregation unavailable');
+  } finally { wrapper.unmount(); }
+});
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
   vi.stubGlobal('cancelAnimationFrame', (handle: number) => clearTimeout(handle));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  { step: 'P1M', offset: 0, endLabel: false, withMap: false },
+  { step: 'P1M', offset: 0, endLabel: false, withMap: true },
+  { step: 'PT1H', offset: 120, endLabel: true, withMap: false },
+  { step: 'PT1H', offset: 120, endLabel: true, withMap: true },
+])('highlights only the containing $step interval (map=$withMap, end-labelled=$endLabel)', async ({ step, offset, endLabel, withMap }) => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const axis = regularTimeAxis({ origin: Date.UTC(2020, 0, 1) - offset * 60000, step, timezoneOffsetMinutes: offset }, 3);
+  const bounds = [axis.bounds!.start[0]!, axis.bounds!.end[2]!] as const;
+  const firstMiddle = (axis.bounds!.start[0]! + axis.bounds!.end[0]!) / 2;
+  const timeProps = (time: number) => withMap ? { mapTime: time } : { cursorTime: time };
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds,
+    rasterYears: withMap ? [2019, 2020] : undefined, ...timeProps(firstMiddle),
+  } });
+  try {
+    await flushPromises();
+    const frame = renderChart(charts[0]!.spec!, [{
+      id: 'a', color: '#123456', scale: 'mol', segments: [{
+        time: endLabel ? axis.bounds!.end : axis.values, bounds: axis.bounds, values: [1, 2, 3], timezoneOffsetMinutes: offset,
+      }],
+    }]);
+    charts[0]!.listener?.(frame);
+    await flushPromises();
+    const expectSelected = (index: number) => {
+      expect(wrapper.findAll('.selected-column')).toHaveLength(1);
+      expect(Number(wrapper.get('.selected-column').attributes('x'))).toBe(frame.columns![index]!.x);
+      expect(wrapper.findAll('.annual-target').map(target => target.attributes('aria-pressed')))
+        .toEqual([0, 1, 2].map(at => String(at === index)));
+    };
+    expectSelected(0);
+    await wrapper.setProps(timeProps(axis.bounds!.end[0]!));
+    expectSelected(1);
+    await wrapper.setProps(timeProps(axis.bounds!.end[2]!));
+    expect(wrapper.findAll('.selected-column')).toHaveLength(0);
+    expect(wrapper.findAll('.annual-target').every(target => target.attributes('aria-pressed') === 'false')).toBe(true);
+  } finally { wrapper.unmount(); }
+});
 
 it('inserts worker frames, synchronizes drag zoom and cursors, and probes values', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));

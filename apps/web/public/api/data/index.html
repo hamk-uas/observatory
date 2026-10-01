@@ -10,6 +10,50 @@
 <h1>@observatory/data - v0.1.0</h1></div>
 <div class="tsd-panel tsd-typography"><h1 id="observatorydata-at-a-glance" class="tsd-anchor-link">@observatory/data at a glance<a href="#observatorydata-at-a-glance" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h1>
 <p>This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The <a href="modules/ndarray.html"><code>@observatory/data/ndarray</code></a> subpath adds N-dimensional array loading and lazy, time-chunked CSV cubes backed by jax-js-nonconsuming wasm buffers.</p>
+<h2 id="computation-graphs" class="tsd-anchor-link">Computation graphs<a href="#computation-graphs" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
+<p><code>@observatory/data/computation</code> adds a backend-free, browser/worker/Node.js temporal
+computation runtime. A <code>ComputationGraph</code> is serializable data: source nodes refer to
+registered adapters, variable nodes select source variables, and temporal-mean nodes
+reference other variable-producing nodes. Node IDs describe dependencies, not executable
+JavaScript. Duplicate IDs, missing dependencies and cycles are rejected.</p>
+<pre><code class="ts"><span class="hl-0">import</span><span class="hl-1"> {</span><br/><span class="hl-1">    </span><span class="hl-2">ComputationRuntime</span><span class="hl-1">, </span><span class="hl-2">createMemoryComputationSource</span><span class="hl-1">,</span><br/><span class="hl-1">    </span><span class="hl-0">type</span><span class="hl-1"> </span><span class="hl-2">ComputationGraph</span><span class="hl-1">, </span><span class="hl-0">type</span><span class="hl-1"> </span><span class="hl-2">TemporalSeries</span><span class="hl-1">,</span><br/><span class="hl-1">} </span><span class="hl-0">from</span><span class="hl-1"> </span><span class="hl-3">&#39;@observatory/data/computation&#39;</span><span class="hl-1">;</span><br/><br/><span class="hl-4">async</span><span class="hl-1"> </span><span class="hl-4">function</span><span class="hl-1"> </span><span class="hl-5">monthlyView</span><span class="hl-1">(</span><span class="hl-2">observations</span><span class="hl-1">: </span><span class="hl-6">TemporalSeries</span><span class="hl-1">, </span><span class="hl-2">signal</span><span class="hl-1">: </span><span class="hl-6">AbortSignal</span><span class="hl-1">) {</span><br/><span class="hl-1">    </span><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">runtime</span><span class="hl-1"> = </span><span class="hl-4">new</span><span class="hl-1"> </span><span class="hl-5">ComputationRuntime</span><span class="hl-1">({ </span><span class="hl-2">maxCacheBytes:</span><span class="hl-1"> </span><span class="hl-8">64</span><span class="hl-1"> * </span><span class="hl-8">1024</span><span class="hl-1"> * </span><span class="hl-8">1024</span><span class="hl-1"> });</span><br/><span class="hl-1">    </span><span class="hl-2">runtime</span><span class="hl-1">.</span><span class="hl-5">setSource</span><span class="hl-1">(</span><span class="hl-3">&#39;station&#39;</span><span class="hl-1">, </span><span class="hl-5">createMemoryComputationSource</span><span class="hl-1">(</span><span class="hl-4">new</span><span class="hl-1"> </span><span class="hl-5">Map</span><span class="hl-1">([[</span><span class="hl-3">&#39;flux&#39;</span><span class="hl-1">, </span><span class="hl-2">observations</span><span class="hl-1">]])));</span><br/><span class="hl-1">    </span><span class="hl-4">const</span><span class="hl-1"> </span><span class="hl-7">graph</span><span class="hl-1">: </span><span class="hl-6">ComputationGraph</span><span class="hl-1"> = {</span><br/><span class="hl-1">        </span><span class="hl-2">nodes:</span><span class="hl-1"> [</span><br/><span class="hl-1">            { </span><span class="hl-2">id:</span><span class="hl-1"> </span><span class="hl-3">&#39;source&#39;</span><span class="hl-1">, </span><span class="hl-2">kind:</span><span class="hl-1"> </span><span class="hl-3">&#39;source&#39;</span><span class="hl-1">, </span><span class="hl-2">source:</span><span class="hl-1"> </span><span class="hl-3">&#39;station&#39;</span><span class="hl-1"> },</span><br/><span class="hl-1">            { </span><span class="hl-2">id:</span><span class="hl-1"> </span><span class="hl-3">&#39;flux&#39;</span><span class="hl-1">, </span><span class="hl-2">kind:</span><span class="hl-1"> </span><span class="hl-3">&#39;variable&#39;</span><span class="hl-1">, </span><span class="hl-2">input:</span><span class="hl-1"> </span><span class="hl-3">&#39;source&#39;</span><span class="hl-1">, </span><span class="hl-2">variable:</span><span class="hl-1"> </span><span class="hl-3">&#39;flux&#39;</span><span class="hl-1"> },</span><br/><span class="hl-1">            { </span><span class="hl-2">id:</span><span class="hl-1"> </span><span class="hl-3">&#39;monthly&#39;</span><span class="hl-1">, </span><span class="hl-2">kind:</span><span class="hl-1"> </span><span class="hl-3">&#39;temporal-mean&#39;</span><span class="hl-1">, </span><span class="hl-2">input:</span><span class="hl-1"> </span><span class="hl-3">&#39;flux&#39;</span><span class="hl-1">,</span><br/><span class="hl-1">                </span><span class="hl-2">sampling:</span><span class="hl-1"> { </span><span class="hl-2">origin:</span><span class="hl-1"> </span><span class="hl-2">Date</span><span class="hl-1">.</span><span class="hl-5">UTC</span><span class="hl-1">(</span><span class="hl-8">1970</span><span class="hl-1">, </span><span class="hl-8">0</span><span class="hl-1">, </span><span class="hl-8">1</span><span class="hl-1">), </span><span class="hl-2">step:</span><span class="hl-1"> </span><span class="hl-3">&#39;P1M&#39;</span><span class="hl-1"> }, </span><span class="hl-2">partial:</span><span class="hl-1"> </span><span class="hl-3">&#39;allow&#39;</span><span class="hl-1"> },</span><br/><span class="hl-1">        ],</span><br/><span class="hl-1">        </span><span class="hl-2">output:</span><span class="hl-1"> </span><span class="hl-3">&#39;monthly&#39;</span><span class="hl-1">,</span><br/><span class="hl-1">    };</span><br/><span class="hl-1">    </span><span class="hl-0">try</span><span class="hl-1"> {</span><br/><span class="hl-1">        </span><span class="hl-0">return</span><span class="hl-1"> </span><span class="hl-0">await</span><span class="hl-1"> </span><span class="hl-2">runtime</span><span class="hl-1">.</span><span class="hl-5">evaluate</span><span class="hl-1">(</span><span class="hl-2">graph</span><span class="hl-1">, {</span><br/><span class="hl-1">            </span><span class="hl-2">range:</span><span class="hl-1"> [</span><span class="hl-2">Date</span><span class="hl-1">.</span><span class="hl-5">UTC</span><span class="hl-1">(</span><span class="hl-8">2020</span><span class="hl-1">, </span><span class="hl-8">0</span><span class="hl-1">, </span><span class="hl-8">15</span><span class="hl-1">), </span><span class="hl-2">Date</span><span class="hl-1">.</span><span class="hl-5">UTC</span><span class="hl-1">(</span><span class="hl-8">2020</span><span class="hl-1">, </span><span class="hl-8">1</span><span class="hl-1">, </span><span class="hl-8">15</span><span class="hl-1">)], </span><span class="hl-2">signal</span><span class="hl-1">,</span><br/><span class="hl-1">            </span><span class="hl-5">onProgress</span><span class="hl-2">:</span><span class="hl-1"> ({ </span><span class="hl-2">completed</span><span class="hl-1">, </span><span class="hl-2">total</span><span class="hl-1">, </span><span class="hl-2">status</span><span class="hl-1"> }) </span><span class="hl-4">=&gt;</span><span class="hl-1"> </span><span class="hl-2">console</span><span class="hl-1">.</span><span class="hl-5">log</span><span class="hl-1">(</span><span class="hl-2">completed</span><span class="hl-1">, </span><span class="hl-2">total</span><span class="hl-1">, </span><span class="hl-2">status</span><span class="hl-1">),</span><br/><span class="hl-1">        });</span><br/><span class="hl-1">    } </span><span class="hl-0">finally</span><span class="hl-1"> { </span><span class="hl-2">runtime</span><span class="hl-1">.</span><span class="hl-5">dispose</span><span class="hl-1">(); }</span><br/><span class="hl-1">}</span>
+</code><button type="button">Copy</button></pre>
+
+<p>Requests are half-open time windows. Temporal means expand demand to <strong>whole output
+bins</strong>, even when only part of a bin is visible, and request the corresponding input
+support. Only requested output bins are computed; overlapping windows, equivalent
+graphs and multiple consumers share cached bins and in-flight work. Cached identities
+include the source, variable, upstream operation, origin, step, fixed UTC offset and
+partial-coverage policy, not chart styling or graph-local node IDs.</p>
+<p>The runtime defaults to a 64 MiB / 4096-entry LRU cache of result buffers. Source
+adapter storage and results retained by consumers are outside that cache budget.
+<code>invalidateSource(id, variables?)</code> invalidates dependent results and cancels obsolete
+work; call it whenever a source's data or metadata changes. <code>setSource</code> replaces and
+invalidates a source, and <code>removeSource</code> releases it. Cancelling one request does not
+cancel work another consumer still needs; the last cancelled consumer releases its
+pending work. Errors propagate and failed results are not cached. Cancellation is
+cooperative between reads and bins, not within a synchronous numerical kernel.
+Scheduling uses an approximately 8 ms work budget, with intermediate progress updates
+at most every 50 ms, rather than one timer per fixed number of bins. This avoids
+accumulating browsers' minimum timer delays on densely sampled histories.</p>
+<p>Adapters implement <code>read(variable, range, signal)</code>, returning all intersecting support,
+not just timestamps inside the window. They must preserve time semantics and metadata
+even for empty results, and coordinate invalidation with snapshot changes. Adapters can
+perform lazy I/O; <code>createMemoryComputationSource</code> indexes already-loaded observations.
+Buffers are borrowed and must not be mutated. <code>width</code> supports scalar series (<code>1</code>) or
+fixed-width, time-major raster cells; the first runtime evaluates time regions only,
+not spatial tiles.</p>
+<p>Means preserve units, non-temporal CF cell methods, explicit integration bounds,
+coverage, counts and sufficient statistics. Reaggregating a graph result therefore
+does not take an unweighted mean of means. Derived bins cannot be split without
+original observations. Partial interval coverage defaults to missing values;
+<code>partial: 'allow'</code> returns the available-data mean alongside coverage. Point means
+are sample-weighted and have undefined duration coverage.
+Counts represent contributions: an original interval split across bins may contribute
+to more than one bin.</p>
+<p>The shared charts are the first consumer. Arithmetic, spatial reductions, a
+computed-layer editor and evaluation of STAC <code>processing:expression</code> are not included
+in this first graph implementation.</p>
 <h2 id="lazy-feature-data" class="tsd-anchor-link">Lazy Feature Data<a href="#lazy-feature-data" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
 <p><code>listFeatureVariables(feature)</code> discovers variables without fetching data. Collection-level
 <code>table:columns</code>, <code>cube:variables</code>, <code>cube:dimensions</code> and <code>item_assets</code> defaults flow to Items
@@ -223,6 +267,13 @@ downloads of the same object or range and does not keep failures. Shared downloa
 requests, which Azure Blob Storage needs because it ignores suffix ranges; this relies on the workspace's zarrita patch
 (<code>patches/README.md</code>). zstd chunks of fixed-size data types are decoded with zstddec, which is much smaller than
 zarrita's default numcodecs build; other cases, and encoding, fall back to the numcodecs codec.</p>
+<p>Lossy image chunks use the non-standard <code>jpeg</code> codec of the Blue Marble stores (array to bytes, decode only; the writer
+configures <code>quality</code> and <code>subsampling</code>). It expects uint8 chunks with 1 or 3 channels, in image order (rows, columns,
+channels), so a <code>[band, y, x]</code> array puts a <code>transpose</code> codec with <code>order: [1, 2, 0]</code> before it. Browsers decode the
+JPEGs natively (<code>createImageBitmap</code> plus a canvas readback, unconverted and without premultiplication, also in workers),
+which needs no extra library. Node has no native decoder: call <code>setJpegDecoder(decoder)</code> to supply one, e.g. jpeg-js;
+calling it with no argument restores native decoding. Codec failures surface as zarrita's <code>CodecPipelineError</code>, whose
+<code>cause</code> carries the message.</p>
 <p><code>readZarrMultiscales(store, path?)</code> reads a pyramid described by the
 <a href="https://github.com/zarr-conventions">zarr-conventions</a> <code>multiscales</code>, <code>proj</code> and <code>spatial</code> attributes and returns
 <code>proj:code</code>, <code>spatial:dimensions</code> and each level's group path, <code>spatial:transform</code> and <code>spatial:shape</code>, from coarsest
@@ -319,6 +370,7 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 <h3>On This Page</h3></summary>
 <div class="tsd-accordion-details"><a href="#observatorydata-at-a-glance"><span>@observatory/data at a glance</span></a>
 <ul>
+<li><a href="#computation-graphs"><span>Computation graphs</span></a></li>
 <li><a href="#lazy-feature-data"><span>Lazy <wbr/>Feature <wbr/>Data</span></a></li>
 <li>
 <ul>

@@ -5,6 +5,7 @@ import type { ChartFrame, ChartSpec, ProbeResult, SeriesRequest, SeriesResponse,
 export interface ChartHandle {
   update(spec: ChartSpec): void;
   onFrame(listener: (frame: ChartFrame) => void): void;
+  onWorking?(listener: () => void): void;
   probe(time: number): Promise<ProbeResult>;
   exportCSV(): Promise<string>;
   dispose(): void;
@@ -41,14 +42,16 @@ let clients = 0;
 export function createSeriesClient(options: { worker?: boolean } = {}): SeriesClient {
   const prefix = `client-${++clients}`;
   const listeners = new Map<string, Set<(event: SourceEvent) => void>>();
-  const frames = new Map<string, (frame: ChartFrame) => void>();
+  const frames = new Map<string, (frame: ChartFrame, revision: number) => void>();
+  const working = new Map<string, (revision: number) => void>();
   const pending = new Map<number, (value: never) => void>();
   const generations = new Map<string, number>();
   let requests = 0;
   let charts = 0;
   let disposed = false;
   const receive = (message: SeriesResponse) => {
-    if (message.type === 'frame') frames.get(message.chart)?.(message.frame);
+    if (message.type === 'frame') frames.get(message.chart)?.(message.frame, message.revision);
+    else if (message.type === 'working') working.get(message.chart)?.(message.revision);
     else if (message.type === 'probe') { pending.get(message.id)?.(message.result as never); pending.delete(message.id); }
     else if (message.type === 'export') { pending.get(message.id)?.(message.csv as never); pending.delete(message.id); }
     else listeners.get(message.source)?.forEach(listener => listener(message));
@@ -79,17 +82,18 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
       let revision = 0;
       return {
         update: spec => post({ type: 'chart', chart, revision: ++revision, spec }),
-        onFrame: listener => { frames.set(chart, listener); },
+        onFrame: listener => { frames.set(chart, (frame, receivedRevision) => { if (receivedRevision === revision) listener(frame); }); },
+        onWorking: listener => { working.set(chart, receivedRevision => { if (receivedRevision === revision) listener(); }); },
         probe: time => request<ProbeResult>(id => ({ type: 'probe', id, chart, time })),
         exportCSV: () => request<string>(id => ({ type: 'export', id, chart })),
-        dispose: () => { frames.delete(chart); post({ type: 'drop-chart', chart }); },
+        dispose: () => { frames.delete(chart); working.delete(chart); post({ type: 'drop-chart', chart }); },
       };
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       port.terminate();
-      listeners.clear(); frames.clear(); pending.clear();
+      listeners.clear(); frames.clear(); working.clear(); pending.clear();
     },
   };
 }

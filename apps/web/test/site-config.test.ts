@@ -4,12 +4,14 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { thematics } from '../src/thematics';
 import { locales, localizedHref, publicAssetHref, resolveRouterBase, staticRouteDirs } from '../src/site-config';
 import App from '../src/App.vue';
+import DataView from '../src/views/DataView.vue';
+import { router as appRouter } from '../src/router';
 
 describe('deployment configuration', () => {
   it('resolves images and language links at root and subpath deployments', () => {
     for (const prefix of ['', '/observatory']) {
       for (const locale of locales) {
-        for (const route of ['/catalog/', '/data/', '/data/peatland-fields/']) {
+        for (const route of ['/', '/catalog/', '/data/', '/data/peatland-fields/']) {
           const pathname = `${prefix}/${locale}${route}`;
           expect(resolveRouterBase(pathname)).toBe(`${prefix}/${locale}/`);
           expect(publicAssetHref('/images/test.png', pathname)).toBe(`${prefix}/images/test.png`);
@@ -65,38 +67,84 @@ describe('deployment configuration', () => {
     expect(staticRouteDirs(thematics.map(thematic => thematic.id))).toEqual(['catalog', 'data', 'viewer', ...thematics.map(thematic => `data/${thematic.id}`)]);
   });
 
+  it.each(['/', '/observatory/fi/'])('renders the data landing page at home at base %s', async base => {
+    const router = createRouter({ history: createMemoryHistory(base), routes: appRouter.options.routes });
+    await router.push('/');
+    const wrapper = mount(App, { global: { plugins: [router] } });
+    try {
+      await flushPromises();
+      expect(router.currentRoute.value.name).toBe('home');
+      expect(router.currentRoute.value.path).toBe('/');
+      expect(wrapper.findComponent(DataView).exists()).toBe(true);
+      expect(wrapper.get('.brand').attributes('href')).toBe(base);
+      await router.push('/data/?debug=true#grid');
+      expect(router.currentRoute.value.fullPath).toBe('/?debug=true#grid');
+      expect(wrapper.findComponent(DataView).exists()).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+
   it('renders partner labels and dismisses the filtered header menu after selection', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/data/', name: 'data', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/viewer/', name: 'viewer', component: { template: '<div />' } }, { path: '/data/:thematicId/', name: 'data-viewer', component: { template: '<div />' } }] });
     await router.push('/data/');
-    const wrapper = mount(App, { global: { plugins: [router] } });
+    const wrapper = mount(App, { attachTo: document.body, global: { plugins: [router] } });
+    try {
     const labels = wrapper.findAll('.partner-logo').map(image => image.attributes('alt'));
     expect(labels).toEqual(['University of Helsinki', 'Luke', 'Finnish Meteorological Institute', 'Website: HAMK']);
     const thematicLinks = wrapper.findAll('.dropdown-link').filter(link => link.attributes('href')?.startsWith('/data/'));
     expect(thematicLinks.map(link => [link.text(), link.attributes('href')])).toEqual([
       [thematics.find(thematic => thematic.id === 'national-carbon-balance')!.title.en, '/data/national-carbon-balance/'],
     ]);
-    const catalogLinks = wrapper.findAll('.dropdown-link').filter(link => link.text().startsWith('HIKET STAC catalog'));
+    const catalogLinks = wrapper.findAll('.dropdown-link').filter(link => link.text().startsWith('HIKET data catalog'));
     expect(catalogLinks.map(link => [link.text(), link.attributes('href')])).toEqual([
-      ['HIKET STAC catalog', '/catalog/'],
-      ['HIKET STAC catalog (debug)', '/catalog/?debug=true'],
+      ['HIKET data catalog', '/catalog/'],
+      ['HIKET data catalog (debug)', '/catalog/?debug=true'],
     ]);
     expect(wrapper.findAll('.dropdown-link').map(link => [link.text(), link.attributes('href')])).toContainEqual(['HIKET data viewer', '/viewer/']);
     const menu = wrapper.find('.nav-item');
+    const trigger = menu.get('button');
+    const dropdown = menu.get('.dropdown');
+    expect(trigger.attributes('aria-controls')).toBe(dropdown.attributes('id'));
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    expect(dropdown.isVisible()).toBe(false);
+    await menu.trigger('pointerenter');
+    await trigger.trigger('focusin');
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
+    expect(trigger.attributes('aria-expanded')).toBe('true');
+    expect(dropdown.isVisible()).toBe(true);
+    expect(router.currentRoute.value.path).toBe('/data/');
+    await trigger.trigger('click');
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
     await thematicLinks[0]!.trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/data/national-carbon-balance/');
-    expect(menu.classes()).toContain('menu-dismissed');
-    await menu.trigger('pointerenter');
-    expect(menu.classes()).not.toContain('menu-dismissed');
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
     await thematicLinks[0]!.trigger('click');
     await flushPromises();
-    expect(menu.classes()).toContain('menu-dismissed');
-    await menu.trigger('focusin');
-    expect(menu.classes()).not.toContain('menu-dismissed');
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
     await catalogLinks[0]!.trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/catalog/');
-    expect(menu.classes()).toContain('menu-dismissed');
-    wrapper.unmount();
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
+    (catalogLinks[0]!.element as HTMLAnchorElement).focus();
+    await catalogLinks[0]!.trigger('keydown', { key: 'Escape' });
+    expect(dropdown.isVisible()).toBe(false);
+    expect(document.activeElement).toBe(trigger.element);
+    await trigger.trigger('click');
+    await wrapper.get('.brand').trigger('pointerdown');
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
+    (wrapper.get('.brand').element as HTMLAnchorElement).focus();
+    await flushPromises();
+    expect(dropdown.isVisible()).toBe(false);
+    await trigger.trigger('click');
+    await router.push('/viewer/');
+    await flushPromises();
+    expect(dropdown.isVisible()).toBe(false);
+    } finally { wrapper.unmount(); }
   });
 });
