@@ -12,7 +12,7 @@ With `index_location: "start"` the index is read with `{ offset: 0, length: <ind
 when the option is absent) behaves as before, and any other value throws `InvalidMetadataError`.
 
 The patch applies to every consumer of zarrita in the workspace, including `ol/source/GeoZarr`. It changes both
-`src/` and the compiled `dist/` that is actually loaded. Tests: `packages/data/test/zarr.unit.test.mjs`. The Blue
+`src/` and the compiled `dist/` that is actually loaded. Tests: `packages/data/test/zarr.unit.test.mjs`, which also cover the `jpeg` codec registered by `@observatory/data/zarr` (not part of the patch). The Blue
 Marble basemap reads through it (`@observatory/data/zarr`); `pnpm --filter @observatory/map-viewer bench` measures that
 reader against the live store.
 

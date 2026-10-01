@@ -50,6 +50,7 @@
   "devDependencies": {
     "@types/papaparse": "^5.5.2",
     "fast-xml-parser": "^5.11.1",
+    "jpeg-js": "^0.4.4",
     "typedoc": "^0.28.20"
   },
   "dependencies": {

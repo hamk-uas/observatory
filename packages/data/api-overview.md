@@ -282,6 +282,14 @@ requests, which Azure Blob Storage needs because it ignores suffix ranges; this 
 (`patches/README.md`). zstd chunks of fixed-size data types are decoded with zstddec, which is much smaller than
 zarrita's default numcodecs build; other cases, and encoding, fall back to the numcodecs codec.
 
+Lossy image chunks use the non-standard `jpeg` codec of the Blue Marble stores (array to bytes, decode only; the writer
+configures `quality` and `subsampling`). It expects uint8 chunks with 1 or 3 channels, in image order (rows, columns,
+channels), so a `[band, y, x]` array puts a `transpose` codec with `order: [1, 2, 0]` before it. Browsers decode the
+JPEGs natively (`createImageBitmap` plus a canvas readback, unconverted and without premultiplication, also in workers),
+which needs no extra library. Node has no native decoder: call `setJpegDecoder(decoder)` to supply one, e.g. jpeg-js;
+calling it with no argument restores native decoding. Codec failures surface as zarrita's `CodecPipelineError`, whose
+`cause` carries the message.
+
 `readZarrMultiscales(store, path?)` reads a pyramid described by the
 [zarr-conventions](https://github.com/zarr-conventions) `multiscales`, `proj` and `spatial` attributes and returns
 `proj:code`, `spatial:dimensions` and each level's group path, `spatial:transform` and `spatial:shape`, from coarsest

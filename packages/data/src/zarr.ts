@@ -56,6 +56,83 @@ function registerZstdDecoder() {
   if (registry.has('numcodecs.zstd')) registry.set('numcodecs.zstd', load as unknown as typeof original);
 }
 
+/** Interleaved 8-bit image samples, `channels` per pixel, rows top to bottom. */
+export interface DecodedImage { width: number; height: number; data: Uint8Array }
+
+/** Decodes one JPEG to `channels` (1 or 3) interleaved 8-bit samples per pixel. */
+export type JpegDecoder = (bytes: Uint8Array, channels: 1 | 3) => Promise<DecodedImage>;
+
+/** Browser-native JPEG decoding: `createImageBitmap`, then pixel readback from a canvas (also works in workers). */
+const decodeJpegNatively: JpegDecoder = async (bytes, channels) => {
+  if (typeof createImageBitmap !== 'function') throw new Error('Decoding JPEG Zarr chunks needs a browser (createImageBitmap); call setJpegDecoder() to provide a decoder');
+  // No colour conversion and no alpha premultiplication, so samples stay as stored.
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  try {
+    const { width, height } = bitmap;
+    const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
+    const context = canvas.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+    if (!context) throw new Error('Canvas rendering is unavailable for JPEG decoding');
+    context.drawImage(bitmap, 0, 0);
+    const rgba = context.getImageData(0, 0, width, height).data;
+    const data = new Uint8Array(width * height * channels);
+    if (channels === 3) for (let source = 0, target = 0; source < rgba.length; source += 4, target += 3) {
+      data[target] = rgba[source]!; data[target + 1] = rgba[source + 1]!; data[target + 2] = rgba[source + 2]!;
+    } else for (let source = 0; source < rgba.length; source += 4) data[source / 4] = rgba[source]!;
+    return { width, height, data };
+  } finally {
+    bitmap.close();
+  }
+};
+
+let jpegDecoder: JpegDecoder = decodeJpegNatively;
+
+/**
+ * Replaces the JPEG decoder used by the `jpeg` Zarr codec, e.g. in Node, which has no native JPEG decoding. Call with
+ * no argument to restore browser-native decoding.
+ */
+export function setJpegDecoder(decoder?: JpegDecoder) {
+  jpegDecoder = decoder ?? decodeJpegNatively;
+}
+
+const sortedNumbers = (values: readonly number[]) => [...values].sort((a, b) => a - b).join();
+
+/**
+ * The `jpeg` codec (array to bytes, decode only) of the Blue Marble stores: one lossy JPEG per chunk, with `quality`
+ * and `subsampling` in the configuration, which only the encoder needs. It is not part of the Zarr specification.
+ * The JPEG holds rows, columns and channels, so the array needs a preceding `transpose` codec that moves the band
+ * axis last (for `[band, y, x]` chunks: `order: [1, 2, 0]`); the pipeline then yields strides for the decoded samples.
+ * Only uint8 chunks with 1 or 3 channels are supported.
+ */
+const jpegCodec = {
+  fromConfig(_configuration: unknown, meta: { dataType: string; shape: number[] }) {
+    const { dataType, shape } = meta;
+    const channels = Math.min(...shape);
+    if (dataType !== 'uint8' || shape.length !== 3 || (channels !== 1 && channels !== 3)) {
+      throw new Error(`The jpeg codec supports uint8 chunks with 3 axes and 1 or 3 channels, not ${dataType} ${JSON.stringify(shape)}`);
+    }
+    return {
+      kind: 'array_to_bytes' as const,
+      async decode(bytes: Uint8Array) {
+        const image = await jpegDecoder(bytes, channels);
+        if (image.data.byteLength !== image.width * image.height * channels || sortedNumbers([image.height, image.width, channels]) !== sortedNumbers(shape)) {
+          throw new Error(`JPEG chunk is ${image.width} x ${image.height} with ${channels} channels, expected a chunk of shape ${JSON.stringify(shape)}`);
+        }
+        const strides = [shape[1]! * shape[2]!, shape[2]!, 1];
+        return { data: image.data, shape, stride: strides };
+      },
+      encode(): never { throw new Error('Encoding jpeg chunks is not supported'); },
+    };
+  },
+};
+
+let jpegRegistered = false;
+
+function registerJpegCodec() {
+  if (jpegRegistered) return;
+  jpegRegistered = true;
+  registry.set('jpeg', (async () => jpegCodec) as unknown as NonNullable<ReturnType<typeof registry.get>>);
+}
+
 /** Bounds of the per-store byte cache. */
 export interface ZarrByteCacheOptions {
   /** Maximum cached responses (whole objects and byte ranges). Default 96. */
@@ -145,10 +222,11 @@ const absolute = (path: string): AbsolutePath => `/${path.replace(/^\/+|\/+$/g, 
 /**
  * Opens a Zarr v3 store. Consolidated metadata in the root `zarr.json` is used when present, so opening groups and
  * arrays then needs no further requests; Zarr v2 metadata is not probed. The first call also registers the zstddec
- * based zstd decoder in zarrita's codec registry (see above).
+ * based zstd decoder and the jpeg codec in zarrita's codec registry (see above).
  */
 export async function openZarrStore(url: string, options: ZarrStoreOptions = {}): Promise<ZarrStore> {
   registerZstdDecoder();
+  registerJpegCodec();
   const base = url.replace(/\/+$/, '');
   const fetchStore: Required<AsyncReadable> = new FetchStore(base, options.fetch ? { fetch: options.fetch } : {});
   const reader = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });

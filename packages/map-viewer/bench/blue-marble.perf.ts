@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Network benchmark of the Blue Marble basemap reader (zarrita via @observatory/data/zarr) on the live Azure store.
 // Run with `pnpm --filter @observatory/map-viewer bench`; BENCH_ITERATIONS sets the iterations, BENCH_TRACE logs requests.
+import jpeg from 'jpeg-js';
 import { register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -57,6 +58,11 @@ async function pool<T>(items: T[], worker: (item: T) => Promise<void>) {
 /** A fresh module instance, so the memoized pyramid and its byte cache start empty. */
 async function openReader(url = itemUrl) {
   vi.resetModules();
+  // Node has no native JPEG decoding; jpeg-js (pure JavaScript) stands in, so decode times here are far above a
+  // browser's native decoder. Network requests and bytes are unaffected. Import order matters: the same fresh
+  // zarr module instance must register the codec that the basemap reader then uses.
+  const { setJpegDecoder } = await import('@observatory/data/zarr');
+  setJpegDecoder(async (bytes) => jpeg.decode(bytes, { useTArray: true, formatAsRGBA: false }));
   const module = await import('../src/components/blue-marble');
   const pyramid = await module.loadBlueMarble(url);
   return (zoom: number, column: number, row: number) => module.blueMarbleTilePixels(pyramid, zoom, column, row);
@@ -81,8 +87,10 @@ async function network(scenario: string, tiles: Tile[], warm: boolean, url = ite
 
 it('decodes the live store to the reference pixels', async () => {
   const tile = await openReader();
-  // Measured with the earlier custom shard reader; the published pixel data is unchanged.
-  expect(Array.from((await tile(3, 9, 1)).slice(0, 8))).toEqual([195, 199, 202, 255, 162, 169, 177, 255]);
+  // The lossless pyramid decoded to these values; the lossy JPEG chunks (quality 90) stay within a few levels.
+  const expected = [195, 199, 202, 255, 162, 169, 177, 255];
+  const decoded = Array.from((await tile(3, 9, 1)).slice(0, 8));
+  decoded.forEach((value, index) => expect(Math.abs(value - expected[index]!)).toBeLessThanOrEqual(index % 4 === 3 ? 0 : 12));
 });
 
 it('cold start to the first tile (STAC Item, store metadata, shard index and chunk)', async () => {
@@ -102,7 +110,8 @@ it('decodes Finland from the EPSG:3067 pyramid', async () => {
   const pixels = await tile(7, 31, 24);
   let opaque = 0;
   for (let index = 3; index < pixels.length; index += 4) if (pixels[index]) opaque++;
-  expect(opaque).toBe(512 * 512);
+  // JPEG can decode a few very dark pixels to exact (0, 0, 0), which reads as no data.
+  expect(opaque).toBeGreaterThan(512 * 512 - 64);
 });
 
 it('loads Finland at 1 km from the EPSG:3067 pyramid with warm metadata', async () => {
