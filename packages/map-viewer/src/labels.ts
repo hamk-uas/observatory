@@ -15,7 +15,22 @@ export interface AddLayerLabels {
   add: string;
 }
 
+export interface ChartAggregationLabels {
+  title: string;
+  native: string;
+  previous: string;
+  next: string;
+  mean: string;
+  hint: string;
+}
+
+export const defaultChartAggregationLabels: ChartAggregationLabels = {
+  title: 'Time aggregation', native: 'Native', previous: 'Previous aggregation level', next: 'Next aggregation level',
+  mean: 'Mean', hint: 'Mean of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
+};
+
 export interface ViewerLabels {
+  aggregation: ChartAggregationLabels;
   time: string;
   source: string;
   variables: string;
@@ -37,6 +52,7 @@ export interface ViewerLabels {
 }
 
 export const defaultViewerLabels: ViewerLabels = {
+  aggregation: defaultChartAggregationLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
   layers: 'Layers', removeLayer: 'Remove layer',
   addLayer: {

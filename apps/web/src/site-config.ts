@@ -1,6 +1,16 @@
 export const locales = ['en', 'fi', 'sv'] as const;
 export type Locale = (typeof locales)[number];
 
+/** Order in the chart's dropdown, after native resolution. An empty list disables aggregation. */
+export const chartAggregationLevels = [
+  { step: 'P1Y', label: { en: 'Yearly', fi: 'Vuosittain', sv: 'Årsvis' } },
+  { step: 'P1M', label: { en: 'Monthly', fi: 'Kuukausittain', sv: 'Månadsvis' } },
+  { step: 'P1D', label: { en: 'Daily', fi: 'Päivittäin', sv: 'Dagligen' } },
+  { step: 'PT6H', label: { en: '6-hourly', fi: '6 tunnin välein', sv: 'Var 6:e timme' } },
+  { step: 'PT3H', label: { en: '3-hourly', fi: '3 tunnin välein', sv: 'Var 3:e timme' } },
+  { step: 'PT1H', label: { en: 'Hourly', fi: 'Tunneittain', sv: 'Timvis' } },
+];
+
 export const routePaths = {
   home: '/', catalog: '/catalog/', data: '/data/', 'data-viewer': '/data/:thematicId/', viewer: '/viewer/',
 } as const;

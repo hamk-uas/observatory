@@ -8,6 +8,7 @@ import { useLayerViewer } from './viewer/useLayerViewer';
 import { isDataLayer, isGeometryLayer, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import type { FeatureSource } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
+import type { ChartAggregationLevel } from './viewer/chart-aggregation';
 import MapSelector from './components/MapSelector.vue';
 import TimeRangeTimeline from './components/TimeRangeTimeline.vue';
 import ViewerLayers from './components/ViewerLayers.vue';
@@ -20,7 +21,7 @@ import { nearestTimeIndex, netCDFAssets, type MetadataRewrite } from './viewer/n
 import { readTemporalMetadata } from '@observatory/data/temporal';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; catalogHref?: string }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[] }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
@@ -244,7 +245,7 @@ function updateLayers(next: ViewerLayer[]) {
     </template>
     <template v-for="raster in rasters" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" :layer-colors="[layerColor(raster.id, dark, layerColors)]" @scale="colorMaximum[raster.id] = $event" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
   </MapOverlayLayout>
 </template>
 

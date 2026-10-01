@@ -11,7 +11,11 @@ export interface SeriesSourceSpec {
 
 export interface ChartLayerSpec { id: string; source: string; variable: string; color: string; scale: string; title: string }
 export interface ChartScaleSpec { key: string; label: string }
-export interface ChartSpec { width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[] }
+export interface ChartSpec {
+  width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[];
+  aggregationSteps?: readonly string[];
+  aggregationStep?: string;
+}
 
 export interface PlotArea { left: number; top: number; width: number; height: number }
 export interface ChartColumn { layer: string; time: number; value: number; x: number; y: number; width: number; height: number; interval?: readonly [number, number] }
@@ -25,6 +29,9 @@ export interface ChartFrame {
   /** True while any layer's source is still loading, i.e. this is not the final frame. */
   pending?: boolean;
   columns?: ChartColumn[];
+  availableAggregationSteps?: string[];
+  aggregationStep?: string;
+  aggregationError?: string;
 }
 
 export interface ProbeLayer { id: string; value: number | null; quality: Record<string, number | null>; y?: number }

@@ -32,6 +32,90 @@ function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
 
 const layer = (id: string, unit = 'mol'): ChartLayer => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit } }, sourceTitle: `${id} station`, source: `source-${id}`, order: 0 });
 
+it('selects applicable mean levels from a dropdown and restores native without changing units', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds: [0, 86400000], range: [0, 86400000],
+    aggregationLevels: [{ step: 'P1Y', label: 'Annual' }, { step: 'PT6H', label: 'Six hours' }, { step: 'PT1H', label: 'Hour' }],
+  } });
+  try {
+    await flushPromises();
+    const chart = charts[0]!;
+    chart.listener?.({ ...renderChart(chart.spec!, []), availableAggregationSteps: ['P1Y', 'PT6H'] });
+    await flushPromises();
+    expect(chart.spec!.aggregationSteps).toEqual(['P1Y', 'PT6H', 'PT1H']);
+    const aggregation = wrapper.get('.chart-actions .aggregation-control');
+    const select = aggregation.get('select');
+    expect(aggregation.find('svg text').exists()).toBe(false);
+    expect(aggregation.get('svg').classes()).toContain('native');
+    expect(aggregation.get('svg.native-cross path').attributes('d')).toBe('M2 2l20 20M2 22 22 2');
+    expect(select.attributes('title')).toContain('Time aggregation: Native');
+    expect(select.attributes('aria-label')).toContain('Native');
+    expect(select.findAll('option').map(option => [option.attributes('value'), option.text()])).toEqual([
+      ['', 'Native'], ['P1Y', 'Mean: Annual'], ['PT6H', 'Mean: Six hours'],
+    ]);
+    expect(aggregation.classes()).not.toContain('active');
+    expect(wrapper.find('.aggregation-controls').exists()).toBe(false);
+    expect(wrapper.find('.aggregation-hint').exists()).toBe(false);
+    const resetIcon = wrapper.get('[aria-label="Reset zoom"] .reset-zoom-icon');
+    expect(resetIcon.get('circle').attributes('r')).toBe('7');
+    expect(resetIcon.get('path').attributes('d')).toBe('m15 15 6 6M6 10h8m-6-2-2 2 2 2m4-4 2 2-2 2');
+    await select.trigger('click');
+    expect(chart.spec!.aggregationStep).toBeUndefined();
+    await select.setValue('P1Y');
+    expect(chart.spec!.aggregationStep).toBe('P1Y');
+    expect(aggregation.get('svg text').text()).toBe('Y');
+    expect(select.attributes('title')).toContain('Mean: Annual');
+    expect(select.attributes('aria-label')).toContain('Mean: Annual');
+    expect(aggregation.find('.native-cross').exists()).toBe(false);
+    expect(aggregation.get('svg').classes()).not.toContain('native');
+    expect(aggregation.classes()).toContain('active');
+    expect(chart.spec!.scales).toEqual([{ key: 'mol', label: 'mol' }]);
+    await select.setValue('PT6H');
+    expect(chart.spec!.aggregationStep).toBe('PT6H');
+    expect(aggregation.get('svg text').text()).toBe('6h');
+    await select.setValue('');
+    expect(chart.spec!.aggregationStep).toBeUndefined();
+    expect(aggregation.find('svg text').exists()).toBe(false);
+    expect(aggregation.find('.native-cross').exists()).toBe(true);
+    expect(aggregation.classes()).not.toContain('active');
+    await select.setValue('PT6H');
+    expect(chart.spec!.aggregationStep).toBe('PT6H');
+    await wrapper.setProps({ aggregationLevels: [] });
+    expect(chart.spec!.aggregationStep).toBeUndefined();
+    expect(wrapper.find('.aggregation-control').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+it('identifies default and custom aggregation units in the compact icon', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const levels = [
+    ['P1Y', 'Y'], ['P1M', 'M'], ['P1D', 'D'], ['PT6H', '6h'], ['PT3H', '3h'], ['PT1H', '1h'],
+    ['P3M', '3M'], ['PT1M', '1min'], ['PT30S', '30s'], ['PT0.1S', '100ms'],
+  ];
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds: [0, 86400000], range: [0, 86400000],
+    aggregationLevels: levels.map(([step]) => ({ step: step!, label: step! })),
+  } });
+  try {
+    await flushPromises();
+    const chart = charts[0]!;
+    chart.listener?.({ ...renderChart(chart.spec!, []), availableAggregationSteps: levels.map(([step]) => step!) });
+    await flushPromises();
+    const aggregation = wrapper.get('.aggregation-control');
+    for (const [step, symbol] of levels) {
+      await aggregation.get('select').setValue(step);
+      expect(chart.spec!.aggregationStep).toBe(step);
+      expect(aggregation.get('svg text').text()).toBe(symbol);
+    }
+    await aggregation.get('select').setValue('');
+    expect(aggregation.find('svg text').exists()).toBe(false);
+    expect(aggregation.find('.native-cross').exists()).toBe(true);
+  } finally { wrapper.unmount(); }
+});
+
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));

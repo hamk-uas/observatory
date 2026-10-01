@@ -9,11 +9,12 @@ import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { encodeNodePath } from '../catalog/node-path';
-import { routePaths } from '../site-config';
+import { chartAggregationLevels, routePaths } from '../site-config';
 import { formatLocale, locale, messages } from '../i18n';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 
 const router = useRouter();
+const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
 const { query, active, workspace } = useWorkspaceRoute('viewer');
 const previousTitle = document.title;
 onMounted(() => { document.title = { en: 'Data viewer', fi: 'Datanäkymä', sv: 'Datavy' }[locale]; });
@@ -45,11 +46,16 @@ watch(() => JSON.stringify(parsed.value.features), async () => {
 onBeforeUnmount(() => { request?.abort(); document.title = previousTitle; });
 const localized = {
   en: { source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', from: 'From', through: 'Through', invalidDate: 'Enter a valid date.',
+    aggregation: defaultViewerLabels.aggregation,
     addLayer: { ...defaultViewerLabels.addLayer, catalog: 'Open HIKET STAC catalog' } },
   fi: { source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', from: 'Alkaen', through: 'Asti', invalidDate: 'Anna kelvollinen päivämäärä.',
+    aggregation: { title: 'Aika-aggregointi', native: 'Alkuperäinen', previous: 'Edellinen aggregointitaso', next: 'Seuraava aggregointitaso', mean: 'Keskiarvo',
+      hint: 'Ladattujen havaintojen keskiarvo; vajaat aikavälit käyttävät saatavilla olevia tietoja. Määrät ja ajallinen kattavuus näkyvät osoittamalla tai lataamalla.' },
     addLayer: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa HIKET STAC -katalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
       builtins: 'Valmiit tasot', compute: 'Laske tasoista', computeInputs: 'Lähtötasot', computePending: 'Laskenta olemassa olevista tasoista on tulossa.', computeName: 'Laskettu taso', name: 'Tason nimi', add: 'Lisää' } },
   sv: { source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', from: 'Från', through: 'Till', invalidDate: 'Ange ett giltigt datum.',
+    aggregation: { title: 'Tidsaggregering', native: 'Ursprunglig', previous: 'Föregående aggregeringsnivå', next: 'Nästa aggregeringsnivå', mean: 'Medelvärde',
+      hint: 'Medelvärde av inlästa observationer; ofullständiga intervall använder tillgängliga data. Antal och tidstäckning visas vid hovring eller nedladdning.' },
     addLayer: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna HIKET STAC-katalogen', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
       builtins: 'Inbyggda lager', compute: 'Beräkna från lager', computeInputs: 'Indatalager', computePending: 'Beräkningar på befintliga lager kommer snart.', computeName: 'Beräknat lager', name: 'Lagrets namn', add: 'Lägg till' } },
 };
@@ -89,7 +95,7 @@ function openCatalog(event: MouseEvent) {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" projection="EPSG:3067" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" projection="EPSG:3067" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

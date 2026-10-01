@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Maximize2, Map as MapIcon } from '@lucide/vue';
+import { ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
+import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
 import type { SeriesClient } from '../viewer/series-client';
 import type { ChartFrame, ChartSpec, ProbeResult } from '../viewer/series-protocol';
@@ -12,9 +13,11 @@ import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber } from '../number-format';
 import { markdownText } from '../markdown';
+import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
+import { defaultChartAggregationLabels, type ChartAggregationLabels } from '../labels';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number> }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -48,7 +51,28 @@ const title = computed(() => markdownText(String(props.variable.metadata?.descri
 const number = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 6 }));
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
+const aggregationStep = ref<string>();
+const aggregationSelection = computed({
+  get: () => aggregationStep.value ?? '',
+  set: (value: string) => { aggregationStep.value = value || undefined; },
+});
+const aggregationLevels = computed(() => props.aggregationLevels ?? defaultChartAggregationLevels);
+const aggregationLabels = computed(() => props.aggregationLabels ?? defaultChartAggregationLabels);
+const availableLevels = computed(() => aggregationLevels.value.filter(level => frame.value?.availableAggregationSteps?.includes(level.step)));
+const aggregationLabel = computed(() => aggregationStep.value
+  ? `${aggregationLabels.value.mean}: ${aggregationLevels.value.find(level => level.step === aggregationStep.value)?.label ?? aggregationStep.value}`
+  : aggregationLabels.value.native);
+const aggregationSymbol = computed(() => {
+  if (!aggregationStep.value) return '';
+  const { unit, count } = parseTimeStep(aggregationStep.value);
+  const symbol = { year: 'Y', month: 'M', day: 'D', hour: 'h', minute: 'min', second: 's', millisecond: 'ms' }[unit];
+  return `${count === 1 && ['year', 'month', 'day'].includes(unit) ? '' : count}${symbol}`;
+});
+watch(aggregationLevels, levels => {
+  if (!levels.some(level => level.step === aggregationStep.value)) aggregationStep.value = undefined;
+});
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
+  aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track), title: track.sourceTitle })),
   scales: units.value.map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
 // Unchanged charts are not re-rendered when sibling layers change.
@@ -209,9 +233,34 @@ async function download() {
 <template>
   <section class="series-chart" :aria-label="title" :aria-busy="loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
     <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ heading }}<ChevronRight :size="18" :class="{ expanded }" aria-hidden="true" /></button></h2><span v-show="expanded">{{ unit }}</span></div>
-      <div class="chart-actions"><button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom"><Maximize2 :size="18" /></button><button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples" @click="download"><Download :size="18" /></button></div>
+      <div class="chart-actions">
+        <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
+          <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
+            <path d="M7 1v4M17 1v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <text v-if="aggregationStep" x="12" y="17" text-anchor="middle" fill="currentColor" :font-size="Math.min(11, 32 / aggregationSymbol.length)" font-weight="600">{{ aggregationSymbol }}</text>
+          </svg>
+          <svg v-if="!aggregationStep" class="native native-cross" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M2 2l20 20M2 22 22 2" />
+          </svg>
+          <select v-model="aggregationSelection" class="aggregation-select"
+            :title="`${aggregationLabels.title}: ${aggregationLabel}\n${aggregationLabels.hint}`"
+            :aria-label="`${aggregationLabels.title}: ${aggregationLabel}`">
+            <option value="">{{ aggregationLabels.native }}</option>
+            <option v-for="level in availableLevels" :key="level.step" :value="level.step">{{ aggregationLabels.mean }}: {{ level.label }}</option>
+          </select>
+        </div>
+        <button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom">
+          <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m15 15 6 6M6 10h8m-6-2-2 2 2 2m4-4 2 2-2 2" />
+          </svg>
+        </button>
+        <button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples" @click="download"><Download :size="18" /></button>
+      </div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
+    <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
     <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
       <svg v-if="frame" class="plot-overlay" :aria-hidden="columnTargets.length ? undefined : true">
@@ -253,11 +302,17 @@ header > div:first-child { min-width: 0; }
 h2 { margin: 0; font-size: 1rem; color: var(--heading); overflow-wrap: anywhere; }
 header span { color: var(--text-muted); font-size: 0.75rem; }
 .chart-actions { display: flex; gap: 0.25rem; flex-shrink: 0; }
+.aggregation-control { position: relative; }
+.aggregation-control.active { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.aggregation-control:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
+.aggregation-control .native { color: var(--text-muted); opacity: 0.65; }
+.native-cross { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); pointer-events: none; }
+.aggregation-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
 .series-legend li { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; max-width: 100%; }
 .series-legend li > span:last-child { min-width: 0; }
 .series-swatch { display: inline-block; flex: none; width: 0.75rem; height: 0.2rem; }
-button { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
+button, .aggregation-control { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
 .chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .chart-toggle svg { flex: none; }

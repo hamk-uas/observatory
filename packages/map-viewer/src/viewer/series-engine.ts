@@ -1,7 +1,8 @@
-import type { LazyDataCube, LoadedDataChunk, NdTypedArray } from '@observatory/data/ndarray';
+import type { LazyDataCube, LoadedDataChunk } from '@observatory/data/ndarray';
 import { timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import type { TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
+import { aggregateChartSeries, chartAggregationTarget, mergeAggregationSeries } from './chart-aggregation';
 import { lowerBound, renderChart, type RenderLayer } from './series-render';
 import type { ChartFrame, ChartLayerSpec, ChartSpec, ProbeResult, SeriesRequest, SeriesResponse, SeriesSourceSpec } from './series-protocol';
 
@@ -10,13 +11,13 @@ interface StoredChunk {
   time: Float64Array;
   axes: Map<string, TimeAxis>;
   /** Render copies of the cube's jax-js arrays; the cube keeps the arrays themselves. */
-  values: Map<string, NdTypedArray>;
+  values: Map<string, ArrayLike<number>>;
   arrays: Map<string, unknown>;
   related: Map<string, readonly string[]>;
 }
 interface SampleHit { chunk: StoredChunk; axis: TimeAxis; index: number }
 interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
-interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame }
+interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame; display?: Map<string, StoredChunk[]> }
 
 const THROTTLE_MS = 50;
 /** Cadence for redrawing charts that already show data while more chunks arrive. */
@@ -180,17 +181,46 @@ export class SeriesEngine {
       this.#stale.delete(id);
       const chart = this.#charts.get(id);
       if (!chart) continue;
+      let availableAggregationSteps: string[] = [];
+      let aggregationError: string | undefined;
+      chart.display = new Map(chart.spec.layers.map(layer => [layer.id, this.#chunks(layer)]));
+      try {
+        if (chart.spec.aggregationSteps?.length || chart.spec.aggregationStep) {
+          const sources = chart.spec.layers.map(layer => mergeAggregationSeries(this.#chunks(layer).map(chunk => ({
+            axis: chunk.axes.get(layer.variable)!, values: chunk.values.get(layer.variable)!,
+          }))));
+          const targets = new Map((chart.spec.aggregationSteps ?? []).map(step => [step, sources.map(source => source && chartAggregationTarget(source.axis, step))]));
+          availableAggregationSteps = [...targets].filter(([, axes]) => axes.length && axes.every(Boolean)).map(([step]) => step);
+          if (chart.spec.aggregationStep) {
+            const step = chart.spec.aggregationStep;
+            if (!availableAggregationSteps.includes(step)) throw new Error('Selected aggregation is unavailable for the loaded observations. Choose Native or another level.');
+            chart.spec.layers.forEach((layer, index) => {
+              const result = aggregateChartSeries(sources[index]!, targets.get(step)![index]!);
+              chart.display!.set(layer.id, [{
+                start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
+                values: new Map<string, ArrayLike<number>>([[layer.variable, result.values], [`${layer.variable}:count`, result.counts], [`${layer.variable}:coverage`, result.coverage]]),
+                arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
+              }]);
+            });
+          }
+        }
+      } catch (error) {
+        aggregationError = messageOf(error);
+        if (chart.spec.aggregationStep) chart.display.clear();
+      }
       const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
-        annual: this.#sources.get(layer.source)?.annual,
-        segments: this.#chunks(layer).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.values,
+        annual: !chart.spec.aggregationStep && this.#sources.get(layer.source)?.annual,
+        segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.values,
           values: chunk.values.get(layer.variable)! })) }));
-      chart.frame = { ...renderChart(chart.spec, layers), pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
+      chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps, aggregationStep: chart.spec.aggregationStep, aggregationError,
+        pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
       this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
     }
     if (!this.#stale.size) { clearTimeout(this.#progressTimer); this.#progressTimer = undefined; }
   }
 
-  #chunks(layer: ChartLayerSpec): StoredChunk[] {
+  #chunks(layer: ChartLayerSpec, chart?: ChartState): StoredChunk[] {
+    if (chart?.spec.aggregationStep) return chart.display?.get(layer.id) ?? [];
     const state = this.#sources.get(layer.source);
     if (!state) return [];
     state.sorted ??= [...state.chunks.values()].sort((left, right) => left.start - right.start);
@@ -198,9 +228,9 @@ export class SeriesEngine {
   }
 
   /** Nearest sample within one sampling step (or half a step when `strict`). */
-  #nearest(layer: ChartLayerSpec, time: number, strict = false): SampleHit | undefined {
+  #nearest(layer: ChartLayerSpec, time: number, chart: ChartState, strict = false): SampleHit | undefined {
     let best: (SampleHit & { distance: number }) | undefined;
-    for (const chunk of this.#chunks(layer)) {
+    for (const chunk of this.#chunks(layer, chart)) {
       const axis = chunk.axes.get(layer.variable)!;
       const exact = lowerBound(axis.values, time);
       if (axis.values[exact] === time) return { chunk, axis, index: exact };
@@ -222,8 +252,8 @@ export class SeriesEngine {
     return best;
   }
 
-  #aligned(layer: ChartLayerSpec, anchor: SampleHit): SampleHit | undefined {
-    for (const chunk of this.#chunks(layer)) {
+  #aligned(layer: ChartLayerSpec, anchor: SampleHit, chart: ChartState): SampleHit | undefined {
+    for (const chunk of this.#chunks(layer, chart)) {
       const axis = chunk.axes.get(layer.variable)!;
       if (axis === anchor.axis) return anchor;
       if (axis.bounds && anchor.axis.bounds) {
@@ -235,7 +265,7 @@ export class SeriesEngine {
         if (axis.nominalValues[index] === anchor.axis.nominalValues[anchor.index]) return { chunk, axis, index };
       }
     }
-    if (!anchor.axis.bounds && !anchor.axis.nominalValues) return this.#nearest(layer, anchor.axis.values[anchor.index]!, true);
+    if (!anchor.axis.bounds && !anchor.axis.nominalValues) return this.#nearest(layer, anchor.axis.values[anchor.index]!, chart, true);
   }
 
   #probe(id: string, time: number): ProbeResult {
@@ -245,11 +275,11 @@ export class SeriesEngine {
     let snapped: number | undefined;
     let anchor: SampleHit | undefined;
     for (const layer of spec.layers) {
-      const hit = this.#nearest(layer, time);
+      const hit = this.#nearest(layer, time, chart);
       if (hit) { anchor = hit; snapped = hit.axis.values[hit.index]; break; }
     }
     return { time: snapped, layers: spec.layers.map(layer => {
-      const hit = anchor ? this.#aligned(layer, anchor) : undefined;
+      const hit = anchor ? this.#aligned(layer, anchor, chart) : undefined;
       if (!hit) return { id: layer.id, value: null, quality: {} };
       const raw = hit.chunk.values.get(layer.variable)![hit.index]!;
       const value = Number.isFinite(raw) ? raw : null;
@@ -271,7 +301,7 @@ export class SeriesEngine {
     const tracks = layers.map(layer => {
       const samples = new Map<number, [StoredChunk, number]>();
       const names = new Set<string>();
-      for (const chunk of this.#chunks(layer)) {
+      for (const chunk of this.#chunks(layer, chart)) {
         const axis = chunk.axes.get(layer.variable)!;
         for (let index = 0; index < axis.values.length; index++) {
           if (axis.bounds ? axis.bounds.start[index]! < range[1] && axis.bounds.end[index]! > range[0]
@@ -284,10 +314,16 @@ export class SeriesEngine {
     const label = (layer: ChartLayerSpec, name: string) => layers.length > 1 ? `${layer.id}:${layer.title}:${name}` : name;
     const cell = (value: number | undefined) => value !== undefined && Number.isFinite(value) ? String(value) : '';
     const times = [...new Set(tracks.flatMap(track => [...track.samples.keys()]))].sort((left, right) => left - right);
-    const header = ['time', ...tracks.flatMap(({ layer, names }) => [label(layer, layer.variable), ...names.map(name => label(layer, name))])].map(quote).join(',');
+    const intervals = chart.spec.aggregationStep ? ['interval_start', 'interval_end'] : [];
+    const header = ['time', ...tracks.flatMap(({ layer, names }) => [label(layer, layer.variable), ...[...names, ...intervals].map(name => label(layer, name))])].map(quote).join(',');
     return [header, ...times.map(instant => [new Date(instant).toISOString(), ...tracks.flatMap(({ layer, samples, names }) => {
       const [chunk, index] = samples.get(instant) ?? [];
-      return [layer.variable, ...names].map(name => cell(chunk?.values.get(name)?.[index!]));
+      const values = [layer.variable, ...names].map(name => cell(chunk?.values.get(name)?.[index!]));
+      if (intervals.length) {
+        const bounds = chunk?.axes.get(layer.variable)?.bounds;
+        values.push(...(bounds && index !== undefined ? [bounds.start[index]!, bounds.end[index]!].map(time => new Date(time).toISOString()) : ['', '']));
+      }
+      return values;
     })].join(','))].join('\r\n');
   }
 }

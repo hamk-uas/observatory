@@ -75,6 +75,91 @@ it('does not invent annual bars when samples are explicitly instantaneous', () =
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('aggregates across chunks consistently for rendering, probing and export, then restores native samples', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const hour = 3600000;
+  const spec: ChartSpec = { width: 500, height: 260, range: [0, 6 * hour], locale: 'en',
+    layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 'mol', title: '' }],
+    scales: [{ key: 'mol', label: 'mol' }], aggregationSteps: ['PT6H', 'PT3H', 'PT1H'] };
+  const frameAt = (revision: number) => messages.findLast(message => message.type === 'frame' && message.revision === revision);
+  const update = async (revision: number, aggregationStep?: string) => {
+    engine.handle({ type: 'chart', chart: 'c', revision, spec: structuredClone({ ...spec, aggregationStep }) });
+    await vi.waitFor(() => expect(frameAt(revision)?.type).toBe('frame'));
+    const message = frameAt(revision);
+    if (message?.type !== 'frame') throw new Error('Missing frame');
+    expect(message.frame.aggregationError).toBeUndefined();
+    return message.frame;
+  };
+  try {
+    engine.handle({ type: 'open', source: 's', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT1H', periodMilliseconds: hour,
+        integration: { start: {}, end: { hours: 1 } } },
+      documents: {
+        a: { header: ['t', 'flux'], rows: [0, 1].map(i => [new Date(i * hour).toISOString(), '0']) },
+        b: { header: ['t', 'flux'], rows: [2, 3, 4, 5].map(i => [new Date(i * hour).toISOString(), String(i === 2 ? 9 : 3)]) },
+      },
+      plan: { sources: [
+        { id: 'a', href: 'https://example.org/a.csv', start: 0, end: 2 * hour },
+        { id: 'b', href: 'https://example.org/b.csv', start: 2 * hour, end: 6 * hour },
+      ], variables: [{ name: 'flux', metadata: { unit: 'mol' } }], chunkVariables: {} },
+    } });
+    engine.handle({ type: 'load', source: 's', generation: 1, variables: ['flux'], range: spec.range });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'done')).toBe(true), { timeout: 5000 });
+    const native = await update(1);
+    expect(native.samples).toBe(6);
+    expect(native.availableAggregationSteps).toEqual(['PT6H', 'PT3H']);
+    const three = await update(2, 'PT3H');
+    expect(three.columns?.map(column => column.value)).toEqual([3, 3]);
+    expect(three.columns![0]!.x + three.columns![0]!.width).toBeCloseTo(three.columns![1]!.x, 12);
+    engine.handle({ type: 'probe', chart: 'c', id: 10, time: hour });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { time: 0, layers: [{ value: 3, quality: { 'flux:count': 3, 'flux:coverage': 1 } }] } });
+    engine.handle({ type: 'export', chart: 'c', id: 11 });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: [
+      '"time","flux","flux:count","flux:coverage","interval_start","interval_end"',
+      '1970-01-01T00:00:00.000Z,3,3,1,1970-01-01T00:00:00.000Z,1970-01-01T03:00:00.000Z',
+      '1970-01-01T03:00:00.000Z,3,3,1,1970-01-01T03:00:00.000Z,1970-01-01T06:00:00.000Z',
+    ].join('\r\n') });
+    expect((await update(3, 'PT6H')).columns?.map(column => column.value)).toEqual([3]);
+    expect((await update(4, 'PT3H')).columns?.map(column => column.value)).toEqual([3, 3]);
+    expect((await update(5)).samples).toBe(6);
+    engine.handle({ type: 'probe', chart: 'c', id: 12, time: 2 * hour });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { layers: [{ value: 9, quality: {} }] } });
+  } finally { engine.dispose(); }
+});
+
+it('does not offer a reduction that would upsample another displayed layer and reports invalid requests', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  try {
+    engine.handle({ type: 'open', source: 's', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT1H', periodMilliseconds: 3600000 },
+      documents: { a: { header: ['t', 'flux'], rows: [['1970-01-01T00:00:00Z', '2'], ['1970-01-01T01:00:00Z', '4']] } },
+      plan: { sources: [{ id: 'a', href: 'https://example.org/a.csv', start: 0, end: 7200000 }], variables: [{ name: 'flux' }], chunkVariables: {} },
+    } });
+    engine.handle({ type: 'load', source: 's', generation: 1, variables: ['flux'], range: [0, 7200000] });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'done')).toBe(true), { timeout: 5000 });
+    engine.handle({ type: 'open', source: 'coarse', spec: {
+      sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'PT6H', periodMilliseconds: 21600000,
+        integration: { start: {}, end: { hours: 6 } } },
+      documents: { a: { header: ['t', 'flux'], rows: [['1970-01-01T00:00:00Z', '3'], ['1970-01-01T06:00:00Z', '5']] } },
+      plan: { sources: [{ id: 'a', href: 'https://example.org/coarse.csv', start: 0, end: 43200000 }], variables: [{ name: 'flux' }], chunkVariables: {} },
+    } });
+    engine.handle({ type: 'load', source: 'coarse', generation: 1, variables: ['flux'], range: [0, 43200000] });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'done' && message.source === 'coarse')).toBe(true), { timeout: 5000 });
+    const fine = { id: 'fine', source: 's', variable: 'flux', color: '#123456', scale: 's', title: '' };
+    const coarse = { ...fine, id: 'coarse', source: 'coarse' };
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: { width: 500, height: 260, range: [0, 43200000], locale: 'en',
+      layers: [fine, coarse], scales: [{ key: 's', label: 'mol' }], aggregationSteps: ['P1D', 'PT3H'], aggregationStep: 'PT3H' } });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame')).toBe(true));
+    expect(messages.findLast(message => message.type === 'frame')).toMatchObject({ frame: {
+      availableAggregationSteps: ['P1D'], aggregationError: expect.stringContaining('unavailable'), samples: 0,
+    } });
+    engine.handle({ type: 'probe', chart: 'c', id: 5, time: 0 });
+    expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: null }, { value: null }] } });
+  } finally { engine.dispose(); }
+});
+
 it('renders overlapping observations as a line without rejecting or altering their support', () => {
   const time = new Float64Array([1000, 2000]);
   const bounds = { start: new Float64Array([0, 500]), end: new Float64Array([2000, 3000]) };
