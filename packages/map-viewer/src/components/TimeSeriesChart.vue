@@ -6,7 +6,7 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
 import type { SeriesClient } from '../viewer/series-client';
-import type { ChartFrame, ChartSpec, ProbeResult } from '../viewer/series-protocol';
+import type { ChartColumn, ChartFrame, ChartSpec, ProbeResult } from '../viewer/series-protocol';
 import { layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
@@ -26,6 +26,7 @@ const contentId = useId();
 const host = ref<HTMLDivElement>();
 const width = ref(0);
 const frame = shallowRef<ChartFrame>();
+const renderPending = ref(false);
 const probe = shallowRef<ProbeResult>();
 const selection = ref<{ from: number; to: number }>();
 const theme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -76,7 +77,7 @@ const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), hei
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track), title: track.sourceTitle })),
   scales: units.value.map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
 // Unchanged charts are not re-rendered when sibling layers change.
-watch(() => JSON.stringify(spec.value), () => { probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
+watch(() => JSON.stringify(spec.value), () => { renderPending.value = true; probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
 
 const active = computed(() => {
   const result = probe.value;
@@ -87,6 +88,12 @@ const xOf = (time: number) => {
   const { plot, range: shown } = frame.value!;
   return plot.left + (time - shown[0]) / (shown[1] - shown[0]) * plot.width;
 };
+function columnSelected(column: ChartColumn): boolean {
+  const time = props.mapTime ?? cursorTime.value;
+  return time !== undefined && (column.interval
+    ? column.interval[0] <= time && time < column.interval[1]
+    : column.time === time);
+}
 const columnTargets = computed(() => {
   if (!frame.value) return [];
   const { plot } = frame.value;
@@ -104,13 +111,9 @@ const columnTargets = computed(() => {
     }).join(', ');
     const disabled = props.rasterYears !== undefined && !props.rasterYears.includes(year);
     const stamp = bounded && props.rasterYears === undefined ? new Date(time).toISOString() : year;
-    return { time, year, selected: props.rasterYears === undefined ? time === (props.mapTime ?? cursorTime.value) : year === selectedYear.value,
+    return { time, year, selected: columns.some(columnSelected),
       x: left, width: Math.max(0, right - left), disabled, label: `${stamp}: ${label}${disabled ? ' (no raster coverage)' : ''}` };
   });
-});
-const selectedYear = computed(() => {
-  const time = props.mapTime ?? cursorTime.value;
-  return time === undefined ? undefined : new Date(time).getUTCFullYear();
 });
 function selectColumn(time: number) {
   const target = columnTargets.value.find(target => target.time === time);
@@ -210,7 +213,8 @@ async function refreshProbe() {
     if (stale) { stale = false; void refreshProbe(); }
   }
 }
-chart.onFrame(value => { probeRevision++; probe.value = undefined; frame.value = value; void refreshProbe(); });
+chart.onFrame(value => { renderPending.value = false; probeRevision++; probe.value = undefined; frame.value = value; void refreshProbe(); });
+chart.onWorking?.(() => { renderPending.value = true; });
 watch(cursorTime, refreshProbe);
 
 watch(host, element => {
@@ -231,7 +235,7 @@ async function download() {
 </script>
 
 <template>
-  <section class="series-chart" :aria-label="title" :aria-busy="loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
+  <section class="series-chart" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
     <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ heading }}<ChevronRight :size="18" :class="{ expanded }" aria-hidden="true" /></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions">
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
@@ -256,7 +260,7 @@ async function download() {
             <path d="m15 15 6 6M6 10h8m-6-2-2 2 2 2m4-4 2 2-2 2" />
           </svg>
         </button>
-        <button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples" @click="download"><Download :size="18" /></button>
+        <button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples || renderPending" @click="download"><Download :size="18" /></button>
       </div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
@@ -265,7 +269,7 @@ async function download() {
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
       <svg v-if="frame" class="plot-overlay" :aria-hidden="columnTargets.length ? undefined : true">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
-          <rect v-if="new Date(column.time).getUTCFullYear() === selectedYear" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
+          <rect v-if="columnSelected(column)" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
         </template>
         <rect v-if="selectionBox" class="selection" :x="selectionBox.x" :y="frame.plot.top" :width="selectionBox.width" :height="frame.plot.height" />
         <g v-if="mapTimeX !== undefined" class="map-time-marker">
@@ -286,7 +290,7 @@ async function download() {
           @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerCancel" @dblclick="resetZoom"
           @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="cursorTime = target.time" />
       </svg>
-      <LoadingDots v-if="loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
+      <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
     <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
     <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ formatNumber(samples, locale) }} samples</span></output>
