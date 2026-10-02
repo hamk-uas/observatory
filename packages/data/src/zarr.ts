@@ -147,7 +147,10 @@ export interface ZarrStoreOptions {
    * download, and completed responses are kept up to the bounds. Failures are not cached. `false` disables it.
    */
   cache?: ZarrByteCacheOptions | false;
-  /** Fetch implementation, e.g. for signed URLs. Receives a `Request` with any `Range` header already set. */
+  /**
+   * Fetch implementation, e.g. for signed URLs. Receives a `Request` with any `Range` header already set. Network
+   * failures (rejections with a `TypeError`) are retried up to twice, with `cache: 'no-store'` on the retries.
+   */
   fetch?: (request: Request) => Promise<Response>;
 }
 
@@ -217,6 +220,27 @@ function withByteCache(store: Required<AsyncReadable>, bounds: Required<ZarrByte
   };
 }
 
+const fetchRetries = 2;
+
+/**
+ * Retries requests that fail before any response arrives. Chrome intermittently fails concurrent range requests to one
+ * object with `net::ERR_CACHE_OPERATION_NOT_SUPPORTED` when its HTTP cache holds a partial (sparse) entry for it, which
+ * is the usual state of shard files served without `Cache-Control`. Retries skip the HTTP cache. HTTP error statuses
+ * are returned as they are.
+ */
+function withRetry(fetchImpl: (request: Request) => Promise<Response>): (request: Request) => Promise<Response> {
+  return async request => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetchImpl(attempt === 0 ? request : new Request(request, { cache: 'no-store' }));
+      } catch (error) {
+        if (attempt >= fetchRetries || request.signal.aborted || !(error instanceof TypeError)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+      }
+    }
+  };
+}
+
 const absolute = (path: string): AbsolutePath => `/${path.replace(/^\/+|\/+$/g, '')}` as AbsolutePath;
 
 /**
@@ -228,7 +252,7 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
   registerZstdDecoder();
   registerJpegCodec();
   const base = url.replace(/\/+$/, '');
-  const fetchStore: Required<AsyncReadable> = new FetchStore(base, options.fetch ? { fetch: options.fetch } : {});
+  const fetchStore: Required<AsyncReadable> = new FetchStore(base, { fetch: withRetry(options.fetch ?? (request => fetch(request))) });
   const reader = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
   const store = await withMaybeConsolidatedMetadata(reader, { format: 'v3' });
   const nodes = 'contents' in store

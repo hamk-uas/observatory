@@ -4,6 +4,10 @@ Reusable Vue 3 map-based data viewer, controls and responsive overlay layout. Th
 
 ## Embed
 
+Charts zoom along the time axis with the mouse wheel, a trackpad pinch, or a two-finger touchscreen pinch. Drag horizontally to pan; horizontal trackpad scrolling and Shift+wheel also pan. All charts share the same bounded time range. Double-click or use Reset zoom to restore the full range. Dragging no longer draws a zoom-selection area; clicking annual columns still selects a year. Touch gestures on the plot are reserved for chart navigation; scroll the page outside the plot.
+
+Trying to pan or zoom past the available data flashes an inward-fading gradient band at the affected chart edge twice. Dragging the timeline's From/Through handles past the chart's available range gives the same feedback at the data boundary, even when the map timeline extends farther. The gradients sit above chart grid lines but behind plotted data and drag handles. The timeline gradient is excluded from blur-halo; existing control halos remain enabled. Continued pressure does not restart the pulses on every pointer event. Reduced-motion users get a single steady cue instead.
+
 Build workspace libraries with `pnpm build`. In a Vue application:
 
 ```vue
@@ -32,6 +36,7 @@ Optional props:
 - `resolveHref`: asset URL resolver, for example a host-supplied S3-to-HTTPS mapping. The default is identity; no observatory endpoint is hard-coded.
 - `locale`: BCP-47 locale for displayed dates, chart axes, cursor readouts and numbers. Default `en`.
 - `projection`: optional target map CRS, for example `projection="EPSG:3067"`. Also supported by `CatalogMap`. When set, it overrides automatic footprint-based projection selection on initialization and after data, time, layout or prop changes. Source geometry and raster CRSs are preserved and reprojected for display. Omit it for the existing automatic Finland (EPSG:3067) / geographic (EPSG:4326) choice. EPSG:3067, OpenLayers' built-in CRSs and WGS84 UTM zones are available; register other CRSs with OpenLayers/proj4 before use. Unknown configured CRSs produce an error instead of silently falling back.
+- `viewOptions` / `interactionOptions`: optional OpenLayers `View` options (merged over the defaults, applied whenever a view is created) and `ol/interaction/defaults` options. Also supported by `CatalogMap`. For example, `:view-options="{ enableRotation: false }"` with `:interaction-options="{ altShiftDragRotate: false, pinchRotate: false }"` disables map rotation.
 - `labels`: partial `ViewerLabels` override for controls and `OverlayLabels` for docking. Defaults are English.
 - `source`: optional `FeatureSource` from `createFeatureSource()` for a deliberate catalog-to-viewer inspection handoff. Normally each viewer creates and disposes its own session. Do not share one source between concurrently mounted viewers.
 - `loading`: optional host source-resolution state, shown with the map's loading indicator instead of a separate status box.

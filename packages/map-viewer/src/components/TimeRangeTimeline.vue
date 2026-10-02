@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } fro
 import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
+import { useBoundaryFeedback } from '../boundary-feedback';
+import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
 const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
   { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
@@ -10,6 +12,8 @@ const range = defineModel<TimeRange>({ required: true });
 const mapTime = defineModel<number>('mapTime');
 const emit = defineEmits<{ 'step-map-time': [direction: number] }>();
 const track = ref<HTMLElement>();
+const { pulses: boundaryPulses, check: checkBoundary, reset: resetBoundary } = useBoundaryFeedback();
+let rangeDrag: { pointer: number; x: number; value: number; scale: number } | undefined;
 const mapDateText = ref<HTMLElement | null>(null);
 const mapIconShape = ref<HTMLElement | null>(null);
 const mapTickShape = ref<HTMLElement | null>(null);
@@ -85,6 +89,31 @@ function update(index: number, value: number) {
   const next: TimeRange = index === 0 ? [value, Math.max(value + minimumSpan, range.value[1])] : [Math.min(range.value[0], value - minimumSpan), value];
   range.value = clampRange(next, props.bounds);
 }
+async function updateRange(index: number, event: Event) {
+  const input = event.target as HTMLInputElement;
+  update(index, Number(input.value));
+  await nextTick();
+  input.value = String(range.value[index]);
+}
+function startRangeDrag(index: number, event: PointerEvent) {
+  const width = track.value?.getBoundingClientRect().width;
+  if (event.button !== 0 || !width) return;
+  resetBoundary();
+  rangeDrag = { pointer: event.pointerId, x: event.clientX, value: range.value[index]!, scale: span.value / width };
+  (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+}
+function moveRangeDrag(event: PointerEvent) {
+  if (!rangeDrag || rangeDrag.pointer !== event.pointerId) return;
+  // Native range inputs stop emitting input events at their limits, but the pointer can keep moving.
+  const value = rangeDrag.value + (event.clientX - rangeDrag.x) * rangeDrag.scale;
+  checkBoundary([value, value], props.bounds);
+}
+function endRangeDrag(event: PointerEvent) {
+  if (rangeDrag?.pointer !== event.pointerId) return;
+  rangeDrag = undefined;
+  const element = event.currentTarget as Element;
+  if (element.hasPointerCapture?.(event.pointerId)) element.releasePointerCapture(event.pointerId);
+}
 function commit(index: number) {
   if (!edited[index]) return;
   const instant = parseDate(text.value[index]!, props.locale);
@@ -136,6 +165,8 @@ onBeforeUnmount(() => resize?.disconnect());
       <button v-if="hasMap" class="map-step" type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
       <div class="timeline-axis">
         <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
+          <RangeBoundaryFeedback v-if="showChartRange" class="timeline-boundary-feedback" data-blur-halo="ignore" :pulses="boundaryPulses"
+            :style="{ left: `${percent(bounds[0])}%`, right: `${100 - percent(bounds[1])}%` }" />
           <div class="range-line" /><div v-if="showChartRange" class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }"><BlurHalo :source="rangeFillShape" /><span ref="rangeFillShape" class="range-fill-shape" /></div>
           <div v-if="hasMap && hasAvailability" class="raster-availability" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path v-for="path in availabilityPaths" :key="path.id" :d="path.d" fill="none" :stroke="path.color ?? 'currentColor'" stroke-width="10" stroke-linecap="round" /><template v-for="path in selectedPaths" :key="`selected-${path.id}`"><path class="selected-dot-ring" :d="path.d" fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round" /><path class="selected-dot" :d="path.d" fill="none" :stroke="path.color" stroke-width="10" stroke-linecap="round" /></template></svg></div>
           <template v-for="(label, index) in showChartRange ? [fromLabel, throughLabel] : []" :key="index">
@@ -146,7 +177,8 @@ onBeforeUnmount(() => resize?.disconnect());
             </label>
             <input class="range-handle" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
               :aria-label="label" :aria-valuetext="formatDate(range[index]! - (index === 1 ? 1 : 0), locale)" :min="axisBounds[0]" :max="axisBounds[1]" :step="Math.min(day, span)" :value="range[index]"
-              @input="update(index, Number(($event.target as HTMLInputElement).value))" />
+              @input="updateRange(index, $event)" @pointerdown="startRangeDrag(index, $event)" @pointermove="moveRangeDrag"
+              @pointerup="endRangeDrag" @pointercancel="endRangeDrag" @lostpointercapture="endRangeDrag" />
             <span class="chart-handle-icon" :class="index === 0 ? 'icon-start' : 'icon-end'" :style="{ left: `calc(${positions[index]}% - 16px)` }" aria-hidden="true"><BlurHalo :source="chartHandleShapes[index]" /><span :ref="element => { chartHandleShapes[index] = element as HTMLElement | null; }" class="chart-handle-shape"><ChartNoAxesColumnIncreasing :size="16" /></span></span>
           </template>
           <template v-if="hasMap">
@@ -178,6 +210,7 @@ onBeforeUnmount(() => resize?.disconnect());
 .chart-only.stacked-dates { --axis-top: 84px; }
 .raster-only { --axis-top: 42px; --map-top: 0px; }
 .timeline-track { position: relative; height: calc(var(--axis-top) + 38px); margin: 0 16px; }
+.timeline-boundary-feedback { top: calc(var(--axis-top) - 32px); height: 64px; }
 .stacked-dates .timeline-track { height: calc(var(--axis-top) + 44px); }
 .chart-only .timeline-track { height: calc(var(--axis-top) + 22px); }
 .chart-only.stacked-dates .timeline-track { height: calc(var(--axis-top) + 28px); }

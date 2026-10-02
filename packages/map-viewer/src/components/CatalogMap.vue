@@ -2,10 +2,10 @@
 import 'ol/ol.css';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Map from 'ol/Map';
-import View from 'ol/View';
+import View, { type ViewOptions } from 'ol/View';
 import Feature from 'ol/Feature';
 import Attribution from 'ol/control/Attribution';
-import { defaults as defaultInteractions } from 'ol/interaction/defaults';
+import { defaults as defaultInteractions, type DefaultsOptions } from 'ol/interaction/defaults';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
@@ -25,7 +25,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; colors?: Record<string, number> }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -189,7 +189,7 @@ function setBasemap(projection: string) {
 
 function createView(projection: string) {
   return new View({ projection, center: transform([25, 65], 'EPSG:4326', projection), zoom: 4, maxZoom: 10,
-    resolutions: projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined });
+    resolutions: projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined, ...props.viewOptions });
 }
 
 function update() {
@@ -204,7 +204,7 @@ function update() {
       target: target.value,
       view: createView(frame.projection),
       pixelRatio: 1,
-      interactions: props.interactive ? defaultInteractions() : [],
+      interactions: props.interactive ? defaultInteractions(props.interactionOptions) : [],
       controls: [attribution],
       layers: [basemapLayer],
     });

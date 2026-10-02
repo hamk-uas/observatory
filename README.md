@@ -92,6 +92,10 @@ pnpm dev            # start the dev server at http://localhost:5173
 pnpm build:web      # produce a production build in apps/web/dist
 ```
 
+### UI motion
+
+When introducing or changing UI features, assess animations, transitions, and programmatic scrolling with `prefers-reduced-motion` enabled. Add targeted reduced-motion behavior where needed, preserving interaction and loading feedback. Avoid universal animation or transition duration overrides; reduced-motion behavior should be deliberate for each affected component.
+
 ### Map overlay layout
 
 The implementation now lives in [`packages/map-viewer`](packages/map-viewer/README.md). Existing web imports below are compatibility re-exports. The generic `/viewer/` route supplies navigation, locale, root-relative STAC ID resolution and the demo asset URL resolver. Both viewers share the layout engine, mobile chart preview, map-control styling and attribution measurement.
