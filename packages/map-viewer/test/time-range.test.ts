@@ -29,3 +29,8 @@ it('keeps ranges ordered and within available data without changing the full tim
   expect(clampRange([-100, 300], [0, 200])).toEqual([0, 200]);
   expect(clampRange([120, 80], [0, 200])).toEqual([120, 121]);
 });
+
+it('snaps fractional interactive ranges outward to integer milliseconds', () => {
+  expect(clampRange([10.4, 20.2], [0, 200])).toEqual([10, 21]);
+  expect(clampRange([50.3, 50.6], [0, 200])).toEqual([50, 51]);
+});

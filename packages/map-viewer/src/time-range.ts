@@ -57,6 +57,7 @@ export function autoDateSeparators(value: string, inserted: string, locale: stri
 }
 
 export function clampRange(range: TimeRange, bounds: TimeRange): TimeRange {
-  const minimum = Math.max(bounds[0], Math.min(bounds[1] - 1, range[0]));
-  return [minimum, Math.max(minimum + 1, Math.min(bounds[1], range[1]))];
+  // Interactive ranges are fractional; downstream time handling requires integer Unix milliseconds.
+  const minimum = Math.max(bounds[0], Math.min(bounds[1] - 1, Math.floor(range[0])));
+  return [minimum, Math.max(minimum + 1, Math.min(bounds[1], Math.ceil(range[1])))];
 }

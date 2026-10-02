@@ -271,7 +271,8 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     const d = scale ? linePath(layer, range, area, scale) : '';
     return d ? `<path class="series" fill="none" stroke="${safeColor(layer.color)}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" d="${d}"/>` : '';
   });
+  const gridPath = grid.join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`
-    + `<path class="grid" fill="none" d="${grid.join('')}"/>${text.join('')}${lines.reverse().join('')}</svg>`;
-  return { svg, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns };
+    + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${lines.reverse().join('')}</svg>`;
+  return { svg, gridPath, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns };
 }

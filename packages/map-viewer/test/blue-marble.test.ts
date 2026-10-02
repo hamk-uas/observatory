@@ -124,6 +124,22 @@ it('decodes a tile in STAC band order; no-data and pixels outside the level are 
   expect(ranges).toEqual(['bytes=0-67', 'bytes=68-115']);
 });
 
+it('retries range requests that fail in the browser cache, skipping the cache on retry', async () => {
+  const inner = fixture();
+  let failures = 0;
+  const caches: (string | undefined)[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const request = input instanceof Request ? input : new Request(input);
+    caches.push(request.cache);
+    if (request.headers.has('range') && failures++ < 2) throw new TypeError('Failed to fetch');
+    return inner(request);
+  }));
+  const { blueMarbleTilePixels, loadBlueMarble } = await import('../src/components/blue-marble');
+  const pixels = await blueMarbleTilePixels(await loadBlueMarble(itemUrl), 0, 1, 0);
+  expect(Array.from(pixels.slice(0, 4))).toEqual([10, 20, 30, 255]);
+  expect(caches.filter(cache => cache === 'no-store')).toHaveLength(2);
+});
+
 it('leaves chunks missing from a shard transparent', async () => {
   vi.stubGlobal('fetch', fixture());
   const { blueMarbleTilePixels, loadBlueMarble } = await import('../src/components/blue-marble');

@@ -2,10 +2,67 @@ import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import TimeRangeTimeline from '../src/components/TimeRangeTimeline.vue';
+import RangeBoundaryFeedback from '../src/components/RangeBoundaryFeedback.vue';
 import YearTimeline from '../src/components/YearTimeline.vue';
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([false, true])('flashes at the data boundaries when native handles are dragged past their limits (extended map axis: %s)', async extended => {
+  vi.useFakeTimers();
+  const day = 86400000;
+  const bounds = [10 * day, 20 * day] as const;
+  const wrapper = mount(TimeRangeTimeline, { props: {
+    bounds, modelValue: bounds, ...(extended ? { mapBounds: [0, 30 * day] as const, mapTime: 15 * day } : {}),
+  } });
+  try {
+    vi.spyOn(wrapper.get('.timeline-track').element, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 300, 100));
+    const feedback = wrapper.getComponent(RangeBoundaryFeedback);
+    expect(wrapper.get('.timeline-track').element.firstElementChild).toBe(feedback.element);
+    expect(feedback.attributes('aria-hidden')).toBe('true');
+    expect(feedback.attributes('data-blur-halo')).toBe('ignore');
+    const style = (feedback.element as HTMLElement).style;
+    expect(parseFloat(style.left)).toBeCloseTo(extended ? 100 / 3 : 0);
+    expect(parseFloat(style.right)).toBeCloseTo(extended ? 100 / 3 : 0);
+    const pointer = async (selector: string, type: string, x: number) => {
+      wrapper.get(selector).element.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: x }));
+      await wrapper.vm.$nextTick();
+    };
+    await pointer('.range-start', 'pointermove', 90);
+    expect(feedback.props('pulses')).toEqual([0, 0]);
+    await pointer('.range-start', 'pointerdown', 100);
+    await pointer('.range-start', 'pointermove', 101);
+    expect(feedback.props('pulses')).toEqual([0, 0]);
+    await pointer('.range-start', 'pointermove', 80);
+    expect(feedback.props('pulses')).toEqual([1, 0]);
+    const pulse = wrapper.get('.boundary-start').element;
+    await pointer('.range-start', 'pointermove', 70);
+    expect(wrapper.get('.boundary-start').element).toBe(pulse);
+    await pointer('.range-start', 'pointercancel', 70);
+    await pointer('.range-start', 'pointermove', 500);
+    expect(feedback.props('pulses')).toEqual([1, 0]);
+    await pointer('.range-end', 'pointerdown', 400);
+    await pointer('.range-end', 'pointermove', 401);
+    expect(feedback.props('pulses')).toEqual([1, 1]);
+    await pointer('.range-end', 'lostpointercapture', 401);
+    await pointer('.range-end', 'pointermove', 90);
+    expect(feedback.props('pulses')).toEqual([1, 1]);
+    // A fresh attempt restarts the cue, and the pointer observers never change the native slider's value.
+    await pointer('.range-start', 'pointerdown', 100);
+    await pointer('.range-start', 'pointermove', 90);
+    expect(feedback.props('pulses')).toEqual([2, 1]);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(400);
+    await pointer('.range-start', 'pointermove', 80);
+    expect(feedback.props('pulses')).toEqual([2, 1]);
+    await vi.advanceTimersByTimeAsync(800);
+    await pointer('.range-start', 'pointermove', 70);
+    expect(feedback.props('pulses')).toEqual([3, 1]);
+    await pointer('.range-start', 'pointerup', 70);
+    await wrapper.setProps({ showChartRange: false });
+    expect(wrapper.findComponent(RangeBoundaryFeedback).exists()).toBe(false);
+  } finally { wrapper.unmount(); vi.useRealTimers(); }
+});
 
 it('uses available raster years, selects midyear coordinates and steps across coverage gaps', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -44,7 +101,7 @@ it('combines the map tick and chart handles on one axis without coupling their s
       expect(handle.findComponent(BlurHalo).props('source')).toBe(handle.get('.chart-handle-shape').element);
       expect(handle.get('.chart-handle-shape').attributes()).toHaveProperty('data-blur-halo-source');
     }
-    expect(wrapper.find('[data-blur-halo="ignore"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-blur-halo="ignore"]').map(element => element.element)).toEqual([wrapper.get('.timeline-boundary-feedback').element]);
     expect(wrapper.findAll('.map-step .lucide-play[fill="currentColor"]')).toHaveLength(2);
     await wrapper.setProps({ mapTimeLabel: '01/01/2021\n12:40:00 UTC' });
     expect(wrapper.get('.map-time-label > span:not([data-blur-halo])').text()).toBe('01/01/2021 12:40:00 UTC');

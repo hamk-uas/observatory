@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, ref } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TimeSeriesChart from '../src/components/TimeSeriesChart.vue';
+import RangeBoundaryFeedback from '../src/components/RangeBoundaryFeedback.vue';
 import { layerColor } from '../src/viewer/series-data';
 import { renderChart } from '../src/viewer/series-render';
 import type { SeriesClient } from '../src/viewer/series-client';
@@ -212,7 +213,7 @@ it.each([
   } finally { wrapper.unmount(); }
 });
 
-it('inserts worker frames, synchronizes drag zoom and cursors, and probes values', async () => {
+it('inserts worker frames, synchronizes wheel zoom, drag pan and cursors, and probes values', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts, render } = fakeClient();
   const initial = [Date.UTC(2020, 0, 1), Date.UTC(2020, 3, 1)] as const;
@@ -235,13 +236,18 @@ it('inserts worker frames, synchronizes drag zoom and cursors, and probes values
     const { plot } = renderChart(charts[0]!.spec!, []);
     const hit = wrapper.get('.hit').element;
     const pointer = (type: string, x: number) => hit.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: plot.left + x }));
+    hit.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -Math.log(2) / 0.002, clientX: plot.left + plot.width / 2 }));
+    await flushPromises();
+    const span = initial[1] - initial[0];
+    for (const chart of charts) expect(chart.spec!.range).toEqual([initial[0] + span / 4, initial[1] - span / 4]);
+    // Pan from the live range even while the previous worker frame is still displayed.
     pointer('pointerdown', plot.width / 4);
     pointer('pointermove', plot.width / 2);
     pointer('pointerup', plot.width / 2);
     await flushPromises();
-    const span = initial[1] - initial[0];
-    const zoomed = [initial[0] + span / 4, initial[0] + span / 2];
+    const zoomed = [initial[0] + span / 8, initial[0] + span * 5 / 8];
     for (const chart of charts) expect(chart.spec!.range.map(Math.round)).toEqual(zoomed.map(Math.round));
+    expect(wrapper.find('.selection').exists()).toBe(false);
     for (const section of wrapper.findAll('.series-chart')) expect(Number(section.attributes('data-range-end'))).toBeCloseTo(zoomed[1]!);
     render();
     await flushPromises();
@@ -260,6 +266,123 @@ it('inserts worker frames, synchronizes drag zoom and cursors, and probes values
     expect(charts[1]!.spec!.range).toEqual(initial);
   } finally { wrapper.unmount(); }
   expect(charts.every(chart => chart.disposed)).toBe(true);
+});
+
+it('zooms at the pointer, pans with horizontal scrolling, and preserves the span at both bounds', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts, render } = fakeClient();
+  const range = ref<readonly [number, number]>([0, 10000]);
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds: [0, 10000], range: range.value,
+    'onUpdate:range': value => { range.value = value; void wrapper.setProps({ range: value }); },
+  } });
+  try {
+    await flushPromises();
+    render();
+    await flushPromises();
+    const { plot } = renderChart(charts[0]!.spec!, []);
+    const wheel = async (options: WheelEventInit) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: plot.left + plot.width / 4, ...options });
+      wrapper.get('.hit').element.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      await flushPromises();
+    };
+    const feedback = wrapper.getComponent(RangeBoundaryFeedback);
+    expect(wrapper.get('.plot').element.firstElementChild).toBe(wrapper.get('.plot-grid').element);
+    expect(wrapper.get('.plot-grid').element.nextElementSibling).toBe(feedback.element);
+    expect(feedback.element.nextElementSibling).toBe(wrapper.get('.plot-svg').element);
+    expect(wrapper.get('.plot-grid .grid').attributes('d')).toBe(renderChart(charts[0]!.spec!, []).gridPath);
+    expect(wrapper.get('.plot-grid .grid').attributes('d')).not.toBe('');
+    expect(feedback.props('pulses')).toEqual([0, 0]);
+    await wheel({ deltaY: -Math.log(2) / 0.002, ctrlKey: true });
+    expect(range.value).toEqual([1250, 6250]);
+    await wheel({ deltaX: plot.width / 4 });
+    expect(range.value).toEqual([2500, 7500]);
+    await wheel({ deltaY: plot.width / 4, shiftKey: true });
+    expect(range.value).toEqual([3750, 8750]);
+    expect(feedback.props('pulses')).toEqual([0, 0]);
+    await wheel({ deltaX: 10000 });
+    expect(range.value).toEqual([5000, 10000]);
+    expect(feedback.props('pulses')).toEqual([0, 1]);
+    const endPulse = wrapper.get('.boundary-end').element;
+    await wheel({ deltaX: 10000 });
+    expect(wrapper.get('.boundary-end').element).toBe(endPulse);
+    await wheel({ deltaX: -10000 });
+    expect(range.value).toEqual([0, 5000]);
+    expect(feedback.props('pulses')).toEqual([1, 1]);
+    await wheel({ deltaX: 1, deltaMode: 2 });
+    expect(range.value).toEqual([5000, 10000]);
+    await wheel({ deltaY: 10000 });
+    expect(range.value).toEqual([0, 10000]);
+    expect(feedback.props('pulses')).toEqual([2, 2]);
+    for (let index = 0; index < 8; index++) await wheel({ deltaY: -10000, deltaMode: 1 });
+    expect(range.value[1] - range.value[0]).toBe(1);
+    expect(range.value.every(Number.isInteger)).toBe(true);
+    await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
+    expect(range.value).toEqual([0, 10000]);
+  } finally { wrapper.unmount(); }
+});
+
+it('pinches and drags horizontally with captured touch pointers, rebases after lifting, and cleans up cancellation', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts, render } = fakeClient();
+  const range = ref<readonly [number, number]>([0, 10000]);
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds: [0, 10000], range: range.value,
+    'onUpdate:range': value => { range.value = value; void wrapper.setProps({ range: value }); },
+  } });
+  try {
+    await flushPromises();
+    render();
+    await flushPromises();
+    const { plot } = renderChart(charts[0]!.spec!, []);
+    const overlay = wrapper.get('.plot-overlay');
+    const feedback = wrapper.getComponent(RangeBoundaryFeedback);
+    const capture = vi.fn();
+    Object.assign(overlay.element, { setPointerCapture: capture });
+    const pointer = async (type: string, id: number, fraction: number, y = 0) => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: plot.left + plot.width * fraction, clientY: y });
+      Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: 'touch' } });
+      overlay.element.dispatchEvent(event);
+      await flushPromises();
+    };
+    await pointer('pointerdown', 1, 0.25);
+    await pointer('pointerdown', 2, 0.75);
+    expect(capture.mock.calls).toEqual([[1], [2]]);
+    await pointer('pointermove', 1, 0);
+    await pointer('pointermove', 2, 1);
+    expect(range.value).toEqual([2500, 7500]);
+    expect(feedback.props('pulses')).toEqual([0, 0]);
+    expect(overlay.classes()).toContain('panning');
+    expect(wrapper.find('.selection').exists()).toBe(false);
+    await pointer('pointerup', 2, 1);
+    await pointer('pointermove', 1, 0.25);
+    expect(range.value).toEqual([1250, 6250]);
+    await pointer('pointermove', 1, 2);
+    expect(range.value).toEqual([0, 5000]);
+    expect(feedback.props('pulses')).toEqual([1, 0]);
+    await pointer('pointermove', 1, -2);
+    expect(range.value).toEqual([5000, 10000]);
+    expect(feedback.props('pulses')).toEqual([1, 1]);
+    await pointer('pointercancel', 1, -2);
+    expect(overlay.classes()).not.toContain('panning');
+    await pointer('pointermove', 1, 0.5);
+    expect(range.value).toEqual([5000, 10000]);
+    await pointer('pointerdown', 3, 0.5);
+    await pointer('pointermove', 3, 0.5, 100);
+    expect(range.value).toEqual([5000, 10000]);
+    await pointer('lostpointercapture', 3, 0.5);
+    await pointer('pointermove', 3, 0);
+    expect(range.value).toEqual([5000, 10000]);
+    await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
+    await pointer('pointerdown', 4, 0.25);
+    await pointer('pointerdown', 5, 0.75);
+    await pointer('pointermove', 4, 0.4);
+    expect(range.value).toEqual([0, 10000]);
+    expect(feedback.props('pulses')).toEqual([2, 2]);
+    await pointer('pointerup', 4, 0.4);
+    await pointer('pointerup', 5, 0.75);
+  } finally { wrapper.unmount(); }
 });
 
 it('updates sample dots during continuous movement and coalesces delayed probes without reviving stale cursors', async () => {
@@ -311,7 +434,7 @@ it('updates sample dots during continuous movement and coalesces delayed probes 
   expect(replies).toHaveLength(0);
 });
 
-it('selects raster years from annual columns without zooming, rejects unavailable years and keeps drag zoom', async () => {
+it('selects raster years from annual columns without zooming, rejects unavailable years and suppresses clicks after panning', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts } = fakeClient();
   const bounds = [Date.UTC(2019, 0, 1), Date.UTC(2023, 0, 1)] as const;
@@ -330,17 +453,23 @@ it('selects raster years from annual columns without zooming, rejects unavailabl
     await targets[0]!.trigger('click');
     expect(wrapper.emitted('selectYear')).toEqual([[2019]]);
     expect(wrapper.emitted('update:range')).toBeUndefined();
+    // Pointer capture retargets a real tap's click to the stable overlay.
+    targets[0]!.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    wrapper.get('.plot-overlay').element.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    await wrapper.get('.plot-overlay').trigger('click');
+    expect(wrapper.emitted('selectYear')).toEqual([[2019], [2019]]);
     await targets[0]!.trigger('keydown', { key: 'ArrowRight' });
     await targets[2]!.trigger('keydown', { key: 'Enter' });
-    expect(wrapper.emitted('selectYear')).toEqual([[2019], [2020], [2021]]);
+    expect(wrapper.emitted('selectYear')).toEqual([[2019], [2019], [2020], [2021]]);
     expect(targets[3]!.attributes('aria-disabled')).toBe('true');
     await targets[3]!.trigger('click');
-    expect(wrapper.emitted('selectYear')).toHaveLength(3);
+    expect(wrapper.emitted('selectYear')).toHaveLength(4);
+    await wrapper.setProps({ range: [Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)] });
     const target = targets[1]!.element;
     for (const [type, offset] of [['pointerdown', 30], ['pointermove', 80], ['pointerup', 80]] as const) target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: frame.plot.left + offset }));
     await targets[1]!.trigger('click');
     expect(wrapper.emitted('update:range')).toHaveLength(1);
-    expect(wrapper.emitted('selectYear')).toHaveLength(3);
+    expect(wrapper.emitted('selectYear')).toHaveLength(4);
   } finally { wrapper.unmount(); }
 });
 

@@ -15,6 +15,8 @@ import { createNumberFormatter, formatNumber } from '../number-format';
 import { markdownText } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
 import { defaultChartAggregationLabels, type ChartAggregationLabels } from '../labels';
+import { useBoundaryFeedback } from '../boundary-feedback';
+import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
 const HEIGHT = 260;
 const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
@@ -28,7 +30,8 @@ const width = ref(0);
 const frame = shallowRef<ChartFrame>();
 const renderPending = ref(false);
 const probe = shallowRef<ProbeResult>();
-const selection = ref<{ from: number; to: number }>();
+const panning = ref(false);
+const { pulses: boundaryPulses, check: checkBoundary, reset: resetBoundary } = useBoundaryFeedback();
 const theme = window.matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(theme.matches);
 const onTheme = () => { dark.value = theme.matches; };
@@ -37,8 +40,11 @@ let resize: ResizeObserver | undefined;
 let pointerFrame = 0;
 let pointerX = 0;
 let dragged = false;
+let pressedColumn: number | undefined;
 let probeRevision = 0;
 let disposed = false;
+const pointers = new Map<number, { x: number; y: number }>();
+let gesture: { range: TimeRange; x: number; distance: number; width: number; left: number } | undefined;
 
 const tracks = computed(() => props.series);
 const trackColor = (track: { id: string; featureId?: string }) => layerColor(track.featureId || track.id, dark.value, props.colors);
@@ -140,11 +146,6 @@ const cursorX = computed(() => {
   if (!frame.value || instant === undefined || instant < frame.value.range[0] || instant > frame.value.range[1]) return undefined;
   return xOf(instant);
 });
-const selectionBox = computed(() => {
-  if (!selection.value || !frame.value) return undefined;
-  const [from, to] = [xOf(selection.value.from), xOf(selection.value.to)].sort((left, right) => left - right);
-  return { x: from!, width: to! - from! };
-});
 const mapTimeX = computed(() => {
   const instant = props.mapTime;
   if (!frame.value || instant === undefined || !Number.isFinite(instant)) return undefined;
@@ -166,34 +167,91 @@ function timeOf(clientX: number): number | undefined {
 function resetZoom() {
   range.value = props.bounds;
 }
-function pointerMove(event: PointerEvent) {
-  pointerX = event.clientX;
-  if (selection.value) selection.value.to = timeOf(pointerX) ?? selection.value.to;
-  pointerFrame ||= requestAnimationFrame(() => { pointerFrame = 0; cursorTime.value = timeOf(pointerX); });
+function setViewport(start: number, span: number) {
+  checkBoundary([start, start + span], props.bounds);
+  const duration = Math.max(1, Math.min(props.bounds[1] - props.bounds[0], Math.round(span)));
+  const from = Math.max(props.bounds[0], Math.min(props.bounds[1] - duration, Math.round(start)));
+  const next = clampRange([from, from + duration], props.bounds);
+  if (next[0] !== range.value[0] || next[1] !== range.value[1]) range.value = next;
 }
-function pointerLeave() {
-  if (selection.value) return;
+function clearCursor() {
   cancelAnimationFrame(pointerFrame); pointerFrame = 0;
   cursorTime.value = undefined;
 }
+function pointerGeometry() {
+  const [first, second] = [...pointers.values()];
+  return { x: second ? (first!.x + second.x) / 2 : first!.x,
+    distance: second ? Math.hypot(second.x - first!.x, second.y - first!.y) : 0 };
+}
+function startGesture() {
+  if (!pointers.size || !frame.value || !host.value) { gesture = undefined; return; }
+  gesture = { ...pointerGeometry(), range: [...range.value], width: frame.value.plot.width,
+    left: host.value.getBoundingClientRect().left + frame.value.plot.left };
+}
+function wheel(event: WheelEvent) {
+  if (!frame.value || !host.value || pointers.size) return;
+  event.preventDefault();
+  clearCursor();
+  const { plot } = frame.value;
+  const span = range.value[1] - range.value[0];
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? plot.width : 1;
+  if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) {
+    const delta = event.deltaX || event.deltaY;
+    setViewport(range.value[0] + delta * unit / plot.width * span, span);
+  } else {
+    const anchor = Math.max(0, Math.min(1, (event.clientX - host.value.getBoundingClientRect().left - plot.left) / plot.width));
+    const duration = Math.max(1, span * Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * 0.002))));
+    setViewport(range.value[0] + anchor * (span - duration), duration);
+  }
+}
+function pointerMove(event: PointerEvent) {
+  if (pointers.has(event.pointerId) && gesture) {
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const current = pointerGeometry();
+    const delta = current.x - gesture.x;
+    if (!dragged && pointers.size === 1 && Math.abs(delta) < 4) return;
+    dragged = true;
+    panning.value = true;
+    clearCursor();
+    const span = gesture.range[1] - gesture.range[0];
+    const duration = Math.max(1, gesture.distance > 0 && current.distance > 0 ? span * gesture.distance / current.distance : span);
+    const anchor = (gesture.x - gesture.left) / gesture.width;
+    setViewport(gesture.range[0] + anchor * span - (anchor + delta / gesture.width) * duration, duration);
+    return;
+  }
+  if (pointers.size) return;
+  pointerX = event.clientX;
+  pointerFrame ||= requestAnimationFrame(() => { pointerFrame = 0; cursorTime.value = timeOf(pointerX); });
+}
+function pointerLeave() {
+  if (!pointers.size) clearCursor();
+}
 function pointerDown(event: PointerEvent) {
-  dragged = false;
-  const time = event.button === 0 ? timeOf(event.clientX) : undefined;
-  if (time === undefined) return;
-  selection.value = { from: time, to: time };
+  if (event.button !== 0 || !frame.value || pointers.size >= 2) return;
+  if (!pointers.size) {
+    dragged = false;
+    resetBoundary();
+    const column = (event.target as Element).getAttribute('data-column-time');
+    pressedColumn = column === null ? undefined : Number(column);
+  }
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (pointers.size > 1) { dragged = true; clearCursor(); }
+  startGesture();
   (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
 }
-function pointerUp() {
-  const current = selection.value;
-  selection.value = undefined;
-  if (!current || !frame.value || Math.abs(xOf(current.to) - xOf(current.from)) < 4) return;
-  dragged = true;
-  range.value = clampRange([Math.min(current.from, current.to), Math.max(current.from, current.to)], props.bounds);
+function pointerUp(event: PointerEvent) {
+  if (!pointers.delete(event.pointerId)) return;
+  const element = event.currentTarget as Element;
+  if (element.hasPointerCapture?.(event.pointerId)) element.releasePointerCapture(event.pointerId);
+  panning.value = pointers.size > 0 && dragged;
+  startGesture();
 }
 
-function pointerCancel() {
-  selection.value = undefined;
+function pointerCancel(event: PointerEvent) {
+  if (!pointers.has(event.pointerId)) return;
   dragged = true;
+  clearCursor();
+  pointerUp(event);
 }
 
 let probing = false;
@@ -266,12 +324,17 @@ async function download() {
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
     <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
+      <svg v-if="frame" class="plot-grid" aria-hidden="true"><path class="grid" fill="none" :d="frame.gridPath" /></svg>
+      <RangeBoundaryFeedback v-if="frame" :pulses="boundaryPulses"
+        :style="{ left: `${frame.plot.left}px`, top: `${frame.plot.top}px`, width: `${frame.plot.width}px`, height: `${frame.plot.height}px` }" />
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
-      <svg v-if="frame" class="plot-overlay" :aria-hidden="columnTargets.length ? undefined : true">
+      <svg v-if="frame" class="plot-overlay" :class="{ panning }" :aria-hidden="columnTargets.length ? undefined : true"
+        @wheel="wheel" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp"
+        @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @dblclick="resetZoom"
+        @click.self="pressedColumn !== undefined && clickColumn(pressedColumn)">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
           <rect v-if="columnSelected(column)" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
         </template>
-        <rect v-if="selectionBox" class="selection" :x="selectionBox.x" :y="frame.plot.top" :width="selectionBox.width" :height="frame.plot.height" />
         <g v-if="mapTimeX !== undefined" class="map-time-marker">
           <title>Map time: {{ date.format(mapTime!) }} UTC{{ mapTimeOutside ? ' (outside chart range)' : '' }}</title>
           <line v-if="!mapTimeOutside" :x1="mapTimeX" :x2="mapTimeX" :y1="frame.plot.top + 22" :y2="frame.plot.top + frame.plot.height" stroke-dasharray="5 4" />
@@ -283,11 +346,10 @@ async function download() {
         </g>
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
         <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="trackColor(tracks[index]!)" /></template></template>
-        <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="selection = undefined" @dblclick="resetZoom" />
+        <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" />
         <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined"
           :aria-pressed="target.selected" :tabindex="target.disabled ? -1 : 0"
           :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
-          @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerCancel" @dblclick="resetZoom"
           @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="cursorTime = target.time" />
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
@@ -322,12 +384,16 @@ button:disabled { opacity: 0.5; cursor: default; }
 .chart-toggle svg { flex: none; }
 .chart-toggle .expanded { transform: rotate(90deg); }
 .plot { position: relative; height: 260px; min-width: 0; margin-top: 0.75rem; overflow: hidden; }
-.plot-svg, .plot-overlay { position: absolute; inset: 0; }
-.plot-overlay { width: 100%; height: 100%; }
+.plot > .range-boundary-feedback { opacity: 0.5; }
+.plot-grid, .plot-svg, .plot-overlay { position: absolute; inset: 0; }
+.plot-grid { width: 100%; height: 100%; pointer-events: none; }
+.plot-svg :deep(.grid) { display: none; }
+.plot-overlay { width: 100%; height: 100%; touch-action: none; user-select: none; }
 .plot :deep(.grid) { stroke: var(--border); stroke-width: 1; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
-.hit { fill: transparent; cursor: crosshair; touch-action: pan-y; }
-.annual-target { fill: transparent; cursor: pointer; touch-action: pan-y; outline: none; }
+.hit { fill: transparent; cursor: grab; }
+.annual-target { fill: transparent; cursor: pointer; outline: none; }
+.plot-overlay.panning, .plot-overlay.panning .hit, .plot-overlay.panning .annual-target { cursor: grabbing; }
 .annual-target:hover, .annual-target:focus-visible { fill: color-mix(in srgb, var(--text) 7%, transparent); }
 .annual-target[aria-disabled='true'] { cursor: default; }
 .selected-column { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
@@ -337,7 +403,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .map-time-marker, .map-time-marker :deep(*) { transition-property: none; }
 .map-time-marker > line { stroke: currentColor; stroke-width: 1.5; }
 .map-time-outside { fill: currentColor; stroke: var(--surface-raised); stroke-width: 3px; paint-order: stroke; font-size: 11px; }
-.selection { fill: rgb(128 128 128 / 20%); pointer-events: none; }
 .loading { position: absolute; display: flex; transform: translate(-50%, -50%); pointer-events: none; }
 output { min-height: 2.5rem; display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; padding: 0.5rem 0.25rem 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 output span { color: var(--text-muted); }

@@ -22,6 +22,8 @@ export interface PlotArea { left: number; top: number; width: number; height: nu
 export interface ChartColumn { layer: string; time: number; value: number; x: number; y: number; width: number; height: number; interval?: readonly [number, number] }
 export interface ChartFrame {
   svg: string;
+  /** Separate grid path for feedback layered between the grid and data. */
+  gridPath: string;
   plot: PlotArea;
   range: TimeRange;
   /** Largest per-layer sample count inside the range. */
