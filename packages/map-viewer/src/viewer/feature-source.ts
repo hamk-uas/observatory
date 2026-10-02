@@ -2,8 +2,9 @@ import { buildDataFrom, DataCollection, DataFeature, STACFeature, type DataCompo
 import { csvSampleTime, listFeatureVariables, parseCSVTimestamp, readCSVDocument, type CSVDocument, type CSVSampling } from '@observatory/data/csv';
 import { readTemporalMetadata, readVariableTemporalMetadata, sampleIndex } from '@observatory/data/temporal';
 import type { ChunkVariable } from '@observatory/data/ndarray';
-import { createNetCDFClient, inspectNetCDFFeature, netCDFAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import { createNetCDFClient, inspectNetCDFFeature, rasterAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 import type { NetCDFClient } from './netcdf-client';
+import { asCollectionRasterFeature, CollectionRasterFeature, inspectCollectionRasters } from './collection-source';
 
 export interface InspectedCSV {
   key: string;
@@ -18,8 +19,10 @@ export interface InspectedCSV {
 export function asViewerFeature(component: DataComponent | null | undefined): DataFeature | undefined {
   if (component instanceof DataFeature) return component;
   if (!(component instanceof DataCollection)) return undefined;
+  const collection = asCollectionRasterFeature(component);
+  if (collection) return collection;
   const feature = new DataFeature(new STACFeature({ ...component.stac.raw, sourceHref: component.href }), component.effectiveProperties);
-  return netCDFAssets(feature).length ? feature : undefined;
+  return rasterAssets(feature).length ? feature : undefined;
 }
 
 export function createFeatureSource() {
@@ -40,7 +43,9 @@ function inspectFeatureNetCDF(feature: DataFeature, resolveHref: (href: string) 
   rememberFeature(feature);
   const entry = remembered.get(feature.href)!;
   entry.client ??= createNetCDFClient();
-  entry.raster ??= inspectNetCDFFeature(feature, resolveHref, entry.client, report).catch(error => { entry.raster = undefined; throw error; });
+  entry.raster ??= (feature instanceof CollectionRasterFeature
+    ? inspectCollectionRasters(feature, resolveHref, entry.client, report, entry.controller.signal)
+    : inspectNetCDFFeature(feature, resolveHref, entry.client, report)).catch(error => { entry.raster = undefined; throw error; });
   return entry.raster;
 }
 
@@ -49,7 +54,7 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   if (existing) return existing.feature;
   const component = await buildDataFrom(href);
   let feature = asViewerFeature(component);
-  if (!feature) throw new Error('Select a STAC Item or a Collection with NetCDF data assets to open the data viewer.');
+  if (!feature) throw new Error('Select a STAC Item or a Collection with GeoTIFF, NetCDF or Zarr data assets to open the data viewer.');
   const links = feature.stac.raw.links;
   const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
   const parent = collectionHref ?? parentLink?.href;
@@ -68,7 +73,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
   if (entry.inspection) return entry.inspection;
   entry.inspection = (async (): Promise<InspectedCSV> => {
     const asset = csvAssets(feature)[0];
-    if (!asset) throw new Error('This Item has no supported CSV or NetCDF4 raster assets. Zarr is not connected yet.');
+    if (!asset) throw new Error('This Item has no supported CSV, GeoTIFF, NetCDF or Zarr raster assets.');
     const documents = new Map<string, Promise<CSVDocument>>();
     const loadDocument: InspectedCSV['loadDocument'] = (href, options) => {
       let pending = documents.get(href);
@@ -170,4 +175,13 @@ export function assetMetadata(feature: DataFeature, key: string) {
 export function csvAssets(feature: DataFeature) {
   return feature.dataAssets.filter(asset => /^text\/csv(?:;|$)/i.test(String(assetMetadata(feature, asset.key).type ?? '')))
     .sort((left, right) => String(assetMetadata(feature, left.key).start_datetime).localeCompare(String(assetMetadata(feature, right.key).start_datetime)));
+}
+
+/** True when the Item has a CSV, GeoTIFF, NetCDF or Zarr raster asset the viewer can open. */
+export function hasViewerAssets(feature: DataFeature): boolean {
+  return hasRasterAssets(feature) || csvAssets(feature).length > 0;
+}
+
+export function hasRasterAssets(feature: DataFeature): boolean {
+  return feature instanceof CollectionRasterFeature || rasterAssets(feature).length > 0;
 }

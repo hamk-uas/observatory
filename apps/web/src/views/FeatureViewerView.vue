@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { resolveS3Href } from '@observatory/data';
+import { resolveViewerHref } from '../viewer/asset-href';
 import MapDataViewer from '@observatory/map-viewer/MapDataViewer.vue';
 import { featureSource } from '@observatory/map-viewer/viewer/feature-source';
 import { isDataLayer, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
@@ -62,7 +62,7 @@ const localized = {
 const labels = { ...localized[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints, back: messages.browser.title,
   resize: messages.resizeMap, attribution: messages.overlay.attribution, overlay: messages.overlay };
-const resolveHref = (value: string) => resolveS3Href(value, 'https://lake.fmi.fi');
+const resolveHref = resolveViewerHref;
 function choose(layers: ViewerLayer[]) {
   if (!active.value) return;
   const used = new Set([...parsed.value.features, ...parsed.value.layers].map(entry => entry.id));

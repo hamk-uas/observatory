@@ -31,6 +31,8 @@ export interface UiMessages {
     metadata: string;
     noDescription: string;
     noChildren: string;
+    loadMoreItems: string;
+    itemsOf: string;
     noMetadata: string;
     noProperties: string;
     noRecursiveResults: string;
@@ -149,6 +151,8 @@ const uiMessages: Record<Locale, UiMessages> = {
       metadata: 'Metadata',
       noDescription: 'This STAC object does not define a description.',
       noChildren: 'This STAC object has no child catalogs or items.',
+      loadMoreItems: 'Load more items',
+      itemsOf: 'of',
       noMetadata: 'No additional top-level metadata was found on this object.',
       noProperties: 'No properties were found on this object.',
       noRecursiveResults: 'No recursive matches were found from the current component.',
@@ -163,7 +167,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       scan: 'Scan',
       scanByRule: 'Findings by rule',
       scanClean: 'No warnings or hints were found.',
-      scanDescription: 'Scope: linked child/item documents. External API contents and asset files excluded. Session-cached documents included.',
+      scanDescription: 'Scope: linked child/item documents. External API contents (including STAC API items) and asset files excluded. Session-cached documents included.',
       scanDocuments: 'Documents with findings',
       scanLoadErrors: 'Documents that failed to load',
       scanProgress: 'Scanning… {count} documents visited',
@@ -271,6 +275,8 @@ const uiMessages: Record<Locale, UiMessages> = {
       metadata: 'Metatiedot',
       noDescription: 'Tällä STAC-objektilla ei ole kuvausta.',
       noChildren: 'Tällä STAC-objektilla ei ole alikatalogeja tai kohteita.',
+      loadMoreItems: 'Lataa lisää kohteita',
+      itemsOf: '/',
       noMetadata: 'Tälle objektille ei löytynyt muita ylätason metatietoja.',
       noProperties: 'Tälle objektille ei löytynyt properties-kenttiä.',
       noRecursiveResults: 'Nykyisestä komponentista ei löytynyt rekursiivisia osumia.',
@@ -285,7 +291,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       scan: 'Tarkistus',
       scanByRule: 'Havainnot säännön mukaan',
       scanClean: 'Varoituksia tai vihjeitä ei löytynyt.',
-      scanDescription: 'Rajaus: child/item-linkitetyt dokumentit. Ei ulkoisten rajapintojen sisältöjä tai datatiedostoja. Mukana istunnon välimuistissa olevat dokumentit.',
+      scanDescription: 'Rajaus: child/item-linkitetyt dokumentit. Ei ulkoisten rajapintojen sisältöjä (myös STAC API -kohteet) tai datatiedostoja. Mukana istunnon välimuistissa olevat dokumentit.',
       scanDocuments: 'Dokumentit, joissa on havaintoja',
       scanLoadErrors: 'Dokumentit, joiden lataus epäonnistui',
       scanProgress: 'Tarkistetaan… {count} dokumenttia käsitelty',
@@ -393,6 +399,8 @@ const uiMessages: Record<Locale, UiMessages> = {
       metadata: 'Metadata',
       noDescription: 'Det här STAC-objektet har ingen beskrivning.',
       noChildren: 'Det här STAC-objektet har inga underkataloger eller objekt.',
+      loadMoreItems: 'Ladda fler objekt',
+      itemsOf: 'av',
       noMetadata: 'Ingen ytterligare metadata på toppnivå hittades för det här objektet.',
       noProperties: 'Inga properties hittades för det här objektet.',
       noRecursiveResults: 'Inga rekursiva träffar hittades från den aktuella komponenten.',
@@ -407,7 +415,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       scan: 'Granskning',
       scanByRule: 'Fynd per regel',
       scanClean: 'Inga varningar eller tips hittades.',
-      scanDescription: 'Omfattning: child/item-länkade dokument. Externa API-innehåll och datafiler ingår inte. Sessionslagrade dokument ingår.',
+      scanDescription: 'Omfattning: child/item-länkade dokument. Externa API-innehåll (även STAC API-objekt) och datafiler ingår inte. Sessionslagrade dokument ingår.',
       scanDocuments: 'Dokument med fynd',
       scanLoadErrors: 'Dokument som inte kunde läsas in',
       scanProgress: 'Granskar… {count} dokument behandlade',

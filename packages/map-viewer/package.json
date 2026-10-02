@@ -45,6 +45,7 @@
     "@observatory/blur-halo": "workspace:*",
     "@observatory/data": "workspace:*",
     "diff": "^9.0.0",
+    "geotiff": "^3.0.5",
     "markdown-it": "^15.0.2",
     "ol": "^10.10.0",
     "proj4": "^2.22.0"

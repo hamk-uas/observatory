@@ -68,7 +68,19 @@ function loadDefaultH5(): Promise<H5Module> {
  * applied. Dimension names come from the NetCDF4 dimension-scale metadata.
  */
 export async function loadNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<NdDataset> {
-    const bytes = typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source);
+    const bytes = await decodeNetCDFBytes(typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source));
+    if (isClassicNetCDF(bytes)) {
+        const session = await openNetCDF(bytes, options);
+        const variables = [];
+        try {
+            for (const variable of session.variables.values()) {
+                const { readClassicArray } = await import('./netcdf-classic.js');
+                variables.push(await readClassicArray(bytes, variable.name, session.coords));
+            }
+            return createDataset({ variables, attrs: session.attrs });
+        } catch (error) { variables.forEach(variable => variable.dispose()); throw error; }
+        finally { session.dispose(); }
+    }
     const h5 = options.h5 ?? await loadDefaultH5();
     const { FS } = await h5.ready;
     const scratchPath = `${(options.scratchDir ?? '').replace(/\/$/, '')}/observatory-${Date.now()}-${scratchCounter++}.nc`;
@@ -84,13 +96,26 @@ export async function loadNetCDF(source: ArrayBuffer | Uint8Array | string, opti
 }
 
 async function fetchBytes(url: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<Uint8Array> {
-    const response = await fetchImpl(url, { signal });
+    let response: Response;
+    try { response = await fetchImpl(url, { signal }); }
+    catch (cause) {
+        if (!(cause instanceof TypeError) || signal?.aborted) throw cause;
+        throw new Error(`Failed to fetch NetCDF asset ${url}. Check network access and the server's CORS Access-Control-Allow-Origin policy.`, { cause });
+    }
     if (!response.ok) throw new Error(`Failed to fetch ${url}: ${response.status} ${response.statusText}`);
     return new Uint8Array(await response.arrayBuffer());
 }
 
 function toUint8Array(source: ArrayBuffer | Uint8Array): Uint8Array {
     return source instanceof Uint8Array ? source : new Uint8Array(source);
+}
+
+const isClassicNetCDF = (bytes: Uint8Array) => bytes[0] === 67 && bytes[1] === 68 && bytes[2] === 70;
+
+async function decodeNetCDFBytes(bytes: Uint8Array): Promise<Uint8Array> {
+    if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 interface DimensionInfo {
@@ -204,7 +229,7 @@ function variableTimeCoordinate(coordinate: NdCoordinate, attrs: NdAttributes): 
 }
 
 /** Maps fill/missing values to NaN and applies `scale_factor`/`add_offset` in place. */
-function applyCFPacking(buffer: NdTypedArray, attrs: NdAttributes): void {
+export function applyCFPacking(buffer: NdTypedArray, attrs: NdAttributes): void {
     const fills = [attrs._FillValue, attrs.missing_value].flatMap(value => typeof value === 'number' ? [value] : Array.isArray(value) ? value.filter((entry): entry is number => typeof entry === 'number') : []);
     const scale = typeof attrs.scale_factor === 'number' ? attrs.scale_factor : 1;
     const offset = typeof attrs.add_offset === 'number' ? attrs.add_offset : 0;
@@ -297,6 +322,12 @@ export interface LazyNetCDF {
 
 /** Downloads once; decodes native HDF5 hyperslabs on demand into jax-backed arrays. */
 export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<LazyNetCDF> {
+    if (typeof source !== 'string' || !options.rangeRequests || /\.nc(?:4)?\.gz(?:[?#]|$)/i.test(source)) {
+        const bytes = await decodeNetCDFBytes(typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source));
+        options.signal?.throwIfAborted();
+        if (isClassicNetCDF(bytes)) return (await import('./netcdf-classic.js')).openClassicNetCDF(bytes, options);
+        source = bytes;
+    }
     const h5 = options.h5 ?? await loadDefaultH5();
     const { FS } = await h5.ready;
     options.signal?.throwIfAborted();

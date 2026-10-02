@@ -15,7 +15,7 @@ import TileState from 'ol/TileState';
 import { get as getProjection } from 'ol/proj';
 import { getUid } from 'ol/util';
 import type { FrameState } from 'ol/Map';
-import { cubeMetadata, inspectNetCDFFeature, nearestTimeIndex, netCDFTimes, rasterAxes, validCubeVariables } from '../src/viewer/netcdf-source';
+import { cubeMetadata, inspectNetCDFFeature, nearestTimeIndex, netCDFTimes, rasterAssets, rasterAxes, validCubeVariables } from '../src/viewer/netcdf-source';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
 import { createRasterProbe, createRasterTileQueue, rasterLayout, rasterTilePixels, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
 import type { NetCDFFrame } from '../src/viewer/netcdf-source';
@@ -29,6 +29,39 @@ const info: NetCDFInfo = {
 };
 
 describe('NetCDF metadata compatibility', () => {
+  it('rewrites TROPOMI Zarr URLs and legacy variables using native dimensions without changing published STAC', async () => {
+    const raw = { type: 'Feature', id: 'co-2020', collection: 'tropomi-l3-co', sourceHref: 'https://example.org/item.json',
+      properties: { datetime: '2020-01-01T00:00:00Z' }, assets: { data: { href: 'https://arctic-tropomi-co-l3.lake.fmi.fi/', type: 'application/vnd+zarr', roles: ['data'],
+        alternate: { s3: { href: 's3://arctic-tropomi-co-l3/arctic_tropomi_co_l3_2020.zarr' } } } } };
+    const feature = new DataFeature(new STACFeature(raw), { 'cube:variables': [{ name: 'flux', unit: 'original units', description: 'Published description' }] });
+    const before = JSON.stringify(raw);
+    const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    expect(client.open).toHaveBeenCalledWith('https://arctic-tropomi-co-l3.lake.fmi.fi/arctic_tropomi_co_l3_2020.zarr', { format: 'zarr', variables: ['flux'], tropomi: true });
+    expect(source.variables.map(variable => variable.name)).toEqual(['data::flux']);
+    expect(source.variables[0]?.metadata).toMatchObject({ dimensions: ['time', 'lat', 'lon'], unit: 'original units', description: 'Published description', 'viewer:time-dependent': true });
+    expect(source.rewrites).toHaveLength(2);
+    expect(source.rewrites[1]?.message).toContain('Datacube v2.2.0 requires');
+    expect(source.rewrittenAssets.data).toMatchObject({ href: 'https://arctic-tropomi-co-l3.lake.fmi.fi/arctic_tropomi_co_l3_2020.zarr' });
+    expect(JSON.stringify(raw)).toBe(before);
+    expect((await source.frame('data::flux', Date.UTC(2020, 0, 1, 1)))?.timeIndex).toBe(1);
+  });
+
+  it('expands monthly gzip URLs and recovers the native measurement interval', async () => {
+    const feature = new DataFeature(new STACFeature({ id: 'co-2020-02', collection: 'tropomi-l3-co', sourceHref: 'https://example.org/item.json',
+      properties: { datetime: '2020-02-01T00:00:00Z' }, assets: { data: { href: 'https://tropomi-co-l3.data.lit.fmi.fi/S5P_OFFL_L3_CO_monthlycomposite_{date}.nc.gz', roles: ['data'] } } }),
+      { 'cube:variables': [{ name: 'flux', unit: 'K' }] });
+    const native = { coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, shape: [1, 2, 2] },
+      ...['datetime_start', 'datetime_stop'].map(name => ({ name, dims: ['time'], shape: [1], chunks: [1], nativeChunks: false, attrs: { units: 'days since 2020-02-01' } }))] };
+    const client = { open: vi.fn(async () => native), chunk: vi.fn(async (_href: string, name: string) => ({ values: new Float64Array([name === 'datetime_start' ? 0.5 : 29]), shape: [1], origin: [0] })), dispose: vi.fn() };
+    expect(rasterAssets(feature)).toHaveLength(1);
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    expect(client.open).toHaveBeenCalledWith('https://tropomi-co-l3.data.lit.fmi.fi/S5P_OFFL_L3_CO_monthlycomposite_202002.nc.gz');
+    expect(source.groups[0]?.assets[0]?.start).toBe(Date.UTC(2020, 1, 1, 12));
+    expect(source.groups[0]?.assets[0]?.end).toBe(Date.UTC(2020, 2, 1));
+    expect((await source.frame('data::flux', Date.UTC(2020, 1, 15)))?.timeIndex).toBe(0);
+    expect(source.rewrites[1]?.message).toContain('complete download');
+  });
   it('does not merge independent raster assets merely because their cadence matches', async () => {
     const make = (name: string) => ({ href: `${name}.nc`, type: 'application/netcdf', roles: ['data'],
       start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z',
@@ -499,6 +532,20 @@ describe('NetCDF metadata compatibility', () => {
     expect(client.chunk).toHaveBeenCalledTimes(1);
     expect(await createRasterProbe(frame)([24, 62])).toBe(5);
     expect(client.chunk).toHaveBeenLastCalledWith(frame.asset.href, 'flux', [1, 1]);
+  });
+  it('accepts float32 coordinate rounding and non-square SIF cells without changing probe indices', async () => {
+    const native: NetCDFInfo = { coords: [
+      { name: 'lat', dim: 'lat', values: Float64Array.from(new Float32Array([50.025, 50.075, 50.125])), attrs: { units: 'degrees_north' } },
+      { name: 'lon', dim: 'lon', values: Float64Array.from(new Float32Array([-179.95, -179.85, -179.75])), attrs: { units: 'degrees_east' } },
+    ], variables: [{ name: 'sif', dims: ['lat', 'lon'], shape: [3, 3], chunks: [3, 3], nativeChunks: true, attrs: {} }] };
+    const frame: NetCDFFrame = { info: native, variable: native.variables[0]!, axes: { x: 1, y: 0, time: -1 }, timeIndex: 0, times: [], selection: 'data::sif',
+      asset: { key: 'data', href: 'https://example.org/sif.zarr', start: NaN, end: NaN, metadata: {} },
+      client: { open: vi.fn(), dispose: vi.fn(), chunk: vi.fn(async () => ({ values: new Float64Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), shape: [3, 3], origin: [0, 0] })) } };
+    expect(rasterLayout(frame).dx).toBeCloseTo(0.1);
+    expect(rasterLayout(frame).dy).toBeCloseTo(0.05);
+    expect(await createRasterProbe(frame)([-179.85, 50.075])).toBe(4);
+    const warped = { ...frame, info: { ...native, coords: [native.coords[0]!, { ...native.coords[1]!, values: new Float64Array([-179.95, -179.8, -179.75]) }] } };
+    expect(() => rasterLayout(warped)).toThrow('irregular');
   });
   it('preserves valid metadata without opening files and treats static rasters as timeless', async () => {
     const staticInfo = { ...info, coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, dims: ['lat', 'lon'], shape: [2, 2], chunks: [2, 2] }] };

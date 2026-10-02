@@ -4,6 +4,7 @@ import type { FrameState } from 'ol/Map';
 import TileQueue, { getTilePriority } from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import { getUid } from 'ol/util';
+import { transform } from 'ol/proj';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { createForProjection } from 'ol/tilegrid';
 import type { NetCDFFrame } from './netcdf-source';
@@ -40,7 +41,20 @@ export function rasterColor(value: number): number[] {
 }
 const palette = Array.from({ length: 1025 }, (_, index) => rasterColor(index / 512 - 1));
 
+class RasterTileSource extends DataTileSource {
+  configureTileSizes(sizes: [number, number][]) { this.setTileSizes(sizes); }
+}
+
 export interface RasterDisplay { id: string; frame: NetCDFFrame; maximum: number; sourceTitle?: string }
+
+export function rasterOverviewFrame(frame: NetCDFFrame, level: number): NetCDFFrame {
+  if (!level) return frame;
+  const info = frame.info.overviews?.[level - 1];
+  const variable = info?.variables.find(value => value.name === frame.variable.name);
+  if (!info || !variable) throw new Error(`Unknown raster overview: ${level}`);
+  return { ...frame, info, variable: { ...variable, attrs: frame.variable.attrs },
+    client: { ...frame.client, chunk: (href, name, indices) => frame.client.chunk(href, name, indices, level) } };
+}
 
 export function rasterVariableLabel(frame: NetCDFFrame): string {
   const variables = frame.asset.metadata['cube:variables'];
@@ -81,7 +95,7 @@ export function createRasterTileQueue(render: () => void) {
 function regular(values: Float64Array, name: string) {
   if (values.length < 2) throw new Error(`${name}: at least two cell centres are required`);
   const step = (values.at(-1)! - values[0]!) / (values.length - 1);
-  if (!Number.isFinite(step) || !step || values.some((value, index) => !Number.isFinite(value) || Math.abs(value - values[0]! - index * step) > Math.abs(step) * 1e-4)) throw new Error(`${name}: irregular coordinates cannot be rendered as a regular raster`);
+  if (!Number.isFinite(step) || !step || values.some((value, index) => !Number.isFinite(value) || Math.abs(value - values[0]! - index * step) > Math.max(Math.abs(step) * 1e-4, Math.abs(value) * 2 ** -22))) throw new Error(`${name}: irregular coordinates cannot be rendered as a regular raster`);
   return step;
 }
 
@@ -90,7 +104,6 @@ export function rasterLayout(frame: NetCDFFrame) {
   const longitude = info.coords.find(coord => coord.dim === variable.dims[axes.x])!.values;
   const latitude = info.coords.find(coord => coord.dim === variable.dims[axes.y])!.values;
   const dx = regular(longitude, 'longitude'); const dy = regular(latitude, 'latitude');
-  if (Math.abs(Math.abs(dx) - Math.abs(dy)) > Math.abs(dx) * 1e-4) throw new Error('Non-square geographic cells are not yet supported');
   const width = longitude.length; const height = latitude.length;
   const tileWidth = variable.chunks[axes.x]!; const tileHeight = variable.chunks[axes.y]!;
   const columns = Math.ceil(width / tileWidth); const rows = Math.ceil(height / tileHeight);
@@ -107,6 +120,7 @@ export function createRasterProbe(frame: NetCDFFrame) {
   let chunkKey = '';
   let pending: ReturnType<typeof frame.client.chunk> | undefined;
   return async (coordinate: readonly number[]): Promise<number | undefined> => {
+    if (frame.info.projection && frame.info.projection !== 'EPSG:4326') coordinate = transform([...coordinate], 'EPSG:4326', frame.info.projection);
     const [longitude, latitude] = coordinate;
     if (!Number.isFinite(longitude) || !Number.isFinite(latitude)
       || longitude! < extent[0]! || longitude! >= extent[2]! || latitude! < extent[1]! || latitude! >= extent[3]!) return;
@@ -160,21 +174,40 @@ export async function rasterTilePixels(frame: NetCDFFrame, tileX: number, tileY:
 }
 
 export function createRasterTileSource(display: RasterDisplay, onError: (message: string) => void) {
+  const levels = Array.from({ length: 1 + (display.frame.info.overviews?.length ?? 0) }, (_, level) => {
+    const frame = rasterOverviewFrame(display.frame, level);
+    const layout = rasterLayout(frame);
+    const resolution = Math.min(Math.abs(layout.dx), Math.abs(layout.dy));
+    const gridSize = [layout.tileWidth * Math.abs(layout.dx) / resolution, layout.tileHeight * Math.abs(layout.dy) / resolution];
+    const tileSize: [number, number] = [Math.round(gridSize[0]!), Math.round(gridSize[1]!)];
+    return { frame, layout, resolution, gridSize, tileSize };
+  }).reverse();
   const layout = rasterLayout(display.frame);
-  const source = new DataTileSource({ projection: 'EPSG:4326', interpolate: false, transition: 0, wrapX: false,
-    tileSize: [layout.tileWidth, layout.tileHeight],
-    tileGrid: new TileGrid({ extent: layout.extent, origin: [layout.extent[0]! - layout.padLeft * Math.abs(layout.dx), layout.extent[3]! + layout.padTop * Math.abs(layout.dy)], resolutions: [Math.abs(layout.dx)], tileSize: [layout.tileWidth, layout.tileHeight] }),
-    loader: async (_zoom, tileX, tileY) => {
+  const projection = display.frame.info.projection ?? 'EPSG:4326';
+  const source = new RasterTileSource({ projection, interpolate: false, transition: 0, wrapX: false,
+    tileSize: levels[0]!.tileSize,
+    tileGrid: new TileGrid({ extent: layout.extent,
+      origins: levels.map(({ layout }) => [layout.extent[0]! - layout.padLeft * Math.abs(layout.dx), layout.extent[3]! + layout.padTop * Math.abs(layout.dy)]),
+      resolutions: levels.map(level => level.resolution), tileSizes: levels.map(level => level.gridSize) }),
+    loader: async (zoom, tileX, tileY) => {
       try {
-        const pixels = await rasterTilePixels(display.frame, tileX, tileY, display.maximum);
+        const { frame, layout, tileSize } = levels[zoom]!;
+        const pixels = await rasterTilePixels(frame, tileX, tileY, display.maximum);
         const canvas = document.createElement('canvas'); canvas.width = layout.tileWidth; canvas.height = layout.tileHeight;
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Canvas rendering is unavailable');
         context.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
-        return canvas;
+        if (tileSize[0] === canvas.width && tileSize[1] === canvas.height) return canvas;
+        const scaled = document.createElement('canvas'); scaled.width = tileSize[0]; scaled.height = tileSize[1];
+        const target = scaled.getContext('2d');
+        if (!target) throw new Error('Canvas rendering is unavailable');
+        target.imageSmoothingEnabled = false;
+        target.drawImage(canvas, 0, 0, scaled.width, scaled.height);
+        return scaled;
       } catch (error) { onError(error instanceof Error ? error.message : String(error)); throw error; }
     },
   });
-  source.setTileGridForProjection('EPSG:3067', createForProjection('EPSG:3067'));
+  source.configureTileSizes(levels.map(level => level.tileSize));
+  if (projection !== 'EPSG:3067') source.setTileGridForProjection('EPSG:3067', createForProjection('EPSG:3067'));
   return source;
 }

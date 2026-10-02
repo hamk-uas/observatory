@@ -7,7 +7,8 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo, STAC_LINT_RULES, type STACLintSeverity } from '@observatory/data/metadata';
-import { DataFeature, resolveS3Href } from '@observatory/data';
+import { DataFeature } from '@observatory/data';
+import { resolveViewerHref } from '../viewer/asset-href';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { asViewerFeature, createFeatureSource, csvAssets, rememberFeature } from '../viewer/feature-source';
@@ -147,7 +148,7 @@ async function runScan() {
       const release = () => source.forgetFeature(feature.href);
       signal.addEventListener('abort', release, { once: true });
       try {
-        const inspected = await source.inspectFeatureCSV(feature, href => resolveS3Href(href, 'https://lake.fmi.fi'));
+        const inspected = await source.inspectFeatureCSV(feature, resolveViewerHref);
         csvFindings.set(node.key, inspected.warnings.map(message => ({ code: 'csv-inspection', severity: 'warning', path: '/assets', message })));
       } catch (error) {
         if (!signal.aborted) csvFindings.set(node.key, [{ code: 'csv-inspection', severity: 'warning', path: '/assets', message: `${csvInspectionLabel}: ${error instanceof Error ? error.message : String(error)}` }]);
@@ -271,7 +272,6 @@ function onWindowResize() {
 
 async function loadRoot() {
   await tree.loadRoot(query.value.node);
-  await tree.selectPath(query.value.node);
   if (recursiveSearchEnabled.value && contentFilter.value.trim()) {
     await refreshRecursiveSearch();
   }
@@ -460,6 +460,7 @@ const filteredChildren = computed(() => {
   );
 });
 const visibleContents = computed(() => hasActiveRecursiveSearch.value ? recursiveSearchResults.value : filteredChildren.value);
+const apiItemCount = computed(() => selectedNode.value?.children.filter(child => child.api).length ?? 0);
 const breadcrumbs = computed(() => {
   const path: BrowserNode[] = [];
   let current = selectedNode.value;
@@ -739,6 +740,13 @@ watch(() => query.value.node, value => {
               <Search :size="24" aria-hidden="true" />
               <p>{{ hasActiveRecursiveSearch ? messages.browser.noRecursiveResults : hasActiveContentFilter ? messages.browser.noResults : messages.browser.noChildren }}</p>
               <button v-if="hasActiveContentFilter" type="button" class="text-button" @click="contentFilter = ''">{{ messages.browser.clearSearch }}</button>
+            </div>
+            <div v-if="selectedNode?.more && !hasActiveRecursiveSearch" class="load-more" role="status" aria-live="polite">
+              <span v-if="selectedNode.more.error" class="entry-error">{{ selectedNode.more.error }}</span>
+              <span v-if="selectedNode.more.matched !== undefined" class="result-count">{{ formatNumber(apiItemCount, locale) }} {{ messages.browser.itemsOf }} {{ formatNumber(selectedNode.more.matched, locale) }}</span>
+              <button v-if="selectedNode.more.next" type="button" class="utility-button" :disabled="selectedNode.more.state === 'loading'" @click="tree.loadMore(selectedNode)">
+                <LoaderCircle v-if="selectedNode.more.state === 'loading'" class="spinning" :size="16" aria-hidden="true" />{{ messages.browser.loadMoreItems }}
+              </button>
             </div>
           </div>
 
@@ -1446,6 +1454,14 @@ watch(() => query.value.node, value => {
 
 .search-state p {
   margin: 0;
+}
+
+.load-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
 }
 
 .link-list {

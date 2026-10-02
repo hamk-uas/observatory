@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { ArrowUpRight, ChartNoAxesColumnIncreasing, Check, Plus } from '@lucide/vue';
-import { DataFeature, resolveS3Href } from '@observatory/data';
+import { DataFeature } from '@observatory/data';
+import { resolveViewerHref } from '../viewer/asset-href';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import FeatureSourceControl from '@observatory/map-viewer/components/FeatureSourceControl.vue';
 import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { useFeatureViewer } from '@observatory/map-viewer/viewer/useFeatureViewer';
-import { createFeatureSource } from '@observatory/map-viewer/viewer/feature-source';
+import { createFeatureSource, hasViewerAssets } from '@observatory/map-viewer/viewer/feature-source';
 import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { useDataWorkspace } from '../viewer/data-workspace';
 import { locale, messages } from '../i18n';
@@ -16,7 +17,7 @@ const workspace = useDataWorkspace();
 const source = createFeatureSource();
 source.rememberFeature(props.feature);
 const requested: string[] = [];
-const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, href => resolveS3Href(href, 'https://lake.fmi.fi'), source);
+const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, resolveViewerHref, source);
 const existing = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
 const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
 const variables = computed(() => state.variables.value.length ? state.variables.value : props.variables);
@@ -36,6 +37,7 @@ const labels = { ...defaultViewerLabels, source: text.source, variables: text.va
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints,
   readMore: messages.browser.showMore, readLess: messages.browser.showLess };
 const hasData = computed(() => workspace.peerConnected.value && workspace.selection.value.layers.length > 0);
+const supported = computed(() => hasViewerAssets(props.feature));
 const added = computed(() => {
   if (!workspace.peerConnected.value) return false;
   const feature = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
@@ -66,7 +68,7 @@ function openViewer() {
   <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event">
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
-      <div class="viewer-actions">
+      <div v-if="supported" class="viewer-actions">
         <button class="utility-button add-to-view view-data" type="button" :title="hasData ? undefined : text.newTab" :disabled="!selected.length || added || adding" :aria-busy="adding || undefined" @click="add"><component :is="added ? Check : hasData ? Plus : ChartNoAxesColumnIncreasing" :size="16" aria-hidden="true" />{{ adding ? text.adding : added ? text.added : hasData ? text.add : text.view }}<ArrowUpRight v-if="!hasData" class="new-tab-icon" :size="14" aria-hidden="true" /></button>
         <button v-if="hasData" class="utility-button open-viewer" type="button" :title="text.newTab" @click="openViewer"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ text.open }}<ArrowUpRight class="new-tab-icon" :size="14" aria-hidden="true" /></button>
       </div>
