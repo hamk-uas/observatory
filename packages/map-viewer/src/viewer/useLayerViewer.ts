@@ -4,7 +4,7 @@ import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { groupLayerCharts, isDataLayer, isGeometryLayer, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { clampRange, type TimeRange } from '../time-range';
-import { rasterLayout, type RasterDisplay } from './raster-tiles';
+import { rasterLayout, rasterOverviewFrame, type RasterDisplay } from './raster-tiles';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
@@ -98,11 +98,13 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     onCleanup(() => { clearTimeout(timer); resume?.(); });
     await new Promise<void>(resolve => { resume = resolve; timer = setTimeout(resolve, 80); });
     if (current !== rasterGeneration) return;
-    const next = await Promise.all(rasterLayers.value.map(async (layer): Promise<RasterDisplay | undefined> => {
+    const next = await Promise.all(rasterLayers.value.map(async (layer): Promise<RasterDisplay[]> => {
       try {
-        const frame = await layer.source.frame(layer.variable, mapTime.value ?? 0);
-        if (!frame) return;
-        rasterLayout(frame);
+        const frames = layer.source.frames ? await layer.source.frames(layer.variable, mapTime.value ?? 0)
+          : [await layer.source.frame(layer.variable, mapTime.value ?? 0)].filter((frame): frame is NonNullable<typeof frame> => !!frame);
+        const frame = frames[0];
+        if (!frame) return [];
+        frames.forEach(rasterLayout);
         if (!colorMaximum[layer.id]) {
           const href = features().find(feature => feature.id === layer.featureId)?.href;
           const featureId = sessions.value.find(session => session.href === href)?.state.feature?.id;
@@ -110,18 +112,27 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
             && frame.variable.attrs.units === 'mol(CO2) m-2(grid box) s-1') colorMaximum[layer.id] = 0.00001;
           else if (frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
           else {
-            const indices = frame.variable.dims.map((_, axis) => axis === frame.axes.time ? Math.floor(frame.timeIndex / frame.variable.chunks[axis]!) : 0);
-            const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, indices);
-            const values = Array.from(chunk.values).filter(Number.isFinite).map(Math.abs).sort((left, right) => left - right);
-            const percentile = values[Math.floor(values.length * 0.98)] ?? 1;
+            const samples: number[] = [];
+            for (const part of frames) {
+              const preview = rasterOverviewFrame(part, part.info.overviews?.length ?? 0);
+              const indices = preview.variable.shape.map((size, axis) => axis === preview.axes.time ? Math.floor(preview.timeIndex / preview.variable.chunks[axis]!)
+                : part.info.overviews?.length ? Math.floor(size / 2 / preview.variable.chunks[axis]!) : 0);
+              const chunk = await preview.client.chunk(part.asset.href, preview.variable.name, indices);
+              for (const value of chunk.values) if (Number.isFinite(value)) samples.push(Math.abs(value));
+            }
+            samples.sort((left, right) => left - right);
+            const percentile = samples[Math.floor(samples.length * 0.98)] ?? 1;
             colorMaximum[layer.id] = percentile > 0 ? Number(percentile.toPrecision(2)) : 1;
           }
         }
-        return { id: layer.id, frame, maximum: colorMaximum[layer.id]!, sourceTitle: layer.sourceTitle };
-      } catch (error) { if (current === rasterGeneration) rasterErrors.value[layer.id] = error instanceof Error ? error.message : String(error); }
+        return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[layer.id]!, sourceTitle: layer.sourceTitle }));
+      } catch (error) {
+        if (current === rasterGeneration) rasterErrors.value[layer.id] = error instanceof Error ? error.message : String(error);
+        return [];
+      }
     }));
     if (current !== rasterGeneration) return;
-    rasters.value = next.filter((value): value is RasterDisplay => !!value);
+    rasters.value = next.flat();
     rasterLoading.value = false;
   }, { immediate: true });
   const rasterDisplays = computed(() => rasters.value.filter(raster => !hidden().includes(raster.id)).map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum })));

@@ -88,6 +88,27 @@ it('reads root-relative feature paths and layers in query order', () => {
   expect(serializeLayerQuery(parsed)).toEqual(query);
 });
 
+it('resolves a Collection COG layer directly without turning its Items into collection assets', async () => {
+  const collection = { stac_version: '1.1.0', type: 'Collection', id: 'luke_carbon_stock_at_paituli', description: 'Carbon stock', license: 'CC-BY-4.0',
+    extent: { spatial: { bbox: [[19, 59, 32, 70]] }, temporal: { interval: [['2017-01-01T00:00:00Z', '2017-12-31T00:00:00Z']] } },
+    links: [{ rel: 'items', href: 'https://example.org/items', type: 'application/geo+json' }] };
+  const fetcher = vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('root.json')
+    ? { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'child', href: 'collection.json' }] } : collection)));
+  vi.stubGlobal('fetch', fetcher);
+  const resolve = createFeaturePathResolver(() => buildDataFrom('https://example.org/root.json'));
+  const source = createFeatureSource();
+  for (const feature of [await resolve([collection.id]), await source.loadViewerFeature('https://example.org/collection.json')]) {
+    expect(feature.stac.raw).toEqual(collection);
+    expect(feature.dataAssets).toEqual([]);
+    expect(feature.effectiveProperties.item_assets).toMatchObject({ luke_carbon_stock_at_paituli_tiff: { roles: ['data'] } });
+    const query = featureViewerQuery([collection.id], ['luke_carbon_stock_at_paituli_tiff::band_1']);
+    expect(parseLayerQuery(query).features[0]?.path).toEqual([collection.id]);
+    expect(parseLayerQuery(query).layers).toHaveLength(1);
+  }
+  expect(fetcher.mock.calls.every(([href]) => !href.endsWith('/items'))).toBe(true);
+  source.forgetFeature('https://example.org/collection.json');
+});
+
 it('supports forward references and multiple features with the same variable name', () => {
   const parsed = parseLayerQuery({ b: 'a.NEE', d: 'c.NEE', a: 'observations.station-one', c: 'observations.station-two' });
   expect(parsed.layers.map(layer => layer.featureId)).toEqual(['a', 'c']);

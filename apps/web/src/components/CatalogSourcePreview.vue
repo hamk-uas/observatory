@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { ArrowUpRight, ChartNoAxesColumnIncreasing, Check, Plus } from '@lucide/vue';
-import { DataFeature, resolveS3Href } from '@observatory/data';
+import { DataFeature } from '@observatory/data';
+import { resolveViewerHref } from '../viewer/asset-href';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import FeatureSourceControl from '@observatory/map-viewer/components/FeatureSourceControl.vue';
 import { defaultViewerLabels } from '@observatory/map-viewer/labels';
@@ -16,7 +17,7 @@ const workspace = useDataWorkspace();
 const source = createFeatureSource();
 source.rememberFeature(props.feature);
 const requested: string[] = [];
-const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, href => resolveS3Href(href, 'https://lake.fmi.fi'), source);
+const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, resolveViewerHref, source);
 const existing = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
 const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
 const variables = computed(() => state.variables.value.length ? state.variables.value : props.variables);

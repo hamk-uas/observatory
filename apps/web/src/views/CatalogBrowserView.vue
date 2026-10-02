@@ -7,7 +7,8 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo, STAC_LINT_RULES, type STACLintSeverity } from '@observatory/data/metadata';
-import { DataFeature, resolveS3Href } from '@observatory/data';
+import { DataFeature } from '@observatory/data';
+import { resolveViewerHref } from '../viewer/asset-href';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { asViewerFeature, createFeatureSource, csvAssets, rememberFeature } from '../viewer/feature-source';
@@ -147,7 +148,7 @@ async function runScan() {
       const release = () => source.forgetFeature(feature.href);
       signal.addEventListener('abort', release, { once: true });
       try {
-        const inspected = await source.inspectFeatureCSV(feature, href => resolveS3Href(href, 'https://lake.fmi.fi'));
+        const inspected = await source.inspectFeatureCSV(feature, resolveViewerHref);
         csvFindings.set(node.key, inspected.warnings.map(message => ({ code: 'csv-inspection', severity: 'warning', path: '/assets', message })));
       } catch (error) {
         if (!signal.aborted) csvFindings.set(node.key, [{ code: 'csv-inspection', severity: 'warning', path: '/assets', message: `${csvInspectionLabel}: ${error instanceof Error ? error.message : String(error)}` }]);

@@ -6,7 +6,7 @@ import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
 import { isDataLayer, isGeometryLayer, type ViewerFeature, type ViewerLayer } from './viewer/layers';
-import type { FeatureSource } from './viewer/feature-source';
+import { hasRasterAssets, type FeatureSource } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
 import MapSelector from './components/MapSelector.vue';
@@ -17,7 +17,7 @@ import LoadingDots from './components/LoadingDots.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
 import { listBuiltinLayers } from './viewer/geometry';
-import { isAnnualRasterGroup, nearestTimeIndex, rasterAssets, type MetadataRewrite } from './viewer/netcdf-source';
+import { isAnnualRasterGroup, nearestTimeIndex, type MetadataRewrite } from './viewer/netcdf-source';
 import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
@@ -147,7 +147,7 @@ const layerKinds = computed(() => layers.value.map(layer => {
   const href = sources.value.find(source => source.id === layer.featureId)?.href;
   const state = sessions.value.find(session => session.href === href)?.state;
   const pending = !state || (!state.feature && ['idle', 'preparing'].includes(state.status));
-  return { id: layer.id, pending, raster: !pending && !!(state?.raster || (state?.feature && rasterAssets(state.feature).length)) };
+  return { id: layer.id, pending, raster: !pending && !!(state?.raster || (state?.feature && hasRasterAssets(state.feature))) };
 }));
 const rasterLayerIds = computed(() => layerKinds.value.filter(kind => kind.raster).map(kind => kind.id));
 const pendingLayerIds = computed(() => layerKinds.value.filter(kind => kind.pending).map(kind => kind.id));
@@ -206,11 +206,12 @@ const sourceNotices = computed(() => notices.value.filter(notice => notice.warni
       : 'Data warnings were reported for this viewer session. Published STAC is unchanged.',
 })));
 const showNotices = computed(() => !dismissedNotices.value && sourceNotices.value.length > 0);
+const rasterLegends = computed(() => [...new Map(rasters.value.map(raster => [raster.id, raster])).values()]);
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'layers', label: labels.value.layers, region: 'right', alignment: 'start', maxWidth: '24rem' },
   { id: 'time', label: labels.value.time, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'attribution', label: labels.value.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
-  ...rasters.value.map(raster => ({ id: `legend-${raster.id}`, label: raster.frame.variable.name, region: 'right' as const, alignment: 'end' as const, maxWidth: '19rem', minHeight: '12rem' })),
+  ...rasterLegends.value.map(raster => ({ id: `legend-${raster.id}`, label: raster.frame.variable.name, region: 'right' as const, alignment: 'end' as const, maxWidth: '19rem', minHeight: '12rem' })),
   ...charts.value.map(chart => ({ id: `series-${chart.id}`, label: chart.title, region: 'charts' as const, alignment: 'center' as const, kind: 'chart' as const, maxWidth: '64rem' })),
 ]);
 function updateLayers(next: ViewerLayer[]) {
@@ -239,7 +240,7 @@ function updateLayers(next: ViewerLayer[]) {
         </div>
       </MapSelector>
     </template>
-    <template v-for="raster in rasters" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" :layer-colors="[layerColor(raster.id, dark, layerColors)]" @scale="colorMaximum[raster.id] = $event" /></template>
+    <template v-for="raster in rasterLegends" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" :layer-colors="[layerColor(raster.id, dark, layerColors)]" @scale="colorMaximum[raster.id] = $event" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
     <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
   </MapOverlayLayout>

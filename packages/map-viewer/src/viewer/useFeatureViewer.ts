@@ -3,11 +3,11 @@ import type { DataFeature } from '@observatory/data';
 import { csvSampleTime, parseCSVTimestamp, planCSVFeatureCube, type CSVSampling } from '@observatory/data/csv';
 import { parseUTC } from '@observatory/data/temporal';
 import type { ChunkVariable } from '@observatory/data/ndarray';
-import { assetMetadata, csvAssets, createFeatureSource, type InspectedCSV } from './feature-source';
+import { assetMetadata, csvAssets, createFeatureSource, hasRasterAssets, type InspectedCSV } from './feature-source';
 import { createSeriesClient, type SeriesClient } from './series-client';
 import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
-import { rasterAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import { type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 
 let sessions = 0;
 
@@ -179,7 +179,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       const item = await loadViewerFeature(value, collection(), signal);
       if (disposed || current !== featureGeneration) return;
       feature.value = item;
-      if (rasterAssets(item).length) {
+      if (hasRasterAssets(item)) {
         const inspected = await source.inspectFeatureNetCDF(item, resolveHref, rewrite => {
           if (!disposed && current === featureGeneration) rewrites.value = [...rewrites.value.filter(value => value.asset !== rewrite.asset), rewrite];
         });

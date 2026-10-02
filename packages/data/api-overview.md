@@ -79,6 +79,28 @@ in this first graph implementation.
 
 ## Lazy Feature Data
 
+### Spatial raster partitions
+
+The root `@observatory/data` entry exports `planRasterMosaic`, `rasterWindowParts`
+and `readRasterMosaicWindow`. They provide backend-free native-grid planning and
+bounded reads for a single raster split across STAC Items. An Item is a spatial
+superchunk: its `RasterPartition` retains Item/asset identity, href, coverage,
+projection, upper-left edge, signed resolution, shape and native chunk shape.
+The plan assigns `[row, column]` offsets on a common grid. It rejects incompatible
+CRSs/resolutions, unaligned origins and overlapping cells at the same time.
+Different epochs may occupy the same cells; gaps remain missing, not zero.
+
+`rasterWindowParts(plan, instant, { origin, shape })` routes a half-open global
+window to intersecting Item-local windows. `readRasterMosaicWindow` uses an injected
+native chunk reader and returns a row-major `Float64Array`; it handles seams and
+partial edge chunks, preserves `NaN`, validates chunk shapes, and checks cancellation
+between chunk reads. Output is limited to 32 MiB per request; larger computations
+must request smaller windows. No overview resampling or full-raster allocation is
+performed. Plans are serializable data suitable for future spatial computation
+adapters; the current computation graph still evaluates temporal regions only.
+
+### Feature metadata and time chunks
+
 `listFeatureVariables(feature)` discovers variables without fetching data. Collection-level
 `table:columns`, `cube:variables`, `cube:dimensions` and `item_assets` defaults flow to Items
 loaded through `DataCollection.itemNodes`. Item values override defaults; asset definitions

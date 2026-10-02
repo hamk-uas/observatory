@@ -1,4 +1,4 @@
-import type { DataFeature } from '@observatory/data';
+import type { DataFeature, RasterMosaicPlan, RasterWindow } from '@observatory/data';
 import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import { createPatch } from 'diff';
@@ -22,11 +22,20 @@ export function isZarrAsset(asset: Pick<RasterAsset, 'href' | 'metadata'>): bool
   return /^(?:application\/(?:vnd\+zarr|vnd\.zarr|x-zarr))(?:;|$)/i.test(String(asset.metadata.type ?? '')) || /\.zarr(?:\/|[?#]|$)/i.test(asset.href);
 }
 
+export function isCOGAsset(asset: Pick<RasterAsset, 'href' | 'metadata'>): boolean {
+  return /^image\/tiff(?:;|$)/i.test(String(asset.metadata.type ?? '')) || /\.tiff?(?:[?#]|$)/i.test(asset.href);
+}
+
+function isPaituliRoihu(feature: DataFeature, key: string): boolean {
+  return feature.stac.raw.collection === 'luke_carbon_stock_at_paituli' && key === 'luke_carbon_stock_at_roihu_tiff';
+}
+
 export function rasterAssets(feature: DataFeature): RasterAsset[] {
   const templates = record(feature.effectiveProperties.item_assets);
   return feature.dataAssets.flatMap(asset => {
+    if (isPaituliRoihu(feature, asset.key)) return [];
     const metadata = { ...feature.effectiveProperties, ...record(templates?.[asset.key]), ...asset.ownProperties };
-    if (!isZarrAsset({ href: asset.href, metadata }) && !/^(application\/(?:x-)?netcdf(?:4)?)(?:;|$)/i.test(String(metadata.type ?? '')) && !/\.nc(?:4)?(?:\.gz)?(?:[?#]|$)/i.test(asset.href)) return [];
+    if (!isCOGAsset({ href: asset.href, metadata }) && !isZarrAsset({ href: asset.href, metadata }) && !/^(application\/(?:x-)?netcdf(?:4)?)(?:;|$)/i.test(String(metadata.type ?? '')) && !/\.nc(?:4)?(?:\.gz)?(?:[?#]|$)/i.test(asset.href)) return [];
     return [{ key: asset.key, href: asset.href, start: Date.parse(String(metadata.start_datetime ?? metadata.datetime)),
       end: Date.parse(String(metadata.end_datetime ?? metadata.datetime)) + 1000, metadata }];
   });
@@ -59,6 +68,7 @@ export function nearestTimeIndex(times: readonly number[], instant: number): num
 export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable, dimensions?: Record<string, unknown>) {
   const axis = (kind: 'x' | 'y' | 'time') => variable.dims.findIndex(dim => info.coords.some(coord => {
     if (coord.dim !== dim) return false;
+    if (info.projection && (coord.attrs.axis === 'X' || coord.attrs.axis === 'Y')) return coord.attrs.axis.toLowerCase() === kind;
     const native = coordinateAxis(coord);
     if (native) return native === kind;
     if (coord.attrs.units != null || coord.attrs.standard_name != null || coord.attrs.axis != null) return false;
@@ -73,14 +83,14 @@ export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable, dimension
 export function cubeMetadata(info: NetCDFInfo) {
   const dimensions: Record<string, unknown> = {};
   for (const coord of info.coords) {
-    const kind = coordinateAxis(coord);
+    const kind = info.projection && coord.attrs.axis === 'X' ? 'x' : info.projection && coord.attrs.axis === 'Y' ? 'y' : coordinateAxis(coord);
     if (!coord.values.length) continue;
     const first = coord.values[0]!; const last = coord.values.at(-1)!;
     if (kind === 'time') {
       const times = netCDFTimes(coord);
       const step = times.length > 1 && times.every((time, index) => !index || time - times[index - 1]! === times[1]! - times[0]!) ? `PT${(times[1]! - times[0]!) / 1000}S` : null;
       dimensions[coord.name] = { type: 'temporal', extent: [new Date(times[0]!).toISOString(), new Date(times.at(-1)!).toISOString()], ...(step ? { step } : {}) };
-    } else if (kind) dimensions[coord.name] = { type: 'spatial', axis: kind, extent: [Math.min(first, last), Math.max(first, last)], reference_system: 4326,
+    } else if (kind) dimensions[coord.name] = { type: 'spatial', axis: kind, extent: [Math.min(first, last), Math.max(first, last)], reference_system: info.projection ? Number(info.projection.slice(5)) : 4326,
       ...(coord.values.length > 1 ? { step: (last - first) / (coord.values.length - 1) } : {}) };
     else dimensions[coord.name] = { type: 'additional', extent: [Math.min(first, last), Math.max(first, last)], ...(coord.attrs.units ? { unit: coord.attrs.units } : {}) };
   }
@@ -101,6 +111,12 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
   const rewrittenAssets: Record<string, unknown> = {};
   const rewrites: MetadataRewrite[] = [];
   const originalAssets = record(feature.stac.raw.assets) ?? {};
+  for (const key of Object.keys(originalAssets).filter(key => isPaituliRoihu(feature, key))) {
+    const rewrite = { asset: key, message: 'Emergency STAC metadata fix for this viewer session: the Roihu /dataset path is a non-public duplicate of the working Paituli COG. It is excluded from viewer selection; the public Paituli asset is used through the configured CORS proxy. Published STAC is unchanged.',
+      diff: createPatch('item.json (viewer assets excerpt)', JSON.stringify({ assets: { [key]: originalAssets[key] } }, null, 2) + '\n', JSON.stringify({ assets: {} }, null, 2) + '\n') };
+    rewrites.push(rewrite); report(rewrite);
+    console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
+  }
   for (const asset of assets) {
     if (!tropomi) continue;
     const before = record(originalAssets[asset.key]) ?? {};
@@ -205,7 +221,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     if (!pending) {
       const declared = asset.metadata['cube:variables'];
       const names = Array.isArray(declared) ? declared.map(value => record(value)?.name).filter((name): name is string => typeof name === 'string') : Object.keys(record(declared) ?? {});
-      pending = (isZarrAsset(asset) ? client.open(asset.href, { format: 'zarr', variables: names, tropomi }) : client.open(asset.href)).then(async info => {
+      pending = (isCOGAsset(asset) ? client.open(asset.href, { format: 'geotiff' }) : isZarrAsset(asset) ? client.open(asset.href, { format: 'zarr', variables: names, tropomi }) : client.open(asset.href)).then(async info => {
         if (tropomi && !isZarrAsset(asset) && !info.coords.some(coord => coordinateAxis(coord) === 'time')) {
           const start = info.variables.find(variable => variable.name === 'datetime_start');
           const end = info.variables.find(variable => variable.name === 'datetime_stop');
@@ -272,8 +288,17 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           if (asset.end <= asset.start) throw new Error(`${asset.key}: NetCDF time bounds conflict with catalog coverage`);
         }
         const missingVariables = !validCubeVariables(asset.metadata['cube:variables']);
-        if (missingVariables || tropomi || Object.keys(coverage).length) {
+        if (missingVariables || tropomi || isCOGAsset(asset) || Object.keys(coverage).length) {
           const recovered = cubeMetadata(info);
+          if (isCOGAsset(asset) && record(declared)) {
+            for (const [name, value] of Object.entries(record(declared)!)) {
+              const definition = record(value);
+              const native = recovered['cube:variables'][name];
+              if (!definition || !native) throw new Error(`Declared GeoTIFF variable ${name} does not match a native band`);
+              if (native.unit && definition.unit && native.unit !== definition.unit) throw new Error(`Conflicting GeoTIFF units for ${name}`);
+              recovered['cube:variables'][name] = { ...native, ...definition, dimensions: native.dimensions, type: 'data' };
+            }
+          }
           if (Array.isArray(declared)) {
             const variables: typeof recovered['cube:variables'] = {};
             for (const value of declared) {
@@ -286,13 +311,15 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
             }
             recovered['cube:variables'] = variables;
           }
-          const metadata = { ...(missingVariables || tropomi ? recovered : {}), ...coverage };
+          const metadata = { ...(missingVariables || tropomi || isCOGAsset(asset) ? recovered : {}), ...coverage };
           const before = { stac_extensions: Array.isArray(feature.stac.raw.stac_extensions) ? feature.stac.raw.stac_extensions : [], assets: { [asset.key]: rewrittenAssets[asset.key] ?? originalAssets[asset.key] } };
           const after = { stac_extensions: [...new Set([...before.stac_extensions, datacube])], assets: { [asset.key]: { ...record(before.assets[asset.key]), ...metadata } } };
           rewrittenAssets[asset.key] = after.assets[asset.key];
           asset.metadata = { ...asset.metadata, ...metadata };
           const reason = [missingVariables ? 'missing or invalid cube:variables (including inherited metadata)' : '', Object.keys(coverage).length ? `invalid temporal coverage, recovered from ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} time coordinates/bounds` : ''].filter(Boolean).join('; ');
-          const rewrite = { asset: asset.key, message: `Emergency STAC metadata fix for this viewer session: ${asset.key} has ${reason}. Metadata was read from this ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} asset to keep it usable in the viewer.${Array.isArray(declared) ? ' Datacube v2.2.0 requires a name-keyed cube:variables object, not an array; published names, units and descriptions are preserved, with dimensions verified from the asset.' : ''}${tropomi ? ' TROPOMI layout recovery uses native latitude/longitude coordinates and datetime_start/datetime_stop for monthly NetCDF, or validates rectilinear coordinate meshes and [year, month, day] date rows for yearly Zarr. A yearly Zarr Item is a daily file partition, not an annual average.' : ''}${/\.nc\.gz(?:[?#]|$)/i.test(asset.href) ? ' Gzip NetCDF requires a complete download and decompression before chunk reads.' : ''} The diff shows the temporary asset metadata; the source STAC has NOT been changed. This fix covers only this inspected asset.`,
+          const rewrite = { asset: asset.key, message: isCOGAsset(asset)
+            ? `Emergency STAC metadata fix for this viewer session: ${asset.key} uses band_1 and spatial dimensions read from the GeoTIFF headers (${info.projection}). ${info.overviews?.length ?? 0} resolution overviews are available; only requested tiles are fetched using HTTP ranges, never a full-file download. Native nodata, scale and offset are honored. Declared STAC or file units are preserved and conflicting units are rejected; no carbon-stock units or temporal aggregation have been guessed. The source STAC has NOT been changed.`
+            : `Emergency STAC metadata fix for this viewer session: ${asset.key} has ${reason}. Metadata was read from this ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} asset to keep it usable in the viewer.${Array.isArray(declared) ? ' Datacube v2.2.0 requires a name-keyed cube:variables object, not an array; published names, units and descriptions are preserved, with dimensions verified from the asset.' : ''}${tropomi ? ' TROPOMI layout recovery uses native latitude/longitude coordinates and datetime_start/datetime_stop for monthly NetCDF, or validates rectilinear coordinate meshes and [year, month, day] date rows for yearly Zarr. A yearly Zarr Item is a daily file partition, not an annual average.' : ''}${/\.nc\.gz(?:[?#]|$)/i.test(asset.href) ? ' Gzip NetCDF requires a complete download and decompression before chunk reads.' : ''} The diff shows the temporary asset metadata; the source STAC has NOT been changed. This fix covers only this inspected asset.`,
             diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (inspected asset excerpt)`, JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
           rewrites.push(rewrite); report(rewrite);
           console.warn(rewrite.message, { source: feature.href, asset: asset.href, diff: rewrite.diff });
@@ -311,7 +338,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     const asset = group.assets[0]!;
     let metadata = asset.metadata['cube:variables'];
     let dimensions = record(asset.metadata['cube:dimensions']) ?? {};
-    if (!validCubeVariables(metadata)) {
+    if (!validCubeVariables(metadata) || isCOGAsset(asset)) {
       await open(asset);
       metadata = asset.metadata['cube:variables']; dimensions = record(asset.metadata['cube:dimensions']) ?? {};
     }
@@ -421,6 +448,10 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     },
   };
 }
-export type NetCDFSource = Awaited<ReturnType<typeof inspectNetCDFFeature>>;
-export type NetCDFFrame = NonNullable<Awaited<ReturnType<NetCDFSource['frame']>>>;
+export type NetCDFSource = Awaited<ReturnType<typeof inspectNetCDFFeature>> & {
+  frames?: (selection: string, instant: number) => Promise<NetCDFFrame[]>;
+  mosaics?: ReadonlyMap<string, RasterMosaicPlan>;
+  readWindow?: (selection: string, instant: number, window: RasterWindow, signal?: AbortSignal) => Promise<Float64Array>;
+};
+export type NetCDFFrame = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof inspectNetCDFFeature>>['frame']>>>;
 export { createNetCDFClient };

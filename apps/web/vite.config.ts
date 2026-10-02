@@ -54,6 +54,15 @@ function staticPages() {
 // Relative base so assets resolve whether Pages serves at the domain root or a /repo/ subpath.
 export default defineConfig({
   base: './',
+  server: {
+    proxy: {
+      '/paituli-data/': {
+        target: 'https://www.nic.funet.fi',
+        changeOrigin: true,
+        rewrite: path => path.replace(/^\/paituli-data/, ''),
+      },
+    },
+  },
   plugins: [vue(), staticPages(), serveApiDocs()],
   resolve: {
     // Point workspace packages directly at source during dev so dist builds are not required.

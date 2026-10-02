@@ -1,8 +1,9 @@
 import { openNetCDF } from '@observatory/data/ndarray';
 import type { NetCDFRequest, NetCDFResponse, RasterOpenOptions } from './netcdf-client';
 import { openZarrRaster } from './zarr-source';
+import { openCOGRaster } from './cog-source';
 
-type RasterFile = Awaited<ReturnType<typeof openZarrRaster>>;
+type RasterFile = Awaited<ReturnType<typeof openCOGRaster>>;
 const files = new Map<string, RasterFile>();
 const options = new Map<string, RasterOpenOptions | undefined>();
 const chunks = new Map<string, Awaited<ReturnType<RasterFile['readChunk']>>>();
@@ -12,7 +13,8 @@ async function handle(message: NetCDFRequest) {
   let file = files.get(message.href);
   if (!file) {
     const configuration = options.get(message.href);
-    if (configuration?.format === 'zarr') file = await openZarrRaster(message.href, configuration);
+    if (configuration?.format === 'geotiff') file = await openCOGRaster(message.href);
+    else if (configuration?.format === 'zarr') file = await openZarrRaster(message.href, configuration);
     else {
       const native = await openNetCDF(message.href, { rangeRequests: true });
       file = { info: { variables: [...native.variables.values()], coords: [...native.coords.values()] }, dispose: () => native.dispose(),
@@ -29,10 +31,10 @@ async function handle(message: NetCDFRequest) {
     }
   }
   if (message.type === 'open') return file.info;
-  const key = JSON.stringify([message.href, message.variable, message.indices]);
+  const key = JSON.stringify([message.href, message.variable, message.indices, message.level]);
   let chunk = chunks.get(key);
   if (!chunk) {
-    chunk = await file.readChunk(message.variable, message.indices);
+    chunk = await file.readChunk(message.variable, message.indices, message.level);
     bytes += chunk.values.byteLength;
   }
   chunks.delete(key); chunks.set(key, chunk);

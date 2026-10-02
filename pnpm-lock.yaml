@@ -154,6 +154,9 @@ importers:
       diff:
         specifier: ^9.0.0
         version: 9.0.0
+      geotiff:
+        specifier: ^3.0.5
+        version: 3.0.5
       markdown-it:
         specifier: ^15.0.2
         version: 15.0.2
