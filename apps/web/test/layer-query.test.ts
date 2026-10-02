@@ -28,6 +28,38 @@ it('resolves IDs through links instead of filenames, retaining inherited propert
   await expect(resolve(['observations'])).rejects.toThrow('not a catalog');
 });
 
+it('resolves IDs of items listed only by a collection\'s STAC API items endpoint', async () => {
+  const items = 'https://api.example.org/collections/tiles/items';
+  const documents: Record<string, unknown> = {
+    'https://example.org/root.json': { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'child', href: 'https://api.example.org/collections/tiles' }] },
+    'https://api.example.org/collections/tiles': { stac_version: '1.1.0', type: 'Collection', id: 'tiles', description: 'Tiles', license: 'proprietary',
+      extent: { spatial: { bbox: [[19, 59, 32, 70]] }, temporal: { interval: [[null, null]] } }, links: [{ rel: 'items', type: 'application/geo+json', href: items }] },
+    [`${items}/k2444f`]: { stac_version: '1.1.0', type: 'Feature', id: 'k2444f', properties: { datetime: '2023-01-01T00:00:00Z' }, geometry: null, links: [], assets: { tiff: { href: 'https://files.example.org/k2444f.tif', roles: ['data'] } } },
+  };
+  vi.stubGlobal('fetch', vi.fn(async (href: string) => documents[href] ? new Response(JSON.stringify(documents[href])) : new Response('{}', { status: 404 })));
+  const resolve = createFeaturePathResolver(() => buildDataFrom('https://example.org/root.json'));
+  const feature = await resolve(['tiles', 'k2444f']);
+  expect(feature.dataAssets[0]!.href).toBe('https://files.example.org/k2444f.tif');
+  await expect(resolve(['tiles', 'missing'])).rejects.toThrow('Unknown catalog ID');
+});
+
+it('follows a path directly by URL hints instead of loading sibling documents', async () => {
+  const stub = (id: string, extra: Record<string, unknown> = {}) => ({ stac_version: '1.1.0', type: 'Catalog', id, description: id, links: [], ...extra });
+  const documents: Record<string, unknown> = {
+    'https://example.org/root.json': stub('root', { links: ['a', 'b', 'c'].map(name => ({ rel: 'child', href: `./${name}/catalog.json` })) }),
+    'https://example.org/a/catalog.json': stub('a'),
+    'https://example.org/b/catalog.json': stub('b', { links: [{ rel: 'item', href: './x.json' }, { rel: 'item', href: './y.json' }] }),
+    'https://example.org/c/catalog.json': stub('c'),
+    'https://example.org/b/x.json': { stac_version: '1.1.0', type: 'Feature', id: 'x', properties: { datetime: '2020-01-01T00:00:00Z' }, geometry: null, links: [], assets: {} },
+    'https://example.org/b/y.json': { stac_version: '1.1.0', type: 'Feature', id: 'y', properties: { datetime: '2020-01-01T00:00:00Z' }, geometry: null, links: [], assets: {} },
+  };
+  const fetcher = vi.fn(async (href: string) => new Response(JSON.stringify(documents[href])));
+  vi.stubGlobal('fetch', fetcher);
+  const resolve = createFeaturePathResolver(() => buildDataFrom('https://example.org/root.json'));
+  await resolve(['b', 'y']).catch(() => undefined);
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual(['https://example.org/root.json', 'https://example.org/b/catalog.json', 'https://example.org/b/y.json']);
+});
+
 it('opens Collection-level NetCDF assets through catalog paths and direct viewer loading without changing raw STAC', async () => {
   const collection = { stac_version: '1.1.0', type: 'Collection', id: 'cif-flexpart-co2', description: 'Posterior CO2', title: 'CIF-FLEXPART', license: 'CC-BY-4.0', links: [],
     extent: { spatial: { bbox: [[14, 58, 32, 73]] }, temporal: { interval: [['2019-01-01T00:00:00Z', null]] } },

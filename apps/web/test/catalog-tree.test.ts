@@ -1,5 +1,5 @@
 import { effectScope } from 'vue';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DataCatalog, STACCatalog } from '@observatory/data';
 import { encodeNodePath, parseNodePath } from '../src/catalog/node-path';
 import { getNodePath, useCatalogTree } from '../src/catalog/useCatalogTree';
@@ -130,7 +130,7 @@ describe('catalog navigation', () => {
       const targetNode = tree.rootNode.value!.children[0]!.children[0]!;
       expect(tree.selectedNode.value).toBe(targetNode);
       expect(targetNode.children).toHaveLength(1);
-      expect(targetNode.children[0]!.label).toBe('leaf');
+      await vi.waitFor(() => expect(targetNode.children[0]!.label).toBe('leaf'));
     } finally { scope.stop(); }
   });
 

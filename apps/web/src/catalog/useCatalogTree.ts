@@ -1,8 +1,10 @@
 import { computed, markRaw, onScopeDispose, reactive, ref, shallowRef } from 'vue';
-import { buildDataFrom, DataCatalogLike, type DataComponent } from '@observatory/data';
-import { encodeNodePath, parseNodePath } from './node-path';
+import { buildDataFrom, DataCatalogLike, DataCollection, type DataComponent, type DataItemNode } from '@observatory/data';
+import { encodeNodePath, hrefNamesId, parseNodePath } from './node-path';
 
 export interface BrowserNode {
+  /** True for items listed by a collection's STAC API `items` endpoint rather than linked as `item` documents. */
+  api?: boolean;
   children: BrowserNode[];
   component?: DataComponent;
   error?: string;
@@ -12,6 +14,8 @@ export interface BrowserNode {
   kind: 'root' | 'child' | 'item';
   label: string;
   load: () => Promise<void>;
+  /** Paging state of a collection's STAC API items; `next` is absent once every page is loaded. */
+  more?: { error?: string; matched?: number; next?: string; state: 'idle' | 'loading' | 'error' };
   parent?: BrowserNode;
   state: 'idle' | 'loading' | 'ready' | 'error';
 }
@@ -94,20 +98,21 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     }
   }
 
-  function createNode(href: string, kind: BrowserNode['kind'], label: string, loader: () => Promise<DataComponent>, parent?: BrowserNode, index = 0): BrowserNode {
+  function createNode(href: string, kind: BrowserNode['kind'], label: string, loader: () => Promise<DataComponent>, parent?: BrowserNode, index = 0, api = false): BrowserNode {
     let pending: Promise<void> | undefined;
     const node: BrowserNode = reactive({
-      children: [], expanded: kind === 'root', href, key: parent ? `${parent.key}/${index}` : 'root',
+      api, children: [], expanded: kind === 'root', href, key: parent ? `${parent.key}/${index}` : 'root',
       kind, label, parent, state: 'idle',
       load() {
         if (pending) return pending;
         if (node.state === 'ready') return Promise.resolve();
         node.state = 'loading';
         node.error = undefined;
-        pending = schedule(loader).then(component => {
+        pending = schedule(loader).then(async component => {
           node.component = markRaw(component);
           node.label = componentTitle(component);
           node.children = createChildren(component, node);
+          if (component instanceof DataCollection && component.itemsHref) node.more = { next: component.itemsHref, state: 'idle' };
           node.state = 'ready';
         }).catch(error => {
           node.error = error instanceof Error ? error.message : String(error);
@@ -117,6 +122,33 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
       },
     });
     return node;
+  }
+
+  function appendApiItem(parent: BrowserNode, item: DataItemNode): BrowserNode {
+    const child = createNode(item.href, 'item', item.title ?? item.href, () => item.get(), parent, parent.children.length, true);
+    parent.children.push(child);
+    return child;
+  }
+
+  /** Appends the next page of a collection's STAC API items; failures stay on `node.more` and leave the node usable. */
+  async function loadMore(node: BrowserNode) {
+    const collection = node.component;
+    const more = node.more;
+    if (!(collection instanceof DataCollection) || !more?.next || more.state === 'loading') return;
+    more.state = 'loading';
+    more.error = undefined;
+    try {
+      const page = await schedule(() => collection.loadItemsPage(more.next));
+      if (disposed) return;
+      const known = new Set(node.children.filter(child => child.api).map(child => child.href));
+      for (const item of page.nodes) if (!known.has(item.href)) appendApiItem(node, item);
+      more.next = page.next;
+      more.matched = page.matched;
+      more.state = 'idle';
+    } catch (error) {
+      more.error = error instanceof Error ? error.message : String(error);
+      more.state = 'error';
+    }
   }
 
   function createChildren(component: DataComponent, parent: BrowserNode): BrowserNode[] {
@@ -143,39 +175,72 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     }
   }
 
+  const itemsRequested = new WeakSet<BrowserNode>();
+
+  /** Loads the first page of a collection's STAC API items once; later pages come from `loadMore`. */
+  async function loadFirstItems(node: BrowserNode) {
+    if (!node.more || itemsRequested.has(node)) return;
+    itemsRequested.add(node);
+    await loadMore(node);
+  }
+
+  /** The child whose document URL names `id`, so most path steps fetch one document instead of every sibling. */
+  function hintedChild(parent: BrowserNode, id: string): BrowserNode | undefined {
+    return parent.children.find(child => hrefNamesId(child.href, id));
+  }
+
+  /** Walks the path without selecting intermediate nodes, then selects the deepest resolved node once. */
   async function selectPath(value: unknown) {
     const generation = ++navigationGeneration;
     const ids = parseNodePath(value);
-    let current = rootNode.value;
-    if (!current) return;
-    pathWarning.value = '';
-    selectedNode.value = current;
+    const root = rootNode.value;
+    if (!root) return;
+    const cancelled = () => generation !== navigationGeneration || disposed;
+    let current = root;
+    let warning = '';
     for (const id of ids) {
-      if (generation !== navigationGeneration || disposed) return;
+      if (cancelled()) return;
       const matches: BrowserNode[] = [];
-      for (const child of current.children) {
-        await child.load();
-        if (generation !== navigationGeneration || disposed) return;
-        if (child.component?.id === id) matches.push(child);
+      const hinted = hintedChild(current, id);
+      if (hinted) {
+        await hinted.load();
+        if (cancelled()) return;
+        if (hinted.component?.id === id) matches.push(hinted);
+      }
+      if (!matches.length) {
+        for (const child of current.children) {
+          await child.load();
+          if (cancelled()) return;
+          if (child.component?.id === id) matches.push(child);
+        }
+      }
+      if (!matches.length && current.component instanceof DataCollection) {
+        const item = await current.component.findApiItem(id).catch(() => undefined);
+        if (cancelled()) return;
+        if (item) matches.push(appendApiItem(current, item));
       }
       if (matches.length > 1) {
-        pathWarning.value = id;
+        warning = id;
         break;
       }
       const next = matches[0];
       if (!next) break;
-      current.expanded = true;
-      selectedNode.value = next;
       await next.load();
-      if (generation !== navigationGeneration || disposed) return;
+      if (cancelled()) return;
       current = next;
       if (current.state === 'error') break;
     }
-    if (generation === navigationGeneration && !disposed) {
-      current.expanded = true;
-      if (ids.length) await hydrateChildren(current, generation);
-      else prefetch(current);
+    pathWarning.value = warning;
+    for (let ancestor: BrowserNode | undefined = current; ancestor; ancestor = ancestor.parent) ancestor.expanded = true;
+    selectedNode.value = current;
+    if (!ids.length) {
+      prefetch(current);
+      return;
     }
+    void (async () => {
+      await loadFirstItems(current);
+      if (!cancelled()) await hydrateChildren(current, generation);
+    })();
   }
 
   async function openNode(node: BrowserNode) {
@@ -188,6 +253,8 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     if (node.component?.id) await options.onNavigate?.(encodeNodePath(getNodePath(node)));
     if (generation !== navigationGeneration || disposed) return;
     node.expanded = true;
+    await loadFirstItems(node);
+    if (generation !== navigationGeneration || disposed) return;
     await hydrateChildren(node, generation);
   }
 
@@ -225,7 +292,11 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
       const nextAncestors = new Set(entry.ancestors);
       nextAncestors.add(entry.node.component.href);
       if (predicate(entry.node)) results.push({ node: entry.node, path: getNodeChain(entry.node) });
-      for (const child of entry.node.children) queue.push({ ancestors: nextAncestors, node: child });
+      if (!scan) await loadFirstItems(entry.node);
+      if (cancelled()) continue;
+      for (const child of entry.node.children) {
+        if (!(scan && child.api)) queue.push({ ancestors: nextAncestors, node: child });
+      }
     }
 
     return !cancelled() ? results : [];
@@ -250,9 +321,13 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
       return;
     }
     rootNode.value = root;
-    selectedNode.value = root;
-    browserState.value = 'ready';
+    const ids = parseNodePath(value);
+    if (!ids.length) {
+      selectedNode.value = root;
+      browserState.value = 'ready';
+    }
     await selectPath(value);
+    if (generation === rootGeneration && !disposed) browserState.value = 'ready';
   }
 
   async function toggleExpanded(node: BrowserNode) {
@@ -260,6 +335,8 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     if (!node.expanded) return;
     const generation = navigationGeneration;
     await node.load();
+    if (generation !== navigationGeneration || disposed) return;
+    await loadFirstItems(node);
     if (generation !== navigationGeneration || disposed) return;
     await hydrateChildren(node, generation);
   }
@@ -277,5 +354,5 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
   onScopeDispose(() => { disposed = true; ++navigationGeneration; ++searchGeneration; ++rootGeneration; });
   return { rootNode, selectedNode, selectedNodeKey: computed(() => selectedNode.value?.key ?? ''),
     selectedComponent: computed(() => selectedNode.value?.component ?? null), browserState, browserError, pathWarning,
-    treeRows, loadRoot, openNode, search, cancelSearch, selectPath, toggleExpanded };
+    treeRows, loadRoot, loadMore, openNode, search, cancelSearch, selectPath, toggleExpanded };
 }

@@ -160,10 +160,9 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
     links: [{ rel: 'item', href }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'item/name', geometry: null, links: [],
-    properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': columns.map(name => ({ name, unit: 'mol' })) }, assets: { malformed: { href: './data.nc', roles: 'data' }, empty: null } };
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === href ? item : root), {
-    headers: { 'Content-Type': 'application/json' },
-  })));
+    properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': columns.map(name => ({ name, unit: 'mol' })) }, assets: { malformed: { href: './data.nc', roles: 'data' }, empty: null, data: { href: './data.csv', type: 'text/csv', roles: ['data'] } } };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => input.endsWith('.csv') ? new Response(`time,${columns.join(',')}\n2020-01-01,${columns.map(() => 1).join(',')}\n`, { headers: { 'Content-Type': 'text/csv' } })
+    : new Response(JSON.stringify(input === href ? item : root), { headers: { 'Content-Type': 'application/json' } })));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
   const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
@@ -194,7 +193,7 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     expect(wrapper.find('.catalog-source-preview .load-status').exists()).toBe(false);
     await vi.waitFor(() => expect(wrapper.find('.variable-option input').exists()).toBe(true));
     expect(wrapper.findAll('.variable-option input')).toHaveLength(columns.length);
-    expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(columns.length === 1);
+    await vi.waitFor(() => expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(columns.length === 1));
     expect((wrapper.get('.add-to-view').element as HTMLButtonElement).disabled).toBe(columns.length !== 1);
     await wrapper.get('.variable-option input').setValue(true);
     expect(wrapper.get('.add-to-view').attributes('disabled')).toBeUndefined();
@@ -212,8 +211,8 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     expect(router.currentRoute.value.path).toBe('/catalog/');
     const bookmark = router.currentRoute.value.query.node;
     expect(bookmark).toBe('item%2Fname');
-    expect(wrapper.find('#tab-assets').text()).toContain('2');
-    expect(wrapper.find('.tree-asset-count').text()).toBe('2');
+    expect(wrapper.find('#tab-assets').text()).toContain('3');
+    expect(wrapper.find('.tree-asset-count').text()).toBe('3');
     expect(wrapper.find('#panel-assets').text()).toContain('must be array');
     expect(wrapper.find('#panel-assets').text()).toContain('null');
     await router.replace({ query: { node: '' } });
@@ -225,6 +224,25 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     expect(wrapper.findAll('.tree-row.is-selected')).toHaveLength(1);
     expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(true);
   } finally { connection.close(); wrapper.unmount(); }
+});
+
+it('hides the Add to view and Open viewer buttons for an Item without supported assets', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const href = 'https://lake.fmi.fi/hiket-stac/tiff.json';
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'tiff', geometry: null, links: [], properties: { datetime: '2020-01-01T00:00:00Z' },
+    assets: { tiff: { href: './data.tif', type: 'image/tiff; application=geotiff', roles: ['data'] } } };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === href ? item : root))));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(1));
+    await wrapper.find('.link-button').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.catalog-source-preview [role="alert"], .catalog-source-preview .load-error').exists()).toBe(true));
+    expect(wrapper.find('.add-to-view').exists()).toBe(false);
+    expect(wrapper.find('.open-viewer').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
 });
 
 it.each(['hourly', 'yearly'])('hands off only %s and restores its aggregation while retaining explicit deselection', async group => {

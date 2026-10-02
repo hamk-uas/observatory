@@ -6,7 +6,7 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import FeatureSourceControl from '@observatory/map-viewer/components/FeatureSourceControl.vue';
 import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { useFeatureViewer } from '@observatory/map-viewer/viewer/useFeatureViewer';
-import { createFeatureSource } from '@observatory/map-viewer/viewer/feature-source';
+import { createFeatureSource, hasViewerAssets } from '@observatory/map-viewer/viewer/feature-source';
 import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { useDataWorkspace } from '../viewer/data-workspace';
 import { locale, messages } from '../i18n';
@@ -36,6 +36,7 @@ const labels = { ...defaultViewerLabels, source: text.source, variables: text.va
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints,
   readMore: messages.browser.showMore, readLess: messages.browser.showLess };
 const hasData = computed(() => workspace.peerConnected.value && workspace.selection.value.layers.length > 0);
+const supported = computed(() => hasViewerAssets(props.feature));
 const added = computed(() => {
   if (!workspace.peerConnected.value) return false;
   const feature = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
@@ -66,7 +67,7 @@ function openViewer() {
   <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event">
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
-      <div class="viewer-actions">
+      <div v-if="supported" class="viewer-actions">
         <button class="utility-button add-to-view view-data" type="button" :title="hasData ? undefined : text.newTab" :disabled="!selected.length || added || adding" :aria-busy="adding || undefined" @click="add"><component :is="added ? Check : hasData ? Plus : ChartNoAxesColumnIncreasing" :size="16" aria-hidden="true" />{{ adding ? text.adding : added ? text.added : hasData ? text.add : text.view }}<ArrowUpRight v-if="!hasData" class="new-tab-icon" :size="14" aria-hidden="true" /></button>
         <button v-if="hasData" class="utility-button open-viewer" type="button" :title="text.newTab" @click="openViewer"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ text.open }}<ArrowUpRight class="new-tab-icon" :size="14" aria-hidden="true" /></button>
       </div>

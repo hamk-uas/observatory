@@ -21,7 +21,7 @@ afterEach(() => { resolveFeature.mockClear(); vi.restoreAllMocks(); vi.unstubAll
 it('adds from an independent browser without navigating or remounting either page', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href: 'second.json' }] };
-  const item = { stac_version: '1.1.0', type: 'Feature', id: 'second', links: [], geometry: null, assets: {}, properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'flux' }, { name: 'temperature' }] } };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'second', links: [], geometry: null, assets: { data: { href: './data.csv', type: 'text/csv', roles: ['data'] } }, properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'flux' }, { name: 'temperature' }] } };
   vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('second.json') ? item : root))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/viewer/?a=observations.station&b=a.NEE&c=second&d=c.temperature');

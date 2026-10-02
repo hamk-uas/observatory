@@ -171,3 +171,8 @@ export function csvAssets(feature: DataFeature) {
   return feature.dataAssets.filter(asset => /^text\/csv(?:;|$)/i.test(String(assetMetadata(feature, asset.key).type ?? '')))
     .sort((left, right) => String(assetMetadata(feature, left.key).start_datetime).localeCompare(String(assetMetadata(feature, right.key).start_datetime)));
 }
+
+/** True when the Item has a CSV, NetCDF or Zarr raster asset the viewer can open. */
+export function hasViewerAssets(feature: DataFeature): boolean {
+  return rasterAssets(feature).length > 0 || csvAssets(feature).length > 0;
+}

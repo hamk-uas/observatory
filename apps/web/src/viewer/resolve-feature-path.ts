@@ -1,5 +1,6 @@
-import { buildDataFrom, DataCatalogLike, DataFeature, type DataComponent } from '@observatory/data';
+import { buildDataFrom, DataCatalogLike, DataCollection, DataFeature, type DataComponent } from '@observatory/data';
 import { asViewerFeature } from './feature-source';
+import { hrefNamesId } from '../catalog/node-path';
 import { defaultCatalogHref } from './layer-query';
 
 export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent> = () => buildDataFrom(defaultCatalogHref)) {
@@ -29,8 +30,14 @@ export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent>
         let offset = 0;
         while (offset < path.length) {
           if (!(current instanceof DataCatalogLike)) throw new Error(`Not a catalog: ${path.slice(0, offset).join('.')}`);
-          const loaded = await loadChildren(current);
-          const matches = loaded.filter(child => child.id === path[offset]);
+          const id = path[offset]!;
+          const hinted = [...current.childNodes, ...current.itemNodes].find(link => hrefNamesId(link.href, id));
+          const hintedComponent = await hinted?.get().catch(() => undefined);
+          const matches = hintedComponent?.id === id ? [hintedComponent] : (await loadChildren(current)).filter(child => child.id === id);
+          if (!matches.length && current instanceof DataCollection) {
+            const apiItem = await current.findApiItem(id);
+            if (apiItem) matches.push(await apiItem.get());
+          }
           if (matches.length !== 1) throw new Error(`${matches.length ? 'Ambiguous' : 'Unknown'} catalog ID: ${path.slice(0, offset + 1).join('.')}`);
           current = matches[0]!;
           offset++;

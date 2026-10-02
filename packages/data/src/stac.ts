@@ -60,7 +60,10 @@ async function loadSTACData(href: string): Promise<STACLoadedData> {
         throw new Error(`Failed to load STAC component from ${sourceHref}: ${response.status} ${response.statusText}`);
     }
 
-    const rawData = await response.json() as unknown;
+    return parseSTACData(await response.json() as unknown, sourceHref);
+}
+
+async function parseSTACData(rawData: unknown, sourceHref: string): Promise<STACLoadedData> {
     const validationWarnings = await validateLoadedSTACDocument(rawData, sourceHref);
 
     if (!isRecord(rawData)) {
@@ -189,8 +192,18 @@ export class STACFeature extends STACComponent {
  *   or the `type` field is not a recognised STAC component type.
  */
 export async function buildSTACFrom(href: string): Promise<STACCatalog | STACCollection | STACFeature> {
-    const data = await loadSTACData(href);
+    return toSTACComponent(await loadSTACData(href));
+}
 
+/**
+ * Builds the matching subclass from an already-fetched STAC document, such as one
+ * entry of a STAC API ItemCollection. `sourceHref` is the document's own URL.
+ */
+export async function buildSTACFromJSON(rawData: unknown, sourceHref: string): Promise<STACCatalog | STACCollection | STACFeature> {
+    return toSTACComponent(await parseSTACData(rawData, sourceHref));
+}
+
+function toSTACComponent(data: STACLoadedData): STACCatalog | STACCollection | STACFeature {
     switch (data.type) {
         case 'Catalog':
             return new STACCatalog(data);

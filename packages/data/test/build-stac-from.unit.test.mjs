@@ -908,6 +908,42 @@ test('catalogs expose direct item links', async () => {
   assert.ok(await catalog.itemNodes[0].get() instanceof DataFeature);
 });
 
+test('collections page through a linked STAC API items endpoint and look items up by ID', async () => {
+  const items = 'https://api.example.org/collections/coll/items';
+  const apiItem = id => validFeature({ id, properties: { datetime: '2020-05-01T00:00:00Z', title: `Item ${id}` }, assets: { data: { href: `https://files.example.org/${id}.tif`, roles: ['data'] } },
+    links: [{ rel: 'self', href: `${items}/${id}` }] });
+  const calls = stubFetch({
+    'https://api.example.org/collections/coll': validCollection({ links: [{ rel: 'items', type: 'application/geo+json', href: items }, { rel: 'items', type: 'text/html', href: 'https://x.example/html' }] }),
+    [items]: { type: 'FeatureCollection', numberMatched: 3, features: [apiItem('a'), apiItem('b')], links: [{ rel: 'next', href: `${items}?startIndex=2` }] },
+    [`${items}?startIndex=2`]: { type: 'FeatureCollection', numberMatched: 3, features: [apiItem('c')], links: [] },
+    [`${items}/b`]: apiItem('b'),
+  });
+  const collection = await buildDataFrom('https://api.example.org/collections/coll');
+  assert.ok(collection instanceof DataCollection);
+  assert.equal(collection.itemsHref, items);
+  const first = await collection.loadItemsPage();
+  assert.equal(first.matched, 3);
+  assert.equal(first.next, `${items}?startIndex=2`);
+  assert.deepEqual(first.nodes.map(node => node.title), ['Item a', 'Item b']);
+  const feature = await first.nodes[0].get();
+  assert.equal(feature.id, 'a');
+  assert.equal(feature.dataAssets[0].href, 'https://files.example.org/a.tif');
+  const second = await collection.loadItemsPage(first.next);
+  assert.equal(second.next, undefined);
+  assert.equal(second.nodes.length, 1);
+  assert.equal((await (await collection.findApiItem('b')).get()).id, 'b');
+  assert.equal(await collection.findApiItem('missing'), undefined);
+  assert.ok(calls.urls.includes(`${items}/missing`));
+});
+
+test('collections without an items link have no items API', async () => {
+  stubFetch({ 'https://example.com/coll.json': validCollection({ links: [{ rel: 'items', href: 'https://example.com/html', type: 'text/html' }] }) });
+  const collection = await buildDataFrom('https://example.com/coll.json');
+  assert.equal(collection.itemsHref, undefined);
+  assert.equal(await collection.findApiItem('x'), undefined);
+  await assert.rejects(collection.loadItemsPage(), /no items API link/);
+});
+
 test('redirected documents resolve links and assets from the final response URL', async () => {
   globalThis.fetch = async () => ({ ok: true, url: 'https://example.com/redirect/catalog.json', json: async () => validCatalog({ links: [{ rel: 'child', href: './child.json' }] }) });
   const catalog = await buildDataFrom('https://example.com/catalog.json');
