@@ -5,6 +5,7 @@ import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 import CatalogSourcePreview from '../src/components/CatalogSourcePreview.vue';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
 import { createDataWorkspace } from '../src/viewer/data-workspace';
+import type { NetCDFRequest, NetCDFResponse } from '@observatory/map-viewer/viewer/netcdf-client';
 
 vi.mock('../src/components/CatalogMap', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
 
@@ -226,12 +227,33 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
   } finally { connection.close(); wrapper.unmount(); }
 });
 
-it('hides the Add to view and Open viewer buttons for an Item without supported assets', async () => {
+it.each([
+  { name: 'hides the Add to view and Open viewer buttons for an unsupported ZIP asset', id: 'archive', file: 'data.zip', type: 'application/zip', supported: false },
+  { name: 'enables viewing a supported COG after inspecting its native band', id: 'cog', file: 'data.tif', type: 'image/tiff; application=geotiff', supported: true },
+])('$name', async ({ id, file, type, supported }) => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const href = 'https://lake.fmi.fi/hiket-stac/tiff.json';
+  const workerRequests = vi.fn();
+  vi.stubGlobal('Worker', class extends EventTarget {
+    postMessage(message: NetCDFRequest) {
+      workerRequests(message);
+      this.dispatchEvent(new MessageEvent('message', { data: {
+        id: message.id,
+        value: {
+          projection: 'EPSG:3067',
+          coords: [
+            { name: 'x', dim: 'x', values: new Float64Array([500008, 500024]), attrs: { axis: 'X', units: 'm' } },
+            { name: 'y', dim: 'y', values: new Float64Array([7000008, 6999992]), attrs: { axis: 'Y', units: 'm' } },
+          ],
+          variables: [{ name: 'band_1', dims: ['y', 'x'], shape: [2, 2], chunks: [2, 2], nativeChunks: true, attrs: {} }],
+        },
+      } satisfies NetCDFResponse }));
+    }
+    terminate() {}
+  });
+  const href = `https://lake.fmi.fi/hiket-stac/${id}.json`;
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href }] };
-  const item = { stac_version: '1.1.0', type: 'Feature', id: 'tiff', geometry: null, links: [], properties: { datetime: '2020-01-01T00:00:00Z' },
-    assets: { tiff: { href: './data.tif', type: 'image/tiff; application=geotiff', roles: ['data'] } } };
+  const item = { stac_version: '1.1.0', type: 'Feature', id, geometry: null, links: [], properties: { datetime: '2020-01-01T00:00:00Z' },
+    assets: { data: { href: `./${file}`, type, roles: ['data'] } } };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === href ? item : root))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
@@ -239,8 +261,18 @@ it('hides the Add to view and Open viewer buttons for an Item without supported 
   try {
     await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(1));
     await wrapper.find('.link-button').trigger('click');
-    await vi.waitFor(() => expect(wrapper.find('.catalog-source-preview [role="alert"], .catalog-source-preview .load-error').exists()).toBe(true));
-    expect(wrapper.find('.add-to-view').exists()).toBe(false);
+    if (supported) {
+      await vi.waitFor(() => expect(wrapper.findAll('.variable-option input')).toHaveLength(1));
+      await vi.waitFor(() => expect((wrapper.get('.add-to-view').element as HTMLButtonElement).disabled).toBe(false));
+      expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(true);
+      expect(workerRequests).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        type: 'open', href: 'https://lake.fmi.fi/hiket-stac/data.tif', options: { format: 'geotiff' },
+      }));
+    } else {
+      await vi.waitFor(() => expect(wrapper.find('.catalog-source-preview [role="alert"], .catalog-source-preview .load-error').exists()).toBe(true));
+      expect(wrapper.find('.add-to-view').exists()).toBe(false);
+      expect(workerRequests).not.toHaveBeenCalled();
+    }
     expect(wrapper.find('.open-viewer').exists()).toBe(false);
   } finally { wrapper.unmount(); }
 });
