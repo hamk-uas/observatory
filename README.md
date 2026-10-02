@@ -53,7 +53,7 @@ if (component instanceof DataCatalog) {
 
 ### N-dimensional array data
 
-`@observatory/data/ndarray` loads NetCDF4 (HDF5) files fully into memory as labelled arrays whose buffers are jax-js `np.Array`s on the wasm device, so later elementwise ops, reductions and trend analysis can run on them directly. Decoding uses [h5wasm](https://github.com/usnistgov/h5wasm); CF `_FillValue`/`missing_value` become `NaN` and `scale_factor`/`add_offset` are applied. Dispose datasets when done to free wasm memory.
+`@observatory/data/ndarray` loads NetCDF3 (classic and 64-bit-offset) and NetCDF4 (HDF5), including gzip-compressed files, as labelled arrays whose buffers are jax-js `np.Array`s on the wasm device. Decoding uses [netcdfjs](https://github.com/cheminfo/netcdfjs) and [h5wasm](https://github.com/usnistgov/h5wasm); CF `_FillValue`/`missing_value` become `NaN` and `scale_factor`/`add_offset` are applied. `openNetCDF` reads bounded chunks on demand. Uncompressed NetCDF4 can use HTTP range reads in a worker; `.nc.gz` requires a complete download and decompression first, so large compressed assets need sufficient browser memory. Dispose datasets when done to free wasm memory.
 
 ```ts
 import { resolveS3Href } from '@observatory/data';
@@ -69,7 +69,13 @@ try {
 }
 ```
 
-Chunked loading of Zarr v3 into `NdDataset`/`NdDataArray` is planned; the shapes are designed so it can be added without API changes. `@observatory/data/zarr` already opens Zarr v3 stores over HTTP with [zarrita](https://github.com/manzt/zarrita.js) (patched for shard indexes at the start, see [patches/README.md](patches/README.md)) and reads the multiscales/proj/spatial conventions; the map basemap uses it.
+The data viewer reads geographic Zarr v3 rasters through `@observatory/data/zarr`, sharing the [zarrita](https://github.com/manzt/zarrita.js) store/cache/codecs used by the basemap (patched for shard indexes at the start, see [patches/README.md](patches/README.md)). It reads native chunks, handles padded edges and CF packing, and supports one-dimensional geographic/time coordinates and `(time, 2)` time bounds. Variable discovery needs consolidated metadata or STAC variable names; dimensions come from `dimension_names` or `_ARRAY_DIMENSIONS`. Missing labels and unsupported grids fail explicitly. Non-square geographic cells are displayed with nearest-neighbour resampling to square pixels; probes retain native values. Conversion of Zarr into `NdDataset`/`NdDataArray` remains separate from this viewer adapter.
+
+TROPOMI Items use explicit, reported **session-only STAC rewrites**: monthly `{date}` asset URLs become `YYYYMM` from the Item ID, and yearly Zarr bucket-root URLs use the store path published in `alternate.s3.href`. Nonstandard `cube:variables` arrays are rewritten to Datacube name-keyed objects, preserving declared names, units and descriptions and using verified native dimensions. Monthly NetCDF time coverage comes from `datetime_start`/`datetime_stop`. The current unlabelled TROPOMI Zarr layout uses validated `[year, month, day]` rows and rectilinear latitude/longitude meshes; yearly stores contain daily samples, not annual averages. Rewrite warnings and diffs are shown in source details; published STAC and data are unchanged.
+
+Ambiguous time axes are rejected, not silently deduplicated or remapped. In particular, the inspected NO2 2018 store has 304 date rows but 303 measurement frames, with repeated dates whose corresponding data differ. It needs a provider-side repair before it can be displayed safely.
+
+Remote assets must allow browser CORS requests. The inspected `tropomi-co-l3.data.lit.fmi.fi` monthly gzip endpoint serves the file but omits `Access-Control-Allow-Origin`; its URL rewrite and decoder work, but direct browser loading needs the provider to enable CORS. The viewer reports this fetch failure rather than bypassing the browser policy.
 
 `loadGeoTIFF` decodes single-band GeoTIFFs (via [geotiff.js](https://github.com/geotiffjs/geotiff.js)) into the same shapes, and `createDataArray`/`createDataset` build datasets from typed arrays. `alignGrid`, `co2MassRaster` and `sumMasked` run on jax-js: they re-orient one grid onto another by coordinates (flipping north-up rasters against ascending-latitude NetCDF grids), convert an areal flux (mol m⁻² a⁻¹) to mass per cell (Mt a⁻¹) with a cell-area raster, and reduce a masked grid over its spatial dimensions with NaN treated as 0.
 

@@ -17,7 +17,7 @@ import LoadingDots from './components/LoadingDots.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
 import { listBuiltinLayers } from './viewer/geometry';
-import { isAnnualRasterGroup, nearestTimeIndex, netCDFAssets, type MetadataRewrite } from './viewer/netcdf-source';
+import { isAnnualRasterGroup, nearestTimeIndex, rasterAssets, type MetadataRewrite } from './viewer/netcdf-source';
 import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
@@ -147,7 +147,7 @@ const layerKinds = computed(() => layers.value.map(layer => {
   const href = sources.value.find(source => source.id === layer.featureId)?.href;
   const state = sessions.value.find(session => session.href === href)?.state;
   const pending = !state || (!state.feature && ['idle', 'preparing'].includes(state.status));
-  return { id: layer.id, pending, raster: !pending && !!(state?.raster || (state?.feature && netCDFAssets(state.feature).length)) };
+  return { id: layer.id, pending, raster: !pending && !!(state?.raster || (state?.feature && rasterAssets(state.feature).length)) };
 }));
 const rasterLayerIds = computed(() => layerKinds.value.filter(kind => kind.raster).map(kind => kind.id));
 const pendingLayerIds = computed(() => layerKinds.value.filter(kind => kind.pending).map(kind => kind.id));

@@ -46,7 +46,7 @@ export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent>
     const component = await resolve(path);
     signal?.throwIfAborted();
     const feature = asViewerFeature(component);
-    if (!feature) throw new Error(`Select a feature or a Collection with NetCDF data assets, not a catalog: ${path.join('.')}`);
+    if (!feature) throw new Error(`Select a feature or a Collection with NetCDF or Zarr data assets, not a catalog: ${path.join('.')}`);
     return feature;
   };
 }

@@ -293,6 +293,7 @@ import test, { after, before } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 import { resolveS3Href } from '../dist/index.js';
 import { alignGrid, co2MassRaster, createDataArray, createDataset, gridGeometry, loadGeoTIFF, loadNetCDF, MOLAR_MASS_CO2, selectDisplayVariable, sumMasked } from '../dist/ndarray.js';
@@ -361,6 +362,57 @@ test('lazy NetCDF reads bounded hyperslabs with CF packing and disposes the file
   await assert.rejects(session.readChunk('flux', [1, 0, 0]), /Invalid/);
   session.dispose(); session.dispose();
   await assert.rejects(session.readChunk('flux', [0, 0, 0]), /disposed/);
+});
+
+function classicFixture(version = 1) {
+  const pieces = [];
+  const word = value => { const buffer = Buffer.alloc(4); buffer.writeUInt32BE(value); pieces.push(buffer); };
+  const name = value => { word(value.length); pieces.push(Buffer.from(value), Buffer.alloc((4 - value.length % 4) % 4)); };
+  pieces.push(Buffer.from([67, 68, 70, version])); word(0);
+  word(10); word(2); name('lat'); word(2); name('lon'); word(3);
+  word(0); word(0); word(11); word(3);
+  const offsets = [];
+  for (const [label, dims, count] of [['lat', [0], 2], ['lon', [1], 3], ['flux', [0, 1], 6]]) {
+    name(label); word(dims.length); dims.forEach(word);
+    word(0); word(0); word(5); word(count * 4);
+    if (version === 2) word(0);
+    offsets.push(pieces.length); word(0);
+  }
+  let offset = pieces.reduce((size, piece) => size + piece.length, 0);
+  [[60, 61], [24, 25, 26], [1, 2, 3, 4, 5, 6]].forEach((values, index) => {
+    pieces[offsets[index]].writeUInt32BE(offset);
+    const buffer = Buffer.alloc(values.length * 4);
+    values.forEach((value, index) => buffer.writeFloatBE(value, index * 4));
+    pieces.push(buffer); offset += buffer.length;
+  });
+  return Buffer.concat(pieces);
+}
+
+test('gzip NetCDF supports classic, 64-bit-offset and HDF5 files without HTTP range access', async () => {
+  const { openNetCDF } = await import('../dist/ndarray.js');
+  for (const bytes of [classicFixture(), classicFixture(2), fixtureBytes]) {
+    const compressed = gzipSync(bytes);
+    const calls = [];
+    const file = await openNetCDF('https://example.org/data.nc.gz?download=1', {
+      rangeRequests: true, h5, scratchDir: dir,
+      fetch: async (url, init) => { calls.push({ url, init }); return new Response(compressed); },
+    });
+    try {
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].init.headers, undefined);
+      const variable = file.variables.get('flux');
+      const part = await file.readChunk('flux', variable.dims.map(() => 0));
+      assert.equal((await part.data.toTypedArray())[0], bytes === fixtureBytes ? 0 : 1);
+      part.data.dispose();
+      assert.deepEqual([...file.coords.get('lat').values], bytes === fixtureBytes ? [58.5, 59.5, 60.5] : [60, 61]);
+    } finally { file.dispose(); }
+    const eager = await loadNetCDF(compressed, { h5, scratchDir: dir });
+    assert.equal(eager.variables.has('flux'), true);
+    eager.dispose();
+  }
+  await assert.rejects(openNetCDF(new Uint8Array([31, 139, 0])), /./);
+  await assert.rejects(openNetCDF('https://example.org/missing.nc.gz', { fetch: async () => new Response('', { status: 404 }) }), /404/);
+  await assert.rejects(openNetCDF('https://example.org/cors.nc.gz', { fetch: async () => { throw new TypeError('Failed to fetch'); } }), /CORS Access-Control-Allow-Origin/);
 });
 
 test('eager and lazy NetCDF distinguish shared cells from variable integration, including sliced chunks', async () => {

@@ -1,7 +1,8 @@
 import type { NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 
 export interface NetCDFInfo { variables: NetCDFVariable[]; coords: NdCoordinate[] }
-export type NetCDFRequest = { id: number; type: 'open'; href: string } | { id: number; type: 'chunk'; href: string; variable: string; indices: number[] };
+export interface RasterOpenOptions { format?: 'zarr'; variables?: string[]; tropomi?: boolean }
+export type NetCDFRequest = { id: number; type: 'open'; href: string; options?: RasterOpenOptions } | { id: number; type: 'chunk'; href: string; variable: string; indices: number[] };
 export type NetCDFResponse = { id: number; value?: NetCDFInfo | { values: Float64Array; shape: readonly number[]; origin: readonly number[] }; error?: string };
 
 export function createNetCDFClient() {
@@ -26,7 +27,7 @@ export function createNetCDFClient() {
     return new Promise((resolve, reject) => { pending.set(id, { resolve: resolve as (value: never) => void, reject }); worker.postMessage({ ...message, id }); });
   }
   return {
-    open: (href: string) => request<NetCDFInfo>({ type: 'open', href }),
+    open: (href: string, options?: RasterOpenOptions) => request<NetCDFInfo>({ type: 'open', href, options }),
     chunk: (href: string, variable: string, indices: number[]) => request<{ values: Float64Array; shape: readonly number[]; origin: readonly number[] }>({ type: 'chunk', href, variable, indices }),
     dispose() { disposed = true; worker.terminate(); fail(new Error('NetCDF client disposed')); },
   };

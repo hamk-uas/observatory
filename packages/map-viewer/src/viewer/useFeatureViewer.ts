@@ -7,7 +7,7 @@ import { assetMetadata, csvAssets, createFeatureSource, type InspectedCSV } from
 import { createSeriesClient, type SeriesClient } from './series-client';
 import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
-import { netCDFAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import { rasterAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 
 let sessions = 0;
 
@@ -179,7 +179,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       const item = await loadViewerFeature(value, collection(), signal);
       if (disposed || current !== featureGeneration) return;
       feature.value = item;
-      if (netCDFAssets(item).length) {
+      if (rasterAssets(item).length) {
         const inspected = await source.inspectFeatureNetCDF(item, resolveHref, rewrite => {
           if (!disposed && current === featureGeneration) rewrites.value = [...rewrites.value.filter(value => value.asset !== rewrite.asset), rewrite];
         });

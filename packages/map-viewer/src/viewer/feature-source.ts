@@ -2,7 +2,7 @@ import { buildDataFrom, DataCollection, DataFeature, STACFeature, type DataCompo
 import { csvSampleTime, listFeatureVariables, parseCSVTimestamp, readCSVDocument, type CSVDocument, type CSVSampling } from '@observatory/data/csv';
 import { readTemporalMetadata, readVariableTemporalMetadata, sampleIndex } from '@observatory/data/temporal';
 import type { ChunkVariable } from '@observatory/data/ndarray';
-import { createNetCDFClient, inspectNetCDFFeature, netCDFAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import { createNetCDFClient, inspectNetCDFFeature, rasterAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 import type { NetCDFClient } from './netcdf-client';
 
 export interface InspectedCSV {
@@ -19,7 +19,7 @@ export function asViewerFeature(component: DataComponent | null | undefined): Da
   if (component instanceof DataFeature) return component;
   if (!(component instanceof DataCollection)) return undefined;
   const feature = new DataFeature(new STACFeature({ ...component.stac.raw, sourceHref: component.href }), component.effectiveProperties);
-  return netCDFAssets(feature).length ? feature : undefined;
+  return rasterAssets(feature).length ? feature : undefined;
 }
 
 export function createFeatureSource() {
@@ -49,7 +49,7 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   if (existing) return existing.feature;
   const component = await buildDataFrom(href);
   let feature = asViewerFeature(component);
-  if (!feature) throw new Error('Select a STAC Item or a Collection with NetCDF data assets to open the data viewer.');
+  if (!feature) throw new Error('Select a STAC Item or a Collection with NetCDF or Zarr data assets to open the data viewer.');
   const links = feature.stac.raw.links;
   const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
   const parent = collectionHref ?? parentLink?.href;
@@ -68,7 +68,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
   if (entry.inspection) return entry.inspection;
   entry.inspection = (async (): Promise<InspectedCSV> => {
     const asset = csvAssets(feature)[0];
-    if (!asset) throw new Error('This Item has no supported CSV or NetCDF4 raster assets. Zarr is not connected yet.');
+    if (!asset) throw new Error('This Item has no supported CSV, NetCDF or Zarr raster assets.');
     const documents = new Map<string, Promise<CSVDocument>>();
     const loadDocument: InspectedCSV['loadDocument'] = (href, options) => {
       let pending = documents.get(href);
