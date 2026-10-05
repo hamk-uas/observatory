@@ -466,9 +466,16 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
   };
 }
 export type NetCDFSource = Awaited<ReturnType<typeof inspectNetCDFFeature>> & {
+  sourceFeatures?: readonly DataFeature[];
   frames?: (selection: string, instant: number) => Promise<NetCDFFrame[]>;
   mosaics?: ReadonlyMap<string, RasterMosaicPlan>;
   readWindow?: (selection: string, instant: number, window: RasterWindow, signal?: AbortSignal) => Promise<Float64Array>;
 };
-export type NetCDFFrame = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof inspectNetCDFFeature>>['frame']>>>;
+export type NetCDFFrame = NonNullable<Awaited<ReturnType<Awaited<ReturnType<typeof inspectNetCDFFeature>>['frame']>>> & {
+  /** Original asset identity, independent of a derived frame's cache key. */
+  sourceAssetHref?: string;
+  /** Effective cell-edge footprint in WGS84; null means no geometry-selected cells. */
+  footprint?: number[] | null;
+};
+export function sourceAssetHref(frame: NetCDFFrame): string { return frame.sourceAssetHref ?? frame.asset.href; }
 export { createNetCDFClient };

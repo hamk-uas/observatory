@@ -2,11 +2,14 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { groupLayerCharts, isDataLayer, isGeometryLayer, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, rasterScaleId, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import { SpatialComputation } from './spatial-computation';
+import { layerDependsOn } from './layer-info';
 import { clampRange, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
-import { isGlobalSpatialRecord } from '../catalog/spatial';
+import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
+import { createEmpty, extend, isEmpty } from 'ol/extent';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 
@@ -33,8 +36,52 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const colorMinimum = reactive<Record<string, number>>({});
   let rasterGeneration = 0;
   let initialized = false;
+  const allRasterLayers = computed(() => dataLayers.value.flatMap(layer => {
+    const entry = features().find(feature => feature.id === layer.featureId);
+    const state = sessions.value.find(session => session.href === entry?.href)?.state;
+    const variable = state?.raster?.resolveSelection(layer.variable) ?? layer.variable;
+    const bbox = createEmpty();
+    if (state?.feature) spatialGeometries(state.feature.stac.raw).forEach(geometry => extend(bbox, geometry.getExtent()));
+    return state?.raster && state.variables.some(definition => definition.name === variable) ? [{ ...layer, variable, source: state.raster, sourceTitle: state.title, bbox: isEmpty(bbox) ? undefined : bbox }] : [];
+  }));
+  const computation = shallowRef<SpatialComputation>();
+  const computationErrors = ref<Record<string, string>>({});
+  const computationLoading = ref<string[]>([]);
+  const computedMetadata = shallowRef<Record<string, Readonly<Record<string, unknown>>>>({});
+  const computeLayers = computed(() => layers().filter(isComputeLayer));
+  watch([() => layers(), allRasterLayers], (_value, previous) => {
+    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, ...layer }) => layer));
+    if (previous?.[0] && layers() !== previous[0] && definition(layers()) === definition(previous[0])
+      && allRasterLayers.value.length === previous[1]?.length
+      && allRasterLayers.value.every((layer, index) => {
+        const old = previous[1]![index]!;
+        return layer.id === old.id && layer.source === old.source && layer.variable === old.variable && layer.sourceTitle === old.sourceTitle;
+      })) return;
+    const prior = previous?.[0]?.filter(isComputeLayer) ?? [];
+    const changed = layers().filter(isComputeLayer).filter(layer => {
+      const old = prior.find(old => old.id === layer.id);
+      return JSON.stringify(layer.compute) !== JSON.stringify(old?.compute) || layer.unit !== old?.unit;
+    });
+    for (const layer of layers()) if (changed.some(input => layerDependsOn(layer.id, input.id, layers()))) {
+      delete colorMaximum[layer.id]; delete colorMinimum[layer.id];
+    }
+    computation.value?.dispose();
+    computation.value = undefined;
+    computationErrors.value = {};
+    computedMetadata.value = {};
+    if (!computeLayers.value.length) return;
+    try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer]))); }
+    catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
+  }, { immediate: true });
+  const reductions = computed(() => computeLayers.value.filter(layer => layer.compute.kind === 'sum' && !hidden().includes(layer.id)));
+  const computationBounds = computed<TimeRange[]>(() => reductions.value.flatMap(layer => {
+    if (!computation.value?.dependenciesReady(layer.id)) return [];
+    const { source, variable } = computation.value.source(layer.id);
+    return source.groups.filter(group => group.variables.some(value => value.name === variable)).flatMap(group => group.assets)
+      .filter(asset => Number.isFinite(asset.start) && asset.end > asset.start).map(asset => [asset.start, asset.end] as TimeRange);
+  }));
   const timeBounds = computed<TimeRange>(() => {
-    const bounds = sessions.value.filter(session => !session.state.raster).map(session => session.state.timeBounds).filter(bounds => bounds[1] > 1);
+    const bounds = [...sessions.value.filter(session => !session.state.raster).map(session => session.state.timeBounds), ...computationBounds.value].filter(bounds => bounds[1] > 1);
     return bounds.length ? [Math.min(...bounds.map(bounds => bounds[0])), Math.max(...bounds.map(bounds => bounds[1]))] : [0, 1];
   });
   watch(() => features().map(feature => `${feature.id}\n${feature.href}\n${feature.collectionHref ?? ''}`).join('\n'), () => {
@@ -69,18 +116,39 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     }
   }, { deep: true });
   const chartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
-    if (hidden().includes(layer.id) || isGeometryLayer(layer)) return [];
+    if (hidden().includes(layer.id)) return [];
+    if (isComputeLayer(layer)) {
+      if (layer.compute.kind !== 'sum' || !computation.value?.dependenciesReady(layer.id)) return [];
+      const name = layer.name ?? `sum(${layer.compute.input})`;
+      return [{ id: layer.id, featureId: layer.id, variable: name, definition: { name, metadata: computedMetadata.value[layer.id] },
+        sourceTitle: name, source: `compute:${layer.id}`, order }];
+    }
+    if (!isDataLayer(layer)) return [];
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
     return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
   }));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
-  const rasterLayers = computed(() => visibleLayers.value.filter(isDataLayer).flatMap(layer => {
-    const entry = features().find(feature => feature.id === layer.featureId);
-    const state = sessions.value.find(session => session.href === entry?.href)?.state;
-    const variable = state?.raster?.resolveSelection(layer.variable) ?? layer.variable;
-    return state?.raster && state.variables.some(definition => definition.name === variable) ? [{ ...layer, variable, source: state.raster, sourceTitle: state.title }] : [];
+  const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
+    if (isDataLayer(layer)) return allRasterLayers.value.filter(candidate => candidate.id === layer.id);
+    const runtime = computation.value;
+    if (!isComputeLayer(layer) || layer.compute.kind === 'sum' || !runtime?.dependenciesReady(layer.id)) return [];
+    const base = runtime.source(layer.id);
+    const sourceTitle = layer.name ?? `${layer.compute.kind}(${layer.id})`;
+    let quantity: ViewerLayer | undefined = layer;
+    while (quantity && isComputeLayer(quantity) && quantity.compute.kind === 'mask') {
+      const input: string = quantity.compute.input;
+      quantity = layers().find(candidate => candidate.id === input);
+    }
+    const inherited = quantity && isDataLayer(quantity)
+      ? base.source.variables.find(value => value.name === base.variable)?.metadata : undefined;
+    const groups = base.source.groups.filter(group => group.variables.some(value => value.name === base.variable)).map(group => ({
+      ...group, variables: [{ name: layer.id, metadata: { ...inherited, 'viewer:kind': 'raster', 'viewer:time-dependent': group.variables.find(value => value.name === base.variable)?.metadata?.['viewer:time-dependent'] } }],
+    }));
+    const source = { ...base.source, groups, variables: groups.flatMap(group => group.variables), frames: undefined,
+      frame: (_variable: string, instant: number) => runtime.frame(layer.id, instant) };
+    return [{ id: layer.id, featureId: layer.id, variable: layer.id, source, sourceTitle, bbox: undefined }];
   }));
   const rasterBounds = computed<TimeRange>(() => {
     const loaded = rasters.value.filter(raster => rasterLayers.value.some(layer => layer.id === raster.id)).map(raster => raster.frame.asset);
@@ -109,24 +177,26 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         frames.forEach(rasterLayout);
         const metadata = layer.source.variables.find(variable => variable.name === layer.variable)?.metadata;
         const sequential = metadata?.['viewer:color-scale'] === 'sequential';
-        if (colorMaximum[layer.id] === undefined) {
+        const scaleId = rasterScaleId(layer.id, layers());
+        if (colorMaximum[scaleId] === undefined) {
           const stored = metadata?.['viewer:color-range'];
-          const href = features().find(feature => feature.id === layer.featureId)?.href;
+          const original = allRasterLayers.value.find(candidate => candidate.id === scaleId);
+          const href = features().find(feature => feature.id === (original?.featureId ?? layer.featureId))?.href;
           const featureId = sessions.value.find(session => session.href === href)?.state.feature?.id;
           if (stored !== undefined) {
             if (!Array.isArray(stored) || stored.length !== 2 || !stored.every(value => typeof value === 'number' && Number.isFinite(value))
               || stored[0] >= stored[1] || (!sequential && stored[0] !== -stored[1])) throw new Error('Invalid stored viewer:color-range: expected ordered finite bounds (symmetric for a divergent scale).');
-            if (sequential) colorMinimum[layer.id] = stored[0];
-            colorMaximum[layer.id] = stored[1];
-          } else if (!sequential && featureId === 'jsbach-himmeli-co2-flux' && layer.variable === 'hourly::CO2_flux_net'
-            && frame.variable.attrs.units === 'mol(CO2) m-2(grid box) s-1') colorMaximum[layer.id] = 0.00001;
-          else if (!sequential && frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
+            if (sequential) colorMinimum[scaleId] = stored[0];
+            colorMaximum[scaleId] = stored[1];
+          } else if (!sequential && featureId === 'jsbach-himmeli-co2-flux' && (original?.variable ?? layer.variable) === 'hourly::CO2_flux_net'
+            && ['mol(CO2) m-2(grid box) s-1', 'mol(CO2) m^-2(grid box) s^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = 0.00001;
+          else if (!sequential && ['mol m-2 year-1', 'mol m^-2 year^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = 15;
           else {
-            if (sequential) colorMinimum[layer.id] = 0;
-            colorMaximum[layer.id] = 1;
+            if (sequential) colorMinimum[scaleId] = 0;
+            colorMaximum[scaleId] = 1;
           }
         }
-        return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[layer.id]!, minimum: sequential ? colorMinimum[layer.id] : undefined, sourceTitle: layer.sourceTitle }));
+        return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[scaleId]!, minimum: sequential ? colorMinimum[scaleId] : undefined, sourceTitle: layer.sourceTitle }));
       } catch (error) {
         if (current === rasterGeneration) rasterErrors.value[layer.id] = error instanceof Error ? error.message : String(error);
         return [];
@@ -136,7 +206,10 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     rasters.value = next.flat();
     rasterLoading.value = false;
   }, { immediate: true });
-  const rasterDisplays = computed(() => rasters.value.filter(raster => !hidden().includes(raster.id)).map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum, minimum: colorMinimum[raster.id] ?? raster.minimum })));
+  const rasterDisplays = computed(() => rasters.value.filter(raster => !hidden().includes(raster.id)).map(raster => {
+    const scaleId = rasterScaleId(raster.id, layers());
+    return { ...raster, maximum: colorMaximum[scaleId] ?? raster.maximum, minimum: colorMinimum[scaleId] ?? raster.minimum };
+  }));
   const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
   function stepMapTime(direction: number) {
     const frame = [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
@@ -167,6 +240,45 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     geometries.value = next;
   }, { immediate: true });
   const geometryLoading = computed(() => Object.values(geometries.value).some(state => state.status === 'loading'));
+  const invalidComputationInputs = computed(() => {
+    const used = new Set(computeLayers.value.flatMap(layer => computeInputs(layer.compute)));
+    return dataLayers.value.filter(layer => used.has(layer.id) && !allRasterLayers.value.some(raster => raster.id === layer.id)).flatMap(layer => {
+      const entry = features().find(feature => feature.id === layer.featureId);
+      const state = sessions.value.find(session => session.href === entry?.href)?.state;
+      return state && !['idle', 'preparing'].includes(state.status) ? [`Computation input ${layer.id} is not an available raster.`] : [];
+    });
+  });
+  watch([computation, timeRange, reductions], ([runtime, range, selected], _previous, onCleanup) => {
+    const controller = new AbortController();
+    const ids = selected.map(layer => `compute:${layer.id}`);
+    onCleanup(() => { controller.abort(); ids.forEach(id => series.close(id)); });
+    computationLoading.value = [];
+    if (!runtime || range[1] <= 1) return;
+    for (const layer of selected) {
+      if (!runtime.dependenciesReady(layer.id) || layer.compute.kind !== 'sum') continue;
+      const id = `compute:${layer.id}`, name = layer.name ?? `sum(${layer.compute.input})`;
+      computationLoading.value.push(id);
+      delete computationErrors.value[layer.id];
+      series.computed(id, name, undefined, true, true);
+      void (async () => {
+        try {
+          for await (const result of runtime.series(layer.id, range, controller.signal)) {
+            if (controller.signal.aborted) return;
+            computedMetadata.value = { ...computedMetadata.value, [layer.id]: result.attrs };
+            series.computed(id, name, result, true);
+          }
+          if (!controller.signal.aborted) series.computed(id, name, undefined, false);
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            computationErrors.value[layer.id] = `${name}: ${error instanceof Error ? error.message : String(error)}`;
+            series.computed(id, name, undefined, false, true);
+          }
+        } finally {
+          if (!controller.signal.aborted) computationLoading.value = computationLoading.value.filter(source => source !== id);
+        }
+      })();
+    }
+  }, { immediate: true });
   const globalFeatures = computed(() => features().filter(entry => {
     const feature = sessions.value.find(session => session.href === entry.href)?.state.feature;
     return feature && isGlobalSpatialRecord(feature.stac.raw);
@@ -184,6 +296,15 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id });
         return;
       }
+      if (!isDataLayer(layer)) {
+        if (isComputeLayer(layer)) {
+          const bbox = layer.compute.kind === 'sum' ? computedMetadata.value[layer.id]?.bbox : rasters.value.find(raster => raster.id === layer.id)?.frame.footprint;
+          if (Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
+            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: layer.compute.kind !== 'sum', colorKey: layer.id });
+          }
+        }
+        return;
+      }
       const entry = features().find(feature => feature.id === layer.featureId);
       const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
       if (!feature) return;
@@ -193,6 +314,6 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     });
     return records;
   });
-  onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, stepMapTime, geometries, geometryLoading };
+  onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
+  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs };
 }

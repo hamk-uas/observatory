@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it';
 
-function resolveHref(href: string, baseHref: unknown, image: boolean): string | undefined {
+export function resolveHref(href: string, baseHref: unknown, image: boolean): string | undefined {
   try {
     const url = new URL(href, typeof baseHref === 'string' ? baseHref : undefined);
     return (image ? ['http:', 'https:'] : ['http:', 'https:', 'mailto:']).includes(url.protocol) ? url.href : undefined;

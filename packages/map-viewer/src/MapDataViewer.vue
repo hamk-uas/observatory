@@ -5,7 +5,7 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isDataLayer, isGeometryLayer, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, rasterScaleId, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { hasRasterAssets, type FeatureSource } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
@@ -14,10 +14,13 @@ import TimeRangeTimeline from './components/TimeRangeTimeline.vue';
 import ViewerLayers from './components/ViewerLayers.vue';
 import RasterLegend from './components/RasterLegend.vue';
 import LoadingDots from './components/LoadingDots.vue';
+import CustomViewNotice from './components/CustomViewNotice.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
-import { listBuiltinLayers } from './viewer/geometry';
-import { isAnnualRasterGroup, nearestTimeIndex, type MetadataRewrite } from './viewer/netcdf-source';
+import { geometrySource, listBuiltinLayers } from './viewer/geometry';
+import { featureRights, rightsFields, type LayerDetails } from './viewer/layer-info';
+import { resolveHref as safeHref } from './markdown';
+import { isAnnualRasterGroup, nearestTimeIndex, sourceAssetHref, type MetadataRewrite } from './viewer/netcdf-source';
 import { metadataRewriteWarning } from './viewer/metadata-rewrites';
 import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
@@ -31,7 +34,12 @@ const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (prop
 const legacyVariables = ref<string[]>([]);
 const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.variables ?? legacyVariables.value).map(variable => ({ id: variable, featureId: 'source', variable })));
 const hiddenLayers = ref<string[]>([]);
-watch(layers, value => { hiddenLayers.value = hiddenLayers.value.filter(id => value.some(layer => layer.id === id)); });
+watch(layers, value => { hiddenLayers.value = value.filter(layer => layer.hidden).map(layer => layer.id); }, { immediate: true });
+const customView = computed(() => layers.value.some(isComputeLayer));
+function updateHidden(ids: string[]) {
+  hiddenLayers.value = ids;
+  updateLayers(layers.value.map(({ hidden: _hidden, ...layer }) => ids.includes(layer.id) ? { ...layer, hidden: true } : layer));
+}
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
 const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, geometries, geometryLoading } = viewer;
 const tileError = ref('');
@@ -66,7 +74,7 @@ const fitReady = computed(() => !props.loading && !roiLoading.value && (sources.
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
 const annualGroups = computed(() => new Set(rasterGroups.value.filter(isAnnualRasterGroup)));
 const annualMapTime = computed(() => rasterGroups.value.length > 0 && rasterGroups.value.every(group => annualGroups.value.has(group)));
-const mapAssets = computed(() => [...new Map([...rasterGroups.value.flatMap(group => group.assets), ...rasters.value.map(raster => raster.frame.asset)].map(asset => [asset.href, asset])).values()].filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
+const mapAssets = computed(() => [...new Map([...rasterGroups.value.flatMap(group => group.assets), ...rasters.value.map(raster => ({ ...raster.frame.asset, href: sourceAssetHref(raster.frame) }))].map(asset => [asset.href, asset])).values()].filter(asset => Number.isFinite(asset.start) && asset.end > asset.start));
 const mapYears = computed(() => {
   const years = new Set<number>();
   for (const asset of mapAssets.value) {
@@ -92,7 +100,7 @@ const displayedMapFrame = computed(() => [...rasters.value].filter(raster => ras
 // True when the displayed frame comes from an annual asset, alone or in a mix with finer rasters.
 const displayedFrameAnnual = computed(() => {
   const frame = displayedMapFrame.value;
-  return annualMapTime.value || (!!frame && rasterGroups.value.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === frame.asset.href)));
+  return annualMapTime.value || (!!frame && rasterGroups.value.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame))));
 });
 const displayedMapTime = computed(() => {
   const frame = displayedMapFrame.value;
@@ -100,7 +108,7 @@ const displayedMapTime = computed(() => {
   return instant !== undefined && displayedFrameAnnual.value ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
 });
 const mapTimeLayers = computed(() => {
-  const loaded = new Map(rasters.value.map(raster => [raster.frame.asset.href, raster.frame.times]));
+  const loaded = new Map(rasters.value.map(raster => [sourceAssetHref(raster.frame), raster.frame.times]));
   return rasterLayers.value.map(layer => {
     const groups = layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable));
     const points = groups.flatMap(group => group.assets.flatMap(asset => {
@@ -111,7 +119,7 @@ const mapTimeLayers = computed(() => {
     }));
     const frame = rasters.value.find(raster => raster.id === layer.id)?.frame;
     const instant = frame?.times[frame.timeIndex];
-    const annual = !!frame && groups.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === frame.asset.href));
+    const annual = !!frame && groups.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
     const selected = instant === undefined ? undefined : annual ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
     return { id: layer.id, color: layerColor(layer.id, dark.value, layerColors.value), times: [...new Set(points.filter(Number.isFinite))].sort((left, right) => left - right), selected };
   });
@@ -169,6 +177,7 @@ watch(() => sessions.value[0]?.state.variables, variables => { if (props.layers 
 // A layer's kind is known once its STAC Item has loaded; until then it is pending. Geometry layers are pending while their GeoJSON loads.
 const layerKinds = computed(() => layers.value.map(layer => {
   if (isGeometryLayer(layer)) return { id: layer.id, pending: (geometries.value[layer.geometry]?.status ?? 'loading') === 'loading', raster: false };
+  if (isComputeLayer(layer)) return { id: layer.id, pending: false, raster: layer.compute.kind !== 'sum' };
   const href = sources.value.find(source => source.id === layer.featureId)?.href;
   const state = sessions.value.find(session => session.href === href)?.state;
   const pending = !state || (!state.feature && ['idle', 'preparing'].includes(state.status));
@@ -182,12 +191,32 @@ const dark = ref(theme.matches);
 const onTheme = () => { dark.value = theme.matches; };
 theme.addEventListener('change', onTheme);
 onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
-const layerColors = computed(() => assignLayerColors(layers.value.map(layer => isGeometryLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
+const layerColors = computed(() => assignLayerColors(layers.value.map(layer => !isDataLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id, global: viewer.globalFeatures.value.includes(source.id) })));
 const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({ id: layer.id, title: layer.name ?? geometries.value[layer.geometry]?.title ?? layer.geometry })));
+const layerDetails = computed<LayerDetails>(() => Object.fromEntries(layers.value.flatMap(layer => {
+  if (isGeometryLayer(layer)) {
+    const source = geometrySource(layer.geometry);
+    return [[layer.id, [{ id: layer.geometry, title: geometryLabels.value.find(value => value.id === layer.id)!.title,
+      href: source?.href && safeHref(source.href, window.location.href, false), fields: rightsFields(source?.metadata ?? {}, source?.href) }]]];
+  }
+  if (!isDataLayer(layer)) return [];
+  const entry = sources.value.find(source => source.id === layer.featureId);
+  const state = sessions.value.find(session => session.href === entry?.href)?.state;
+  const feature = state?.feature ?? entry?.feature;
+  if (!feature) return [[layer.id, [{ id: entry?.href ?? layer.featureId, title: state?.title ?? layer.featureId,
+    fields: [], loading: !state?.error, error: state?.error }]]];
+  const catalogHref = entry?.catalogHref && safeHref(entry.catalogHref, window.location.href, false);
+  const selection = state?.raster?.resolveSelection(layer.variable) ?? layer.variable;
+  const assets = state?.raster ? state.raster.groups.filter(group => group.variables.some(variable => variable.name === selection)).flatMap(group => group.assets)
+    : feature.dataAssets.map(asset => ({ key: asset.key, href: asset.href, metadata: { ...asset.effectiveProperties } }));
+  const originals = state?.raster?.sourceFeatures ?? [];
+  return [[layer.id, [...featureRights(feature, catalogHref, assets), ...originals.flatMap(original => featureRights(original, undefined,
+    original.dataAssets.map(asset => ({ key: asset.key, href: asset.href, metadata: { ...asset.effectiveProperties } }))))]]];
+})));
 const builtinLayers = listBuiltinLayers();
-const geometryErrors = computed(() => Object.values(geometries.value).flatMap(state => state.error ? [state.error] : []));
-const loadingSources = computed(() => new Set(sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId)));
+const geometryErrors = computed(() => [...Object.values(geometries.value).flatMap(state => state.error ? [state.error] : []), ...Object.values(viewer.computationErrors.value), ...viewer.invalidComputationInputs.value]);
+const loadingSources = computed(() => new Set([...sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId), ...viewer.computationLoading.value]));
 const mapPadding = ref<number[]>();
 const timeExpanded = ref(window.matchMedia('(min-width: 56.501rem)').matches);
 const attributionTarget = ref<HTMLElement>();
@@ -232,12 +261,24 @@ const sourceNotices = computed(() => notices.value.filter(notice => notice.warni
       : 'Data warnings were reported for this viewer session. Published STAC is unchanged.',
 })));
 const showNotices = computed(() => !dismissedNotices.value && sourceNotices.value.length > 0);
-const rasterLegends = computed(() => [...new Map(rasters.value.map(raster => [raster.id, raster])).values()]);
+const rasterLegends = computed(() => {
+  const groups = new Map<string, { id: string; raster: typeof rasters.value[number]; layers: string[] }>();
+  for (const raster of rasters.value) {
+    const id = rasterScaleId(raster.id, layers.value);
+    const group = groups.get(id);
+    if (group) {
+      if (!group.layers.includes(raster.id)) group.layers.push(raster.id);
+      if (raster.id === id) group.raster = raster;
+    } else groups.set(id, { id, raster, layers: [raster.id] });
+  }
+  return [...groups.values()];
+});
 const overlays = computed<OverlayItem[]>(() => [
+  ...(customView.value ? [{ id: 'custom-view', label: labels.value.customView.title, region: 'top' as const, alignment: 'start' as const, fixed: true, maxWidth: '28rem' }] : []),
   { id: 'layers', label: labels.value.layers, region: 'right', alignment: 'start', maxWidth: '24rem' },
   { id: 'time', label: labels.value.time, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'attribution', label: labels.value.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
-  ...rasterLegends.value.map(raster => ({ id: `legend-${raster.id}`, label: raster.frame.variable.name, region: 'right' as const, alignment: 'end' as const, maxWidth: '19rem', minHeight: '12rem' })),
+  ...rasterLegends.value.map(legend => ({ id: `legend-${legend.id}`, label: legend.raster.frame.variable.name, region: 'right' as const, alignment: 'end' as const, maxWidth: '19rem', minHeight: '12rem' })),
   ...charts.value.map(chart => ({ id: `series-${chart.id}`, label: chart.title, region: 'charts' as const, alignment: 'center' as const, kind: 'chart' as const, maxWidth: '64rem' })),
 ]);
 function updateLayers(next: ViewerLayer[]) {
@@ -250,14 +291,16 @@ function updateLayers(next: ViewerLayer[]) {
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
     <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
-    <template #layers><div class="layer-controls"><ViewerLayers v-model:hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
-    <template #map-overlay><div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and metadata warnings">
+    <template #layers><div class="layer-controls"><ViewerLayers :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #custom-view><CustomViewNotice :labels="labels.customView" /></template>
+    <template #map-overlay><div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
+      <div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and metadata warnings">
       <button class="notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
       <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">
         <p><TriangleAlert :size="20" aria-hidden="true" /><span><strong>{{ notice.title }}:</strong> {{ notice.message }}</span></p>
         <a v-if="notice.catalogHref" :href="notice.catalogHref" target="_blank" rel="noopener">View details in STAC Browser</a>
       </section>
-    </div></template>
+    </div></div></template>
     <template #time>
       <MapSelector v-if="(charts.length && timeBounds[1] > 1) || hasMapTime" v-model:expanded="timeExpanded" class="time-control" :label="labels.time" :value="rangeLabel">
         <div class="combined-time">
@@ -266,7 +309,7 @@ function updateLayers(next: ViewerLayer[]) {
         </div>
       </MapSelector>
     </template>
-    <template v-for="raster in rasterLegends" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" :layer-colors="[layerColor(raster.id, dark, layerColors)]" @scale="colorMaximum[raster.id] = $event" @minimum="colorMinimum[raster.id] = $event" /></template>
+    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" @scale="colorMaximum[legend.id] = $event" @minimum="colorMinimum[legend.id] = $event" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
     <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
   </MapOverlayLayout>
@@ -281,7 +324,10 @@ function updateLayers(next: ViewerLayer[]) {
 .time-control.is-expanded :deep(.selector-content) { margin-top: 0; padding-left: 3.5rem; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .layer-controls { min-width: 0; max-width: 24rem; overflow-wrap: anywhere; }
-.viewer-notices { position: absolute; top: 0.5rem; left: 0.5rem; z-index: 6; box-sizing: border-box; width: min(48rem, calc(100% - 1rem)); max-height: min(50svh, calc(100% - 1rem)); overflow: auto; overscroll-behavior: contain; border-radius: 0; background: color-mix(in srgb, #bd7400 12%, var(--surface-glass)); }
+.map-messages { position: absolute; top: 0.5rem; left: 0.5rem; z-index: 6; display: flex; flex-direction: column; gap: 0.5rem; width: min(48rem, calc(100% - 1rem)); max-height: calc(100% - 1rem); pointer-events: none; }
+.map-messages > * { pointer-events: auto; }
+.map-messages.with-custom-view { top: 4.5rem; }
+.viewer-notices { position: relative; box-sizing: border-box; width: 100%; max-height: 50svh; overflow: auto; overscroll-behavior: contain; border-radius: 0; background: color-mix(in srgb, #bd7400 12%, var(--surface-glass)); }
 .notice-close { position: sticky; float: right; top: 0.25rem; margin: 0.25rem; z-index: 1; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; }
 .source-notice:first-of-type p { padding-right: 2rem; }
 .source-notice { border-left: 4px solid #bd7400; padding: 0.5rem 0.65rem; color: var(--text); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }

@@ -1,0 +1,175 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { DataFeature, STACFeature } from '@observatory/data';
+import { featureRights, layerRights, rightsFields, type LayerDetails } from '../src/viewer/layer-info';
+import type { ViewerLayer } from '../src/viewer/layers';
+import { defaultViewerLabels } from '../src/labels';
+import ViewerLayers from '../src/components/ViewerLayers.vue';
+import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
+import MapDataViewer from '../src/MapDataViewer.vue';
+import { createFeatureSource } from '../src/viewer/feature-source';
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+const layers: ViewerLayer[] = [
+  { id: 'a', featureId: 'one', variable: 'Flux' }, { id: 'b', featureId: 'two', variable: 'Area' },
+  { id: 'g', geometry: 'builtin(test)' },
+  { id: 'm', name: 'Mask', compute: { kind: 'mask', input: 'a', geometry: 'g' } },
+  { id: 'p', name: 'Product', compute: { kind: 'multiply', left: 'm', right: 'b' } },
+  { id: 's', name: 'Total', compute: { kind: 'sum', input: 'p' } },
+];
+const details: LayerDetails = {
+  a: [{ id: 'one', title: 'Flux source', catalogHref: 'https://viewer.example/catalog/?node=flux', fields: [{ key: 'license', text: 'CC-BY-4.0' }, { key: 'sci:citation', text: 'Flux authors (2020).' }] }],
+  b: [{ id: 'two', title: 'Area source', fields: [{ key: 'license', text: 'CC0-1.0' }] }],
+  g: [{ id: 'geometry', title: 'Region', fields: [] }],
+};
+const inputs = [
+  { id: 'a', title: 'Flux', kind: 'raster' as const }, { id: 'b', title: 'Area', kind: 'raster' as const }, { id: 'g', title: 'Region', kind: 'geometry' as const },
+  { id: 'm', title: 'Mask', kind: 'raster' as const }, { id: 'p', title: 'Product', kind: 'raster' as const }, { id: 's', title: 'Total', kind: 'series' as const },
+];
+const setup = () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+};
+it('preserves inherited rights, citations, providers, license links and asset-specific overrides', () => {
+  const feature = new DataFeature(new STACFeature({ id: 'item', sourceHref: 'https://data.example/item.json',
+    links: [{ rel: 'license', href: './terms.html' }], properties: { 'sci:citation': 'Authors (2021).' }, assets: {} }),
+    { license: 'CC-BY-4.0', 'sci:doi': '10.1234/example', providers: [{ name: 'Research group', roles: ['producer', 'licensor'], url: 'https://example.org' }] });
+  const rights = featureRights(feature, 'https://viewer.example/catalog/?node=item', [
+    { key: 'inherited', href: 'data.nc', metadata: feature.effectiveProperties },
+    { key: 'restricted', href: 'other.nc', metadata: { ...feature.effectiveProperties, license: 'proprietary', rights: 'Contact the licensor.' } },
+  ]);
+  expect(rights).toHaveLength(2);
+  expect(rights[0]!.fields).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: 'license', text: 'CC-BY-4.0' }),
+    expect.objectContaining({ key: 'sci:citation', text: 'Authors (2021).' }),
+    expect.objectContaining({ key: 'sci:doi', href: 'https://doi.org/10.1234/example' }),
+    expect.objectContaining({ key: 'license', href: 'https://data.example/terms.html' }),
+    expect.objectContaining({ key: 'providers', text: expect.stringContaining('licensor') }),
+  ]));
+  expect(rights[1]!.fields).toContainEqual(expect.objectContaining({ key: 'license', text: 'proprietary' }));
+  expect(rightsFields({ links: [{ rel: 'license', href: 'javascript:alert(1)', title: 'Terms' }] })[0]!.href).toBeUndefined();
+});
+
+it('traces all originals through nested/shared graph nodes without combining licenses', () => {
+  expect(layerRights(['s', 'p', 'm', 'a'], layers, details).map(source => source.id)).toEqual(['one', 'geometry', 'two']);
+});
+
+it('opens source information in a floating panel, shows catalog links and closes only the panel on Escape', async () => {
+  setup();
+  const wrapper = mount(ViewerLayers, { attachTo: document.body, props: {
+    layers, sources: [], rasters: ['a', 'b', 'm', 'p'], label: 'Layers', removeLabel: 'Remove', details, addLabels: defaultViewerLabels.addLayer,
+  } });
+  try {
+    const button = wrapper.get('[data-layer-id="a"] .layer-info');
+    expect(wrapper.get('.selector-heading .add-layer').exists()).toBe(true);
+    expect(wrapper.get('[data-layer-id="a"] button').classes()).toContain('layer-info');
+    expect(wrapper.findAll('.layer-computed')).toHaveLength(3);
+    for (const icon of wrapper.findAll('.layer-computed')) {
+      expect(icon.element.previousSibling?.textContent?.endsWith(' ')).toBe(true);
+    }
+    await button.trigger('click');
+    expect(wrapper.get('.layer-info-panel').classes()).toContain('map-floating-panel');
+    expect(wrapper.get('.layer-info-panel').text()).toContain('Flux authors (2020).');
+    expect(wrapper.get('.layer-info-panel a').attributes('href')).toBe('https://viewer.example/catalog/?node=flux');
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    expect(wrapper.get('.rights-details').attributes('open')).toBeUndefined();
+    expect(wrapper.find('.layer-info-panel h3').exists()).toBe(false);
+    expect(wrapper.get('.source-rights.compact').text()).toContain('CC-BY-4.0');
+    await wrapper.get('.layer-info-panel').trigger('keydown', { key: 'Escape' });
+    expect(wrapper.find('.layer-info-panel').exists()).toBe(false);
+    expect(wrapper.get('.selector-toggle').attributes('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(button.element);
+    await wrapper.get('.add-layer').trigger('click');
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(true);
+    await button.trigger('click');
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+it('shows the complete computation, previews original rights on input edits, and saves without changing IDs', async () => {
+  const wrapper = mount(LayerInfoPanel, { props: {
+    row: { id: 's', raster: false, geometry: false, layers: [layers[5]!] }, title: 'Total', layers, inputs, details,
+    labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer,
+  } });
+  try {
+    expect(wrapper.get('.expression').text()).toBe('sum(multiply(mask(Flux, Region), Area))');
+    expect(wrapper.findAll('.source-rights')).toHaveLength(3);
+    await wrapper.get('[role="combobox"]').trigger('click');
+    expect(wrapper.findAll('[role="option"]').map(option => option.attributes('data-value'))).not.toContain('s');
+    await wrapper.get('[role="option"][data-value="b"]').trigger('click');
+    expect(wrapper.findAll('.source-rights')).toHaveLength(1);
+    expect(wrapper.get('.source-rights').text()).toContain('Area source');
+    expect(wrapper.emitted('save')).toBeUndefined();
+    await wrapper.findAll('select')[0]!.setValue('multiply');
+    await wrapper.get('.unit-override input').setValue('mol /');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Unsupported unit');
+    expect(wrapper.get('.save-computation').attributes('disabled')).toBeDefined();
+    await wrapper.get('.unit-override input').setValue('kg / m2');
+    await wrapper.get('form').trigger('submit');
+    const saved = wrapper.emitted('save')![0]![0] as ViewerLayer[];
+    expect(saved.at(-1)).toEqual({ id: 's', name: 'Total', unit: 'kg / m2', compute: { kind: 'multiply', left: 'b', right: 'a' } });
+    expect(layers.at(-1)).toEqual({ id: 's', name: 'Total', compute: { kind: 'sum', input: 'p' } });
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps the custom-view title for hidden computations, and restores and emits visibility', async () => {
+  setup();
+  const definitions: ViewerLayer[] = [
+    { id: 'g', geometry: 'builtin(test)', hidden: true },
+    { id: 'a', featureId: 'one', variable: 'Flux' },
+    { id: 's', compute: { kind: 'sum', input: 'a' }, hidden: true },
+  ];
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: definitions }, global: { stubs: { CatalogMap: true } } });
+  try {
+    await flushPromises();
+    expect(wrapper.get('.overlay-top [data-overlay-id="custom-view"] .custom-view strong').text()).toBe('Custom view with user-derived data');
+    expect(wrapper.find('[data-overlay-id="custom-view"] .overlay-grip').exists()).toBe(false);
+    expect(wrapper.find('.custom-view .remove-layer').exists()).toBe(false);
+    await wrapper.get('.custom-view button').trigger('click');
+    expect(wrapper.get('.custom-view-disclaimer').text()).toContain('not endorsed');
+    expect(wrapper.get('.custom-view-disclaimer').classes()).toContain('map-control-surface');
+    expect(wrapper.get('.custom-view-disclaimer').element.parentElement?.closest('.map-control-surface')).toBeNull();
+    expect(wrapper.get('.custom-view-heading').classes()).toContain('map-control-surface');
+    await wrapper.get('.custom-view').trigger('keydown', { key: 'Escape' });
+    expect(wrapper.find('.custom-view-disclaimer').exists()).toBe(false);
+    expect(wrapper.get('.custom-view strong').text()).toBe('Custom view with user-derived data');
+    expect((wrapper.get('[data-layer-id="s"] input').element as HTMLInputElement).checked).toBe(false);
+    await wrapper.get('[data-layer-id="s"] input').setValue(true);
+    expect(wrapper.emitted('update:layers')?.[0]?.[0]).toEqual(definitions.map(layer => layer.id === 's' ? { id: 's', compute: { kind: 'sum', input: 'a' } } : layer));
+    await wrapper.setProps({ layers: definitions.slice(0, 2) });
+    expect(wrapper.find('.custom-view').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+it('excludes descendants and prevents edits that invalidate downstream input types', async () => {
+  const wrapper = mount(LayerInfoPanel, { props: {
+    row: { id: 'm', raster: true, geometry: false, layers: [layers[3]!] }, title: 'Mask', layers, inputs, details,
+    labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer,
+  } });
+  try {
+    await wrapper.findAll('[role="combobox"]')[0]!.trigger('click');
+    expect(wrapper.findAll('[role="option"]').map(option => option.attributes('data-value'))).toEqual(['a', 'b']);
+    await wrapper.findAll('select')[0]!.setValue('sum');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Invalid inputs');
+    expect(wrapper.get('.save-computation').attributes('disabled')).toBeDefined();
+    await wrapper.get('form').trigger('submit');
+    expect(wrapper.emitted('save')).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});
+
+it('wires feature rights and local catalog navigation into the viewer without assuming a license', async () => {
+  setup();
+  const feature = new DataFeature(new STACFeature({ id: 'rights', sourceHref: 'https://data.example/item.json', properties: { 'sci:citation': 'Authors.' }, assets: {} }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  const wrapper = mount(MapDataViewer, { props: { source, features: [{ id: 'f', href: feature.href, feature, catalogHref: '/catalog/?node=rights' }],
+    layers: [{ id: 'a', featureId: 'f', variable: 'Flux' }] }, global: { stubs: { CatalogMap: true } } });
+  try {
+    await flushPromises();
+    await wrapper.get('.layer-info').trigger('click');
+    const panel = wrapper.get('.layer-info-panel');
+    expect(panel.text()).toContain('Authors.');
+    expect(panel.text()).toContain('No license was supplied.');
+    expect(panel.findAll('a').map(link => link.attributes('href'))).toContain(new URL('/catalog/?node=rights', window.location.href).href);
+  } finally { wrapper.unmount(); }
+});

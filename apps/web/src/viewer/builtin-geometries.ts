@@ -8,6 +8,7 @@ const finlandAdministrativeTitle = { en: 'Finland (administrative area)', fi: 'S
 export function registerBuiltinGeometries() {
   registerBuiltinGeometry('finland_administrative', {
     title: finlandAdministrativeTitle[locale],
+    href: new URL(assetHref('country-borders.geojson'), window.location.href).href,
     async load() {
       const response = await fetch(assetHref('country-borders.geojson'));
       if (!response.ok) throw new Error(`HTTP ${response.status} loading Finland administrative area`);

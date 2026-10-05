@@ -3,15 +3,75 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 
 export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
 /** A variable of a feature, shown as a chart series or a raster. */
-export interface DataLayer { id: string; featureId: string; variable: string }
+export interface LayerState { id: string; hidden?: boolean }
+export interface DataLayer extends LayerState { featureId: string; variable: string }
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
-export interface GeometryLayer { id: string; geometry: string; name?: string }
-export type ViewerLayer = DataLayer | GeometryLayer;
+export interface GeometryLayer extends LayerState { geometry: string; name?: string }
+export type ComputeOperation = { kind: 'mask'; input: string; geometry: string } | { kind: 'multiply'; left: string; right: string } | { kind: 'sum'; input: string };
+export interface ComputeLayer extends LayerState { compute: ComputeOperation; name?: string; unit?: string }
+export interface ComputeInputOption { id: string; title: string; kind?: 'raster' | 'geometry' | 'series'; computed?: boolean }
+export function validComputeSelection(operation: ComputeOperation, inputs: readonly ComputeInputOption[]): boolean {
+  return computeInputs(operation).every((id, index) => inputs.some(input => input.id === id
+    && input.kind === (operation.kind === 'mask' && index === 1 ? 'geometry' : 'raster')));
+}
+export type ViewerLayer = DataLayer | GeometryLayer | ComputeLayer;
+export function isComputeLayer(layer: ViewerLayer): layer is ComputeLayer { return 'compute' in layer; }
+export function computeInputs(operation: ComputeOperation): string[] {
+  return operation.kind === 'multiply' ? [operation.left, operation.right] : operation.kind === 'mask' ? [operation.input, operation.geometry] : [operation.input];
+}
+/** Masks and spatial sums retain the input quantity; products name both quantities. */
+export function layerVariableName(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): string {
+  if (isDataLayer(layer)) return layer.variable;
+  if (!isComputeLayer(layer) || visited.has(layer.id)) return '';
+  const next = new Set(visited).add(layer.id);
+  const name = (id: string) => {
+    const input = layers.find(candidate => candidate.id === id);
+    return input ? layerVariableName(input, layers, next) : '';
+  };
+  return layer.compute.kind === 'multiply' ? [name(layer.compute.left), name(layer.compute.right)].filter(Boolean).join(' * ') : name(layer.compute.input);
+}
+
+/** A geometry mask changes coverage, not the quantity or its color scale. */
+export function rasterScaleId(id: string, layers: readonly ViewerLayer[]): string {
+  const visited = new Set<string>();
+  while (!visited.has(id)) {
+    visited.add(id);
+    const layer = layers.find(candidate => candidate.id === id);
+    if (!layer || !isComputeLayer(layer) || layer.compute.kind !== 'mask' || layer.unit !== undefined) break;
+    id = layer.compute.input;
+  }
+  return id;
+}
+/** Validates the complete DAG, including currently hidden nodes. */
+export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
+  const nodes = new Map(layers.map(layer => [layer.id, layer]));
+  if (nodes.size !== layers.length) throw new Error('Duplicate layer IDs');
+  const visiting = new Set<string>(), visited = new Set<string>();
+  const visit = (id: string): 'geometry' | 'raster' | 'series' => {
+    const layer = nodes.get(id);
+    if (!layer) throw new Error(`Unknown computation input: ${id}`);
+    if (visiting.has(id)) throw new Error(`Computation cycle at ${id}`);
+    const kind = isGeometryLayer(layer) ? 'geometry' : isComputeLayer(layer) && layer.compute.kind === 'sum' ? 'series' : 'raster';
+    if (visited.has(id)) return kind;
+    visiting.add(id);
+    if (isComputeLayer(layer)) {
+      const operation = layer.compute;
+      if (!['mask', 'multiply', 'sum'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
+      const inputs = computeInputs(operation).map(visit);
+      if (inputs[0] !== 'raster' || (operation.kind === 'mask' && inputs[1] !== 'geometry') || (operation.kind === 'multiply' && inputs[1] !== 'raster')) {
+        throw new Error(`Invalid inputs for ${operation.kind} layer ${id}`);
+      }
+    }
+    visiting.delete(id); visited.add(id);
+    return kind;
+  };
+  layers.forEach(layer => visit(layer.id));
+}
 export function isGeometryLayer(layer: ViewerLayer): layer is GeometryLayer {
   return typeof (layer as Partial<GeometryLayer>).geometry === 'string';
 }
 export function isDataLayer(layer: ViewerLayer): layer is DataLayer {
-  return !isGeometryLayer(layer);
+  return 'featureId' in layer;
 }
 export interface ChartLayer extends DataLayer {
   definition: ChunkVariable;
@@ -45,6 +105,7 @@ export function groupLayerRows(layers: readonly ViewerLayer[], rasterIds: Readon
   const rows: LayerRow[] = [];
   for (const layer of layers) {
     if (isGeometryLayer(layer)) { rows.push({ id: layer.id, raster: false, geometry: true, layers: [layer] }); continue; }
+    if (isComputeLayer(layer)) { rows.push({ id: layer.id, raster: layer.compute.kind !== 'sum', geometry: false, layers: [layer] }); continue; }
     const raster = rasterIds.has(layer.id);
     const row = raster ? undefined : rows.find(candidate => !candidate.raster && !candidate.geometry && candidate.featureId === layer.featureId);
     if (row) row.layers.push(layer);

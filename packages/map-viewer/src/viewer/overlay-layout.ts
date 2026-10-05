@@ -10,6 +10,8 @@ export interface OverlayItem extends OverlayPlacement {
   id: string;
   label: string;
   kind?: 'control' | 'chart';
+  /** Participates in layout without a drag handle or user-controlled placement. */
+  fixed?: boolean;
   grow?: boolean;
   minWidth?: string;
   maxWidth?: string;

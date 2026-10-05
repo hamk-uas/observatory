@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 import { resolveViewerHref } from '../viewer/asset-href';
 import MapDataViewer from '@observatory/map-viewer/MapDataViewer.vue';
 import { featureSource } from '@observatory/map-viewer/viewer/feature-source';
-import { isDataLayer, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { isComputeLayer, isDataLayer, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
@@ -49,33 +49,60 @@ const localized = {
     aggregation: defaultViewerLabels.aggregation,
     addLayer: { ...defaultViewerLabels.addLayer, catalog: 'Open HIKET data catalog' } },
   fi: { source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', from: 'Alkaen', through: 'Asti', invalidDate: 'Anna kelvollinen päivämäärä.',
+    customView: { title: 'Oma näkymä käyttäjän johtamalla datalla', info: 'Tietoa omasta näkymästä', disclaimer: 'Näkymän tulokset eivät ole julkaistuja datatuotteita, vaan käyttäjän määrittelemien laskentojen tuloksia. Palvelu ei hyväksy eikä vahvista laskentoja tai niiden tuloksia. Lähteiden lisenssit ja rajoitukset ovat edelleen voimassa; näkymä ei anna lupaa julkaista tai jakaa johdettua dataa. Tarkista lähdedata, yksiköt, menetelmät ja oikeudet ennen tulosten käyttöä tai jakamista.' },
     aggregation: { title: 'Aika-aggregointi', native: 'Alkuperäinen', previous: 'Edellinen aggregointitaso', next: 'Seuraava aggregointitaso', mean: 'Keskiarvo',
       hint: 'Ladattujen havaintojen keskiarvo; vajaat aikavälit käyttävät saatavilla olevia tietoja. Määrät ja ajallinen kattavuus näkyvät osoittamalla tai lataamalla.' },
     addLayer: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa HIKET-datakatalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
-      builtins: 'Valmiit tasot', compute: 'Laske tasoista', computeInputs: 'Lähtötasot', computePending: 'Laskenta olemassa olevista tasoista on tulossa.', computeName: 'Laskettu taso', name: 'Tason nimi', add: 'Lisää' } },
+      builtins: 'Valmiit tasot', compute: 'Laske tasoista', computeInputs: 'Lähtötasot', computePending: 'Vain yhtenevät ruudukot. Maski käyttää solujen keskipisteitä. Summa poistaa x/y-ulottuvuudet, ohittaa puuttuvat arvot ja säilyttää ajan. Ei pinta-alapainotusta.',
+      operation: 'Laskutoimitus', mask: 'Geometriamaski', multiply: 'Alkioittainen kertolasku', sum: 'Spatiaalinen reduktio (summa)',
+      rasterInput: 'Rasteritaso', secondInput: 'Toinen rasteritaso', geometryInput: 'Geometriataso', dependency: 'Poista ensin tästä riippuvat laskentatasot.',
+      computeName: 'Laskettu taso', name: 'Tason nimi', add: 'Lisää' } },
   sv: { source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', from: 'Från', through: 'Till', invalidDate: 'Ange ett giltigt datum.',
+    customView: { title: 'Anpassad vy med användarhärledda data', info: 'Om denna anpassade vy', disclaimer: 'Resultaten i denna vy är inte publicerade dataprodukter utan resultat av användardefinierade beräkningar. Beräkningarna och resultaten är inte godkända eller validerade av tjänsten. Källornas licenser och begränsningar gäller fortfarande; vyn ger inte tillstånd att publicera eller distribuera härledda data. Kontrollera källdata, enheter, metoder och rättigheter innan resultaten används eller delas.' },
     aggregation: { title: 'Tidsaggregering', native: 'Ursprunglig', previous: 'Föregående aggregeringsnivå', next: 'Nästa aggregeringsnivå', mean: 'Medelvärde',
       hint: 'Medelvärde av inlästa observationer; ofullständiga intervall använder tillgängliga data. Antal och tidstäckning visas vid hovring eller nedladdning.' },
     addLayer: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna HIKETs datakatalog', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
-      builtins: 'Inbyggda lager', compute: 'Beräkna från lager', computeInputs: 'Indatalager', computePending: 'Beräkningar på befintliga lager kommer snart.', computeName: 'Beräknat lager', name: 'Lagrets namn', add: 'Lägg till' } },
+      builtins: 'Inbyggda lager', compute: 'Beräkna från lager', computeInputs: 'Indatalager', computePending: 'Endast matchande rutnät. Masken använder cellernas mittpunkter. Summan tar bort x/y, hoppar över saknade värden och behåller tid. Ingen areaviktning.',
+      operation: 'Operation', mask: 'Geometrimask', multiply: 'Elementvis multiplikation', sum: 'Rumslig reduktion (summa)',
+      rasterInput: 'Rasterlager', secondInput: 'Andra rasterlagret', geometryInput: 'Geometrilager', dependency: 'Ta bort beroende beräkningslager först.',
+      computeName: 'Beräknat lager', name: 'Lagrets namn', add: 'Lägg till' } },
 };
-const labels = { ...localized[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
+const layerInfo = {
+  en: defaultViewerLabels.layerInfo,
+  fi: { open: 'Tason tiedot', title: 'Tason tiedot', sources: 'Alkuperäiset lähteet ja oikeudet',
+    moreRights: 'Lisää oikeustietoja', unit: 'Yksikön korvaus', automaticUnit: 'Automaattinen', unitHint: 'Muuttaa vain yksikkötietoa; lukuarvoja ei muunneta. Jätä tyhjäksi, jos yksikkö lasketaan automaattisesti.',
+    metadataHint: 'Lähteiden ilmoittamat tiedot, ei yhdistetty lisenssi tai käyttölupa.', missing: 'Oikeustietoja ei ole ilmoitettu.', noLicense: 'Lisenssiä ei ole ilmoitettu.',
+    catalog: 'Näytä STAC-katalogissa', document: 'Lähdedokumentti', computation: 'Laskenta', save: 'Ota muutokset käyttöön', close: 'Sulje', loading: 'Ladataan lähteen tietoja...', invalid: 'Valitse kelvolliset lähtötasot.' },
+  sv: { open: 'Lagerinformation', title: 'Lagerinformation', sources: 'Ursprungliga källor och rättigheter',
+    moreRights: 'Fler rättighetsuppgifter', unit: 'Ersätt enhet', automaticUnit: 'Automatisk', unitHint: 'Ändrar endast enhetsmetadata; numeriska värden konverteras inte. Lämna tomt för automatisk beräkning.',
+    metadataHint: 'Uppgifter från varje källa, inte en gemensam licens eller ett tillstånd att återanvända.', missing: 'Inga rättighetsuppgifter har angetts.', noLicense: 'Ingen licens har angetts.',
+    catalog: 'Visa i STAC-katalogen', document: 'Källdokument', computation: 'Beräkning', save: 'Tillämpa ändringar', close: 'Stäng', loading: 'Läser källinformation...', invalid: 'Välj giltiga indatalager.' },
+};
+const labels = { ...localized[locale], layerInfo: layerInfo[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints, back: messages.browser.title,
   resize: messages.resizeMap, attribution: messages.overlay.attribution, overlay: messages.overlay };
 const resolveHref = resolveViewerHref;
 function choose(layers: ViewerLayer[]) {
   if (!active.value) return;
   const used = new Set([...parsed.value.features, ...parsed.value.layers].map(entry => entry.id));
+  const aliases = new Map<string, string>();
+  for (const layer of layers) {
+    const id = parsed.value.layers.some(existing => existing.id === layer.id) ? layer.id : nextViewerAlias(used);
+    used.add(id); aliases.set(layer.id, id);
+  }
   const next = layers.map(layer => {
-    if (parsed.value.layers.some(existing => existing.id === layer.id)) return layer;
-    const id = nextViewerAlias(used);
-    used.add(id);
-    return { ...layer, id };
+    const id = aliases.get(layer.id)!;
+    if (!isComputeLayer(layer)) return { ...layer, id };
+    const input = (value: string) => aliases.get(value) ?? value;
+    const op = layer.compute;
+    return { ...layer, id, compute: op.kind === 'multiply' ? { ...op, left: input(op.left), right: input(op.right) }
+      : op.kind === 'mask' ? { ...op, input: input(op.input), geometry: input(op.geometry) } : { ...op, input: input(op.input) } };
   });
-  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog'].includes(key)));
+  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'hidden', 'units'].includes(key)));
   const referenced = new Set(next.filter(isDataLayer).map(layer => layer.featureId));
   const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
-  void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next }) } });
+  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next }) } }); }
+  catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function back(featureId?: string) {
   const feature = parsed.value.features.find(feature => feature.id === featureId) ?? parsed.value.features[0];

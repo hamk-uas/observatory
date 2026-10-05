@@ -1,6 +1,6 @@
 import type { CSVCubePlan, CSVDocument, CSVSampling } from '@observatory/data/csv';
 import type { TimeRange } from '../time-range';
-import type { ComputationProgress } from '@observatory/data/computation';
+import type { ComputationProgress, TemporalSeries } from '@observatory/data/computation';
 
 /** Everything the series thread needs to build a lazy jax-js cube for one feature. */
 export interface SeriesSourceSpec {
@@ -41,6 +41,7 @@ export interface ProbeLayer { id: string; value: number | null; quality: Record<
 export interface ProbeResult { time?: number; layers: ProbeLayer[] }
 
 export type SeriesRequest =
+  | { type: 'computed'; source: string; variable: string; series?: TemporalSeries; reset?: boolean; pending: boolean }
   | { type: 'open'; source: string; spec: SeriesSourceSpec }
   | { type: 'close'; source: string }
   | { type: 'load'; source: string; generation: number; variables: string[]; range: TimeRange }

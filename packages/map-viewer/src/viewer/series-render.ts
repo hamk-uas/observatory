@@ -4,7 +4,7 @@ import { createNumberFormatter } from '../number-format';
 import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
-export interface SeriesSegment { time: Float64Array; values: ArrayLike<number>; bounds?: TimeBounds; integration?: 'instantaneous'; timezoneOffsetMinutes?: number }
+export interface SeriesSegment { time: Float64Array; nominalValues?: Float64Array; values: ArrayLike<number>; bounds?: TimeBounds; integration?: 'instantaneous'; timezoneOffsetMinutes?: number }
 export interface RenderLayer { id: string; color: string; scale: string; segments: readonly SeriesSegment[]; annual?: boolean }
 export interface ScaleDomain { key: string; min: number; max: number; step: number }
 
@@ -260,7 +260,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
           const x = Math.max(area.left, area.left + (bounds.start[index]! - range[0]) * kx);
           const edge = Math.min(right, area.left + (bounds.end[index]! - range[0]) * kx);
           const y = bottom - (value - scale.min) * ky;
-          const column = { layer: layer.id, time: time[index]!, value, x, y: Math.min(zero, y), width: edge - x, height: Math.max(1, Math.abs(y - zero)),
+          const column = { layer: layer.id, time: segment.nominalValues?.[index] ?? time[index]!, value, x, y: Math.min(zero, y), width: edge - x, height: Math.max(1, Math.abs(y - zero)),
             interval: [bounds.start[index]!, bounds.end[index]!] as const };
           columns.push(column);
           bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(layer.color)}" fill-opacity="${1 / Math.max(1, layers.filter(candidate => candidate.segments.some(part => part.bounds)).length)}"/>`);

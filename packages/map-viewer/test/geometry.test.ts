@@ -119,7 +119,7 @@ it('opens an empty viewer with Layers expanded and adds a named builtin on top t
     expect((name.element as HTMLInputElement).value).toBe('Panel area');
     await panel.findAll('.option').find(label => label.text() === 'Compute from layers')!.get('input').setValue(true);
     expect((name.element as HTMLInputElement).value).toBe('Computed layer');
-    expect(panel.get('.pending').text()).toContain('coming soon');
+    expect(panel.get('.pending').text()).toContain('remove x/y');
     expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
     await option.get('input').setValue(true);
     expect((name.element as HTMLInputElement).value).toBe('Panel area');

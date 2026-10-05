@@ -27,11 +27,14 @@ function escape(event: KeyboardEvent) {
   <section class="map-selector map-control" :class="{ 'is-expanded': expanded, 'is-floating': floating, 'has-floating-content': floating && expanded }" @keydown.esc.capture="escape">
     <BlurHalo :source="body" />
     <div ref="body" class="selector-body">
-      <button ref="toggle" type="button" class="selector-toggle" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">
+      <div class="selector-heading">
+        <button ref="toggle" type="button" class="selector-toggle" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">
         <span class="selector-caption">{{ label }}</span>
         <span v-if="!expanded || floating" class="selector-value">{{ value }}</span>
         <ChevronRight class="selector-chevron" :class="{ expanded }" :size="20" aria-hidden="true" />
-      </button>
+        </button>
+        <slot name="actions" />
+      </div>
       <div v-show="expanded" :id="contentId" class="selector-content">
         <slot />
       </div>
@@ -42,6 +45,8 @@ function escape(event: KeyboardEvent) {
 <style scoped>
 .map-selector { position: relative; min-width: 0; }
 .selector-body { position: relative; }
+.selector-heading { display: flex; align-items: center; gap: 0.75rem; }
+.selector-heading .selector-toggle { flex: 1; }
 .selector-toggle { display: grid; grid-template-columns: minmax(0, 1fr) 20px; column-gap: 0.35rem; min-height: 3rem; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .selector-caption { font-size: 0.75rem; font-weight: 600; }
 .selector-value { grid-column: 1; font-size: 0.875rem; font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }

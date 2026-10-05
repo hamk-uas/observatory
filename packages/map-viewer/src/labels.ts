@@ -10,6 +10,14 @@ export interface AddLayerLabels {
   compute: string;
   computeInputs: string;
   computePending: string;
+  operation: string;
+  mask: string;
+  multiply: string;
+  sum: string;
+  rasterInput: string;
+  secondInput: string;
+  geometryInput: string;
+  dependency: string;
   computeName: string;
   name: string;
   add: string;
@@ -24,12 +32,28 @@ export interface ChartAggregationLabels {
   hint: string;
 }
 
+export interface LayerInfoLabels {
+  open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
+  catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
+  moreRights: string; unit: string; automaticUnit: string; unitHint: string;
+}
+export const defaultLayerInfoLabels: LayerInfoLabels = {
+  open: 'Layer information', title: 'Layer information', sources: 'Original sources and rights',
+  metadataHint: 'Declarations supplied by each source, not a combined license or permission to reuse.',
+  missing: 'No rights metadata was supplied.', noLicense: 'No license was supplied.',
+  catalog: 'View in STAC catalog', document: 'Source document', computation: 'Computation',
+  save: 'Apply changes', close: 'Close', loading: 'Loading source metadata...', invalid: 'Select valid input layers.',
+  moreRights: 'More rights details', unit: 'Unit override', automaticUnit: 'Automatic',
+  unitHint: 'Changes unit metadata only; numerical values are not converted. Leave blank to calculate automatically.',
+};
+
 export const defaultChartAggregationLabels: ChartAggregationLabels = {
   title: 'Time aggregation', native: 'Native', previous: 'Previous aggregation level', next: 'Next aggregation level',
   mean: 'Mean', hint: 'Mean of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
 };
 
 export interface ViewerLabels {
+  customView: { title: string; info: string; disclaimer: string };
   aggregation: ChartAggregationLabels;
   time: string;
   source: string;
@@ -37,6 +61,7 @@ export interface ViewerLabels {
   layers: string;
   removeLayer: string;
   addLayer: AddLayerLabels;
+  layerInfo: LayerInfoLabels;
   readMore: string;
   readLess: string;
   from: string;
@@ -52,13 +77,17 @@ export interface ViewerLabels {
 }
 
 export const defaultViewerLabels: ViewerLabels = {
+  customView: { title: 'Custom view with user-derived data', info: 'About this custom view', disclaimer: 'The results in this view are not published data products: they result from user-supplied computations. The computations and results are not endorsed or validated by this service. Source licenses and restrictions still apply; this view does not grant permission to publish or redistribute derived data. Check the source data, units, methods and rights before using or sharing results.' },
+  layerInfo: defaultLayerInfoLabels,
   aggregation: defaultChartAggregationLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
   layers: 'Layers', removeLayer: 'Remove layer',
   addLayer: {
     open: 'Add layer', title: 'Add layer', close: 'Close', catalog: 'Open STAC Catalog',
     catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Builtin layers',
-    compute: 'Compute from layers', computeInputs: 'Input layers', computePending: 'Computations on existing layers are coming soon.',
+    compute: 'Compute from layers', computeInputs: 'Input layers', computePending: 'Native matching grids only. Masks sample polygon cell centres; spatial sums remove x/y, skip missing cells and retain time. No area weighting.',
+    operation: 'Operation', mask: 'Binary geometry mask', multiply: 'Elementwise multiplication', sum: 'Spatial reduction (sum)',
+    rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input', dependency: 'Remove dependent compute layers first.',
     computeName: 'Computed layer', name: 'Layer name', add: 'Add',
   },
   from: 'From', through: 'Through', invalidDate: 'Enter a valid date.', retry: 'Try again', loading: 'Loading...',

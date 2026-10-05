@@ -67,7 +67,7 @@ it('expands like other map controls, retaining row reordering, removal and Escap
     await wrapper.get('[data-layer-id="b"]').trigger('keydown', { key: 'ArrowDown' });
     expect(wrapper.emitted('update:layers')?.[0]?.[0]).toEqual([layers[1], layers[0]]);
     expect(wrapper.get('[data-layer-id="b"]').attributes()).toHaveProperty('data-overlay-drag-ignore');
-    await wrapper.get('[data-layer-id="d"] button').trigger('click');
+    await wrapper.get('[data-layer-id="d"] .remove-layer').trigger('click');
     expect(wrapper.emitted('update:layers')?.[1]?.[0]).toEqual([layers[0]]);
     await wrapper.get('[data-layer-id="b"]').trigger('keydown', { key: 'Escape' });
     expect(toggle.attributes('aria-expanded')).toBe('false');
@@ -147,7 +147,7 @@ it('groups tabular layers of a feature into one row and keeps raster layers sepa
     expect([checkbox.checked, checkbox.indeterminate]).toEqual([false, true]);
     await wrapper.get('[data-layer-id="a1"] input[type="checkbox"]').setValue(true);
     expect(wrapper.emitted('update:hidden')?.[0]?.[0]).toEqual([]);
-    await wrapper.get('[data-layer-id="a1"] button').trigger('click');
+    await wrapper.get('[data-layer-id="a1"] .remove-layer').trigger('click');
     expect((wrapper.emitted('update:layers')?.[0]?.[0] as ChartLayer[]).map(layer => layer.id)).toEqual(['r1', 'b1', 'r2']);
   } finally { wrapper.unmount(); }
 });
@@ -166,7 +166,7 @@ it('summarizes sampling blockers without expanding Layers or repeating diagnosti
     expect(wrapper.get('.source-notice').text()).not.toContain('Annual CSV sampling inferred');
     expect(wrapper.get('.source-notice').findAll('p')).toHaveLength(1);
     expect(wrapper.get('.source-notice a').attributes('href')).toBe('/catalog/?node=annual');
-    expect(wrapper.find('.viewer-workspace > .viewer-notices').exists()).toBe(true);
+    expect(wrapper.find('.viewer-workspace > .map-messages > .viewer-notices').exists()).toBe(true);
     expect(wrapper.get('.viewer-notices').classes()).toContain('map-control-surface');
     expect(wrapper.getComponent({ name: 'MapOverlayLayout' }).props('items').map((item: { id: string }) => item.id)).not.toContain('notices');
     expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('false');

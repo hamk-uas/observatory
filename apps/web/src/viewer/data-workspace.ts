@@ -26,7 +26,7 @@ export function createDataWorkspace() {
     }
     // The first layers in the URL are topmost, so new ones go in front.
     const layers = [...added, ...current.layers];
-    const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key)));
+    const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['hidden', 'units'].includes(key)));
     viewer.value = { ...extra, ...serializeLayerQuery({ features, layers }) };
   }
   return { catalog, viewer, selection, add, tabs, peerConnected };

@@ -1,0 +1,437 @@
+import { expect, it, vi } from 'vitest';
+import { createTimeAxis } from '@observatory/data/temporal';
+import { SpatialComputation, assertMatchingGrids } from '../src/viewer/spatial-computation';
+import { registerBuiltinGeometry } from '../src/viewer/geometry';
+import { validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
+import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
+import { createRasterProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { SeriesEngine } from '../src/viewer/series-engine';
+import type { SeriesResponse } from '../src/viewer/series-protocol';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { effectScope, ref } from 'vue';
+import { DataFeature, STACFeature } from '@observatory/data';
+import { createFeatureSource } from '../src/viewer/feature-source';
+import { useLayerViewer } from '../src/viewer/useLayerViewer';
+import { transform } from 'ol/proj';
+import { createDataArray, multiplyArrays, sumSpatial } from '@observatory/data/ndarray';
+import { mount } from '@vue/test-utils';
+import MapDataViewer from '../src/MapDataViewer.vue';
+import RasterLegend from '../src/components/RasterLegend.vue';
+
+function fixture(chunks = [2, 2, 2], values = Array.from({ length: 36 }, (_, i) => i + 1)) {
+  const timeAxis = createTimeAxis([10, 20, 30], { bounds: { start: Float64Array.from([5, 15, 25]), end: Float64Array.from([15, 25, 35]) } });
+  const variable = { name: 'v', dims: ['time', 'lat', 'lon'], shape: [3, 3, 4], chunks, nativeChunks: true, attrs: { units: 'mol', scale_factor: 2 } };
+  const info = { variables: [variable], coords: [
+    { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+    { name: 'lat', dim: 'lat', values: Float64Array.from([60, 61, 62]), attrs: { units: 'degrees_N' } },
+    { name: 'lon', dim: 'lon', values: Float64Array.from([24, 25, 26, 27]), attrs: { units: 'degrees_E' } },
+  ] };
+  const client = { open: vi.fn(async () => info), dispose: vi.fn(), chunk: vi.fn(async (_href: string, _name: string, indices: number[]) => {
+    const origin = indices.map((index, axis) => index * chunks[axis]!);
+    const shape = chunks.map((size, axis) => Math.min(size, variable.shape[axis]! - origin[axis]!));
+    const result: number[] = [];
+    for (let t = 0; t < shape[0]!; t++) for (let y = 0; y < shape[1]!; y++) for (let x = 0; x < shape[2]!; x++) {
+      result.push(values[(t + origin[0]!) * 12 + (y + origin[1]!) * 4 + x + origin[2]!]!);
+    }
+    return { values: Float64Array.from(result), shape, origin };
+  }) };
+  const asset = { key: 'data', href: 'https://example.org/data.nc', start: 5, end: 35, metadata: {}, timeAxis, times: [10, 20, 30] };
+  const frame: NetCDFFrame = { asset, info, variable, axes: { x: 2, y: 1, time: 0 }, times: [10, 20, 30], timeAxis, timeIndex: 0, selection: 'data::v', client };
+  const variables = [{ name: 'data::v', metadata: { 'viewer:time-dependent': true } }];
+  const source: NetCDFSource = { groups: [{ id: 'data', label: 'Data', assets: [asset], variables }], variables, client,
+    open: client.open, rewrittenAssets: {}, rewrites: [], compatibility: false, resolveSelection: value => value,
+    frame: async (_selection, instant) => ({ ...frame, timeIndex: Math.max(0, frame.times.findIndex(time => time >= instant)) }) };
+  return { frame, source, client, values };
+}
+const layers: ViewerLayer[] = [
+  { id: 'a', featureId: 'f', variable: 'data::v' }, { id: 'b', featureId: 'f', variable: 'data::v' },
+  { id: 'g', geometry: 'builtin(compute_test)' },
+  { id: 'm', compute: { kind: 'mask', input: 'a', geometry: 'g' } },
+  { id: 'p', compute: { kind: 'multiply', left: 'm', right: 'b' } },
+  { id: 's', compute: { kind: 'sum', input: 'p' } },
+];
+function runtime(left = fixture(), right = left, maxBytes?: number) {
+  registerBuiltinGeometry('compute_test', { load: () => ({ type: 'Polygon', coordinates: [
+    [[23.5, 59.5], [26.5, 59.5], [26.5, 62.5], [23.5, 62.5], [23.5, 59.5]],
+    [[24.5, 60.5], [25.5, 60.5], [25.5, 61.5], [24.5, 61.5], [24.5, 60.5]],
+  ] }) });
+  return new SpatialComputation(layers, new Map([
+    ['a', { source: left.source, variable: 'data::v', sourceTitle: 'Left' }],
+    ['b', { source: right.source, variable: 'data::v', sourceTitle: 'Right' }],
+  ]), maxBytes);
+}
+async function collect(graph: SpatialComputation, range: readonly [number, number] = [5, 35], signal = new AbortController().signal) {
+  const parts = [];
+  for await (const part of graph.series('s', range, signal)) parts.push(part);
+  return parts;
+}
+
+it('the JAX reduction removes spatial dimensions in any axis order and sums float32 inputs in float64', async () => {
+  const input = await createDataArray({ name: 'v', dims: ['y', 'time', 'x'], shape: [2, 2, 2],
+    values: Float32Array.from([1e8, 1, NaN, NaN, -1e8, 2, NaN, NaN]),
+    coords: [{ name: 'time', dim: 'time', values: Float64Array.from([10, 20]), attrs: {} }] });
+  const result = await sumSpatial(input, [0, 2]);
+  try {
+    expect(result.dims).toEqual(['time']);
+    expect(result.shape).toEqual([2]);
+    expect(result.dtype).toBe('float64');
+    expect([...result.coords.get('time')!.values]).toEqual([10, 20]);
+    expect([...await result.toTypedArray()]).toEqual([3, NaN]);
+    const squared = await multiplyArrays(input, input);
+    try { expect((await input.toTypedArray())[0]).toBe(1e8); } finally { squared.dispose(); }
+    await expect(sumSpatial(input, [-1])).rejects.toThrow('Invalid');
+  } finally { result.dispose(); input.dispose(); }
+});
+
+it('plans without reading data; samples polygon centres and holes; shares demanded chunks and preserves source values', async () => {
+  const source = fixture();
+  const graph = runtime(source);
+  try {
+    const frame = await graph.frame('m', 10);
+    expect(source.client.chunk).not.toHaveBeenCalled();
+    expect(frame.footprint).toEqual([23.5, 59.5, 26.5, 62.5]);
+    expect((await graph.frame('p', 10)).footprint).toEqual(frame.footprint);
+    const chunk = await frame.client.chunk(frame.asset.href, 'm', [0, 0, 0]);
+    expect([...chunk.values]).toEqual([1, 2, 5, NaN, 13, 14, 17, NaN]);
+    await frame.client.chunk(frame.asset.href, 'm', [0, 0, 0]);
+    expect(source.client.chunk).toHaveBeenCalledTimes(1);
+    expect(source.values[5]).toBe(6);
+    expect(await createRasterProbe(frame)([27, 60])).toBeUndefined();
+    expect(frame.info.overviews).toBeUndefined();
+    expect(frame.variable.attrs.scale_factor).toBeUndefined();
+    expect(rasterVariableLabel(frame)).toBe(rasterVariableLabel(source.frame));
+  } finally { graph.dispose(); }
+});
+
+it('preserves masked variable labels and propagates unit overrides without converting values', async () => {
+  const data = fixture();
+  Object.assign(data.frame.variable.attrs, { units: 'mol m-2', long_name: 'Net CO2 flux' });
+  runtime(data).dispose();
+  const definitions: ViewerLayer[] = layers.map(layer => layer.id === 'm' ? { ...layer, name: 'JSBACH-HIMMELI Finland', unit: 'kg / s' }
+    : layer.id === 's' ? { ...layer, unit: 'kg / mol' } : layer);
+  const graph = new SpatialComputation(definitions, new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'JSBACH-HIMMELI' }])));
+  try {
+    const masked = await graph.frame('m', 10);
+    expect(rasterVariableLabel(masked)).toBe('Net CO2 flux');
+    expect(masked.variable.attrs.units).toBe('kg s^-1');
+    expect(await createRasterProbe(masked)([25, 60])).toBe(2);
+    const product = await graph.frame('p', 10);
+    expect(product.variable.attrs.units).toBe('kg s^-1 mol m^-2');
+    expect(await createRasterProbe(product)([25, 60])).toBe(4);
+    const reduced = await collect(graph);
+    expect(reduced.every(part => part.attrs.units === 'kg mol^-1')).toBe(true);
+    expect([...reduced[0]!.values][0]).toBe([0, 1, 2, 4, 6, 8, 9, 10].reduce((sum, index) => sum + (index + 1) ** 2, 0));
+  } finally { graph.dispose(); }
+});
+
+it('multiplies identical grids with different chunk layouts and reduces x/y while preserving native time bounds and gaps', async () => {
+  const left = fixture(), right = fixture([1, 1, 3]);
+  const graph = runtime(left, right);
+  try {
+    const result = await collect(graph, [16, 24]);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.width).toBe(1);
+    expect([...result[0]!.axis.values]).toEqual([20]);
+    expect([...result[0]!.axis.bounds!.start]).toEqual([15]);
+    const selected = [0, 1, 2, 4, 6, 8, 9, 10];
+    expect([...result[0]!.values]).toEqual([selected.reduce((sum, index) => sum + (13 + index) ** 2, 0)]);
+    expect(left.client.chunk.mock.calls.every(call => call[2][0] === 0)).toBe(true);
+    expect(result[0]!.attrs.cell_methods).toBe('area: sum');
+    expect(result[0]!.attrs.bbox).toEqual([23.5, 59.5, 26.5, 62.5]);
+    const reads = left.client.chunk.mock.calls.length;
+    await collect(graph, [16, 24]);
+    expect(left.client.chunk).toHaveBeenCalledTimes(reads);
+  } finally { graph.dispose(); }
+});
+
+it('keeps an all-missing reduction missing and finite zero totals zero', async () => {
+  const source = fixture([1, 2, 2], [...Array(12).fill(NaN), ...Array(12).fill(0), ...Array(12).fill(2)]);
+  const graph = runtime(source);
+  try {
+    const result = await collect(graph);
+    expect(result.flatMap(part => [...part.values])).toEqual([NaN, 0, 32]);
+  } finally { graph.dispose(); }
+});
+
+it('rejects grid, orientation and time mismatches before any numerical reads', async () => {
+  const left = fixture(), right = fixture();
+  right.frame.info.coords[2]!.values[0] = 23;
+  expect(() => assertMatchingGrids(left.frame, right.frame)).toThrow();
+  right.frame.info.coords[2]!.values.set([27, 26, 25, 24]);
+  expect(() => assertMatchingGrids(left.frame, right.frame)).toThrow('coordinates');
+  right.frame.info.coords[2]!.values.set([24, 25, 26, 27]);
+  right.frame.times = [10, 20, 31];
+  const graph = runtime(left, right);
+  try {
+    await expect(graph.frame('p', 10)).rejects.toThrow('time coordinates');
+    expect(left.client.chunk).not.toHaveBeenCalled();
+  } finally { graph.dispose(); }
+});
+
+it('bounds its completed cache, retries errors and stops scheduling after cancellation', async () => {
+  const source = fixture();
+  const graph = runtime(source, source, 1);
+  try {
+    const frame = await graph.frame('a', 10);
+    source.client.chunk.mockRejectedValueOnce(new Error('offline'));
+    await expect(frame.client.chunk(frame.asset.href, 'v', [0, 0, 0])).rejects.toThrow('offline');
+    await frame.client.chunk(frame.asset.href, 'v', [0, 0, 0]);
+    await frame.client.chunk(frame.asset.href, 'v', [0, 0, 0]);
+    expect(source.client.chunk).toHaveBeenCalledTimes(3);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(collect(graph, [5, 35], controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(source.client.chunk).toHaveBeenCalledTimes(3);
+  } finally { graph.dispose(); }
+});
+
+it('validates missing inputs, cycles, and geometry/series misuse', () => {
+  expect(() => validateLayerGraph(layers)).not.toThrow();
+  expect(() => validateLayerGraph([{ id: 'a', compute: { kind: 'sum', input: 'missing' } }])).toThrow('Unknown');
+  expect(() => validateLayerGraph([{ id: 'a', compute: { kind: 'sum', input: 'a' } }])).toThrow('cycle');
+  expect(() => validateLayerGraph([...layers, { id: 'bad', compute: { kind: 'sum', input: 's' } }])).toThrow('Invalid inputs');
+});
+
+it('samples the built-in Finland geometry on a projected grid', async () => {
+  const source = fixture();
+  const point = transform([25, 62], 'EPSG:4326', 'EPSG:3067');
+  source.frame.info.coords[1]!.values.set([point[1]!, point[1]! + 1000, point[1]! + 2000]);
+  source.frame.info.coords[2]!.values.set([point[0]!, point[0]! + 1000, point[0]! + 2000, point[0]! + 3000]);
+  source.frame.info.projection = 'EPSG:3067';
+  registerBuiltinGeometry('finland_administrative', { load: async () => JSON.parse(await readFile(resolve('..', '..', 'apps', 'web', 'public', 'country-borders.geojson'), 'utf8')) });
+  const graph = new SpatialComputation(layers.map(layer => layer.id === 'g' ? { id: 'g', geometry: 'builtin(finland_administrative)' } : layer),
+    new Map([['a', { source: source.source, variable: 'data::v', sourceTitle: 'Finland' }]]));
+  try {
+    const frame = await graph.frame('m', 10);
+    expect(await createRasterProbe(frame)([25, 62])).toBe(1);
+  } finally { graph.dispose(); }
+});
+
+it('wires hidden inputs to visible computed rasters and reduced charts, with independent visibility and metadata', async () => {
+  const data = fixture();
+  Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 5] });
+  runtime(data).dispose(); // Register the test geometry.
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const hidden = ref(['a', 'b', 'g']);
+  const definitions = ref(layers);
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => definitions.value, href => href, source, () => hidden.value))!;
+    await vi.waitFor(() => expect(viewer.charts.value).toHaveLength(1));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    await vi.waitFor(() => expect(viewer.rasters.value.map(raster => raster.id)).toEqual(['m', 'p']));
+    expect(viewer.colorMaximum.a).toBe(5);
+    expect(viewer.colorMinimum.a).toBe(0);
+    expect(viewer.computationErrors.value).toEqual({});
+    expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe('mol^2');
+    expect(viewer.timeBounds.value).toEqual([5, 35]);
+    expect(viewer.sessions.value).toHaveLength(1);
+    expect(viewer.mapRecords.value.filter(record => ['m', 'p', 's'].includes(record.key)).map(record => record.record)).toEqual(
+      Array(3).fill({ type: 'Feature', geometry: null, bbox: [23.5, 59.5, 26.5, 62.5], properties: {} }));
+    viewer.colorMaximum.a = 10;
+    definitions.value = layers.map(layer => layer.id === 'm' ? { ...layer, name: 'Renamed mask' } : layer);
+    await vi.waitFor(() => expect(viewer.rasters.value[0]!.sourceTitle).toBe('Renamed mask'));
+    expect(viewer.rasters.value[0]!.maximum).toBe(10);
+    const oldHref = viewer.rasters.value[0]!.frame.asset.href;
+    definitions.value = layers.map(layer => layer.id === 'm' ? { id: 'm', compute: { kind: 'multiply', left: 'a', right: 'b' } } : layer);
+    await vi.waitFor(() => expect(viewer.rasters.value[0]!.frame.asset.href).not.toBe(oldHref));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    expect(viewer.colorMaximum.m).toBe(1);
+    expect(viewer.colorMinimum.m).toBeUndefined();
+    expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe('mol^3');
+    expect(await createRasterProbe(viewer.rasters.value[0]!.frame)([25, 61])).toBe(36);
+    expect(viewer.computationErrors.value).toEqual({});
+    hidden.value = ['a', 'b', 'g', 'm', 'p', 's'];
+    await vi.waitFor(() => expect(viewer.charts.value).toEqual([]));
+    expect(viewer.rasters.value).toEqual([]);
+  } finally { scope.stop(); vi.restoreAllMocks(); }
+});
+
+it('shares mask legends and live limits with their source across visibility, nesting and unit edits', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const data = fixture();
+  Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 5] });
+  runtime(data).dispose();
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const definitions: ViewerLayer[] = [
+    ...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 'n', compute: { kind: 'mask', input: 'm', geometry: 'g' } },
+    { id: 'p', compute: { kind: 'multiply', left: 'a', right: 'a' } },
+    { id: 'q', compute: { kind: 'mask', input: 'p', geometry: 'g' } },
+  ];
+  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'f', href: feature.href }], layers: definitions, source },
+    global: { stubs: { CatalogMap: { name: 'CatalogMap', props: ['rasters'], template: '<div />' } } } });
+  const legends = () => wrapper.findAllComponents(RasterLegend);
+  const displayed = () => wrapper.getComponent({ name: 'CatalogMap' }).props('rasters') as RasterDisplay[];
+  try {
+    await vi.waitFor(() => expect(displayed()).toHaveLength(5));
+    expect(legends()).toHaveLength(2);
+    expect(legends().map(legend => legend.props('layerColors')?.length)).toEqual([3, 2]);
+    await legends()[0]!.get('.legend-maximum').setValue('12');
+    await legends()[0]!.get('.legend-minimum').setValue('-2');
+    expect(displayed().filter(raster => ['a', 'm', 'n'].includes(raster.id)).map(raster => [raster.minimum, raster.maximum]))
+      .toEqual([[-2, 12], [-2, 12], [-2, 12]]);
+    expect(displayed().filter(raster => ['p', 'q'].includes(raster.id)).map(raster => raster.maximum)).toEqual([1, 1]);
+
+    await wrapper.setProps({ layers: definitions.map(layer => layer.id === 'a' ? { ...layer, hidden: true } : layer) });
+    await vi.waitFor(() => expect(displayed()).toHaveLength(4));
+    expect(legends()).toHaveLength(2);
+    expect(legends()[0]!.props('raster').maximum).toBe(12);
+    expect(legends()[0]!.props('layerColors')).toHaveLength(2);
+    await legends()[0]!.get('.legend-maximum').setValue('15');
+    await wrapper.setProps({ layers: definitions.map(layer => ['m', 'n'].includes(layer.id) ? { ...layer, hidden: true } : layer) });
+    await vi.waitFor(() => expect(displayed()).toHaveLength(3));
+    expect(legends()[0]!.props('raster').maximum).toBe(15);
+    expect(legends()[0]!.props('layerColors')).toHaveLength(1);
+
+    await wrapper.setProps({ layers: definitions.map(layer => layer.id === 'm' ? { ...layer, unit: 'kg' } : layer) });
+    await vi.waitFor(() => expect(displayed().find(raster => raster.id === 'm')?.frame.variable.attrs.units).toBe('kg'));
+    expect(legends()).toHaveLength(3);
+    expect(legends().map(legend => legend.props('layerColors')?.length)).toEqual([1, 2, 2]);
+    await legends()[1]!.get('.legend-maximum').setValue('20');
+    expect(displayed().filter(raster => ['m', 'n'].includes(raster.id)).map(raster => raster.maximum)).toEqual([20, 20]);
+    expect(displayed().find(raster => raster.id === 'a')!.maximum).toBe(15);
+
+    await wrapper.setProps({ layers: definitions });
+    await vi.waitFor(() => expect(displayed().find(raster => raster.id === 'm')?.frame.variable.attrs.units).toBe('mol'));
+    expect(legends()).toHaveLength(2);
+    expect(displayed().filter(raster => ['a', 'm', 'n'].includes(raster.id)).map(raster => raster.maximum)).toEqual([15, 15, 15]);
+    await wrapper.setProps({ layers: definitions.map(layer => ({ ...layer, hidden: true })) });
+    await vi.waitFor(() => expect(legends()).toHaveLength(0));
+  } finally { wrapper.unmount(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+it('separates original dates from cache identities and invalidates nested frames when mask inputs change', async () => {
+  const data = fixture();
+  const graph = runtime(data);
+  registerBuiltinGeometry('compute_empty', { load: () => ({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }) });
+  const edited = new SpatialComputation(layers.map(layer => layer.id === 'g' ? { id: 'g', geometry: 'builtin(compute_empty)' } : layer),
+    new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'Source' }])));
+  try {
+    const before = await graph.frame('p', 10);
+    const after = await edited.frame('p', 10);
+    expect(before.sourceAssetHref).toBe(data.frame.asset.href);
+    expect(after.sourceAssetHref).toBe(before.sourceAssetHref);
+    expect(after.timeAxis).toEqual(before.timeAxis);
+    expect(after.asset.href).not.toBe(before.asset.href);
+    expect(after.footprint).toBeNull();
+    expect(await createRasterProbe(before)([24, 60])).toBe(1);
+    expect(await createRasterProbe(after)([24, 60])).toBeUndefined();
+  } finally { graph.dispose(); edited.dispose(); }
+});
+
+it('intersects mask cell selections, not just their boxes, and retains metadata boxes for unmasked reductions', async () => {
+  const data = fixture();
+  runtime(data).dispose();
+  registerBuiltinGeometry('hole_only', { load: () => ({ type: 'Polygon', coordinates: [[[24.75, 60.75], [25.25, 60.75], [25.25, 61.25], [24.75, 61.25], [24.75, 60.75]]] }) });
+  const graph = new SpatialComputation([...layers,
+    { id: 'h', geometry: 'builtin(hole_only)' }, { id: 'n', compute: { kind: 'mask', input: 'b', geometry: 'h' } },
+    { id: 'empty', compute: { kind: 'multiply', left: 'm', right: 'n' } },
+    { id: 'raw-sum', compute: { kind: 'sum', input: 'a' } },
+  ], new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'Source', bbox: [20, 55, 30, 70] }])));
+  try {
+    expect((await graph.frame('n', 10)).footprint).toEqual([24.5, 60.5, 25.5, 61.5]);
+    expect((await graph.frame('empty', 10)).footprint).toBeNull();
+    expect(data.client.chunk).not.toHaveBeenCalled();
+    for await (const part of graph.series('raw-sum', [5, 35], new AbortController().signal)) expect(part.attrs.bbox).toEqual([20, 55, 30, 70]);
+  } finally { graph.dispose(); }
+});
+
+it('uses nominal annual reduction dates in chart columns and cursor probes while preserving native times and bounds', async () => {
+  const data = fixture();
+  const times = [2020, 2021, 2022].map(year => Date.UTC(year, 6, 1));
+  const nominal = [2020, 2021, 2022].map(year => Date.UTC(year, 0, 1));
+  const bounds = { start: Float64Array.from(nominal, time => time + 40 * 60000), end: Float64Array.from([2021, 2022, 2023], year => Date.UTC(year, 0, 1) - 20 * 60000) };
+  const axis = createTimeAxis(times, { bounds });
+  data.frame.times = times;
+  data.frame.timeAxis = axis;
+  Object.assign(data.frame.asset, { times, timeAxis: axis, start: nominal[0], end: Date.UTC(2023, 0, 1) });
+  data.source.groups[0]!.id = 'yearly';
+  const graph = runtime(data);
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  try {
+    const parts = await collect(graph, [nominal[0]!, Date.UTC(2023, 0, 1)]);
+    expect(parts.flatMap(part => [...part.axis.values])).toEqual(times);
+    expect(parts.flatMap(part => [...part.axis.nominalValues!])).toEqual(nominal);
+    expect(parts.flatMap(part => [...part.axis.bounds!.start])).toEqual([...bounds.start]);
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: { width: 400, height: 260, range: [nominal[0]!, Date.UTC(2023, 0, 1)], locale: 'en',
+      layers: [{ id: 's', source: 'computed', variable: 'total', title: 'Sum', color: '#123456', scale: 'mol' }], scales: [{ key: 'mol', label: 'mol' }] } });
+    for (const series of parts) engine.handle({ type: 'computed', source: 'computed', variable: 'total', series, pending: false });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.frame.samples === 3)).toBe(true));
+    const frame = messages.findLast(message => message.type === 'frame');
+    if (frame?.type !== 'frame') throw new Error('Missing frame');
+    expect(frame.frame.columns.map(column => column.time)).toEqual(nominal);
+    for (const requested of [nominal[0]!, times[0]!]) {
+      engine.handle({ type: 'probe', id: 1, chart: 'c', time: requested });
+      expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { time: nominal[0], layers: [{ id: 's', value: expect.any(Number) }] } });
+    }
+    engine.handle({ type: 'export', id: 2, chart: 'c' });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining(new Date(times[0]!).toISOString()) });
+  } finally { graph.dispose(); engine.dispose(); }
+});
+
+it.each(['origin', 'instantaneous'] as const)('does not invent January reduction dates for explicit %s semantics', async declaration => {
+  const data = fixture();
+  data.source.groups[0]!.id = 'yearly';
+  data.frame.asset.metadata = { 'cube:dimensions': { time: { type: 'temporal', step: 'P1Y',
+    ...(declaration === 'origin' ? { 'obs:origin': '1970-01-01T00:00:00.010Z' } : { 'obs:integration': 'instantaneous' }) } } };
+  const graph = runtime(data);
+  try {
+    const parts = await collect(graph);
+    expect(parts.flatMap(part => [...part.axis.values])).toEqual([10, 20, 30]);
+    expect(parts.every(part => part.axis.nominalValues === undefined && part.attrs['viewer:annual'] === false)).toBe(true);
+  } finally { graph.dispose(); }
+});
+
+it('preserves explicitly supplied subannual nominal dates through reduction', async () => {
+  const data = fixture();
+  data.frame.timeAxis = { ...data.frame.timeAxis!, nominalValues: Float64Array.from([5, 15, 25]) };
+  const graph = runtime(data);
+  try {
+    const parts = await collect(graph);
+    expect(parts.flatMap(part => [...part.axis.nominalValues!])).toEqual([5, 15, 25]);
+    expect(parts.flatMap(part => [...part.axis.values])).toEqual([10, 20, 30]);
+  } finally { graph.dispose(); }
+});
+
+it('probes unbounded computed observations near their nominal coordinates', () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  try {
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: { width: 400, height: 260, range: [0, 30], locale: 'en',
+      layers: [{ id: 's', source: 'computed', variable: 'total', title: 'Sum', color: '#123456', scale: 'mol' }], scales: [{ key: 'mol', label: 'mol' }] } });
+    engine.handle({ type: 'computed', source: 'computed', variable: 'total', pending: false, series: {
+      width: 1, axis: { values: Float64Array.from([100, 110]), nominalValues: Float64Array.from([10, 20]) }, values: Float64Array.from([2, 3]), attrs: {},
+    } });
+    engine.handle({ type: 'probe', id: 1, chart: 'c', time: 11 });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { time: 10, layers: [{ id: 's', value: 2 }] } });
+  } finally { engine.dispose(); }
+});
+
+it('feeds reduced chunks to existing charts, probes and CSV export without a CSV source', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const graph = runtime();
+  try {
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: { width: 400, height: 260, range: [5, 35], locale: 'en',
+      layers: [{ id: 's', source: 'computed', variable: 'total', title: 'Sum', color: '#123456', scale: 'mol' }], scales: [{ key: 'mol', label: 'mol' }] } });
+    for (const series of await collect(graph)) engine.handle({ type: 'computed', source: 'computed', variable: 'total', series, pending: true });
+    engine.handle({ type: 'computed', source: 'computed', variable: 'total', pending: false });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.frame.samples === 3 && !message.frame.pending)).toBe(true));
+    engine.handle({ type: 'probe', id: 1, chart: 'c', time: 20 });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { time: 20, layers: [{ id: 's', value: expect.any(Number) }] } });
+    engine.handle({ type: 'export', id: 2, chart: 'c' });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('total') });
+  } finally { graph.dispose(); engine.dispose(); }
+});

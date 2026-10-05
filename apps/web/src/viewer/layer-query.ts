@@ -1,5 +1,6 @@
-import { isDataLayer, isGeometryLayer, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, validateLayerGraph, type ComputeOperation, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { parseGeometryDefinition } from '@observatory/map-viewer/viewer/geometry';
+import { parseUnit } from '@observatory/data/units';
 
 export const defaultCatalogHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
 
@@ -20,6 +21,16 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
+    const computation = /^(mask|multiply|sum)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
+    if (computation) {
+      const [, kind, arguments_, name] = computation;
+      const inputs = arguments_!.split(',');
+      if (inputs.length !== (kind === 'sum' ? 1 : 2) || !inputs.every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
+      const compute: ComputeOperation = kind === 'mask' ? { kind, input: inputs[0]!, geometry: inputs[1]! }
+        : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! } : { kind: 'sum', input: inputs[0]! };
+      layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+      continue;
+    }
     if (geometryPattern.test(value)) {
       const [, definition = value, name] = /^([^()]*\([^()]*\))\.(.+)$/.exec(value) ?? [];
       if (!parseGeometryDefinition(definition)) throw new Error(`Invalid geometry definition in viewer entry ${id}: ${value}`);
@@ -38,6 +49,26 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   for (const layer of layers.filter(isDataLayer)) {
     if (!features.some(feature => feature.id === layer.featureId)) throw new Error(`Layer ${layer.id} must reference a feature.`);
   }
+  if (query.hidden !== undefined) {
+    if (typeof query.hidden !== 'string' || !query.hidden) throw new Error('Invalid hidden layer list.');
+    for (const id of query.hidden.split(',')) {
+      const layer = layers.find(layer => layer.id === id);
+      if (!layer) throw new Error(`Unknown hidden layer: ${id}`);
+      layer.hidden = true;
+    }
+  }
+  if (query.units !== undefined) {
+    if (typeof query.units !== 'string') throw new Error('Invalid unit overrides.');
+    const units: unknown = JSON.parse(query.units);
+    if (!units || typeof units !== 'object' || Array.isArray(units)) throw new Error('Invalid unit overrides.');
+    for (const [id, value] of Object.entries(units)) {
+      const layer = layers.find(layer => layer.id === id);
+      if (!layer || !isComputeLayer(layer) || typeof value !== 'string') throw new Error(`Invalid unit override for layer: ${id}`);
+      parseUnit(value);
+      layer.unit = value;
+    }
+  }
+  validateLayerGraph(layers);
   return { features, layers };
 }
 
@@ -49,7 +80,17 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
     used.add(entry.id);
   }
   for (const feature of value.features) query[feature.id] = feature.path.map(encodePart).join('.');
-  for (const layer of value.layers) query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
+  for (const layer of value.layers) {
+    if (isComputeLayer(layer)) {
+      const op = layer.compute;
+      const inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry] : [op.input];
+      query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
+    } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
+  }
+  const hidden = value.layers.filter(layer => layer.hidden).map(layer => layer.id);
+  if (hidden.length) query.hidden = hidden.join(',');
+  const units = Object.fromEntries(value.layers.filter(isComputeLayer).filter(layer => layer.unit !== undefined).map(layer => [layer.id, layer.unit]));
+  if (Object.keys(units).length) query.units = JSON.stringify(units);
   parseLayerQuery(query);
   return query;
 }

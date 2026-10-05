@@ -1,27 +1,38 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { ChartNoAxesColumnIncreasing, Globe, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
+import { Calculator, ChartNoAxesColumnIncreasing, Info, Globe, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
 import MapSelector from './MapSelector.vue';
 import AddLayerPanel from './AddLayerPanel.vue';
-import { groupLayerRows, isGeometryLayer, reorderLayerRows, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import LayerInfoPanel from './LayerInfoPanel.vue';
+import type { LayerDetails } from '../viewer/layer-info';
+import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { layerColor } from '../viewer/series-data';
 import { formatNumber } from '../number-format';
-import type { AddLayerLabels } from '../labels';
+import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 
 const props = withDefaults(defineProps<{ layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [] });
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels });
 const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 watch(() => props.layers.length === 0, empty => { if (empty) expanded.value = true; });
 const adding = ref(false);
 const addButton = ref<HTMLButtonElement>();
+const inspecting = ref<string>();
+let infoButton: HTMLButtonElement | undefined;
+function closeInfo() { inspecting.value = undefined; infoButton?.focus(); }
+function showInfo(row: LayerRow, event: MouseEvent) {
+  adding.value = false;
+  infoButton = event.currentTarget as HTMLButtonElement;
+  inspecting.value = inspecting.value === row.id ? undefined : row.id;
+}
+function saveInfo(layers: ViewerLayer[]) { emit('update:layers', layers); closeInfo(); }
 function closeAdd() {
   adding.value = false;
   addButton.value?.focus();
 }
-function add(layer: Omit<GeometryLayer, 'id'>) {
+function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
   const used = new Set(props.layers.map(existing => existing.id));
   let index = 1;
   while (used.has(`layer-${index}`)) index++;
@@ -31,7 +42,7 @@ function add(layer: Omit<GeometryLayer, 'id'>) {
 }
 function onExpanded(value: boolean) {
   finish(true);
-  if (!value) adding.value = false;
+  if (!value) { adding.value = false; inspecting.value = undefined; }
 }
 function openCatalog(event: MouseEvent) {
   emit('open-catalog', event);
@@ -40,18 +51,23 @@ function openCatalog(event: MouseEvent) {
 const moving = ref<string>();
 const target = ref<string>();
 const rows = computed(() => groupLayerRows(props.layers, new Set(props.rasters)));
+const infoRow = computed(() => rows.value.find(row => row.id === inspecting.value));
+watch(infoRow, row => { if (!row) inspecting.value = undefined; });
 const targetAfter = computed(() => moving.value !== undefined && target.value !== undefined
   && rows.value.findIndex(row => row.id === moving.value) < rows.value.findIndex(row => row.id === target.value));
 const sourceTitle = (row: LayerRow) => row.geometry
   ? props.geometries.find(geometry => geometry.id === row.id)?.title ?? row.layers.map(variable).join(', ')
-  : props.sources.find(source => source.id === row.featureId)?.title ?? row.featureId ?? row.id;
+  : row.layers.some(isComputeLayer) ? row.layers.map(variable).join(', ') : props.sources.find(source => source.id === row.featureId)?.title ?? row.featureId ?? row.id;
 const theme = window.matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(theme.matches);
 const onTheme = () => { dark.value = theme.matches; };
 theme.addEventListener('change', onTheme);
 onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
-const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry ? row.id : row.featureId!, dark.value, props.colors);
-const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : layer.variable;
+const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
+const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
+const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
+  kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && layer.compute.kind !== 'sum') ? 'raster' as const : 'series' as const })));
+const hasDependents = (row: LayerRow) => props.layers.some(layer => isComputeLayer(layer) && computeInputs(layer.compute).some(id => row.layers.some(input => input.id === id)));
 const names = (row: LayerRow) => row.geometry ? sourceTitle(row) : row.layers.map(variable).join(', ');
 const rowLabel = (row: LayerRow) => row.geometry ? names(row) : `${sourceTitle(row)}: ${names(row)}`;
 const icon = (row: LayerRow) => row.geometry ? Pentagon : row.raster ? MapIcon : ChartNoAxesColumnIncreasing;
@@ -88,13 +104,17 @@ function toggle(row: LayerRow, visible: boolean) {
   emit('update:hidden', visible ? props.hidden.filter(id => !ids.includes(id)) : [...props.hidden, ...ids.filter(id => !props.hidden.includes(id))]);
 }
 function remove(row: LayerRow) {
+  if (hasDependents(row)) return;
   const ids = row.layers.map(layer => layer.id);
   emit('update:layers', props.layers.filter(layer => !ids.includes(layer.id)));
 }
 </script>
 
 <template>
-  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
+  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!infoRow }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
+    <template v-if="addLabels && expanded" #actions>
+      <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding" :title="addLabels.open" @click="inspecting = undefined; expanded = true; adding ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
+    </template>
     <ol v-if="rows.length">
       <li v-for="row in rows" :key="row.id" :data-layer-id="row.id" data-overlay-drag-ignore tabindex="0" :aria-label="rowLabel(row)"
         :class="{ 'is-dragging': moving === row.id, 'is-target': moving && target === row.id && moving !== row.id, 'is-target-after': target === row.id && targetAfter }"
@@ -104,24 +124,29 @@ function remove(row: LayerRow) {
           <span class="layer-title">
             <span v-if="row.layers.every(layer => pending.includes(layer.id))" class="layer-icon" aria-hidden="true" />
             <component :is="icon(row)" v-else class="layer-icon" :class="iconClass(row)" :size="16" :style="{ color: rowColor(row) }" aria-hidden="true" />
-            <strong>{{ sourceTitle(row) }}</strong>
+            <strong>{{ sourceTitle(row) }}<template v-if="row.layers.some(isComputeLayer)">{{ ' ' }}<Calculator class="layer-computed" :size="14" :aria-label="addLabels?.compute ?? defaultViewerLabels.addLayer.compute" /></template></strong>
             <Globe v-if="!row.geometry && sources.find(source => source.id === row.featureId)?.global" class="layer-global" :size="16" :style="{ color: rowColor(row), flexShrink: 0 }" aria-hidden="true" />
           </span>
-          <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ variable(layer) }}</small></template>
+          <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
-        <button class="control-button remove-layer" type="button" :title="`${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
+        <button class="control-button layer-info" type="button" aria-haspopup="dialog" :aria-expanded="inspecting === row.id" :title="`${infoLabels.open}: ${names(row)}`" :aria-label="`${infoLabels.open}: ${names(row)}`" @click="showInfo(row, $event)"><Info :size="16" aria-hidden="true" /></button>
+        <button class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
       </li>
     </ol>
     <template v-if="addLabels">
-      <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding" :title="addLabels.open" @click="adding ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
-      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="rows.map(row => ({ id: row.id, title: rowLabel(row) }))" :labels="addLabels" :catalog-href="catalogHref" @add="add" @close="closeAdd" @open-catalog="openCatalog" />
+      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @close="closeAdd" @open-catalog="openCatalog" />
     </template>
+    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" @close="closeInfo" @save="saveInfo" />
   </MapSelector>
 </template>
 <style scoped>
 .viewer-layers { box-sizing: border-box; max-width: 100%; }
 .viewer-layers.is-expanded { width: max-content; min-width: 12rem; }
-.add-layer { display: flex; align-items: center; gap: 0.4rem; width: 100%; min-height: 2.25rem; margin-top: 0.25rem; padding: 0.35rem 0.25rem; border: 1px dashed color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.viewer-layers :deep(.selector-toggle) { flex: none; grid-template-columns: auto 20px; }
+.viewer-layers :deep(.selector-heading) { justify-content: space-between; }
+.viewer-layers :deep(.add-layer-panel), .viewer-layers :deep(.layer-info-panel) { top: 3.25rem; bottom: auto; }
+.add-layer { display: flex; align-items: center; gap: 0.4rem; flex: none; min-height: 2.25rem; padding: 0.35rem 0.5rem; border: 1px dashed color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.layer-computed { display: inline; vertical-align: -0.15em; color: var(--text-muted); }
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }
 ol { margin: 0; padding: 0; list-style: none; max-height: min(24rem, 50svh); overflow: auto; }
 li { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; user-select: none; }

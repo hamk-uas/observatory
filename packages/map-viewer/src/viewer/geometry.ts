@@ -2,7 +2,7 @@
 export interface GeometryFeature { type: 'Feature'; geometry: Record<string, unknown>; properties?: Record<string, unknown> | null }
 export interface LoadedGeometry { title: string; features: GeometryFeature[] }
 /** A host-registered geometry: GeoJSON FeatureCollection, Feature or Geometry in WGS84 longitude/latitude. */
-export interface BuiltinGeometry { title?: string; load: () => unknown }
+export interface BuiltinGeometry { title?: string; load: () => unknown; metadata?: Readonly<Record<string, unknown>>; href?: string }
 export type GeometryDefinition = { type: 'builtin'; name: string };
 
 const builtins = new Map<string, BuiltinGeometry>();
@@ -32,6 +32,11 @@ export function parseGeometryDefinition(definition: string): GeometryDefinition 
 export function geometryTitle(definition: string): string {
   const parsed = parseGeometryDefinition(definition);
   return (parsed && builtins.get(parsed.name)?.title) || parsed?.name || definition;
+}
+
+export function geometrySource(definition: string): Pick<BuiltinGeometry, 'metadata' | 'href'> | undefined {
+  const parsed = parseGeometryDefinition(definition);
+  return parsed ? builtins.get(parsed.name) : undefined;
 }
 
 function record(value: unknown): value is Record<string, unknown> {

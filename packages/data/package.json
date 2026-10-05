@@ -19,6 +19,10 @@
       "types": "./dist/temporal.d.ts",
       "import": "./dist/temporal.js"
     },
+    "./units": {
+      "types": "./dist/units.d.ts",
+      "import": "./dist/units.js"
+    },
     "./computation": {
       "types": "./dist/computation.d.ts",
       "import": "./dist/computation.js"
@@ -46,7 +50,7 @@
     "docs": "typedoc",
     "schemas:generate": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs",
     "schemas:check": "node scripts/inject-schema-i18n.mjs --check && node scripts/generate-schemas.mjs --check",
-    "test": "pnpm run build && node --test test/build-stac-from.unit.test.mjs test/local-catalog.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/raster-mosaic.unit.test.mjs",
+    "test": "pnpm run build && node --test test/build-stac-from.unit.test.mjs test/local-catalog.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
     "test:live": "pnpm run build && node --test test/build-stac-from.test.mjs test/ndarray.live.test.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"

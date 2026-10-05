@@ -6,6 +6,30 @@ import { featureViewerQuery, nextViewerAlias, parseLayerQuery, serializeLayerQue
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('round-trips visibility and per-computation unit overrides, rejecting stale or invalid aliases', () => {
+  const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_administrative)', d: 'mask(b,c)', e: 'sum(d)',
+    hidden: 'b,c,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers.filter(layer => layer.hidden).map(layer => layer.id)).toEqual(['b', 'c', 'e']);
+  expect(parsed.layers.find(layer => layer.id === 'd')).toMatchObject({ unit: 'mol(CO2) / m2 / s' });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  expect(parseLayerQuery({ a: 'catalog.item', b: 'a.flux' }).layers[0]).not.toHaveProperty('hidden');
+  for (const changes of [{ hidden: 'a' }, { hidden: 'z' }, { hidden: ['b'] }, { units: '{"b":"kg"}' }, { units: '{"d":"mol /"}' }, { units: '[]' }]) {
+    expect(() => parseLayerQuery({ ...query, ...changes })).toThrow();
+  }
+});
+it('round-trips computation DAGs, names and forward references in URL order', () => {
+  const query = { a: 'catalog.item', f: 'sum(e).Finland%20total', e: 'multiply(d,b)', d: 'mask(b,c)', b: 'a.flux', c: 'builtin(finland_administrative)' };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers[0]).toEqual({ id: 'f', name: 'Finland total', compute: { kind: 'sum', input: 'e' } });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  for (const invalid of [
+    { a: 'sum(b)' }, { a: 'sum(a)' }, { a: 'multiply(b)' }, { a: 'sum(b,c)' },
+    { a: 'builtin(finland_administrative)', b: 'sum(a)' },
+    { a: 'catalog.item', b: 'a.flux', c: 'sum(b)', d: 'multiply(b,c)' },
+  ]) expect(() => parseLayerQuery(invalid)).toThrow();
+});
+
 it('resolves IDs through links instead of filenames, retaining inherited properties', async () => {
   const documents: Record<string, unknown> = {
     'root.json': { stac_version: '1.1.0', type: 'Catalog', id: 'not-in-path', description: 'Root', links: [{ rel: 'child', href: 'different-file.json' }] },

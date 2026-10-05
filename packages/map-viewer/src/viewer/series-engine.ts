@@ -9,6 +9,7 @@ import type { ChartFrame, ChartLayerSpec, ChartSpec, ProbeResult, SeriesRequest,
 
 interface StoredChunk {
   start: number;
+  attrs?: Readonly<Record<string, unknown>>;
   time: Float64Array;
   axes: Map<string, TimeAxis>;
   /** Render copies of the cube's jax-js arrays; the cube keeps the arrays themselves. */
@@ -18,7 +19,7 @@ interface StoredChunk {
 }
 interface SampleHit { chunk: StoredChunk; axis: TimeAxis; index: number }
 interface GraphVariable { series: TemporalSeries; reader: ComputationSource; sampling: Map<string, TimeSampling | undefined> }
-interface SourceState { cube: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; graphVariables: Map<string, GraphVariable>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
+interface SourceState { cube?: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; graphVariables: Map<string, GraphVariable>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
 interface PreparedChart {
   display: Map<string, StoredChunk[]>;
   graphs: Map<string, { graph: ComputationGraph; coverage: TimeRange }>;
@@ -53,6 +54,31 @@ export class SeriesEngine {
 
   handle(message: SeriesRequest): void {
     switch (message.type) {
+      case 'computed': {
+        if (message.reset) this.#close(message.source);
+        let state = this.#sources.get(message.source);
+        if (!state) {
+          state = { chunks: new Map(), graphVariables: new Map(), closed: false, loading: false, annual: false };
+          this.#sources.set(message.source, state);
+          this.#computation.setSource(message.source, {
+            read: (variable, range, signal) => {
+              const snapshot = this.#graphVariable({ source: message.source, variable });
+              if (!snapshot) throw new Error(`No computed observations for ${message.source}`);
+              return snapshot.reader.read(variable, range, signal);
+            },
+          });
+        }
+        state.loading = message.pending;
+        if (message.series) {
+          const { axis, values } = message.series;
+          state.annual = message.series.attrs['viewer:annual'] === true;
+          state.chunks.set(JSON.stringify(Array.from(axis.values)), { start: axis.values[0]!, time: axis.values, attrs: message.series.attrs,
+            axes: new Map([[message.variable, axis]]), values: new Map([[message.variable, values]]), arrays: new Map(), related: new Map() });
+          state.sorted = undefined;
+        }
+        this.#invalidate(message.source, undefined, !message.pending);
+        break;
+      }
       case 'open': this.#open(message.source, message.spec); break;
       case 'close': this.#close(message.source); break;
       case 'load': this.#load(message.source, message.generation, message.variables, message.range); break;
@@ -95,7 +121,7 @@ export class SeriesEngine {
         && (spec.sampling.timestampFormat === 'yyyy' || !!spec.sampling.integration), cube: ndarray().then(api => api.createCSVCube(spec.plan, {
       sampling: spec.sampling, documents: new Map(Object.entries(spec.documents)),
       onWarning: message => this.#post({ type: 'warning', source, message }) })) };
-    state.cube.catch(() => {});
+    state.cube!.catch(() => {});
     this.#sources.set(source, state);
     this.#computation.setSource(source, {
       read: (variable, range, signal) => {
@@ -111,7 +137,7 @@ export class SeriesEngine {
     if (!state) return;
     state.closed = true;
     state.controller?.abort();
-    void state.cube.then(cube => cube.dispose(), () => {});
+    void state.cube?.then(cube => cube.dispose(), () => {});
     this.#sources.delete(source);
     this.#computation.removeSource(source);
     this.#invalidate(source, undefined, true);
@@ -127,6 +153,7 @@ export class SeriesEngine {
     void (async () => {
       try {
         const cube = await state.cube;
+        if (!cube) throw new Error('Computed sources are supplied by the spatial computation graph');
         if (variables.length) for await (const event of cube.stream({ variables, start: range[0], end: range[1], signal })) {
           if (signal.aborted) return;
           if (event.status === 'error') { this.#post({ type: 'failed', source, generation, chunk: event.source.id, message: messageOf(event.error) }); continue; }
@@ -260,7 +287,7 @@ export class SeriesEngine {
     if ((!failed && controller.signal.aborted) || this.#charts.get(id) !== chart) return;
     const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
       annual: !chart.spec.aggregationStep && this.#sources.get(layer.source)?.annual,
-      segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.values,
+      segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.nominalValues ?? chunk.axes.get(layer.variable)!.values,
         values: chunk.values.get(layer.variable)! })) }));
     chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
       aggregationStep: chart.spec.aggregationStep, aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
@@ -277,7 +304,7 @@ export class SeriesEngine {
       axis: chunk.axes.get(layer.variable)!, values: chunk.values.get(layer.variable)!,
     })));
     if (!merged) return undefined;
-    const series: TemporalSeries = { ...merged, values: Float64Array.from(merged.values), width: 1, attrs: chunks[0]?.arrays.get(layer.variable)?.attrs ?? {} };
+    const series: TemporalSeries = { ...merged, values: Float64Array.from(merged.values), width: 1, attrs: chunks[0]?.arrays.get(layer.variable)?.attrs ?? chunks[0]?.attrs ?? {} };
     const snapshot = { series, reader: createMemoryComputationSource(new Map([[layer.variable, series]])), sampling: new Map<string, TimeSampling | undefined>() };
     state.graphVariables.set(layer.variable, snapshot);
     return snapshot;
@@ -331,6 +358,10 @@ export class SeriesEngine {
     let best: (SampleHit & { distance: number }) | undefined;
     for (const chunk of this.#chunks(layer, chart)) {
       const axis = chunk.axes.get(layer.variable)!;
+      if (axis.nominalValues) {
+        const nominal = lowerBound(axis.nominalValues, time);
+        if (axis.nominalValues[nominal] === time) return { chunk, axis, index: nominal };
+      }
       const exact = lowerBound(axis.values, time);
       if (axis.values[exact] === time) return { chunk, axis, index: exact };
       if (axis.bounds) {
@@ -340,11 +371,12 @@ export class SeriesEngine {
         }
         continue;
       }
-      const step = axis.values.length > 1 ? axis.values[1]! - axis.values[0]! : Infinity;
-      const at = lowerBound(axis.values, time);
+      const coordinates = axis.nominalValues ?? axis.values;
+      const step = coordinates.length > 1 ? coordinates[1]! - coordinates[0]! : Infinity;
+      const at = lowerBound(coordinates, time);
       for (const index of [at - 1, at]) {
         if (index < 0 || index >= axis.values.length) continue;
-        const distance = Math.abs(axis.values[index]! - time);
+        const distance = Math.abs(coordinates[index]! - time);
         if (distance <= (strict ? step / 2 : step) && (!best || distance < best.distance)) best = { chunk, axis, index, distance };
       }
     }
@@ -375,7 +407,7 @@ export class SeriesEngine {
     let anchor: SampleHit | undefined;
     for (const layer of spec.layers) {
       const hit = this.#nearest(layer, time, chart);
-      if (hit) { anchor = hit; snapped = hit.axis.values[hit.index]; break; }
+      if (hit) { anchor = hit; snapped = hit.axis.nominalValues?.[hit.index] ?? hit.axis.values[hit.index]; break; }
     }
     return { time: snapped, layers: spec.layers.map(layer => {
       const hit = anchor ? this.#aligned(layer, anchor, chart) : undefined;

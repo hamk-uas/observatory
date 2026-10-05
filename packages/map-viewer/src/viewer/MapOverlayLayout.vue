@@ -62,7 +62,7 @@ let previousPadding: number[] | undefined;
 let disposed = false;
 
 function placement(item: OverlayItem): OverlayPlacement {
-  const dock = placements.value[item.id] ?? item;
+  const dock = item.fixed ? item : placements.value[item.id] ?? item;
   const regions = allowedOverlayRegions(item);
   return regions.includes(dock.region) ? dock : { region: regions[0]!, alignment: dock.alignment };
 }
@@ -244,6 +244,7 @@ function cancelHold() {
   touchOrigin = undefined;
 }
 function holdToMove(item: OverlayItem, event: PointerEvent) {
+  if (item.fixed) return;
   if (event.pointerType !== 'touch' || !event.isPrimary || moving.value) return;
   if ((event.target as Element).closest('input, textarea, select, [contenteditable="true"], [data-overlay-drag-ignore]')) return;
   cancelHold();
@@ -274,6 +275,7 @@ function preventHeldClick(event: MouseEvent) {
   if (Date.now() < suppressClickUntil) { event.preventDefault(); event.stopImmediatePropagation(); }
 }
 function startMove(item: OverlayItem, event?: PointerEvent) {
+  if (item.fixed) return;
   pointerDragging = !!event || touchDragging;
   moving.value = item.id;
   candidate.value = { ...placement(item) };
@@ -446,7 +448,7 @@ onBeforeUnmount(() => {
           @pointerenter="$event.pointerType === 'mouse' && !moving && showGrip(item, $event.currentTarget as HTMLElement)" @pointerleave="deferHideGrip"
           @pointerdown.capture="holdToMove(item, $event)" @pointermove="trackTouch" @pointerup="endTouch()" @pointercancel="endTouch(true)"
           @click.capture="preventHeldClick" @contextmenu="(touchOrigin || touchDragging) && $event.preventDefault()">
-          <button type="button" class="overlay-grip map-control" :aria-label="`${labels.move} ${item.label}`" :title="`${labels.move} ${item.label}`" :aria-description="labels.keyboard" :aria-pressed="moving === item.id"
+          <button v-if="!item.fixed" type="button" class="overlay-grip map-control" :aria-label="`${labels.move} ${item.label}`" :title="`${labels.move} ${item.label}`" :aria-description="labels.keyboard" :aria-pressed="moving === item.id"
             :data-visible="visibleGrip === item.id"
             @focus="showGrip(item, $event.currentTarget as HTMLElement)" @blur="deferHideGrip"
             @pointerenter="keepGripVisible" @pointerleave="deferHideGrip"
@@ -470,6 +472,7 @@ onBeforeUnmount(() => {
 .overlay-map { position: absolute; inset: 0; }
 .overlay-board { position: absolute; inset: 0 0 var(--section-peek); display: flex; flex-direction: column; gap: var(--overlay-gap); padding: 0.5rem; pointer-events: none; z-index: 2; }
 .overlay-board:has(.has-floating-content) { z-index: 5; }
+.overlay-board:has(.layer-info-panel, .add-layer-panel) { z-index: 8; }
 .overlay-region, .overlay-group { display: flex; gap: var(--overlay-gap); min-width: 0; }
 .overlay-region { flex: 0 0 auto; }
 .overlay-top, .overlay-bottom { flex-wrap: wrap; }
@@ -507,6 +510,7 @@ onBeforeUnmount(() => {
 .overlay-roi { position: relative; flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
 .overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
 .overlay-item.item-grow { flex: 1 1 20rem; }
+.overlay-item:has(.has-floating-content) { z-index: 10; }
 .overlay-middle .overlay-item.item-grow { flex: 0 0 auto; }
 .overlay-grip { position: fixed; inset: auto; z-index: 20; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin: 0; padding: 0; overflow: visible; border: 1px solid rgb(255 255 255 / 35%); border-radius: 50%; background: rgb(2 6 21 / 92%); box-shadow: 0 3px 10px rgb(0 0 0 / 35%); cursor: grab; touch-action: none; opacity: 0; pointer-events: none; }
 .overlay-grip[data-visible="true"] { opacity: 1; pointer-events: auto; }

@@ -170,7 +170,7 @@ export async function inspectCollectionRasters(feature: CollectionRasterFeature,
       }
     });
     if (failures.length === members.length) throw new Error(`No TROPOMI Items have valid Zarr dates:\n${failures.join('\n')}`);
-    return { groups: [group], variables: group.variables, client, rewrites, rewrittenAssets: {}, compatibility: false,
+    return { groups: [group], variables: group.variables, client, rewrites, rewrittenAssets: {}, compatibility: false, sourceFeatures: members.map(member => member.feature),
       resolveSelection: selection => selection,
       async open(asset) {
         const member = members.find(member => member.asset === asset || member.asset.key === asset.key);
@@ -204,6 +204,7 @@ export async function inspectCollectionRasters(feature: CollectionRasterFeature,
   const members = new Map<string, { item: string; source: NetCDFSource }[]>();
   const signatures = new Map<string, string>();
   const partitions = new Map<string, RasterPartition[]>();
+  const sourceFeatures: DataFeature[] = [];
   for (const item of await collectionItems(feature.collection, signal)) {
     const assets = record(item.stac.raw.assets) ?? {};
     const selectedAssets = Object.fromEntries(feature.assetKeys.filter(key => assets[key]).map(key => [
@@ -212,6 +213,7 @@ export async function inspectCollectionRasters(feature: CollectionRasterFeature,
     if (!Object.keys(selectedAssets).length) throw new Error(`Collection Item ${item.id} has none of the declared COG assets`);
     const selected = new DataFeature(new STACFeature({ ...item.stac.raw, sourceHref: item.href, assets: selectedAssets }),
       { ...item.effectiveProperties, item_assets: feature.templates });
+    sourceFeatures.push(selected);
     const source = await inspectNetCDFFeature(selected, resolveHref, client, rewrite => emit({
       ...rewrite, asset: `${item.id}/${rewrite.asset}`, message: `${item.id}: ${rewrite.message}`,
     }));
@@ -274,7 +276,7 @@ export async function inspectCollectionRasters(feature: CollectionRasterFeature,
     return results;
   }
   return {
-    groups: [...groups.values()], variables: [...groups.values()].flatMap(group => group.variables), mosaics,
+    groups: [...groups.values()], variables: [...groups.values()].flatMap(group => group.variables), mosaics, sourceFeatures,
     rewrites, rewrittenAssets: {}, compatibility: false, client, resolveSelection: selection => selection,
     async open(asset) {
       const source = [...members.values()].flat().find(member => member.source.groups.some(group => group.assets.some(candidate => candidate.href === asset.href)))?.source;

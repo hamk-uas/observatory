@@ -3,10 +3,11 @@ import { computed, onMounted, ref, useId, watch } from 'vue';
 import { ArrowUpRight, Calculator, FolderTree, Pentagon, Plus, X } from '@lucide/vue';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
-import type { GeometryLayer } from '../viewer/layers';
+import { validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
+import ComputeInputs from './ComputeInputs.vue';
 
-const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly { id: string; title: string }[]; labels: AddLayerLabels; catalogHref?: string }>();
-const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'>]; close: []; 'open-catalog': [event: MouseEvent] }>();
+const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly ComputeInputOption[]; labels: AddLayerLabels; catalogHref?: string }>();
+const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>]; close: []; 'open-catalog': [event: MouseEvent] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
 const choice = ref(props.builtins[0] ? `builtin:${props.builtins[0].name}` : 'compute');
@@ -14,12 +15,17 @@ const builtin = computed(() => props.builtins.find(option => choice.value === `b
 const preset = computed(() => builtin.value?.title ?? props.labels.computeName);
 const name = ref(preset.value);
 const nameEdited = ref(false);
-const inputs = ref<string[]>([]);
+const computation = ref<ComputeOperation>({ kind: 'mask', input: '', geometry: '' });
 watch(preset, value => { if (!nameEdited.value) name.value = value; });
-const canAdd = computed(() => !!builtin.value && !!name.value.trim());
+const canAdd = computed(() => !!name.value.trim() && (!!builtin.value || (choice.value === 'compute'
+  && validComputeSelection(computation.value, props.layers))));
 function submit() {
-  if (!canAdd.value || !builtin.value) return;
+  if (!canAdd.value) return;
   const value = name.value.trim();
+  if (!builtin.value) {
+    emit('add', { compute: { ...computation.value }, name: value });
+    return;
+  }
   // A preset name is not stored, so the registered title stays localized.
   emit('add', { geometry: builtin.value.definition, ...(value !== preset.value ? { name: value } : {}) });
 }
@@ -51,10 +57,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
           <Calculator :size="16" aria-hidden="true" /><span>{{ labels.compute }}</span>
         </label>
         <div v-if="choice === 'compute'" class="compute">
-          <fieldset v-if="layers.length" class="compute-inputs">
-            <legend>{{ labels.computeInputs }}</legend>
-            <label v-for="layer in layers" :key="layer.id" class="option"><input v-model="inputs" type="checkbox" :value="layer.id" /><span>{{ layer.title }}</span></label>
-          </fieldset>
+          <ComputeInputs v-model="computation" :layers="layers" :labels="labels" />
           <p class="pending" role="status">{{ labels.computePending }}</p>
         </div>
       </fieldset>
@@ -84,7 +87,7 @@ legend { margin-bottom: 0.4rem; padding: 0; font-size: 0.75rem; font-weight: 700
 .compute-inputs legend { text-transform: none; letter-spacing: 0; }
 .pending { margin: 0; color: var(--text-muted); font-style: italic; }
 .name { display: grid; gap: 0.3rem; font-weight: 600; }
-.name input { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 400; }
+.name input, .name select { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 400; }
 .add-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; justify-self: end; min-height: 2.25rem; padding: 0.4rem 0.9rem; border: 0; border-radius: 4px; background: var(--accent); color: var(--surface-raised); font: inherit; font-weight: 700; cursor: pointer; }
 .add-button:disabled { opacity: 0.45; cursor: default; }
 </style>

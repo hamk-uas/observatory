@@ -3,6 +3,7 @@ import { numpy as np, type Array as JaxArray } from '@hamk-uas/jax-js-nonconsumi
 import type { NdAttributes, NdAttributeValue, NdBackendArray, NdCoordinate, NdDataArray } from './types.js';
 import { ensureArrayBackend } from './backend.js';
 import { wrapBackendArray } from './data-array.js';
+import { multiplyUnitExpressions } from '../units.js';
 
 /** Molar mass of CO2 in g/mol. */
 export const MOLAR_MASS_CO2 = 44.0095;
@@ -125,4 +126,46 @@ export async function sumMasked(array: NdDataArray, mask: NdDataArray): Promise<
     } finally {
         for (const value of intermediates) value.dispose();
     }
+}
+
+/** Elementwise product on identically shaped, labelled chunks. No broadcasting or regridding. */
+export async function multiplyArrays(left: NdDataArray, right: NdDataArray): Promise<NdDataArray> {
+    if (left.dims.some((dim, i) => dim !== right.dims[i] || left.shape[i] !== right.shape[i]) || left.dims.length !== right.dims.length) {
+        throw new Error('Multiplication requires matching dimensions and shapes');
+    }
+    const attrs = { ...derivedAttributes(left.attrs, {}) };
+    const units = multiplyUnitExpressions(left.attrs.units, right.attrs.units);
+    if (units === undefined) delete attrs.units; else attrs.units = units;
+    await ensureArrayBackend();
+    return wrapBackendArray({ name: left.name, values: owned(np.multiply(backend(left), backend(right))),
+        dims: left.dims, dtype: left.dtype === 'float64' || right.dtype === 'float64' ? 'float64' : 'float32', attrs, coords: left.coords.values() });
+}
+
+/** Binary selection: excluded cells are missing, not zero (and remain transparent on maps). */
+export async function maskArray(array: NdDataArray, mask: NdDataArray): Promise<NdDataArray> {
+    if (array.shape.length !== mask.shape.length || array.shape.some((size, i) => size !== mask.shape[i])) throw new Error('Mask shape must match the chunk');
+    await ensureArrayBackend();
+    const selected = np.equal(backend(mask), 1);
+    try {
+        return wrapBackendArray({ name: array.name, values: owned(np.where(selected, backend(array), NaN)),
+            dims: array.dims, dtype: array.dtype, attrs: derivedAttributes(array.attrs, {}), coords: array.coords.values() });
+    } finally { selected.dispose(); }
+}
+
+/** Removes the selected dimensions; missing cells are skipped, all-missing slices stay missing. */
+export async function sumSpatial(array: NdDataArray, axes: readonly number[]): Promise<NdDataArray> {
+    if (!axes.length || new Set(axes).size !== axes.length || axes.some(axis => !Number.isInteger(axis) || axis < 0 || axis >= array.dims.length)) throw new Error('Invalid spatial reduction axes');
+    await ensureArrayBackend();
+    const temporaries: JaxArray[] = [];
+    const keep = (value: JaxArray) => { temporaries.push(value); return value; };
+    try {
+        const missing = keep(np.isnan(backend(array)));
+        const values = keep(np.where(missing, 0, backend(array)));
+        const counts = keep(np.sum(keep(np.where(missing, 0, 1)), [...axes]));
+        const wide = array.dtype === 'float64' ? values : keep(np.astype(values, np.float64));
+        const sums = keep(np.sum(wide, [...axes]));
+        const result = np.where(keep(np.greater(counts, 0)), sums, NaN);
+        return wrapBackendArray({ name: array.name, values: owned(result), dtype: 'float64',
+            dims: array.dims.filter((_, axis) => !axes.includes(axis)), attrs: derivedAttributes(array.attrs, {}), coords: array.coords.values() });
+    } finally { temporaries.forEach(value => value.dispose()); }
 }

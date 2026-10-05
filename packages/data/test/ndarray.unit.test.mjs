@@ -6,6 +6,23 @@ test('S3 resolution accepts already-encoded asset URLs without double encoding',
   assert.equal(resolveS3Href(new URL(raw).href, 'https://lake.fmi.fi'), expected);
 });
 
+test('elementwise multiplication calculates units without converting values or inventing missing units', async () => {
+  const { createDataArray, multiplyArrays } = await import('../dist/ndarray.js');
+  const left = await createDataArray({ name: 'flux', dims: ['x'], shape: [2], values: Float64Array.from([2, 3]), attrs: { units: 'mol / m2 / s' } });
+  const right = await createDataArray({ name: 'area', dims: ['x'], shape: [2], values: Float64Array.from([4, 5]), attrs: { units: 'm2' } });
+  const unknown = await createDataArray({ name: 'unknown', dims: ['x'], shape: [2], values: Float64Array.from([4, 5]) });
+  try {
+    const product = await multiplyArrays(left, right);
+    try {
+      assert.equal(product.attrs.units, 'mol s^-1');
+      assert.deepEqual([...await product.toTypedArray()], [8, 15]);
+    } finally { product.dispose(); }
+    const missing = await multiplyArrays(left, unknown);
+    try { assert.equal(missing.attrs.units, undefined); } finally { missing.dispose(); }
+    assert.equal(left.attrs.units, 'mol / m2 / s');
+  } finally { left.dispose(); right.dispose(); unknown.dispose(); }
+});
+
 test('CSV timestamps default to UTC with one warning, while explicit offsets remain authoritative', async () => {
   const { createCSVDecoder } = await import('../dist/ndarray.js');
   for (const [timestampFormat, labels, expectedWarnings] of [

@@ -46,6 +46,9 @@ it('discovers one collection variable, follows pages, preserves STAC, and reads 
   expect(source.variables.map(variable => variable.name)).toEqual([selection]);
   expect(source.variables[0]?.metadata?.title).toBe('Tree carbon stock');
   expect(source.groups[0]?.assets).toHaveLength(2);
+  expect(source.sourceFeatures?.map(feature => [feature.id, feature.href])).toEqual([
+    ['north', 'https://example.org/north.json'], ['south', 'https://example.org/south.json'],
+  ]);
   expect(source.mosaics?.get(selection)?.shape).toEqual([4, 2]);
   expect(source.mosaics?.get(selection)?.partitions.map(part => part.offset)).toEqual([[0, 0], [2, 0]]);
   expect(source.rewrites[0]?.diff).toContain('"item_assets"');

@@ -162,3 +162,50 @@ it('reports invalid alias cycles instead of loading a guessed path', async () =>
     expect(resolveFeature).not.toHaveBeenCalled();
   } finally { wrapper.unmount(); }
 });
+
+it('re-aliases new compute dependencies together and preserves them on URL restoration', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    viewer.vm.$emit('update:layers', [
+      ...viewer.props('layers'),
+      { id: 'new-geometry', geometry: 'builtin(finland_administrative)' },
+      { id: 'new-mask', compute: { kind: 'mask', input: 'b', geometry: 'new-geometry' }, name: 'Finland' },
+      { id: 'new-sum', compute: { kind: 'sum', input: 'new-mask' }, name: 'Total' },
+    ]);
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ a: 'observations.station', b: 'a.NEE', c: 'builtin(finland_administrative)', d: 'mask(b,c).Finland', e: 'sum(d).Total' });
+    const url = router.currentRoute.value.fullPath;
+    await router.push('/viewer/');
+    await router.push(url);
+    await flushPromises();
+    expect(viewer.props('layers').at(-1)).toEqual({ id: 'e', compute: { kind: 'sum', input: 'd' }, name: 'Total' });
+    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'd'
+      ? { id: 'd', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' } : layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ d: 'multiply(b,b).Squared%20flux', e: 'sum(d).Total' });
+    const editedUrl = router.currentRoute.value.fullPath;
+    await router.push('/viewer/');
+    await router.push(editedUrl);
+    await flushPromises();
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'd')).toEqual({ id: 'd', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' });
+    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'b' ? { ...layer, hidden: true }
+      : layer.id === 'd' ? { ...layer, unit: 'kg / m2' } : layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query.hidden).toBe('b');
+    expect(router.currentRoute.value.query.units).toBe('{"d":"kg / m2"}');
+    const stateUrl = router.currentRoute.value.fullPath;
+    await router.push('/viewer/');
+    await router.push(stateUrl);
+    await flushPromises();
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'b')).toMatchObject({ hidden: true });
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'd')).toMatchObject({ unit: 'kg / m2' });
+    viewer.vm.$emit('update:layers', viewer.props('layers').map(({ hidden: _hidden, unit: _unit, ...layer }: { hidden?: boolean; unit?: string }) => layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query.hidden).toBeUndefined();
+    expect(router.currentRoute.value.query.units).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});

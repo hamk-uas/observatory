@@ -206,8 +206,18 @@ describe('NetCDF metadata compatibility', () => {
       expect(display().maximum).toBe(15);
       expect(Array.from(await rasterTilePixels(display().frame, 0, 0, 15)).filter((value, index) => index % 4 === 3 && value === 255)).toHaveLength(3);
       expect(display().frame.timeAxis!.bounds!.start[0]).toBe(Date.UTC(2020, 0, 1, 0, 40));
+      await wrapper.setProps({ layers: [
+        { id: 'b', featureId: 'a', variable: 'yearly::flux' },
+        { id: 'c', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' },
+        { id: 'd', compute: { kind: 'multiply', left: 'c', right: 'b' }, name: 'Cubed flux' },
+      ] });
+      await vi.waitFor(() => expect(wrapper.findAll('.raster-legend')).toHaveLength(3));
+      const timeLayers = () => wrapper.getComponent({ name: 'TimeRangeTimeline' }).props('mapTimeLayers') as { id: string; times: number[]; selected?: number }[];
+      expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2020, 0, 1)));
+      expect(timeLayers().every(layer => layer.times.includes(layer.selected!))).toBe(true);
       await wrapper.get('[aria-label="Next map frame"]').trigger('click');
       await vi.waitFor(() => expect(display().frame.asset.key).toBe('2021-yearly'));
+      expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2021, 0, 1)));
       expect(wrapper.find('.raster-legend').exists()).toBe(true);
       await wrapper.get('[aria-label="Previous map frame"]').trigger('click');
       await vi.waitFor(() => expect(display().frame.asset.key).toBe('2020-yearly'));
@@ -236,10 +246,14 @@ describe('NetCDF metadata compatibility', () => {
     const source = createFeatureSource();
     vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
     vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
-    const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: [{ id: 'b', featureId: 'a', variable: 'yearly::flux' }], source }, global: { stubs: { CatalogMap: true } } });
+    const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: [
+      { id: 'b', featureId: 'a', variable: 'yearly::flux' },
+      { id: 'c', compute: { kind: 'multiply', left: 'b', right: 'b' } },
+    ], source }, global: { stubs: { CatalogMap: true } } });
     try {
       await vi.waitFor(() => expect(wrapper.find('.map-time-label').text()).toContain('00:40:00 UTC'));
       expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(instant));
+      expect(wrapper.getComponent({ name: 'TimeRangeTimeline' }).props('mapTimeLayers').map((layer: { selected?: number }) => layer.selected)).toEqual([instant, instant]);
     } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
   });
   it.each([

@@ -8,4 +8,4 @@ export { createDataArray, createDataset, wrapBackendArray, type BackendArraySpec
 export { loadNetCDF, openNetCDF, applyCFPacking, type LazyNetCDF, type NetCDFVariable, type NetCDFChunk, type LoadNetCDFOptions, type H5Module } from './netcdf.js';
 export { loadGeoTIFF, type LoadGeoTIFFOptions } from './geotiff.js';
 export { gridGeometry, selectDisplayVariable, type GridAxes, type GridGeometry } from './grid.js';
-export { alignGrid, co2MassRaster, sumMasked, MOLAR_MASS_CO2 } from './ops.js';
+export { alignGrid, co2MassRaster, sumMasked, multiplyArrays, maskArray, sumSpatial, MOLAR_MASS_CO2 } from './ops.js';
