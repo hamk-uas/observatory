@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import GeoJSON from 'ol/format/GeoJSON';
-import { finlandExtent, mapGeometryKey, spatialFrame, spatialGeometries } from '../src/catalog/spatial';
+import { finlandExtent, isGlobalSpatialRecord, mapGeometryKey, spatialFrame, spatialGeometries } from '../src/catalog/spatial';
 
 it('groups Pallas points by their displayed location, not their measurement altitude', () => {
   const keys = [undefined, 567, 572, 574, 577].map(altitude => {
@@ -30,6 +30,14 @@ it('keeps Finnish locations at the same Finland-wide frame', () => {
     expect(shapes).toHaveLength(1);
     expect(spatialFrame(shapes)).toEqual({ extent: finlandExtent, projection: 'EPSG:3067' });
   }
+});
+
+it('recognizes world footprints without mistaking regional, antimeridian or detailed collection footprints for global data', () => {
+  expect(isGlobalSpatialRecord({ bbox: [-180, -90, 180, 90] })).toBe(true);
+  expect(isGlobalSpatialRecord({ extent: { spatial: { bbox: [[-180, -90, 180, 90]] } } })).toBe(true);
+  expect(isGlobalSpatialRecord({ geometry: { type: 'Polygon', coordinates: [[[-180, -90], [180, -90], [180, 90], [-180, 90], [-180, -90]]] } })).toBe(true);
+  for (const record of [{ bbox: [20, 60, 30, 70] }, { bbox: [170, -10, -170, 10] }, {},
+    { extent: { spatial: { bbox: [[-180, -90, 180, 90], [20, 60, 30, 70]] } } }]) expect(isGlobalSpatialRecord(record)).toBe(false);
 });
 
 it('honours an explicit map projection without changing the data footprint', () => {

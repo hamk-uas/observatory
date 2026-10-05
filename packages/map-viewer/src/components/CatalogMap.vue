@@ -15,7 +15,7 @@ import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style } from 'ol/style';
-import { mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
+import { isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
 import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
@@ -25,15 +25,18 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
 }
 
+function visibleGeometries(record: unknown, inherited?: unknown) {
+  return props.interactive && isGlobalSpatialRecord(record) ? [] : spatialGeometries(record, inherited);
+}
 const shapes = computed(() => [
-  ...spatialGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined })),
-  ...(props.records ?? []).flatMap(entry => spatialGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order }))),
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined })),
+  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order }))),
 ]);
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
@@ -66,7 +69,7 @@ function updateRasters() {
   activeRasters.splice(0).forEach(layer => map!.removeLayer(layer));
   const displays = props.rasters ?? [];
   for (const [index, display] of displays.entries()) {
-    const key = JSON.stringify([display.id, display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum]);
+    const key = JSON.stringify([display.id, display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum, display.minimum]);
     let layer = rasterCache.get(key);
     if (!layer) {
       try {
@@ -256,7 +259,7 @@ function update() {
   const fit = () => {
     if (!map || !visible || props.fitReady === false) return;
     fitPending = false;
-    const extent = transformExtent(frame.extent, 'EPSG:4326', frame.projection, 16);
+    const extent = transformExtent(props.fitExtent ?? frame.extent, 'EPSG:4326', frame.projection, 16);
     if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
   };
   if (!props.interactive) fit();

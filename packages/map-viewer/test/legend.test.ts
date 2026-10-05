@@ -26,3 +26,24 @@ it('shows a colored map icon per layer the legend concerns at the start of the t
   expect(icons.map(icon => (icon.element as SVGElement).style.color)).toEqual(['rgb(33, 102, 172)', 'rgb(170, 89, 0)']);
   expect(icons).toHaveLength(2);
 });
+
+it('edits sequential minimum and maximum independently and rejects reversed or empty bounds', async () => {
+  const wrapper = mount(RasterLegend, { props: { raster: { ...raster, minimum: -2, maximum: 10 }, locale: 'en' } });
+  const minimum = wrapper.get('input[aria-label="Minimum value"]');
+  const maximum = wrapper.get('input[aria-label="Maximum value"]');
+  expect(wrapper.findAll('.legend-scale span')[2]?.text()).toBe('4');
+  expect(wrapper.get('.legend-bar').attributes('style')).toContain('rgb(68, 1, 84)');
+  await minimum.setValue('-5');
+  await maximum.setValue('20');
+  expect(wrapper.emitted('minimum')).toEqual([[-5]]);
+  expect(wrapper.emitted('scale')).toEqual([[20]]);
+  await minimum.setValue('10');
+  expect(wrapper.emitted('minimum')).toHaveLength(1);
+  expect((minimum.element as HTMLInputElement).validationMessage).toContain('less than');
+  await maximum.setValue('-2');
+  await maximum.setValue('');
+  expect(wrapper.emitted('scale')).toHaveLength(1);
+  await wrapper.setProps({ raster: { ...raster, minimum: -10, maximum: -2 } });
+  await maximum.setValue('-1');
+  expect(wrapper.emitted('scale')?.at(-1)).toEqual([-1]);
+});

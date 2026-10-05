@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { ChartNoAxesColumnIncreasing, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
+import { ChartNoAxesColumnIncreasing, Globe, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
 import MapSelector from './MapSelector.vue';
 import AddLayerPanel from './AddLayerPanel.vue';
 import { groupLayerRows, isGeometryLayer, reorderLayerRows, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
@@ -9,7 +9,7 @@ import { formatNumber } from '../number-format';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 
-const props = withDefaults(defineProps<{ layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
+const props = withDefaults(defineProps<{ layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
   /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [] });
 const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent] }>();
 // An empty view opens Layers so the Add layer button is at hand.
@@ -105,6 +105,7 @@ function remove(row: LayerRow) {
             <span v-if="row.layers.every(layer => pending.includes(layer.id))" class="layer-icon" aria-hidden="true" />
             <component :is="icon(row)" v-else class="layer-icon" :class="iconClass(row)" :size="16" :style="{ color: rowColor(row) }" aria-hidden="true" />
             <strong>{{ sourceTitle(row) }}</strong>
+            <Globe v-if="!row.geometry && sources.find(source => source.id === row.featureId)?.global" class="layer-global" :size="16" :style="{ color: rowColor(row), flexShrink: 0 }" aria-hidden="true" />
           </span>
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ variable(layer) }}</small></template>
         </span>

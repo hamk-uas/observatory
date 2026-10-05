@@ -41,11 +41,20 @@ export function rasterColor(value: number): number[] {
 }
 const palette = Array.from({ length: 1025 }, (_, index) => rasterColor(index / 512 - 1));
 
+const sequentialStops = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+export function sequentialRasterColor(value: number): number[] {
+  const position = Math.max(0, Math.min(1, value)) * (sequentialStops.length - 1);
+  const index = Math.min(sequentialStops.length - 2, Math.floor(position));
+  return sequentialStops[index]!.map((channel, axis) => Math.round(channel + (sequentialStops[index + 1]![axis]! - channel) * (position - index)));
+}
+const sequentialPalette = Array.from({ length: 1025 }, (_, index) => sequentialRasterColor(index / 1024));
+
 class RasterTileSource extends DataTileSource {
   configureTileSizes(sizes: [number, number][]) { this.setTileSizes(sizes); }
 }
 
-export interface RasterDisplay { id: string; frame: NetCDFFrame; maximum: number; sourceTitle?: string }
+export interface RasterDisplay { id: string; frame: NetCDFFrame; maximum: number; minimum?: number; sourceTitle?: string }
+
 
 export function rasterOverviewFrame(frame: NetCDFFrame, level: number): NetCDFFrame {
   if (!level) return frame;
@@ -148,7 +157,8 @@ export function createRasterProbe(frame: NetCDFFrame) {
   };
 }
 
-export async function rasterTilePixels(frame: NetCDFFrame, tileX: number, tileY: number, maximum: number) {
+export async function rasterTilePixels(frame: NetCDFFrame, tileX: number, tileY: number, maximum: number, minimum?: number) {
+  if (!Number.isFinite(maximum) || (minimum === undefined ? maximum <= 0 : !Number.isFinite(minimum) || minimum >= maximum)) throw new Error('Invalid raster color range: minimum must be less than maximum');
   const layout = rasterLayout(frame);
   const { variable, axes } = frame;
   const { tileWidth, tileHeight, dx, dy, columns, rows, padLeft, padTop, width, height } = layout;
@@ -166,7 +176,8 @@ export async function rasterTilePixels(frame: NetCDFFrame, tileX: number, tileY:
       + (axes.time < 0 ? 0 : (frame.timeIndex - chunk.origin[axes.time]!) * strides[axes.time]!);
     const value = chunk.values[offset]!;
     if (!Number.isFinite(value)) continue;
-    const color = value <= -maximum ? rasterColors.clipBelow : value >= maximum ? rasterColors.clipAbove : palette[Math.round((value / maximum + 1) * 512)]!;
+    const color = minimum !== undefined ? sequentialPalette[Math.round(Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum))) * 1024)]!
+      : value <= -maximum ? rasterColors.clipBelow : value >= maximum ? rasterColors.clipAbove : palette[Math.round((value / maximum + 1) * 512)]!;
     const pixel = (row * tileWidth + column) * 4;
     data[pixel] = color[0]!; data[pixel + 1] = color[1]!; data[pixel + 2] = color[2]!; data[pixel + 3] = 255;
   }
@@ -192,7 +203,7 @@ export function createRasterTileSource(display: RasterDisplay, onError: (message
     loader: async (zoom, tileX, tileY) => {
       try {
         const { frame, layout, tileSize } = levels[zoom]!;
-        const pixels = await rasterTilePixels(frame, tileX, tileY, display.maximum);
+        const pixels = await rasterTilePixels(frame, tileX, tileY, display.maximum, display.minimum);
         const canvas = document.createElement('canvas'); canvas.width = layout.tileWidth; canvas.height = layout.tileHeight;
         const context = canvas.getContext('2d');
         if (!context) throw new Error('Canvas rendering is unavailable');

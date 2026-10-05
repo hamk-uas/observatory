@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openNetCDF } from '@observatory/data/ndarray';
+import { openZarrRaster } from '../src/viewer/zarr-source';
+import { openCOGRaster } from '../src/viewer/cog-source';
+import type { NetCDFInfo, NetCDFRequest, NetCDFResponse } from '../src/viewer/netcdf-client';
+
+vi.mock('@observatory/data/ndarray', () => ({ openNetCDF: vi.fn() }));
+vi.mock('../src/viewer/zarr-source', () => ({ openZarrRaster: vi.fn() }));
+vi.mock('../src/viewer/cog-source', () => ({ openCOGRaster: vi.fn() }));
+
+type RasterFile = Awaited<ReturnType<typeof openCOGRaster>>;
+type Chunk = Awaited<ReturnType<RasterFile['readChunk']>>;
+const info: NetCDFInfo = { coords: [], variables: [] };
+const chunk = (value = 1): Chunk => ({ values: new Float64Array([value]), shape: [1], origin: [0] });
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+function file() {
+  return { info, readChunk: vi.fn<RasterFile['readChunk']>().mockImplementation(async () => chunk()), dispose: vi.fn() };
+}
+let send: (data: NetCDFRequest) => void;
+let replies: NetCDFResponse[];
+let nextId: number;
+const href = 'https://example.org/data.zarr';
+function open(url = href, format: 'zarr' | 'geotiff' = 'zarr') {
+  const id = ++nextId;
+  send({ id, type: 'open', href: url, options: { format } });
+  return id;
+}
+function read(index: number, url = href, level?: number) {
+  const id = ++nextId;
+  send({ id, type: 'chunk', href: url, variable: 'value', indices: [index], level });
+  return id;
+}
+async function reply(id: number) {
+  await vi.waitFor(() => expect(replies.some(response => response.id === id)).toBe(true));
+  return replies.find(response => response.id === id)!;
+}
+function values(response: NetCDFResponse) {
+  if (!response.value || !('values' in response.value)) throw new Error(`Expected chunk response: ${JSON.stringify(response)}`);
+  return response.value.values;
+}
+beforeEach(async () => {
+  vi.resetModules();
+  vi.resetAllMocks();
+  nextId = 0;
+  replies = [];
+  vi.stubGlobal('self', {
+    addEventListener(_type: string, listener: (event: { data: NetCDFRequest }) => void) { send = data => listener({ data }); },
+    postMessage(response: NetCDFResponse, options?: StructuredSerializeOptions) {
+      replies.push(structuredClone(response, options));
+    },
+  });
+  await import('../src/viewer/netcdf.worker');
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it('starts four independent chunk reads before any completes, queues the fifth, and routes out-of-order replies', async () => {
+  const raster = file();
+  vi.mocked(openZarrRaster).mockResolvedValue(raster);
+  await reply(open());
+  const reads = Array.from({ length: 6 }, () => deferred<Chunk>());
+  let active = 0;
+  let peak = 0;
+  raster.readChunk.mockImplementation(async (_name, indices) => {
+    active++;
+    peak = Math.max(peak, active);
+    try { return await reads[indices[0]!]!.promise; }
+    finally { active--; }
+  });
+  const ids = reads.map((_, index) => read(index));
+  await vi.waitFor(() => expect(raster.readChunk).toHaveBeenCalledTimes(4));
+  expect(active).toBe(4);
+  reads[2]!.resolve(chunk(2));
+  expect(values(await reply(ids[2]!))[0]).toBe(2);
+  await vi.waitFor(() => expect(raster.readChunk).toHaveBeenCalledTimes(5));
+  expect(replies.some(response => response.id === ids[0])).toBe(false);
+  reads[0]!.resolve(chunk(0));
+  await vi.waitFor(() => expect(raster.readChunk).toHaveBeenCalledTimes(6));
+  reads.forEach((pending, index) => pending.resolve(chunk(index)));
+  for (const [index, id] of ids.entries()) expect(values(await reply(id))[0]).toBe(index);
+  expect(peak).toBe(4);
+});
+
+it('shares pending opens and chunks while transferring independent reply buffers and retaining the cache', async () => {
+  const raster = file();
+  const opening = deferred<RasterFile>();
+  const reading = deferred<Chunk>();
+  vi.mocked(openZarrRaster).mockReturnValue(opening.promise);
+  raster.readChunk.mockReturnValue(reading.promise);
+  const opens = [open(), open()];
+  const reads = [read(0), read(0)];
+  expect(openZarrRaster).toHaveBeenCalledTimes(1);
+  opening.resolve(raster);
+  await Promise.all(opens.map(reply));
+  await vi.waitFor(() => expect(raster.readChunk).toHaveBeenCalledTimes(1));
+  const original = chunk(42);
+  reading.resolve(original);
+  const [first, second] = await Promise.all(reads.map(reply));
+  expect(Array.from(values(first!))).toEqual([42]);
+  expect(Array.from(values(second!))).toEqual([42]);
+  expect(values(first!).buffer).not.toBe(values(second!).buffer);
+  values(first!)[0] = 100;
+  expect(values(second!)[0]).toBe(42);
+  expect(original.values[0]).toBe(42);
+  expect(values(await reply(read(0)))[0]).toBe(42);
+  expect(raster.readChunk).toHaveBeenCalledTimes(1);
+});
+
+it('pins all four active files during reads and trims the cache only after a file is released', async () => {
+  const rasters: ReturnType<typeof file>[] = [];
+  const reads = Array.from({ length: 4 }, () => deferred<Chunk>());
+  vi.mocked(openZarrRaster).mockImplementation(async url => {
+    const index = Number(url.at(-1));
+    const raster = file();
+    raster.readChunk.mockReturnValue(reads[index]!.promise);
+    rasters[index] = raster;
+    return raster;
+  });
+  for (let index = 0; index < 4; index++) await reply(open(`https://example.org/${index}`));
+  const ids = reads.map((_, index) => read(0, `https://example.org/${index}`));
+  await vi.waitFor(() => rasters.forEach(raster => expect(raster.readChunk).toHaveBeenCalledOnce()));
+  rasters.forEach(raster => expect(raster.dispose).not.toHaveBeenCalled());
+  reads[0]!.resolve(chunk(0));
+  await reply(ids[0]!);
+  expect(rasters[0]!.dispose).toHaveBeenCalledOnce();
+  rasters.slice(1).forEach(raster => expect(raster.dispose).not.toHaveBeenCalled());
+  reads.forEach((pending, index) => pending.resolve(chunk(index)));
+  await Promise.all(ids.slice(1).map(reply));
+});
+
+it('does not dispose pending opens under cache pressure and remembers formats after eviction', async () => {
+  const rasters = Array.from({ length: 5 }, file);
+  const pending = rasters.map(() => deferred<RasterFile>());
+  vi.mocked(openZarrRaster).mockImplementation(url => pending[Number(url.at(-1))]!.promise);
+  const ids = rasters.map((_, index) => open(`https://example.org/${index}`));
+  expect(openZarrRaster).toHaveBeenCalledTimes(4);
+  pending[3]!.resolve(rasters[3]!);
+  await reply(ids[3]!);
+  await vi.waitFor(() => expect(openZarrRaster).toHaveBeenCalledTimes(5));
+  rasters.slice(0, 3).forEach(raster => expect(raster.dispose).not.toHaveBeenCalled());
+  pending.forEach((entry, index) => entry.resolve(rasters[index]!));
+  await Promise.all(ids.map(reply));
+  expect(rasters.reduce((sum, raster) => sum + raster.dispose.mock.calls.length, 0)).toBe(2);
+  const evicted = rasters.findIndex(raster => raster.dispose.mock.calls.length > 0);
+  const reopened = file();
+  vi.mocked(openZarrRaster).mockResolvedValueOnce(reopened);
+  expect(values(await reply(read(0, `https://example.org/${evicted}`)))[0]).toBe(1);
+  expect(reopened.readChunk).toHaveBeenCalledOnce();
+  expect(rasters[evicted]!.readChunk).not.toHaveBeenCalled();
+  expect(openZarrRaster).toHaveBeenCalledTimes(6);
+  expect(openNetCDF).not.toHaveBeenCalled();
+});
+
+it('reports shared open and read failures to every caller and allows retries without stalling the queue', async () => {
+  const opening = deferred<RasterFile>();
+  const raster = file();
+  vi.mocked(openZarrRaster).mockReturnValueOnce(opening.promise).mockResolvedValue(raster);
+  const ids = [open(), open()];
+  opening.reject(new Error('Open failed'));
+  for (const id of ids) expect((await reply(id)).error).toBe('Open failed');
+  await reply(open());
+  const reading = deferred<Chunk>();
+  raster.readChunk.mockReturnValueOnce(reading.promise).mockResolvedValue(chunk(7));
+  const reads = [read(0), read(0)];
+  await vi.waitFor(() => expect(raster.readChunk).toHaveBeenCalledOnce());
+  reading.reject(new Error('Read failed'));
+  for (const id of reads) expect((await reply(id)).error).toBe('Read failed');
+  expect(values(await reply(read(0)))[0]).toBe(7);
+  expect(raster.readChunk).toHaveBeenCalledTimes(2);
+});
+
+it('counts shared chunks once in the 32 MiB cache and separates overview levels', async () => {
+  const raster = file();
+  vi.mocked(openCOGRaster).mockResolvedValue(raster);
+  const large = () => ({ values: new Float64Array(2 * 1024 * 1024), shape: [2 * 1024 * 1024], origin: [0] });
+  raster.readChunk.mockImplementation(async () => large());
+  await reply(open(href, 'geotiff'));
+  await Promise.all([reply(read(0)), reply(read(0))]);
+  await reply(read(1));
+  await reply(read(0));
+  expect(raster.readChunk).toHaveBeenCalledTimes(2);
+  await reply(read(2));
+  await reply(read(1));
+  expect(raster.readChunk).toHaveBeenCalledTimes(4);
+  await reply(read(1, href, 1));
+  expect(raster.readChunk).toHaveBeenLastCalledWith('value', [1], 1);
+});
+
+it('serves cached chunks without reopening an evicted file and never retains an oversized chunk', async () => {
+  const rasters = Array.from({ length: 4 }, file);
+  vi.mocked(openZarrRaster).mockImplementation(async url => rasters[Number(url.at(-1))]!);
+  await reply(open('https://example.org/0'));
+  await reply(read(0, 'https://example.org/0'));
+  for (let index = 1; index < 4; index++) await reply(open(`https://example.org/${index}`));
+  expect(rasters[0]!.dispose).toHaveBeenCalledOnce();
+  expect(values(await reply(read(0, 'https://example.org/0')))[0]).toBe(1);
+  expect(openZarrRaster).toHaveBeenCalledTimes(4);
+  const oversized: Chunk = { values: new Float64Array(4 * 1024 * 1024 + 1), shape: [4 * 1024 * 1024 + 1], origin: [0] };
+  rasters[3]!.readChunk.mockResolvedValue(oversized);
+  await reply(read(0, 'https://example.org/3'));
+  await reply(read(0, 'https://example.org/3'));
+  expect(rasters[3]!.readChunk).toHaveBeenCalledTimes(2);
+  expect(oversized.values.byteLength).toBeGreaterThan(32 * 1024 * 1024);
+});
+
+it('retains validated Zarr metadata independently of the three active file sessions', async () => {
+  const retained = { ...info, rewrites: [{ asset: 'zarr.json', message: 'Verified grid', diff: 'grid' }] };
+  vi.mocked(openZarrRaster).mockImplementation(async () => ({ ...file(), info: retained }));
+  for (let index = 0; index < 4; index++) await reply(open(`https://example.org/${index}`));
+  await reply(read(0, 'https://example.org/0'));
+  expect(openZarrRaster).toHaveBeenLastCalledWith('https://example.org/0', { format: 'zarr' }, retained);
+});

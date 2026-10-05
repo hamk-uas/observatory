@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { TriangleAlert, X } from '@lucide/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
@@ -18,11 +18,12 @@ import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
 import { listBuiltinLayers } from './viewer/geometry';
 import { isAnnualRasterGroup, nearestTimeIndex, type MetadataRewrite } from './viewer/netcdf-source';
+import { metadataRewriteWarning } from './viewer/metadata-rewrites';
 import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
@@ -32,11 +33,35 @@ const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.var
 const hiddenLayers = ref<string[]>([]);
 watch(layers, value => { hiddenLayers.value = hiddenLayers.value.filter(id => value.some(layer => layer.id === id)); });
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
-const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, geometries, geometryLoading } = viewer;
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, geometries, geometryLoading } = viewer;
 const tileError = ref('');
 const tilesLoading = ref(false);
+// The `roi` override fits the map to a builtin geometry's extent (WGS84) instead of the layers' footprints.
+const roiExtent = shallowRef<number[]>();
+const roiLoading = ref(false);
+watch(() => props.roi, async (definition, _previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  roiExtent.value = undefined;
+  roiLoading.value = !!definition;
+  if (!definition) return;
+  try {
+    const [{ loadGeometry }, { spatialGeometries }, { createEmpty, extend }] = await Promise.all([import('./viewer/geometry'), import('./catalog/spatial'), import('ol/extent')]);
+    const extent = createEmpty();
+    for (const feature of (await loadGeometry(definition)).features) for (const geometry of spatialGeometries(feature)) extend(extent, geometry.getExtent());
+    if (!current) return;
+    if (!extent.every(Number.isFinite)) throw new Error('The geometry has no extent.');
+    roiExtent.value = extent;
+  }
+  catch (error) {
+    if (current) tileError.value = `${definition}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  finally {
+    if (current) roiLoading.value = false;
+  }
+}, { immediate: true });
 const mapLoading = computed(() => props.loading || sessions.value.some(session => session.state.status === 'preparing') || rasterLoading.value || tilesLoading.value || geometryLoading.value);
-const fitReady = computed(() => !props.loading && (sources.value.length === 0 || sessions.value.length > 0)
+const fitReady = computed(() => !props.loading && !roiLoading.value && (sources.value.length === 0 || sessions.value.length > 0)
   && sessions.value.every(session => !['preparing', 'loading'].includes(session.state.status)) && !rasterLoading.value && !geometryLoading.value);
 const rasterGroups = computed(() => rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))));
 const annualGroups = computed(() => new Set(rasterGroups.value.filter(isAnnualRasterGroup)));
@@ -158,7 +183,7 @@ const onTheme = () => { dark.value = theme.matches; };
 theme.addEventListener('change', onTheme);
 onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
 const layerColors = computed(() => assignLayerColors(layers.value.map(layer => isGeometryLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
-const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id })));
+const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id, global: viewer.globalFeatures.value.includes(source.id) })));
 const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({ id: layer.id, title: layer.name ?? geometries.value[layer.geometry]?.title ?? layer.geometry })));
 const builtinLayers = listBuiltinLayers();
 const geometryErrors = computed(() => Object.values(geometries.value).flatMap(state => state.error ? [state.error] : []));
@@ -200,7 +225,8 @@ watch(() => [noticeHrefs.value, noticeSessions.value.map(session => [session.sta
 }, { immediate: true, deep: true });
 const sourceNotices = computed(() => notices.value.filter(notice => notice.warnings.length || notice.rewrites.length || notice.compatibility).map(notice => ({
   ...notice,
-  message: notice.failed ? 'Some data could not be loaded for this viewer session. Published STAC is unchanged.'
+  message: notice.rewrites.length ? `${notice.failed ? 'Some data could not be loaded for this viewer session. ' : ''}${metadataRewriteWarning(notice.rewrites, notice.compatibility)}`
+    : notice.failed ? 'Some data could not be loaded for this viewer session. Published STAC is unchanged.'
     : notice.rewrites.length || notice.compatibility || notice.warnings.some(warning => /^(Emergency |Sampling period is taken from |CSV timestamps have no timezone;|CSV headers differ from )/.test(warning))
       ? 'Emergency metadata fix applied for this viewer session. Published STAC is unchanged.'
       : 'Data warnings were reported for this viewer session. Published STAC is unchanged.',
@@ -222,10 +248,10 @@ function updateLayers(next: ViewerLayer[]) {
 
 <template>
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
-    <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-ready="fitReady" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-ready="fitReady" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
+    <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
     <template #layers><div class="layer-controls"><ViewerLayers v-model:hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
-    <template #map-overlay><div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and STAC warnings">
+    <template #map-overlay><div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and metadata warnings">
       <button class="notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
       <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">
         <p><TriangleAlert :size="20" aria-hidden="true" /><span><strong>{{ notice.title }}:</strong> {{ notice.message }}</span></p>
@@ -240,7 +266,7 @@ function updateLayers(next: ViewerLayer[]) {
         </div>
       </MapSelector>
     </template>
-    <template v-for="raster in rasterLegends" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" :layer-colors="[layerColor(raster.id, dark, layerColors)]" @scale="colorMaximum[raster.id] = $event" /></template>
+    <template v-for="raster in rasterLegends" :key="raster.id" #[`legend-${raster.id}`]><RasterLegend :raster="raster" :locale="locale" :layer-colors="[layerColor(raster.id, dark, layerColors)]" @scale="colorMaximum[raster.id] = $event" @minimum="colorMinimum[raster.id] = $event" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
     <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
   </MapOverlayLayout>

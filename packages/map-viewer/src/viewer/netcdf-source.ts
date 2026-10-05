@@ -2,14 +2,19 @@ import type { DataFeature, RasterMosaicPlan, RasterWindow } from '@observatory/d
 import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import { createPatch } from 'diff';
-import { createNetCDFClient, type NetCDFClient, type NetCDFInfo } from './netcdf-client';
+import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite } from './netcdf-client';
+import { tropomiDisplayDefaults } from './tropomi-metadata';
 
-export interface MetadataRewrite { asset: string; message: string; diff: string }
+export type MetadataRewrite = RasterMetadataRewrite;
 export interface RasterAsset { key: string; href: string; start: number; end: number; metadata: Record<string, unknown>; times?: readonly number[]; timeAxis?: TimeAxis; timeAxes?: ReadonlyMap<string, TimeAxis>; coverage?: readonly [number, number] }
 export interface RasterGroup { id: string; label: string; assets: RasterAsset[]; variables: ChunkVariable[] }
 export interface RasterVariable extends ChunkVariable { group: string; variable: string }
 const datacube = 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json';
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+
+export function tropomiProduct(collectionId: string): string | undefined {
+  return /^tropomi-l3-(ch4|co|no2|sif)$/.exec(collectionId)?.[1];
+}
 
 export function isAnnualRasterGroup(group: RasterGroup): boolean {
   return group.id === 'yearly' && group.assets.every(asset => {
@@ -106,8 +111,8 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
   report: (rewrite: MetadataRewrite) => void) {
   const groups = new Map<string, RasterGroup>();
   const assets = rasterAssets(feature);
-  const product = /^(ch4|co|no2|sif)-\d{4}(?:-\d{2})?$/.exec(feature.id)?.[1];
-  const tropomi = !!product && feature.stac.raw.collection === `tropomi-l3-${product}`;
+  const product = tropomiProduct(String(feature.stac.raw.collection ?? ''));
+  const tropomi = !!product && new RegExp(`^${product}-\\d{4}(?:-\\d{2})?$`).test(feature.id);
   const rewrittenAssets: Record<string, unknown> = {};
   const rewrites: MetadataRewrite[] = [];
   const originalAssets = record(feature.stac.raw.assets) ?? {};
@@ -222,6 +227,11 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       const declared = asset.metadata['cube:variables'];
       const names = Array.isArray(declared) ? declared.map(value => record(value)?.name).filter((name): name is string => typeof name === 'string') : Object.keys(record(declared) ?? {});
       pending = (isCOGAsset(asset) ? client.open(asset.href, { format: 'geotiff' }) : isZarrAsset(asset) ? client.open(asset.href, { format: 'zarr', variables: names, tropomi }) : client.open(asset.href)).then(async info => {
+        for (const native of info.rewrites ?? []) {
+          const rewrite = { ...native, asset: `${asset.key}/${native.asset}` };
+          rewrites.push(rewrite); report(rewrite);
+          console.warn(rewrite.message, { source: asset.href, diff: rewrite.diff });
+        }
         if (tropomi && !isZarrAsset(asset) && !info.coords.some(coord => coordinateAxis(coord) === 'time')) {
           const start = info.variables.find(variable => variable.name === 'datetime_start');
           const end = info.variables.find(variable => variable.name === 'datetime_stop');
@@ -290,12 +300,13 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
         const missingVariables = !validCubeVariables(asset.metadata['cube:variables']);
         if (missingVariables || tropomi || isCOGAsset(asset) || Object.keys(coverage).length) {
           const recovered = cubeMetadata(info);
-          if (isCOGAsset(asset) && record(declared)) {
+          if ((isCOGAsset(asset) || tropomi) && record(declared)) {
+            const format = isCOGAsset(asset) ? 'GeoTIFF' : 'TROPOMI';
             for (const [name, value] of Object.entries(record(declared)!)) {
               const definition = record(value);
               const native = recovered['cube:variables'][name];
-              if (!definition || !native) throw new Error(`Declared GeoTIFF variable ${name} does not match a native band`);
-              if (native.unit && definition.unit && native.unit !== definition.unit) throw new Error(`Conflicting GeoTIFF units for ${name}`);
+              if (!definition || !native) throw new Error(`Declared ${format} variable ${name} does not match a native band`);
+              if (native.unit && definition.unit && native.unit !== definition.unit) throw new Error(`Conflicting ${format} units for ${name}`);
               recovered['cube:variables'][name] = { ...native, ...definition, dimensions: native.dimensions, type: 'data' };
             }
           }
@@ -311,6 +322,11 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
             }
             recovered['cube:variables'] = variables;
           }
+          if (tropomi) {
+            for (const [name, definition] of Object.entries(recovered['cube:variables'])) {
+              recovered['cube:variables'][name] = { ...tropomiDisplayDefaults(name), ...definition };
+            }
+          }
           const metadata = { ...(missingVariables || tropomi || isCOGAsset(asset) ? recovered : {}), ...coverage };
           const before = { stac_extensions: Array.isArray(feature.stac.raw.stac_extensions) ? feature.stac.raw.stac_extensions : [], assets: { [asset.key]: rewrittenAssets[asset.key] ?? originalAssets[asset.key] } };
           const after = { stac_extensions: [...new Set([...before.stac_extensions, datacube])], assets: { [asset.key]: { ...record(before.assets[asset.key]), ...metadata } } };
@@ -319,7 +335,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           const reason = [missingVariables ? 'missing or invalid cube:variables (including inherited metadata)' : '', Object.keys(coverage).length ? `invalid temporal coverage, recovered from ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} time coordinates/bounds` : ''].filter(Boolean).join('; ');
           const rewrite = { asset: asset.key, message: isCOGAsset(asset)
             ? `Emergency STAC metadata fix for this viewer session: ${asset.key} uses band_1 and spatial dimensions read from the GeoTIFF headers (${info.projection}). ${info.overviews?.length ?? 0} resolution overviews are available; only requested tiles are fetched using HTTP ranges, never a full-file download. Native nodata, scale and offset are honored. Declared STAC or file units are preserved and conflicting units are rejected; no carbon-stock units or temporal aggregation have been guessed. The source STAC has NOT been changed.`
-            : `Emergency STAC metadata fix for this viewer session: ${asset.key} has ${reason}. Metadata was read from this ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} asset to keep it usable in the viewer.${Array.isArray(declared) ? ' Datacube v2.2.0 requires a name-keyed cube:variables object, not an array; published names, units and descriptions are preserved, with dimensions verified from the asset.' : ''}${tropomi ? ' TROPOMI layout recovery uses native latitude/longitude coordinates and datetime_start/datetime_stop for monthly NetCDF, or validates rectilinear coordinate meshes and [year, month, day] date rows for yearly Zarr. A yearly Zarr Item is a daily file partition, not an annual average.' : ''}${/\.nc\.gz(?:[?#]|$)/i.test(asset.href) ? ' Gzip NetCDF requires a complete download and decompression before chunk reads.' : ''} The diff shows the temporary asset metadata; the source STAC has NOT been changed. This fix covers only this inspected asset.`,
+            : `Emergency STAC metadata fix for this viewer session: ${asset.key} has ${reason}. Metadata was read from this ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} asset to keep it usable in the viewer.${Array.isArray(declared) ? ' Datacube v2.2.0 requires a name-keyed cube:variables object, not an array; published names, units and descriptions are preserved, with dimensions verified from the asset.' : ''}${tropomi ? ' TROPOMI uses stored display presets, not sampled data extrema. Monthly NetCDF retains native coordinates and datetime_start/datetime_stop. Verified yearly Zarr grids use a separately reported Zarr metadata rewrite; other layouts retain native coordinate validation. Dates always come from native date chunks. A yearly Zarr Item is a daily file partition, not an annual average.' : ''}${/\.nc\.gz(?:[?#]|$)/i.test(asset.href) ? ' Gzip NetCDF requires a complete download and decompression before chunk reads.' : ''} The diff shows the temporary asset metadata; the source STAC has NOT been changed. This fix covers only this inspected asset.`,
             diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (inspected asset excerpt)`, JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
           rewrites.push(rewrite); report(rewrite);
           console.warn(rewrite.message, { source: feature.href, asset: asset.href, diff: rewrite.diff });
@@ -331,7 +347,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     return pending;
   }
   for (const group of groups.values()) {
-    if (tropomi) for (const asset of group.assets) await open(asset);
+    for (const asset of group.assets) if (tropomi || isZarrAsset(asset)) await open(asset);
     for (const asset of group.assets) if ((asset.metadata.start_datetime != null || asset.metadata.end_datetime != null)
       && (!Number.isFinite(asset.start) || !Number.isFinite(asset.end) || asset.end <= asset.start)) await open(asset);
     group.assets.sort((left, right) => left.start - right.start);
@@ -344,6 +360,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     }
     group.variables = Object.entries(metadata as Record<string, Record<string, unknown>>).filter(([, value]) => value.type !== 'auxiliary' && value.variable_type !== 'auxiliary').map(([name, definition]) => ({
       name: `${group.id}::${name}`, metadata: { ...definition, title: `${name} - ${group.label}`, 'viewer:kind': 'raster',
+        ...(tropomi ? { 'viewer:color-scale': 'sequential' } : {}),
         'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal') },
     }));
   }

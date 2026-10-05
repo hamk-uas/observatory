@@ -4,8 +4,9 @@ import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { groupLayerCharts, isDataLayer, isGeometryLayer, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { clampRange, type TimeRange } from '../time-range';
-import { rasterLayout, rasterOverviewFrame, type RasterDisplay } from './raster-tiles';
+import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
+import { isGlobalSpatialRecord } from '../catalog/spatial';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 
@@ -29,6 +30,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const rasterErrors = ref<Record<string, string>>({});
   const rasterLoading = ref(false);
   const colorMaximum = reactive<Record<string, number>>({});
+  const colorMinimum = reactive<Record<string, number>>({});
   let rasterGeneration = 0;
   let initialized = false;
   const timeBounds = computed<TimeRange>(() => {
@@ -105,27 +107,26 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         const frame = frames[0];
         if (!frame) return [];
         frames.forEach(rasterLayout);
-        if (!colorMaximum[layer.id]) {
+        const metadata = layer.source.variables.find(variable => variable.name === layer.variable)?.metadata;
+        const sequential = metadata?.['viewer:color-scale'] === 'sequential';
+        if (colorMaximum[layer.id] === undefined) {
+          const stored = metadata?.['viewer:color-range'];
           const href = features().find(feature => feature.id === layer.featureId)?.href;
           const featureId = sessions.value.find(session => session.href === href)?.state.feature?.id;
-          if (featureId === 'jsbach-himmeli-co2-flux' && layer.variable === 'hourly::CO2_flux_net'
+          if (stored !== undefined) {
+            if (!Array.isArray(stored) || stored.length !== 2 || !stored.every(value => typeof value === 'number' && Number.isFinite(value))
+              || stored[0] >= stored[1] || (!sequential && stored[0] !== -stored[1])) throw new Error('Invalid stored viewer:color-range: expected ordered finite bounds (symmetric for a divergent scale).');
+            if (sequential) colorMinimum[layer.id] = stored[0];
+            colorMaximum[layer.id] = stored[1];
+          } else if (!sequential && featureId === 'jsbach-himmeli-co2-flux' && layer.variable === 'hourly::CO2_flux_net'
             && frame.variable.attrs.units === 'mol(CO2) m-2(grid box) s-1') colorMaximum[layer.id] = 0.00001;
-          else if (frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
+          else if (!sequential && frame.variable.attrs.units === 'mol m-2 year-1') colorMaximum[layer.id] = 15;
           else {
-            const samples: number[] = [];
-            for (const part of frames) {
-              const preview = rasterOverviewFrame(part, part.info.overviews?.length ?? 0);
-              const indices = preview.variable.shape.map((size, axis) => axis === preview.axes.time ? Math.floor(preview.timeIndex / preview.variable.chunks[axis]!)
-                : part.info.overviews?.length ? Math.floor(size / 2 / preview.variable.chunks[axis]!) : 0);
-              const chunk = await preview.client.chunk(part.asset.href, preview.variable.name, indices);
-              for (const value of chunk.values) if (Number.isFinite(value)) samples.push(Math.abs(value));
-            }
-            samples.sort((left, right) => left - right);
-            const percentile = samples[Math.floor(samples.length * 0.98)] ?? 1;
-            colorMaximum[layer.id] = percentile > 0 ? Number(percentile.toPrecision(2)) : 1;
+            if (sequential) colorMinimum[layer.id] = 0;
+            colorMaximum[layer.id] = 1;
           }
         }
-        return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[layer.id]!, sourceTitle: layer.sourceTitle }));
+        return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[layer.id]!, minimum: sequential ? colorMinimum[layer.id] : undefined, sourceTitle: layer.sourceTitle }));
       } catch (error) {
         if (current === rasterGeneration) rasterErrors.value[layer.id] = error instanceof Error ? error.message : String(error);
         return [];
@@ -135,7 +136,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     rasters.value = next.flat();
     rasterLoading.value = false;
   }, { immediate: true });
-  const rasterDisplays = computed(() => rasters.value.filter(raster => !hidden().includes(raster.id)).map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum })));
+  const rasterDisplays = computed(() => rasters.value.filter(raster => !hidden().includes(raster.id)).map(raster => ({ ...raster, maximum: colorMaximum[raster.id] ?? raster.maximum, minimum: colorMinimum[raster.id] ?? raster.minimum })));
   const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
   function stepMapTime(direction: number) {
     const frame = [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
@@ -166,6 +167,10 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     geometries.value = next;
   }, { immediate: true });
   const geometryLoading = computed(() => Object.values(geometries.value).some(state => state.status === 'loading'));
+  const globalFeatures = computed(() => features().filter(entry => {
+    const feature = sessions.value.find(session => session.href === entry.href)?.state.feature;
+    return feature && isGlobalSpatialRecord(feature.stac.raw);
+  }).map(entry => entry.id));
   // Tabular layers of one feature share a single map location, ordered and colored like their Layers row.
   const mapRecords = computed(() => {
     const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string }[] = [];
@@ -189,5 +194,5 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     return records;
   });
   onScopeDispose(() => { rasterGeneration++; sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, hasMapTime, stepMapTime, geometries, geometryLoading };
+  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, stepMapTime, geometries, geometryLoading };
 }

@@ -1,6 +1,11 @@
 import type { NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 
-export interface NetCDFInfo { variables: NetCDFVariable[]; coords: NdCoordinate[]; projection?: string; overviews?: NetCDFInfo[] }
+export interface RasterMetadataRewrite {
+  asset: string; message: string; diff: string;
+  /** Metadata being rewritten; legacy rewrites without a target describe STAC. */
+  target?: 'STAC' | 'Zarr';
+}
+export interface NetCDFInfo { variables: NetCDFVariable[]; coords: NdCoordinate[]; projection?: string; overviews?: NetCDFInfo[]; rewrites?: RasterMetadataRewrite[] }
 export interface RasterOpenOptions { format?: 'zarr' | 'geotiff'; variables?: string[]; tropomi?: boolean }
 export type NetCDFRequest = { id: number; type: 'open'; href: string; options?: RasterOpenOptions } | { id: number; type: 'chunk'; href: string; variable: string; indices: number[]; level?: number };
 export type NetCDFResponse = { id: number; value?: NetCDFInfo | { values: Float64Array; shape: readonly number[]; origin: readonly number[] }; error?: string };

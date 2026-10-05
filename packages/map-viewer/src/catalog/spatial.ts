@@ -151,6 +151,13 @@ export function spatialGeometries(value: unknown, inherited?: unknown): Geometry
 const maxSubdivisions = 5;
 const maxPixelError = 0.5;
 
+export function isGlobalSpatialRecord(value: unknown): boolean {
+  return spatialGeometries(value).some(geometry => {
+    const [west, south, east, north] = geometry.getExtent();
+    return east! - west! >= 360 - 1e-8 && south! <= -90 && north! >= 90;
+  });
+}
+
 /**
  * Projects a geometry from `source` to `target`. Polygon segments are bisected (at most
  * `maxSubdivisions` times) until the projected midpoint is within half a pixel of the chord midpoint;

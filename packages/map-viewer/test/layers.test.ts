@@ -26,6 +26,24 @@ it('does not group by variable name or infer missing CF definitions', () => {
   expect(groupLayerCharts([layer('b', 'a'), layer('d', 'c'), layer('e', 'c', 'carbon_flux')])).toHaveLength(3);
 });
 
+it('marks global sources after the title in the row color without replacing the layer type icon', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(ViewerLayers, { props: {
+    layers: [layer('global', 'a'), layer('regional', 'b')], rasters: ['global', 'regional'],
+    sources: [{ id: 'a', title: 'Global', global: true }, { id: 'b', title: 'Regional' }],
+    label: 'Layers', removeLabel: 'Remove layer',
+  } });
+  try {
+    await wrapper.get('.selector-toggle').trigger('click');
+    const globe = wrapper.get('[data-layer-id="global"] .layer-global');
+    expect(globe.element.previousElementSibling?.tagName).toBe('STRONG');
+    expect((globe.element as SVGElement).style.color).toBe((wrapper.get('[data-layer-id="global"] .layer-icon-raster').element as SVGElement).style.color);
+    expect(wrapper.find('[data-layer-id="regional"] .layer-global').exists()).toBe(false);
+    await wrapper.setProps({ hidden: ['global'] });
+    expect(wrapper.find('[data-layer-id="global"] .layer-global').exists()).toBe(true);
+  } finally { wrapper.unmount(); }
+});
+
 it('reorders without mutating or losing layer identities', () => {
   const layers = [layer('b', 'a'), layer('d', 'c'), layer('e', 'c')];
   expect(reorderLayers(layers, 'b', 'e').map(layer => layer.id)).toEqual(['d', 'e', 'b']);

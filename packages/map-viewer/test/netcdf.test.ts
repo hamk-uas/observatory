@@ -17,7 +17,7 @@ import { getUid } from 'ol/util';
 import type { FrameState } from 'ol/Map';
 import { cubeMetadata, inspectNetCDFFeature, nearestTimeIndex, netCDFTimes, rasterAssets, rasterAxes, validCubeVariables } from '../src/viewer/netcdf-source';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
-import { createRasterProbe, createRasterTileQueue, rasterLayout, rasterTilePixels, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterTileQueue, rasterLayout, rasterTilePixels, rasterVariableLabel, sequentialRasterColor, type RasterDisplay } from '../src/viewer/raster-tiles';
 import type { NetCDFFrame } from '../src/viewer/netcdf-source';
 
 const info: NetCDFInfo = {
@@ -29,6 +29,38 @@ const info: NetCDFInfo = {
 };
 
 describe('NetCDF metadata compatibility', () => {
+  it('reads native time coordinates for every Zarr asset even when valid cube metadata already exists', async () => {
+    const feature = new DataFeature(new STACFeature({ id: 'generic-zarr', sourceHref: 'https://example.org/item.json',
+      properties: {}, assets: Object.fromEntries([2020, 2021].map(year => [String(year), {
+        href: `https://example.org/${year}.zarr`, type: 'application/vnd+zarr', roles: ['data'],
+        ...cubeMetadata(info),
+        start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`,
+      }])) }));
+    const client = { open: vi.fn(async (href: string) => ({ ...info, coords: info.coords.map(coord => coord.name !== 'time' ? coord
+      : { ...coord, attrs: { units: `hours since ${href.includes('2021') ? 2021 : 2020}-01-01` } }) })), chunk: vi.fn(), dispose: vi.fn() };
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    expect(client.open).toHaveBeenCalledTimes(2);
+    expect(client.chunk).not.toHaveBeenCalled();
+    expect(source.groups.map(group => group.assets[0]?.times)).toEqual([
+      [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 1, 1)], [Date.UTC(2021, 0, 1), Date.UTC(2021, 0, 1, 1)],
+    ]);
+  });
+
+  it('renders asymmetric sequential ranges, clips at the endpoints, and keeps nodata transparent', async () => {
+    const client = { open: vi.fn(), dispose: vi.fn(), chunk: vi.fn(async () => ({
+      values: new Float64Array([-10, 4, 20, NaN]), shape: [1, 2, 2], origin: [0, 0, 0],
+    })) };
+    const frame: NetCDFFrame = { info, variable: info.variables[0]!, axes: { x: 2, y: 1, time: 0 }, timeIndex: 0, times: [0, 1], selection: 'data::flux',
+      asset: { key: 'data', href: 'https://example.org/a.nc', start: 0, end: 2, metadata: {} }, client };
+    const pixels = await rasterTilePixels(frame, 0, 0, 10, -2);
+    expect(Array.from(pixels.slice(0, 4))).toEqual([...sequentialRasterColor(1), 255]);
+    expect(Array.from(pixels.slice(4, 8))).toEqual([0, 0, 0, 0]);
+    expect(Array.from(pixels.slice(8, 12))).toEqual([...sequentialRasterColor(0), 255]);
+    expect(Array.from(pixels.slice(12, 16))).toEqual([...sequentialRasterColor(0.5), 255]);
+    await expect(rasterTilePixels(frame, 0, 0, 10, 10)).rejects.toThrow('Invalid raster color range');
+    await expect(rasterTilePixels(frame, 0, 0, NaN, -2)).rejects.toThrow('Invalid raster color range');
+  });
+
   it('rewrites TROPOMI Zarr URLs and legacy variables using native dimensions without changing published STAC', async () => {
     const raw = { type: 'Feature', id: 'co-2020', collection: 'tropomi-l3-co', sourceHref: 'https://example.org/item.json',
       properties: { datetime: '2020-01-01T00:00:00Z' }, assets: { data: { href: 'https://arctic-tropomi-co-l3.lake.fmi.fi/', type: 'application/vnd+zarr', roles: ['data'],
@@ -168,7 +200,7 @@ describe('NetCDF metadata compatibility', () => {
       global: { stubs: { CatalogMap: true } } });
     try {
       const display = () => wrapper.getComponent({ name: 'RasterLegend' }).props('raster') as RasterDisplay;
-      await vi.waitFor(() => expect(wrapper.text()).toContain('Emergency metadata fix applied'));
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Emergency STAC metadata fix applied'));
       await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
       expect(display().frame.asset.key).toBe('2020-yearly');
       expect(display().maximum).toBe(15);
@@ -212,8 +244,8 @@ describe('NetCDF metadata compatibility', () => {
   });
   it.each([
     { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.00001 },
-    { id: 'other', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.0000011 },
-    { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'gC m-2 hr-1', maximum: 0.0000011 },
+    { id: 'other', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 1 },
+    { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'gC m-2 hr-1', maximum: 1 },
     { id: 'jsbach-himmeli-co2-flux', group: 'yearly', units: 'mol m-2 year-1', maximum: 15 },
   ])('sets a stable scale for $id $group in $units and preserves manual overrides', async ({ id, group, units, maximum }) => {
     const native: NetCDFInfo = { ...info, variables: [{ ...info.variables[0]!, name: 'CO2_flux_net', attrs: { units } }] };
@@ -235,6 +267,7 @@ describe('NetCDF metadata compatibility', () => {
       viewer.stepMapTime(-1);
       await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(0));
       expect(viewer.rasters.value[0]!.maximum).toBe(0.00002);
+      expect(client.chunk).not.toHaveBeenCalled();
     } finally { scope.stop(); }
   });
   it('uses the combined raster-only timeline and steps across gaps between subannual assets', async () => {
@@ -498,7 +531,7 @@ describe('NetCDF metadata compatibility', () => {
   it('presents rewrites as emergency session fixes with diagnostic diffs, not publication advice', async () => {
     const wrapper = mount(NetCDFNotice, { props: { rewrites: [{ asset: '2020-yearly', message: 'Recovered metadata', diff: '+cube:variables' }], compatibility: true, compact: true, detailsHref: '/en/catalog/?node=ecosystem.flux' } });
     try {
-      expect(wrapper.get('[role="alert"]').text()).toContain('Emergency metadata fix');
+      expect(wrapper.get('[role="alert"]').text()).toContain('Emergency STAC metadata fix');
       expect(wrapper.get('[role="alert"]').text()).toContain('Published STAC is unchanged');
       expect(wrapper.findAll('a')).toHaveLength(1);
       expect(wrapper.get('a').attributes('href')).toBe('/en/catalog/?node=ecosystem.flux');

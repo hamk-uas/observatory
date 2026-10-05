@@ -5,6 +5,7 @@ import { containsExtent } from 'ol/extent';
 import { transformExtent } from 'ol/proj';
 import CatalogMap from '../src/components/CatalogMap.vue';
 import { finlandExtent } from '../src/catalog/spatial';
+import VectorSource from 'ol/source/Vector';
 
 const mapHandlers: Record<string, (event: unknown) => void> = {};
 let mapSize: number[] | undefined;
@@ -120,5 +121,23 @@ it('continues fitting noninteractive catalog previews when records change', asyn
     const initial = fit.mock.calls.length;
     await wrapper.setProps({ record: { ...record, geometry: { type: 'Point', coordinates: [10, 50] } } });
     expect(fit.mock.calls.length).toBeGreaterThan(initial);
+  } finally { wrapper.unmount(); }
+});
+
+it('suppresses global footprints only in the Data Viewer, retaining regional outlines and catalog previews', async () => {
+  vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});
+  const add = vi.spyOn(VectorSource.prototype, 'addFeature');
+  const global = { type: 'Collection', extent: { spatial: { bbox: [[-180, -90, 180, 90]] } } };
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, records: [
+    { key: 'world', record: global, raster: true, order: 0 }, { key: 'local', record, raster: true, order: 1 },
+  ] } });
+  try {
+    intersect(true);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0]?.[0].get('nodeKey')).toBe('local');
+    add.mockClear();
+    await wrapper.setProps({ interactive: false, records: [{ key: 'world', record: global }] });
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0]?.[0].get('nodeKey')).toBe('world');
   } finally { wrapper.unmount(); }
 });

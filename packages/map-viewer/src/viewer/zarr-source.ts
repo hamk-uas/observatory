@@ -1,7 +1,9 @@
 import { openZarrStore, type ZarrStore } from '@observatory/data/zarr';
 import { applyCFPacking, type NdAttributes, type NdCoordinate, type NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime } from '@observatory/data/temporal';
+import { createPatch } from 'diff';
 import type { NetCDFInfo, RasterOpenOptions } from './netcdf-client';
+import { tropomiZarrRewrite } from './tropomi-metadata';
 type ZarrArray = Awaited<ReturnType<ZarrStore['array']>>;
 
 function attributes(values: Record<string, unknown>): NdAttributes {
@@ -58,21 +60,46 @@ async function eachChunk(array: ZarrArray, visit: (part: Awaited<ReturnType<type
   }
 }
 
-export async function openZarrRaster(href: string, options: RasterOpenOptions = {}) {
+export async function openZarrRaster(href: string, options: RasterOpenOptions = {}, cachedInfo?: NetCDFInfo) {
+  if (cachedInfo) {
+    let pending: Promise<ZarrStore> | undefined;
+    return raster(cachedInfo, async name => {
+      const array = await (await (pending ??= openZarrStore(href).catch(error => { pending = undefined; throw error; }))).array(name);
+      const variable = cachedInfo.variables.find(variable => variable.name === name)!;
+      if (JSON.stringify(array.shape) !== JSON.stringify(variable.shape) || JSON.stringify(array.chunks) !== JSON.stringify(variable.chunks)) throw new Error(`${name}: Zarr layout changed since inspection; reload the source`);
+      return array;
+    });
+  }
   const store = await openZarrStore(href);
   const paths = options.variables?.length ? options.variables : store.nodes?.filter(node => node.kind === 'array').map(node => node.path);
   if (!paths?.length) throw new Error('Zarr variable discovery requires consolidated metadata or STAC cube:variables');
   const arrays = new Map<string, ZarrArray>();
   const variables: NetCDFVariable[] = [];
   const coords: NdCoordinate[] = [];
-  for (const name of paths) {
-    const array = await store.array(name);
+  const rewrites: NonNullable<NetCDFInfo['rewrites']> = [];
+  const rewrite = options.tropomi ? tropomiZarrRewrite(href) : undefined;
+  const opened: ZarrArray[] = [];
+  for (let offset = 0; offset < paths.length; offset += 4) opened.push(...await Promise.all(paths.slice(offset, offset + 4).map(name => store.array(name))));
+  for (const [index, name] of paths.entries()) {
+    const array = opened[index]!;
     const legacy = array.attrs._ARRAY_DIMENSIONS;
     const dims = array.dimensionNames ?? (Array.isArray(legacy) && legacy.every(value => typeof value === 'string') ? legacy : undefined)
       ?? (options.tropomi ? ['time', 'latitude', 'longitude'] : undefined);
     if (!dims || dims.length !== array.shape.length || dims.some(dim => typeof dim !== 'string' || !dim)) throw new Error(`${name}: Zarr dimension names are missing or invalid`);
     arrays.set(name, array);
     variables.push({ name, dims: dims.map(dim => { if (typeof dim !== 'string') throw new Error(`${name}: unnamed dimension`); return dim; }), shape: array.shape, chunks: array.chunks, nativeChunks: true, attrs: attributes(array.attrs) });
+  }
+  if (rewrite) {
+    for (const attributes of [store.attributes, ...opened.map(array => array.attrs)]) {
+      if (attributes['spatial:transform_type'] !== undefined && attributes['spatial:transform_type'] !== 'affine') throw new Error('Native spatial:transform_type conflicts with the verified TROPOMI grid');
+      for (const key of ['proj:code', 'spatial:shape', 'spatial:transform', 'spatial:dimensions', 'spatial:registration', 'spatial:bbox'] as const) {
+        if (attributes[key] !== undefined && JSON.stringify(attributes[key]) !== JSON.stringify(rewrite.attributes[key])) throw new Error(`Native ${key} conflicts with the verified TROPOMI grid; update the rewrite`);
+      }
+    }
+    for (const variable of variables) {
+      if (JSON.stringify(variable.dims) !== JSON.stringify(rewrite.dimensions)
+        || JSON.stringify(variable.shape.slice(1)) !== JSON.stringify(rewrite.attributes['spatial:shape'])) throw new Error(`${variable.name}: native Zarr shape/dimensions disagree with the verified TROPOMI grid`);
+    }
   }
   if (!options.tropomi) {
     const bounds = new Set(variables.map(variable => variable.attrs.bounds).filter((name): name is string => typeof name === 'string'));
@@ -81,6 +108,8 @@ export async function openZarrRaster(href: string, options: RasterOpenOptions = 
   if (options.tropomi) {
     const dates = await store.array('date');
     if (dates.shape.length !== 2 || dates.shape[1] !== 3) throw new Error('TROPOMI date must contain [year, month, day] rows');
+    const mismatched = variables.find(variable => variable.shape[0] !== dates.shape[0]);
+    if (mismatched) throw new Error(`Invalid TROPOMI Zarr time axis: ${dates.shape[0]} date rows but ${mismatched.name} has ${mismatched.shape[0]} frames. The date-to-frame mapping is ambiguous; correct the source store.`);
     const raw = await all(dates);
     const times = Float64Array.from({ length: dates.shape[0]! }, (_, index) => {
       const year = raw[index * 3]!; const month = raw[index * 3 + 1]!; const day = raw[index * 3 + 2]!;
@@ -89,24 +118,38 @@ export async function openZarrRaster(href: string, options: RasterOpenOptions = 
       return time;
     });
     const duplicate = times.findIndex((time, index) => times.indexOf(time) !== index);
-    const mismatched = variables.find(variable => variable.shape[0] !== times.length);
-    if (duplicate >= 0 || mismatched) throw new Error(`Invalid TROPOMI Zarr time axis: ${times.length} date rows${mismatched ? ` but ${mismatched.name} has ${mismatched.shape[0]} frames` : ''}${duplicate >= 0 ? `; duplicate date ${new Date(times[duplicate]!).toISOString().slice(0, 10)} at rows ${times.indexOf(times[duplicate]!)} and ${duplicate}` : ''}. The date-to-frame mapping is ambiguous; the viewer will not drop or remap frames. Correct the source store.`);
+    if (duplicate >= 0) throw new Error(`Invalid TROPOMI Zarr time axis: ${times.length} date rows; duplicate date ${new Date(times[duplicate]!).toISOString().slice(0, 10)} at rows ${times.indexOf(times[duplicate]!)} and ${duplicate}. The date-to-frame mapping is ambiguous; the viewer will not drop or remap frames. Correct the source store.`);
     createTimeAxis(times);
     coords.push({ name: 'time', dim: 'time', values: times, attrs: { standard_name: 'time', units: 'milliseconds since 1970-01-01T00:00:00Z' } });
-    for (const [name, axis, units] of [['latitude', 1, 'degrees_north'], ['longitude', 2, 'degrees_east']] as const) {
-      const array = await store.array(name);
-      if (array.shape.length !== 3 || array.shape[0] !== 1) throw new Error(`TROPOMI ${name} must be a singleton-time coordinate mesh`);
-      const values = new Float64Array(array.shape[axis]!).fill(NaN);
-      await eachChunk(array, part => {
-        for (let row = 0; row < part.shape[1]!; row++) for (let col = 0; col < part.shape[2]!; col++) {
-          const index = axis === 1 ? part.origin[1]! + row : part.origin[2]! + col;
-          const value = part.values[row * part.shape[2]! + col]!;
-          if (!Number.isFinite(value)) throw new Error(`Invalid TROPOMI ${name} coordinate`);
-          if (Number.isFinite(values[index]) && Math.abs(values[index]! - value) > Math.max(1, Math.abs(value)) * 2 ** -22) throw new Error(`TROPOMI ${name} is not rectilinear`);
-          values[index] = value;
-        }
-      });
-      coords.push({ name, dim: name, values, attrs: { standard_name: name, units } });
+    if (rewrite) {
+      const transform = rewrite.attributes['spatial:transform'];
+      for (const [name, axis, units] of [['latitude', 0, 'degrees_north'], ['longitude', 1, 'degrees_east']] as const) {
+        const step = transform[axis === 0 ? 4 : 0]!;
+        const origin = transform[axis === 0 ? 5 : 2]!;
+        coords.push({ name, dim: name, values: Float64Array.from({ length: rewrite.attributes['spatial:shape'][axis]! }, (_, index) => origin + (index + 0.5) * step),
+          attrs: { standard_name: name, units } });
+      }
+      const before = { attributes: store.attributes, arrays: Object.fromEntries(paths.map((name, index) => [name, { dimension_names: opened[index]!.dimensionNames }])) };
+      const after = { attributes: { ...store.attributes, ...rewrite.attributes },
+        arrays: Object.fromEntries(paths.map(name => [name, { dimension_names: rewrite.dimensions }])) };
+      rewrites.push({ target: 'Zarr', asset: 'zarr.json', message: 'Session-only TROPOMI Zarr metadata rewrite: orthogonal EPSG:4326 pixel grid, 50-90 N and -180-180 E, using spatial/proj conventions and generated cell centers. Every native mesh cell in the 2018-2026 stores was verified on 2026-10-05 within float32 precision. No latitude/longitude arrays are fetched. Dates still come from validated native date chunks, preserving gaps and frame indices. Published Zarr and STAC are unchanged.',
+        diff: createPatch('zarr.json (viewer metadata)', JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') });
+    } else {
+      for (const [name, axis, units] of [['latitude', 1, 'degrees_north'], ['longitude', 2, 'degrees_east']] as const) {
+        const array = await store.array(name);
+        if (array.shape.length !== 3 || array.shape[0] !== 1) throw new Error(`TROPOMI ${name} must be a singleton-time coordinate mesh`);
+        const values = new Float64Array(array.shape[axis]!).fill(NaN);
+        await eachChunk(array, part => {
+          for (let row = 0; row < part.shape[1]!; row++) for (let col = 0; col < part.shape[2]!; col++) {
+            const index = axis === 1 ? part.origin[1]! + row : part.origin[2]! + col;
+            const value = part.values[row * part.shape[2]! + col]!;
+            if (!Number.isFinite(value)) throw new Error(`Invalid TROPOMI ${name} coordinate`);
+            if (Number.isFinite(values[index]) && Math.abs(values[index]! - value) > Math.max(1, Math.abs(value)) * 2 ** -22) throw new Error(`TROPOMI ${name} is not rectilinear`);
+            values[index] = value;
+          }
+        });
+        coords.push({ name, dim: name, values, attrs: { standard_name: name, units } });
+      }
     }
   } else {
     for (const dim of new Set(variables.flatMap(variable => [...variable.dims]))) {
@@ -125,16 +168,21 @@ export async function openZarrRaster(href: string, options: RasterOpenOptions = 
   for (const variable of variables) for (let axis = 0; axis < variable.dims.length; axis++) {
     if (coords.find(coord => coord.dim === variable.dims[axis])?.values.length !== variable.shape[axis]) throw new Error(`${variable.name}: coordinate length disagrees with Zarr shape`);
   }
-  const info: NetCDFInfo = { variables: variables.filter(variable => !(variable.dims.length === 1 && variable.name === variable.dims[0])), coords };
+  const info: NetCDFInfo = { variables: variables.filter(variable => !(variable.dims.length === 1 && variable.name === variable.dims[0])), coords, ...(rewrites.length ? { rewrites } : {}) };
+  return raster(info, async name => arrays.get(name)!, () => arrays.clear());
+}
+
+function raster(info: NetCDFInfo, array: (name: string) => Promise<ZarrArray>, release = () => {}) {
   let disposed = false;
   return {
     info,
     async readChunk(name: string, indices: readonly number[]) {
       if (disposed) throw new Error('Zarr session disposed');
-      const array = arrays.get(name);
-      if (!array) throw new Error(`Unknown Zarr variable: ${name}`);
-      return chunk(array, indices);
+      if (!info.variables.some(variable => variable.name === name)) throw new Error(`Unknown Zarr variable: ${name}`);
+      const source = await array(name);
+      if (disposed) throw new Error('Zarr session disposed');
+      return chunk(source, indices);
     },
-    dispose() { disposed = true; arrays.clear(); },
+    dispose() { disposed = true; release(); },
   };
 }
