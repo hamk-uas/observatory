@@ -2,7 +2,7 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, rasterScaleId, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { SpatialComputation } from './spatial-computation';
 import { layerDependsOn } from './layer-info';
 import { clampRange, type TimeRange } from '../time-range';
@@ -73,7 +73,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer]))); }
     catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
   }, { immediate: true });
-  const reductions = computed(() => computeLayers.value.filter(layer => layer.compute.kind === 'sum' && !hidden().includes(layer.id)));
+  const reductions = computed(() => computeLayers.value.filter(layer => isSeriesLayer(layer, layers()) && !hidden().includes(layer.id)));
   const computationBounds = computed<TimeRange[]>(() => reductions.value.flatMap(layer => {
     if (!computation.value?.dependenciesReady(layer.id)) return [];
     const { source, variable } = computation.value.source(layer.id);
@@ -118,8 +118,8 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const chartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
     if (hidden().includes(layer.id)) return [];
     if (isComputeLayer(layer)) {
-      if (layer.compute.kind !== 'sum' || !computation.value?.dependenciesReady(layer.id)) return [];
-      const name = layer.name ?? `sum(${layer.compute.input})`;
+      if (!isSeriesLayer(layer, layers()) || !computation.value?.dependenciesReady(layer.id)) return [];
+      const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
       return [{ id: layer.id, featureId: layer.id, variable: name, definition: { name, metadata: computedMetadata.value[layer.id] },
         sourceTitle: name, source: `compute:${layer.id}`, order }];
     }
@@ -133,7 +133,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
     if (isDataLayer(layer)) return allRasterLayers.value.filter(candidate => candidate.id === layer.id);
     const runtime = computation.value;
-    if (!isComputeLayer(layer) || layer.compute.kind === 'sum' || !runtime?.dependenciesReady(layer.id)) return [];
+    if (!isComputeLayer(layer) || isSeriesLayer(layer, layers()) || !runtime?.dependenciesReady(layer.id)) return [];
     const base = runtime.source(layer.id);
     const sourceTitle = layer.name ?? `${layer.compute.kind}(${layer.id})`;
     let quantity: ViewerLayer | undefined = layer;
@@ -255,8 +255,8 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     computationLoading.value = [];
     if (!runtime || range[1] <= 1) return;
     for (const layer of selected) {
-      if (!runtime.dependenciesReady(layer.id) || layer.compute.kind !== 'sum') continue;
-      const id = `compute:${layer.id}`, name = layer.name ?? `sum(${layer.compute.input})`;
+      if (!runtime.dependenciesReady(layer.id)) continue;
+      const id = `compute:${layer.id}`, name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
       computationLoading.value.push(id);
       delete computationErrors.value[layer.id];
       series.computed(id, name, undefined, true, true);
@@ -298,9 +298,9 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       }
       if (!isDataLayer(layer)) {
         if (isComputeLayer(layer)) {
-          const bbox = layer.compute.kind === 'sum' ? computedMetadata.value[layer.id]?.bbox : rasters.value.find(raster => raster.id === layer.id)?.frame.footprint;
+          const bbox = isSeriesLayer(layer, layers()) ? computedMetadata.value[layer.id]?.bbox : rasters.value.find(raster => raster.id === layer.id)?.frame.footprint;
           if (Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
-            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: layer.compute.kind !== 'sum', colorKey: layer.id, hideFootprint: layer.hideFootprint });
+            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: !isSeriesLayer(layer, layers()), colorKey: layer.id, hideFootprint: layer.hideFootprint });
           }
         }
         return;

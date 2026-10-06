@@ -3,8 +3,38 @@ import { mount } from '@vue/test-utils';
 import AddLayerPanel from '../src/components/AddLayerPanel.vue';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import { defaultViewerLabels } from '../src/labels';
+import { registerUnitConversionPreset } from '../src/viewer/unit-conversion';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('offers conversion presets and editable text fields, permits reduced series and reports invalid factors', async () => {
+  const equivalence = { fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' };
+  registerUnitConversionPreset({ id: 'co2', title: 'CO2 to mass', ...equivalence });
+  const panel = mount(AddLayerPanel, { props: { builtins: [], labels: defaultViewerLabels.addLayer, layers: [
+    { id: 'a', title: 'Raster', kind: 'raster' },
+    { id: 's', title: 'Spatial sum', kind: 'series', computed: true },
+    { id: 't', title: 'Tabular source', kind: 'series' },
+  ] } });
+  try {
+    await panel.get('select').setValue('convert');
+    expect(panel.findAll('[role="combobox"]')).toHaveLength(1);
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.findAll('select')[1]!.setValue('co2');
+    expect(panel.get<HTMLInputElement>('[data-conversion="toValue"]').element.value).toBe(equivalence.toValue);
+    await panel.get('[role="combobox"]').trigger('click');
+    expect(panel.findAll('[role="option"]').map(option => option.text())).toEqual(['Raster', 'Spatial sum']);
+    await panel.get('[data-value="s"]').trigger('click');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![0]).toEqual([{ name: 'Computed layer', compute: { kind: 'convert', input: 's', ...equivalence } }]);
+    await panel.get('[data-conversion="toValue"]').setValue('Infinity');
+    expect(panel.get('[role="alert"]').text()).toContain('positive finite');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('[data-conversion="toValue"]').setValue('2.5');
+    await panel.get('[data-conversion="toUnit"]').setValue('kg / year');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![1]).toEqual([{ name: 'Computed layer', compute: { kind: 'convert', input: 's', fromUnit: equivalence.fromUnit, toValue: '2.5', toUnit: 'kg / year' } }]);
+  } finally { panel.unmount(); }
+});
 
 it('omits URL aliases from computation selector labels while retaining their values', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));

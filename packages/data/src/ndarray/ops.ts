@@ -2,7 +2,8 @@ import './runtime-globals.js';
 import { numpy as np, type Array as JaxArray } from '@hamk-uas/jax-js-nonconsuming';
 import type { NdAttributes, NdAttributeValue, NdBackendArray, NdCoordinate, NdDataArray } from './types.js';
 import { ensureArrayBackend } from './backend.js';
-import { wrapBackendArray } from './data-array.js';
+import { wrapBackendArray, createDataArray } from './data-array.js';
+import { geographicCellArea } from '../geodesy.js';
 import { multiplyUnitExpressions } from '../units.js';
 
 /** Molar mass of CO2 in g/mol. */
@@ -73,29 +74,63 @@ export function alignGrid(source: NdDataArray, target: NdDataArray): JaxArray {
 }
 
 /**
- * Converts an areal CO2 flux (mol m-2 a-1) into a mass flux per cell (Mt a-1) using a matching
- * cell-area grid (m2). NaN cells stay NaN.
+ * Converts an areal CO2 flux (mol m-2 a-1) into a mass flux per cell (Mt a-1), using WGS84
+ * ellipsoidal cell areas derived from the flux's own geographic grid. NaN cells stay NaN.
  */
-export async function co2MassRaster(flux: NdDataArray, pixelArea: NdDataArray): Promise<NdDataArray> {
+export async function co2MassRaster(flux: NdDataArray): Promise<NdDataArray> {
     await ensureArrayBackend();
-    const area = alignGrid(pixelArea, flux);
-    let product: JaxArray | undefined;
+    // Areas are pre-scaled to Mt per mol and share the flux's precision.
+    const cellArea = await cellAreas(flux, MOLAR_MASS_CO2 / GRAMS_PER_MEGATONNE, flux.dtype);
+    let area: JaxArray | undefined;
     try {
-        product = np.multiply(backend(flux), area);
-        const mass = np.multiply(product, MOLAR_MASS_CO2 / GRAMS_PER_MEGATONNE);
+        area = alignGrid(cellArea, flux);
+        const mass = np.multiply(backend(flux), area);
         return wrapBackendArray({
             name: `${flux.name}_mass`,
             values: owned(mass),
             dims: flux.dims,
-            dtype: flux.dtype === 'float64' || pixelArea.dtype === 'float64' ? 'float64' : 'float32',
+            dtype: flux.dtype === 'float64' ? 'float64' : 'float32',
             attrs: derivedAttributes(flux.attrs, { units: 'Mt a-1' }),
             coords: flux.coords.values(),
         });
     } finally {
-        product?.dispose();
-        area.dispose();
+        area?.dispose();
+        cellArea.dispose();
     }
 }
+
+const LATITUDE_DIMS = ['lat', 'latitude'];
+const LONGITUDE_DIMS = ['lon', 'longitude'];
+
+/** WGS84 ellipsoidal cell areas (m2) of the regular lat/lon grid of `template`, as a `[lat, lon]` array. */
+export function cellAreaRaster(template: NdDataArray): Promise<NdDataArray> {
+    return cellAreas(template, 1, 'float64');
+}
+
+async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArray['dtype']): Promise<NdDataArray> {
+    const latDim = template.dims.find(dim => LATITUDE_DIMS.includes(dim));
+    const lonDim = template.dims.find(dim => LONGITUDE_DIMS.includes(dim));
+    const latitude = latDim && template.coords.get(latDim);
+    const longitude = lonDim && template.coords.get(lonDim);
+    if (!latDim || !lonDim || !latitude || !longitude) throw new Error('Cell area requires latitude and longitude coordinates');
+    const step = (coord: NdCoordinate) => {
+        const { values } = coord;
+        if (values.length < 2) throw new Error(`${coord.dim}: at least two cell centres are required`);
+        const spacing = (values[values.length - 1]! - values[0]!) / (values.length - 1);
+        const tolerance = Math.abs(spacing) * 1e-3;
+        if (!spacing || values.some((value, index) => Math.abs(value - values[0]! - index * spacing) > tolerance)) throw new Error(`${coord.dim}: irregular coordinates`);
+        return Math.abs(spacing);
+    };
+    const halfLat = step(latitude) / 2, halfLon = step(longitude) / 2;
+    const values = dtype === 'float64' ? new Float64Array(latitude.values.length * longitude.values.length) : new Float32Array(latitude.values.length * longitude.values.length);
+    for (const [row, centre] of latitude.values.entries()) {
+        const area = geographicCellArea(0, centre - halfLat, 2 * halfLon, centre + halfLat) * scale;
+        values.fill(area, row * longitude.values.length, (row + 1) * longitude.values.length);
+    }
+    return createDataArray({ name: 'cell_area', dims: [latDim, lonDim], shape: [latitude.values.length, longitude.values.length], values,
+        attrs: scale === 1 ? { units: 'm2', standard_name: 'cell_area' } : { units: 'Mt mol-1 m-2' }, coords: [latitude, longitude] });
+}
+
 
 /**
  * Multiplies `array` by `mask` and sums over the mask's dimensions, treating NaN as 0.
@@ -128,9 +163,10 @@ export async function sumMasked(array: NdDataArray, mask: NdDataArray): Promise<
     }
 }
 
-/** Elementwise product on identically shaped, labelled chunks. No broadcasting or regridding. */
-export async function multiplyArrays(left: NdDataArray, right: NdDataArray): Promise<NdDataArray> {
-    if (left.dims.some((dim, i) => dim !== right.dims[i] || left.shape[i] !== right.shape[i]) || left.dims.length !== right.dims.length) {
+/** Elementwise product on matching labelled axes; optionally broadcasts length-1 axes. Never regrids. */
+export async function multiplyArrays(left: NdDataArray, right: NdDataArray, broadcast = false): Promise<NdDataArray> {
+    if (left.dims.some((dim, i) => dim !== right.dims[i] || (left.shape[i] !== right.shape[i]
+        && !(broadcast && (left.shape[i] === 1 || right.shape[i] === 1)))) || left.dims.length !== right.dims.length) {
         throw new Error('Multiplication requires matching dimensions and shapes');
     }
     const attrs = { ...derivedAttributes(left.attrs, {}) };
@@ -138,7 +174,11 @@ export async function multiplyArrays(left: NdDataArray, right: NdDataArray): Pro
     if (units === undefined) delete attrs.units; else attrs.units = units;
     await ensureArrayBackend();
     return wrapBackendArray({ name: left.name, values: owned(np.multiply(backend(left), backend(right))),
-        dims: left.dims, dtype: left.dtype === 'float64' || right.dtype === 'float64' ? 'float64' : 'float32', attrs, coords: left.coords.values() });
+        dims: left.dims, dtype: left.dtype === 'float64' || right.dtype === 'float64' ? 'float64' : 'float32', attrs,
+        coords: left.dims.flatMap((dim, axis) => {
+            const coord = (left.shape[axis] === 1 && right.shape[axis] !== 1 ? right : left).coords.get(dim);
+            return coord ? [coord] : [];
+        }) });
 }
 
 /** Binary selection: excluded cells are missing, not zero (and remain transparent on maps). */

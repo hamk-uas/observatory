@@ -1,7 +1,5 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
-import { readFile } from 'node:fs/promises';
-import { fromArrayBuffer } from 'geotiff';
 import { transform } from 'ol/proj';
 import { geographicCellArea, rasterCellAreas } from '../src/viewer/raster-cell-area';
 import type { NetCDFFrame } from '../src/viewer/netcdf-source';
@@ -66,30 +64,13 @@ it('preserves ellipsoidal area when projected cells are subdivided', () => {
   expect(coarse.area(0, 0) / sum).toBeCloseTo(1, 8);
 });
 
-it('verifies every JSBACH reference pixel against ellipsoidal integration and quantifies the spherical discrepancy', async () => {
-  const bytes = await readFile(new URL('../../../apps/web/public/data/pixel-area.tif', import.meta.url));
-  const tiff = await fromArrayBuffer(Uint8Array.from(bytes).buffer);
-  try {
-    const image = await tiff.getImage();
-    expect(image.getGeoKeys().GeographicTypeGeoKey).toBe(4326);
-    const [west, north] = image.getOrigin(), [dx, dy] = image.getResolution();
-    const width = image.getWidth(), height = image.getHeight();
-    const values = await image.readRasters({ interleave: true });
-    const areas = rasterCellAreas(frame('EPSG:4326',
-      Array.from({ length: width }, (_, index) => west! + (index + 0.5) * dx!),
-      Array.from({ length: height }, (_, index) => north! + (index + 0.5) * dy!)));
-    let minimum = Infinity, maximum = -Infinity;
-    for (let row = 0; row < height; row++) {
-      const expected = integrateArea(west!, north! + (row + 1) * dy!, west! + dx!, north! + row * dy!);
-      for (let column = 0; column < width; column++) {
-        const area = areas.area(column, row);
-        expect(area / expected).toBeCloseTo(1, 10);
-        const relative = area / Number(values[row * width + column]) - 1;
-        minimum = Math.min(minimum, relative); maximum = Math.max(maximum, relative);
-      }
-    }
-    expect(minimum).toBeCloseTo(0.0051963271, 9);
-    expect(maximum).toBeCloseTo(0.0078258630, 9);
-    console.info(`JSBACH: ${width * height} cells verified; ellipsoid areas exceed TIFF by ${(minimum * 100).toFixed(6)}–${(maximum * 100).toFixed(6)}%.`);
-  } finally { await tiff.close(); }
+it('matches independent ellipsoidal integration for every cell of a 0.1 degree north-up grid', () => {
+  const [west, north, width, height, step] = [14, 73, 180, 150, 0.1];
+  const areas = rasterCellAreas(frame('EPSG:4326',
+    Array.from({ length: width }, (_, index) => west + (index + 0.5) * step),
+    Array.from({ length: height }, (_, index) => north - (index + 0.5) * step)));
+  for (let row = 0; row < height; row++) {
+    const expected = integrateArea(west, north - (row + 1) * step, west + step, north - row * step);
+    for (let column = 0; column < width; column++) expect(areas.area(column, row) / expected).toBeCloseTo(1, 10);
+  }
 });

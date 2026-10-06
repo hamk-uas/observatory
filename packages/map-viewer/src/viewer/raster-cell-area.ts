@@ -1,28 +1,12 @@
 import { get as getProjection, getTransform } from 'ol/proj';
+import { geographicCellArea, wgs84AreaPrimitive } from '@observatory/data';
 import type { NetCDFFrame } from './netcdf-source';
 import { rasterLayout } from './raster-tiles';
 import '../catalog/spatial';
 
 const radians = Math.PI / 180;
-const a = 6378137;
-const flattening = 1 / 298.257223563;
-const eccentricitySquared = flattening * (2 - flattening);
-const eccentricity = Math.sqrt(eccentricitySquared);
-
-// Primitive of the WGS84 surface element a^2(1-e^2) cos(phi)/(1-e^2 sin^2(phi))^2.
-function latitudePrimitive(latitude: number): number {
-  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 + 1e-6) throw new Error('Cell area requires valid geographic cell edges');
-  const sin = Math.sin(Math.max(-90, Math.min(90, latitude)) * radians);
-  return a * a * (1 - eccentricitySquared) / 2
-    * (sin / (1 - eccentricitySquared * sin * sin) + Math.atanh(eccentricity * sin) / eccentricity);
-}
-
-/** Ellipsoid area bounded by meridians and parallels, not a geodesic-corner polygon. */
-export function geographicCellArea(west: number, south: number, east: number, north: number): number {
-  const width = Math.abs(east - west);
-  if (!Number.isFinite(width) || width > 360) throw new Error('Cell area requires a longitude span of at most 360 degrees');
-  return width * radians * Math.abs(latitudePrimitive(north) - latitudePrimitive(south));
-}
+const latitudePrimitive = wgs84AreaPrimitive;
+export { geographicCellArea };
 
 /** Areas follow native cell edges, including curved edges of projected grids. No terrain correction. */
 export function rasterCellAreas(frame: NetCDFFrame) {

@@ -6,7 +6,7 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isComputeLayer, isDataLayer, isGeometryLayer, rasterScaleId, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { hasRasterAssets, type FeatureSource } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
@@ -182,7 +182,7 @@ watch(() => sessions.value[0]?.state.variables, variables => { if (props.layers 
 // A layer's kind is known once its STAC Item has loaded; until then it is pending. Geometry layers are pending while their GeoJSON loads.
 const layerKinds = computed(() => layers.value.map(layer => {
   if (isGeometryLayer(layer)) return { id: layer.id, pending: (geometries.value[layer.geometry]?.status ?? 'loading') === 'loading', raster: false };
-  if (isComputeLayer(layer)) return { id: layer.id, pending: false, raster: layer.compute.kind !== 'sum' };
+  if (isComputeLayer(layer)) return { id: layer.id, pending: false, raster: !isSeriesLayer(layer, layers.value) };
   const href = sources.value.find(source => source.id === layer.featureId)?.href;
   const state = sessions.value.find(session => session.href === href)?.state;
   const pending = !state || (!state.feature && ['idle', 'preparing'].includes(state.status));

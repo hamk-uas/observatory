@@ -16,6 +16,13 @@ export interface AddLayerLabels {
   sum: string;
   area: string;
   areaHint: string;
+  convert: string;
+  fromUnit: string;
+  toValue: string;
+  toUnit: string;
+  conversionPreset: string;
+  customConversion: string;
+  conversionHint: string;
   rasterInput: string;
   secondInput: string;
   geometryInput: string;
@@ -93,7 +100,9 @@ export const defaultViewerLabels: ViewerLabels = {
     catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Builtin layers',
     compute: 'Compute from layers', computeInputs: 'Input layers', computePending: 'Native matching grids only. Masks sample polygon cell centres; spatial sums remove x/y, skip missing cells and retain time. No area weighting.',
     operation: 'Operation', mask: 'Binary geometry mask', multiply: 'Elementwise multiplication', sum: 'Spatial reduction (sum)',
-    area: 'Raster cell area (m²)', areaHint: 'WGS84 ellipsoidal surface area, without terrain correction. Geometry masks are retained; source missing values are ignored. Time dimensions are retained for multiplication with the source.',
+    area: 'Raster cell area (m²)', areaHint: 'WGS84 ellipsoidal surface area, without terrain correction. Geometry masks are retained; source missing values are ignored. Non-spatial dimensions have length 1 and broadcast when multiplied by the source.',
+    convert: 'Unit conversion', fromUnit: 'From unit (1)', toValue: 'To value', toUnit: 'To unit', conversionPreset: 'Conversion preset', customConversion: 'Custom',
+    conversionHint: '1 from-unit = to-value to-unit. Values are multiplied by the positive factor. Input units must match the from-unit; no implicit prefix, time-unit, offset or compound-unit conversion. Supports rasters and spatially reduced series.',
     rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input', dependency: 'Remove dependent compute layers first.',
     computeName: 'Computed layer', name: 'Layer name', add: 'Add',
   },

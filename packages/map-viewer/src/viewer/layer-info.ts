@@ -69,5 +69,7 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   const layer = layers.find(layer => layer.id === id);
   if (!layer || !isComputeLayer(layer) || visited.has(id)) return titles.get(id) ?? id;
   const next = new Set(visited).add(id);
-  return `${layer.compute.kind}(${computeInputs(layer.compute).map(input => computationExpression(input, layers, titles, next)).join(', ')})`;
+  const inputs = computeInputs(layer.compute).map(input => computationExpression(input, layers, titles, next));
+  if (layer.compute.kind === 'convert') inputs.push(`1 ${layer.compute.fromUnit} = ${layer.compute.toValue} ${layer.compute.toUnit}`);
+  return `${layer.compute.kind}(${inputs.join(', ')})`;
 }

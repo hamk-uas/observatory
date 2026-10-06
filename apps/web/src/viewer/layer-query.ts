@@ -21,13 +21,16 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
-    const computation = /^(mask|multiply|sum|area)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
+    const computation = /^(mask|multiply|sum|area|convert)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
     if (computation) {
       const [, kind, arguments_, name] = computation;
       const inputs = arguments_!.split(',');
-      if (inputs.length !== (kind === 'sum' || kind === 'area' ? 1 : 2) || !inputs.every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
+      if (inputs.length !== (kind === 'convert' ? 4 : kind === 'sum' || kind === 'area' ? 1 : 2)
+        || !(kind === 'convert' ? inputs.slice(0, 1) : inputs).every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
       const compute: ComputeOperation = kind === 'mask' ? { kind, input: inputs[0]!, geometry: inputs[1]! }
-        : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! } : { kind: kind === 'area' ? 'area' : 'sum', input: inputs[0]! };
+        : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! }
+        : kind === 'convert' ? { kind, input: inputs[0]!, fromUnit: decodeURIComponent(inputs[1]!), toValue: decodeURIComponent(inputs[2]!), toUnit: decodeURIComponent(inputs[3]!) }
+        : { kind: kind === 'area' ? 'area' : 'sum', input: inputs[0]! };
       layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
       continue;
     }
@@ -85,7 +88,8 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   for (const layer of value.layers) {
     if (isComputeLayer(layer)) {
       const op = layer.compute;
-      const inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry] : [op.input];
+      const inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry]
+        : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)] : [op.input];
       query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
     } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
   }

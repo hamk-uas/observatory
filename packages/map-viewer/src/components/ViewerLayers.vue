@@ -5,7 +5,7 @@ import MapSelector from './MapSelector.vue';
 import AddLayerPanel from './AddLayerPanel.vue';
 import LayerInfoPanel from './LayerInfoPanel.vue';
 import type { LayerDetails } from '../viewer/layer-info';
-import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, isSeriesLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { layerColor } from '../viewer/series-data';
 import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
@@ -72,7 +72,7 @@ onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
 const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
-  kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && layer.compute.kind !== 'sum') ? 'raster' as const : 'series' as const })));
+  kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && !isSeriesLayer(layer, props.layers)) ? 'raster' as const : 'series' as const })));
 const hasDependents = (row: LayerRow) => props.layers.some(layer => isComputeLayer(layer) && computeInputs(layer.compute).some(id => row.layers.some(input => input.id === id)));
 const names = (row: LayerRow) => row.geometry ? sourceTitle(row) : row.layers.map(variable).join(', ');
 const rowLabel = (row: LayerRow) => row.geometry ? names(row) : `${sourceTitle(row)}: ${names(row)}`;

@@ -7,3 +7,4 @@ export * from './stac-lint.js';
 export * from './validation.js';
 export { isSTACAsset, isSTACLink, resolveSTACHref } from './document-fields.js';
 export { resolveS3Href } from './asset-href.js';
+export { geographicCellArea, wgs84AreaPrimitive } from './geodesy.js';

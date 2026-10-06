@@ -55,6 +55,24 @@ to more than one bin.</p>
 computed-layer editor and evaluation of STAC <code>processing:expression</code> are not included
 in this first graph implementation.</p>
 <h2 id="lazy-feature-data" class="tsd-anchor-link">Lazy Feature Data<a href="#lazy-feature-data" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h2>
+<h3 id="spatial-raster-partitions" class="tsd-anchor-link">Spatial raster partitions<a href="#spatial-raster-partitions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<p>The root <code>@observatory/data</code> entry exports <code>planRasterMosaic</code>, <code>rasterWindowParts</code>
+and <code>readRasterMosaicWindow</code>. They provide backend-free native-grid planning and
+bounded reads for a single raster split across STAC Items. An Item is a spatial
+superchunk: its <code>RasterPartition</code> retains Item/asset identity, href, coverage,
+projection, upper-left edge, signed resolution, shape and native chunk shape.
+The plan assigns <code>[row, column]</code> offsets on a common grid. It rejects incompatible
+CRSs/resolutions, unaligned origins and overlapping cells at the same time.
+Different epochs may occupy the same cells; gaps remain missing, not zero.</p>
+<p><code>rasterWindowParts(plan, instant, { origin, shape })</code> routes a half-open global
+window to intersecting Item-local windows. <code>readRasterMosaicWindow</code> uses an injected
+native chunk reader and returns a row-major <code>Float64Array</code>; it handles seams and
+partial edge chunks, preserves <code>NaN</code>, validates chunk shapes, and checks cancellation
+between chunk reads. Output is limited to 32 MiB per request; larger computations
+must request smaller windows. No overview resampling or full-raster allocation is
+performed. Plans are serializable data suitable for future spatial computation
+adapters; the current computation graph still evaluates temporal regions only.</p>
+<h3 id="feature-metadata-and-time-chunks" class="tsd-anchor-link">Feature metadata and time chunks<a href="#feature-metadata-and-time-chunks" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <p><code>listFeatureVariables(feature)</code> discovers variables without fetching data. Collection-level
 <code>table:columns</code>, <code>cube:variables</code>, <code>cube:dimensions</code> and <code>item_assets</code> defaults flow to Items
 loaded through <code>DataCollection.itemNodes</code>. Item values override defaults; asset definitions
@@ -346,7 +364,7 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 	<dt style="margin:0;"><a href="functions/ndarray.loadGeoTIFF.html"><code>loadGeoTIFF</code></a></dt><dd style="margin:0;">Decodes a single-band GeoTIFF into an <code>NdDataset</code> with cell-centre coordinates.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.createDataArray.html"><code>createDataArray</code></a></dt><dd style="margin:0;">Uploads a typed array to the backend as a labelled array; <code>createDataset</code> groups arrays.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.alignGrid.html"><code>alignGrid</code></a></dt><dd style="margin:0;">Re-orients one grid to broadcast against another by comparing coordinates.</dd>
-	<dt style="margin:0;"><a href="functions/ndarray.co2MassRaster.html"><code>co2MassRaster</code></a></dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using a cell-area grid.</dd>
+	<dt style="margin:0;"><a href="functions/ndarray.co2MassRaster.html"><code>co2MassRaster</code></a></dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using WGS84 ellipsoidal cell areas derived from the flux's grid.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.sumMasked.html"><code>sumMasked</code></a></dt><dd style="margin:0;">Multiplies by a mask and sums over its dimensions, treating NaN as 0.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.gridGeometry.html"><code>gridGeometry</code></a></dt><dd style="margin:0;">Derives the cell-edge extent and row order of a 2-D array from its coordinate variables.</dd>
 	<dt style="margin:0;"><a href="functions/ndarray.selectDisplayVariable.html"><code>selectDisplayVariable</code></a></dt><dd style="margin:0;">Picks the first variable with exactly two non-trivial dimensions.</dd>
@@ -374,6 +392,8 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 <li><a href="#lazy-feature-data"><span>Lazy <wbr/>Feature <wbr/>Data</span></a></li>
 <li>
 <ul>
+<li><a href="#spatial-raster-partitions"><span>Spatial raster partitions</span></a></li>
+<li><a href="#feature-metadata-and-time-chunks"><span>Feature metadata and time chunks</span></a></li>
 <li><a href="#loading-and-ownership"><span>Loading <wbr/>And <wbr/>Ownership</span></a></li>
 <li><a href="#shared-utc-sampling-and-aggregation"><span>Shared <wbr/>UTC <wbr/>Sampling <wbr/>And <wbr/>Aggregation</span></a></li>
 <li><a href="#metadata-and-viewer"><span>Metadata <wbr/>And <wbr/>Viewer</span></a></li>

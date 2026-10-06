@@ -3,9 +3,11 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import { router } from './router';
 import { registerBuiltinGeometries } from './viewer/builtin-geometries';
+import { registerUnitConversionPresets } from './viewer/unit-conversion-presets';
 import './style.css';
 
 registerBuiltinGeometries();
+registerUnitConversionPresets();
 
 // A tab opened before a deployment may request hashed chunks that no longer exist.
 window.addEventListener('vite:preloadError', (event) => {

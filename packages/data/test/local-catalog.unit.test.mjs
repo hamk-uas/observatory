@@ -11,28 +11,28 @@ function fakeDataset(label) {
 test('local items expose a data asset and cache their array data', async () => {
   let loads = 0;
   const node = DataItemNode.local(
-    { id: 'pixel-area', title: 'Pixel area', href: 'https://example.com/data/pixel-area.tif', type: 'image/tiff; application=geotiff', bbox: [14, 58, 32, 73], properties: { units: 'm2' } },
+    { id: 'mask-finland', title: 'Finland mask', href: 'https://example.com/data/mask-finland.tif', type: 'image/tiff; application=geotiff', bbox: [14, 58, 32, 73], properties: { units: '1' } },
     async feature => { loads++; return fakeDataset(feature.dataAssets[0].href); },
   );
   assert.equal(node.origin, 'local');
   assert.equal(node.hasData, true);
   assert.equal(node.dataLoaded, false);
-  assert.equal(node.title, 'Pixel area');
+  assert.equal(node.title, 'Finland mask');
 
   const feature = await node.get();
   assert.ok(feature instanceof DataFeature);
-  assert.equal(feature.id, 'pixel-area');
-  assert.equal(feature.href, 'urn:observatory:local:pixel-area');
+  assert.equal(feature.id, 'mask-finland');
+  assert.equal(feature.href, 'urn:observatory:local:mask-finland');
   assert.deepEqual(feature.stac.bbox, [14, 58, 32, 73]);
-  assert.equal(feature.properties.title, 'Pixel area');
-  assert.equal(feature.properties.units, 'm2');
+  assert.equal(feature.properties.title, 'Finland mask');
+  assert.equal(feature.properties.units, '1');
   assert.equal(feature.dataAssets.length, 1);
-  assert.equal(feature.dataAssets[0].href, 'https://example.com/data/pixel-area.tif');
+  assert.equal(feature.dataAssets[0].href, 'https://example.com/data/mask-finland.tif');
   assert.equal(feature.dataAssets[0].stac.type, 'image/tiff; application=geotiff');
 
   const [first, second] = await Promise.all([node.data(), node.data()]);
   assert.equal(first, second);
-  assert.equal(first.attrs.label, 'https://example.com/data/pixel-area.tif');
+  assert.equal(first.attrs.label, 'https://example.com/data/mask-finland.tif');
   assert.equal(loads, 1);
   assert.equal(node.dataLoaded, true);
 

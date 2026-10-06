@@ -23,6 +23,26 @@ test('elementwise multiplication calculates units without converting values or i
   } finally { left.dispose(); right.dispose(); unknown.dispose(); }
 });
 
+test('JAX multiplication broadcasts singleton labelled axes without repeating input buffers', async () => {
+  const { createDataArray, multiplyArrays } = await import('../dist/ndarray.js');
+  const coords = [{ name: 'time', dim: 'time', values: Float64Array.from([10, 20, 30]), attrs: {} }];
+  const cube = await createDataArray({ name: 'flux', dims: ['x', 'time'], shape: [2, 3], values: Float64Array.from([1, 2, 3, 4, 5, 6]), coords });
+  const area = await createDataArray({ name: 'area', dims: ['x', 'time'], shape: [2, 1], values: Float64Array.from([2, 3]),
+    coords: [{ ...coords[0], values: Float64Array.of(10) }] });
+  try {
+    await assert.rejects(multiplyArrays(cube, area), /matching dimensions and shapes/);
+    for (const [left, right] of [[cube, area], [area, cube]]) {
+      const result = await multiplyArrays(left, right, true);
+      try {
+        assert.deepEqual(result.shape, [2, 3]);
+        assert.deepEqual([...result.coords.get('time').values], [10, 20, 30]);
+        assert.deepEqual([...await result.toTypedArray()], [2, 4, 6, 12, 15, 18]);
+      } finally { result.dispose(); }
+    }
+    assert.deepEqual([...await area.toTypedArray()], [2, 3]);
+  } finally { cube.dispose(); area.dispose(); }
+});
+
 test('CSV timestamps default to UTC with one warning, while explicit offsets remain authoritative', async () => {
   const { createCSVDecoder } = await import('../dist/ndarray.js');
   for (const [timestampFormat, labels, expectedWarnings] of [
@@ -312,8 +332,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { resolveS3Href } from '../dist/index.js';
-import { alignGrid, co2MassRaster, createDataArray, createDataset, gridGeometry, loadGeoTIFF, loadNetCDF, MOLAR_MASS_CO2, selectDisplayVariable, sumMasked } from '../dist/ndarray.js';
+import { geographicCellArea, resolveS3Href } from '../dist/index.js';
+import { alignGrid, cellAreaRaster, co2MassRaster, createDataArray, createDataset, gridGeometry, loadGeoTIFF, loadNetCDF, MOLAR_MASS_CO2, selectDisplayVariable, sumMasked } from '../dist/ndarray.js';
 import { writeArrayBuffer } from 'geotiff';
 
 const h5 = await import('h5wasm/node');
@@ -593,24 +613,54 @@ test('loadGeoTIFF decodes a single band with cell-centre lat/lon coordinates', a
   }
 });
 
-test('co2MassRaster and sumMasked align a north-up grid with the ascending-latitude flux', async () => {
+test('cellAreaRaster integrates WGS84 cells from either latitude orientation', async () => {
+  const coords = (lat) => [
+    { name: 'lat', dim: 'lat', values: Float64Array.from(lat), attrs: {} },
+    { name: 'lon', dim: 'lon', values: Float64Array.from([14.5, 15.5, 16.5]), attrs: {} },
+  ];
+  const lat = [60.5, 59.5, 58.5];
+  for (const latitudes of [lat, [...lat].reverse()]) {
+    const template = await createDataArray({ name: 'flux', dims: ['lat', 'lon'], shape: [3, 3], values: new Float32Array(9), coords: coords(latitudes) });
+    const area = await cellAreaRaster(template);
+    try {
+      assert.deepEqual(area.dims, ['lat', 'lon']);
+      assert.equal(area.attrs.units, 'm2');
+      assert.deepEqual(Array.from(area.coords.get('lat').values), latitudes);
+      const values = await area.toTypedArray();
+      latitudes.forEach((centre, row) => {
+        const expected = geographicCellArea(14, centre - 0.5, 15, centre + 0.5);
+        for (let column = 0; column < 3; column++) assert.ok(Math.abs(values[row * 3 + column] / expected - 1) < 1e-14);
+      });
+    } finally {
+      area.dispose();
+      template.dispose();
+    }
+  }
+  assert.ok(Math.abs(geographicCellArea(-180, -90, 180, 90) / 510065621724088.5 - 1) < 1e-14);
+  const irregular = await createDataArray({ name: 'x', dims: ['lat', 'lon'], shape: [3, 2], values: new Float32Array(6), coords: [
+    { name: 'lat', dim: 'lat', values: Float64Array.from([1, 2, 4]), attrs: {} }, { name: 'lon', dim: 'lon', values: Float64Array.from([1, 2]), attrs: {} }] });
+  await assert.rejects(cellAreaRaster(irregular), /irregular/);
+  irregular.dispose();
+});
+
+test('co2MassRaster and sumMasked derive ellipsoidal cell areas and align them with the ascending-latitude flux', async () => {
   const flux = await loadNetCDF(fixtureBytes, { h5, scratchDir: dir });
-  // Area 2 m2 everywhere except the northern row (lat 60.5), which is 4 m2; the flux stores that row last.
-  const area = await loadGeoTIFF(geoTiffBytes([4, 4, 4, 4, 2, 2, 2, 2, 2, 2, 2, 2]), { name: 'pixel_area' });
   // Mask selects lon 14.5 and 15.5 in every row.
   const mask = await loadGeoTIFF(geoTiffBytes([1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0]), { name: 'mask' });
   let mass;
   let total;
   try {
-    mass = await co2MassRaster(flux.variables.get('flux'), area.variables.get('pixel_area'));
+    mass = await co2MassRaster(flux.variables.get('flux'));
     assert.deepEqual(mass.dims, ['time', 'lat', 'lon']);
     assert.equal(mass.attrs.units, 'Mt a-1');
     assert.equal('_FillValue' in mass.attrs, false);
     const massValues = await mass.toTypedArray();
     const perMol = MOLAR_MASS_CO2 / 1e12;
     const close = (actual, expected) => assert.ok(Math.abs(actual - expected) <= Math.abs(expected) * 1e-6, `${actual} != ${expected}`);
-    close(massValues[1], 1 * 2 * perMol);
-    close(massValues[8], 20 * 4 * perMol);
+    // Flux rows run from lat 58.5 (row 0) to 60.5 (row 2); the grid is 1 degree wide.
+    const area = [58.5, 59.5, 60.5].map(lat => geographicCellArea(14, lat - 0.5, 15, lat + 0.5));
+    close(massValues[1], 1 * area[0] * perMol);
+    close(massValues[8], 20 * area[2] * perMol);
     assert.ok(Number.isNaN(massValues[5]));
 
     total = await sumMasked(mass, mask.variables.get('mask'));
@@ -618,15 +668,14 @@ test('co2MassRaster and sumMasked align a north-up grid with the ascending-latit
     assert.deepEqual(total.shape, [1]);
     assert.equal(total.dtype, 'float64');
     assert.deepEqual(Array.from(total.coords.get('time').values), [0]);
-    // Cells (row, col) with col < 2: (0,0)=0,(0,1)=1 at 2 m2; (1,0)=10,(1,1)=fill at 2 m2; (2,0)=20,(2,1)=21 at 4 m2.
-    const expected = ((0 + 1 + 10) * 2 + (20 + 21) * 4) * perMol;
+    // Cells (row, col) with col < 2: (0,0)=0,(0,1)=1 in row 0; (1,0)=10,(1,1)=fill in row 1; (2,0)=20,(2,1)=21 in row 2.
+    const expected = ((0 + 1) * area[0] + 10 * area[1] + (20 + 21) * area[2]) * perMol;
     const [sum] = await total.toTypedArray();
     close(sum, expected);
   } finally {
     total?.dispose();
     mass?.dispose();
     mask.dispose();
-    area.dispose();
     flux.dispose();
   }
 });

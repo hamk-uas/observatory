@@ -42,12 +42,10 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
 
   async function compute(): Promise<NdDataset> {
     const nd = await stage('Loading the ndarray module', () => ndarray());
-    const [area, mask, ...grids] = await Promise.all([
-      stage('Reading the grid cell area GeoTIFF', () => local.pixelArea.data()),
+    const [mask, ...grids] = await Promise.all([
       stage('Reading the Finland mask GeoTIFF', () => local.maskFinland.data()),
       ...years.map(year => stage(`Loading the ${year} flux grid`, () => datasets.get(String(year)))),
     ]);
-    const areaVariable = onlyVariable(area, 'pixel-area');
     const maskVariable = onlyVariable(mask, 'mask-finland');
     const totals = new Float64Array(years.length).fill(Number.NaN);
     for (const [index, grid] of grids.entries()) {
@@ -55,7 +53,7 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
       const year = years[index];
       const flux = nd.selectDisplayVariable(grid);
       if (!flux) throw new Error(`No 2-D flux variable for ${year}`);
-      const mass = await stage(`Converting the ${year} flux to CO2 mass`, () => nd.co2MassRaster(flux, areaVariable));
+      const mass = await stage(`Converting the ${year} flux to CO2 mass`, () => nd.co2MassRaster(flux));
       try {
         const total = await stage(`Summing ${year} over Finland`, () => nd.sumMasked(mass, maskVariable));
         try {
@@ -84,8 +82,8 @@ export function useAnnualCO2Series(local: LocalCatalog, datasets: YearDatasets, 
   const node = DataItemNode.synthetic({
     id: 'annual-co2-flux-finland',
     title: 'Annual net CO2 flux, Finland',
-    description: 'JSBACH-HIMMELI net CO2 flux × grid cell area × molar mass of CO2, summed over the Finland mask.',
-    properties: { units: annualSeriesUnits, 'observatory:inputs': [local.flux.href, local.pixelArea.href, local.maskFinland.href] },
+    description: 'JSBACH-HIMMELI net CO2 flux × WGS84 ellipsoidal grid cell area × molar mass of CO2, summed over the Finland mask.',
+    properties: { units: annualSeriesUnits, 'observatory:inputs': [local.flux.href, local.maskFinland.href] },
   }, compute);
   local.catalog.addItemNode(node);
 

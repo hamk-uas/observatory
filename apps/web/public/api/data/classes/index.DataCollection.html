@@ -14,14 +14,14 @@
 <section class="tsd-panel tsd-comment">
 <div class="tsd-comment tsd-typography"><p>A loaded STAC collection with lazy child and item navigation.</p>
 </div></section>
-<section class="tsd-panel tsd-hierarchy" data-refl="616">
+<section class="tsd-panel tsd-hierarchy" data-refl="620">
 <h4>Hierarchy (<a href="../hierarchy.html#index.DataCollection">View Summary</a>)</h4>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><a href="index.DataCatalogLike.html" class="tsd-signature-type tsd-kind-class">DataCatalogLike</a><span class="tsd-signature-symbol">&lt;</span><a href="index.STACCollection.html" class="tsd-signature-type tsd-kind-class">STACCollection</a><span class="tsd-signature-symbol">&gt;</span>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><span class="tsd-hierarchy-target">DataCollection</span></li></ul></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L344">packages/data/src/data.ts:344</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L344">packages/data/src/data.ts:344</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -42,6 +42,7 @@
 <a href="#href" class="tsd-index-link tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>href</span></a>
 <a href="#id" class="tsd-index-link tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>id</span></a>
 <a href="#itemnodes" class="tsd-index-link tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>item<wbr/>Nodes</span></a>
+<a href="#itemshref" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>items<wbr/>Href</span></a>
 <a href="#ownproperties" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>own<wbr/>Properties</span></a>
 <a href="#properties" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>properties</span></a>
 <a href="#stac_version" class="tsd-index-link tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>stac_<wbr/>version</span></a>
@@ -52,6 +53,8 @@
 <h3 class="tsd-index-heading tsd-anchor-link" id="methods">Methods<a href="#methods" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-index-list"><a href="#additemnode" class="tsd-index-link tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>add<wbr/>Item<wbr/>Node</span></a>
 <a href="#disposedata" class="tsd-index-link tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>dispose<wbr/>Data</span></a>
+<a href="#findapiitem" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>find<wbr/>Api<wbr/>Item</span></a>
+<a href="#loaditemspage" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>load<wbr/>Items<wbr/>Page</span></a>
 </div></section></div></details></section></section>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Constructors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="constructors-1">Constructors<a href="#constructors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
@@ -69,7 +72,7 @@
 <h4 class="tsd-returns-title">Returns <a href="" class="tsd-signature-type tsd-kind-class">DataCollection</a></h4><aside class="tsd-sources">
 <p>Overrides <a href="index.DataCatalogLike.html">DataCatalogLike</a>.<a href="index.DataCatalogLike.html#constructor">constructor</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L347">packages/data/src/data.ts:347</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L348">packages/data/src/data.ts:348</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="properties-2">Properties<a href="#properties-2" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -78,7 +81,7 @@
 <div class="tsd-signature"><span class="tsd-kind-property">stac</span><span class="tsd-signature-symbol">:</span> <a href="index.STACCollection.html" class="tsd-signature-type tsd-kind-class">STACCollection</a></div><aside class="tsd-sources">
 <p>Inherited from <a href="index.DataCatalogLike.html">DataCatalogLike</a>.<a href="index.DataCatalogLike.html#stac">stac</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L149">packages/data/src/data.ts:149</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L149">packages/data/src/data.ts:149</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="accessors-1">Accessors<a href="#accessors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -91,7 +94,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-keyword">readonly</span> <a href="index.DataChildNode.html" class="tsd-signature-type tsd-kind-class">DataChildNode</a><span class="tsd-signature-symbol">[]</span></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.childNodes</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L306">packages/data/src/data.ts:306</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L306">packages/data/src/data.ts:306</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="effectiveproperties"><span>effective<wbr/>Properties</span><a href="#effectiveproperties" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -100,7 +103,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">DataProperties</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L356">packages/data/src/data.ts:356</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L358">packages/data/src/data.ts:358</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="href"><span>href</span><a href="#href" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -110,7 +113,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.href</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L151">packages/data/src/data.ts:151</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L151">packages/data/src/data.ts:151</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="id"><span>id</span><a href="#id" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -120,7 +123,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.id</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L152">packages/data/src/data.ts:152</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L152">packages/data/src/data.ts:152</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="itemnodes"><span>item<wbr/>Nodes</span><a href="#itemnodes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -130,7 +133,18 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-keyword">readonly</span> <a href="index.DataItemNode.html" class="tsd-signature-type tsd-kind-class">DataItemNode</a><span class="tsd-signature-symbol">[]</span></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.itemNodes</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L310">packages/data/src/data.ts:310</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L310">packages/data/src/data.ts:310</a></li></ul></aside></div></li></ul></section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="itemshref"><span>items<wbr/>Href</span><a href="#itemshref" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li>
+<div class="tsd-signature" id="itemshrefitemshref"><span class="tsd-signature-keyword">get</span> <span class="tsd-kind-get-signature">itemsHref</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>URL of the STAC API <code>items</code> endpoint linked from this collection, when there is one.</p>
+</div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L365">packages/data/src/data.ts:365</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="ownproperties"><span>own<wbr/>Properties</span><a href="#ownproperties" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -139,7 +153,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">DataProperties</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L355">packages/data/src/data.ts:355</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L357">packages/data/src/data.ts:357</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="properties"><span>properties</span><a href="#properties" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -148,7 +162,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">DataProperties</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L358">packages/data/src/data.ts:358</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L360">packages/data/src/data.ts:360</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="stac_version"><span>stac_<wbr/>version</span><a href="#stac_version" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -158,7 +172,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.stac_version</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L153">packages/data/src/data.ts:153</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L153">packages/data/src/data.ts:153</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="type"><span>type</span><a href="#type" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -168,7 +182,7 @@
 <h4 class="tsd-returns-title">Returns <a href="../types/index.STACComponentType.html" class="tsd-signature-type tsd-kind-type-alias">STACComponentType</a></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.type</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L154">packages/data/src/data.ts:154</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L154">packages/data/src/data.ts:154</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="validationwarnings"><span>validation<wbr/>Warnings</span><a href="#validationwarnings" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -178,7 +192,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-keyword">readonly</span> <a href="../interfaces/index.STACValidationWarning.html" class="tsd-signature-type tsd-kind-interface">STACValidationWarning</a><span class="tsd-signature-symbol">[]</span></h4><aside class="tsd-sources">
 <p>Inherited from DataCatalogLike.validationWarnings</p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L155">packages/data/src/data.ts:155</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L155">packages/data/src/data.ts:155</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -197,7 +211,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="index.DataCatalogLike.html">DataCatalogLike</a>.<a href="index.DataCatalogLike.html#additemnode">addItemNode</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L315">packages/data/src/data.ts:315</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L315">packages/data/src/data.ts:315</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="disposedata"><span>dispose<wbr/>Data</span><a href="#disposedata" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -209,7 +223,37 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="index.DataCatalogLike.html">DataCatalogLike</a>.<a href="index.DataCatalogLike.html#disposedata">disposeData</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/data.ts#L320">packages/data/src/data.ts:320</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L320">packages/data/src/data.ts:320</a></li></ul></aside></div></li></ul></section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="findapiitem"><span>find<wbr/>Api<wbr/>Item</span><a href="#findapiitem" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="findapiitem-1"><span class="tsd-kind-call-signature">findApiItem</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">id</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="index.DataItemNode.html" class="tsd-signature-type tsd-kind-class">DataItemNode</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">&gt;</span><a href="#findapiitem-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Looks an item up by ID at the linked <code>items</code> endpoint; resolves to <code>undefined</code> when the API has no such item.</p>
+</div>
+<div class="tsd-parameters">
+<h4 class="tsd-parameters-title">Parameters</h4>
+<ul class="tsd-parameter-list">
+<li><span><span class="tsd-kind-parameter">id</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="index.DataItemNode.html" class="tsd-signature-type tsd-kind-class">DataItemNode</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L376">packages/data/src/data.ts:376</a></li></ul></aside></div></li></ul></section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="loaditemspage"><span>load<wbr/>Items<wbr/>Page</span><a href="#loaditemspage" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="loaditemspage-1"><span class="tsd-kind-call-signature">loadItemsPage</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">href</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/index.DataItemsPage.html" class="tsd-signature-type tsd-kind-interface">DataItemsPage</a><span class="tsd-signature-symbol">&gt;</span><a href="#loaditemspage-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Loads a page of the linked <code>items</code> endpoint; without <code>href</code> the first page. Follow <a href="../interfaces/index.DataItemsPage.html#next" class="tsd-kind-property">DataItemsPage.next</a> for more.</p>
+</div>
+<div class="tsd-parameters">
+<h4 class="tsd-parameters-title">Parameters</h4>
+<ul class="tsd-parameter-list">
+<li><span><span class="tsd-kind-parameter">href</span>: <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol"> = ...</span></span></li></ul></div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/index.DataItemsPage.html" class="tsd-signature-type tsd-kind-interface">DataItemsPage</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/data.ts#L370">packages/data/src/data.ts:370</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
@@ -230,9 +274,9 @@
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Properties</summary>
 <div><a href="#stac" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>stac</span></a></div></details>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Accessors</summary>
-<div><a href="#childnodes" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>child<wbr/>Nodes</span></a><a href="#effectiveproperties"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>effective<wbr/>Properties</span></a><a href="#href" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>href</span></a><a href="#id" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>id</span></a><a href="#itemnodes" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>item<wbr/>Nodes</span></a><a href="#ownproperties"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>own<wbr/>Properties</span></a><a href="#properties"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>properties</span></a><a href="#stac_version" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>stac_<wbr/>version</span></a><a href="#type" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>type</span></a><a href="#validationwarnings" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>validation<wbr/>Warnings</span></a></div></details>
+<div><a href="#childnodes" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>child<wbr/>Nodes</span></a><a href="#effectiveproperties"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>effective<wbr/>Properties</span></a><a href="#href" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>href</span></a><a href="#id" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>id</span></a><a href="#itemnodes" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>item<wbr/>Nodes</span></a><a href="#itemshref"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>items<wbr/>Href</span></a><a href="#ownproperties"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>own<wbr/>Properties</span></a><a href="#properties"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>properties</span></a><a href="#stac_version" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>stac_<wbr/>version</span></a><a href="#type" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>type</span></a><a href="#validationwarnings" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>validation<wbr/>Warnings</span></a></div></details>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Methods</summary>
-<div><a href="#additemnode" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>add<wbr/>Item<wbr/>Node</span></a><a href="#disposedata" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>dispose<wbr/>Data</span></a></div></details></div></details></div>
+<div><a href="#additemnode" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>add<wbr/>Item<wbr/>Node</span></a><a href="#disposedata" class="tsd-is-inherited"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>dispose<wbr/>Data</span></a><a href="#findapiitem"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>find<wbr/>Api<wbr/>Item</span></a><a href="#loaditemspage"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>load<wbr/>Items<wbr/>Page</span></a></div></details></div></details></div>
 <div class="site-menu">
 <nav id="tsd-sidebar-links" class="tsd-navigation"><a href="/" class="tsd-nav-link">Observatory</a></nav>
 <nav class="tsd-navigation"><a href="../modules.html">@observatory/data - v0.1.0</a>

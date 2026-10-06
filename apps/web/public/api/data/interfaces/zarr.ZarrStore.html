@@ -13,7 +13,7 @@
 <h1>Interface ZarrStore</h1></div>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">ZarrStore</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#attributes">attributes</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#nodes">nodes</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-keyword">readonly</span> <a href="zarr.ZarrNode.html" class="tsd-signature-type tsd-kind-interface">ZarrNode</a><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#url">url</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#array-1">array</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">path</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="zarr.ZarrArray.html" class="tsd-signature-type tsd-kind-interface">ZarrArray</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">DataType</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">Readable</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#group-1">group</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">path</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Group</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Readable</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/zarr.ts#L161">packages/data/src/zarr.ts:161</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/zarr.ts#L164">packages/data/src/zarr.ts:164</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -39,21 +39,21 @@
 <div class="tsd-comment tsd-typography"><p>Root group attributes.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/zarr.ts#L165">packages/data/src/zarr.ts:165</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/zarr.ts#L168">packages/data/src/zarr.ts:168</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="nodes"><code class="tsd-tag">Readonly</code><span>nodes</span><a href="#nodes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">nodes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-keyword">readonly</span> <a href="zarr.ZarrNode.html" class="tsd-signature-type tsd-kind-interface">ZarrNode</a><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></div>
 <div class="tsd-comment tsd-typography"><p>Nodes from consolidated metadata; <code>undefined</code> when the store has none.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/zarr.ts#L167">packages/data/src/zarr.ts:167</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/zarr.ts#L170">packages/data/src/zarr.ts:170</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="url"><code class="tsd-tag">Readonly</code><span>url</span><a href="#url" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">url</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>Store root URL without a trailing slash.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/zarr.ts#L163">packages/data/src/zarr.ts:163</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/zarr.ts#L166">packages/data/src/zarr.ts:166</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -71,7 +71,7 @@
 <li><span><span class="tsd-kind-parameter">path</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="zarr.ZarrArray.html" class="tsd-signature-type tsd-kind-interface">ZarrArray</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">DataType</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">Readable</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/zarr.ts#L171">packages/data/src/zarr.ts:171</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/zarr.ts#L174">packages/data/src/zarr.ts:174</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="group"><span>group</span><a href="#group" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -86,7 +86,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">path</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Group</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Readable</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/be2c768b99aeae10e0ea6c3235e7d0b6f56f5aea/packages/data/src/zarr.ts#L169">packages/data/src/zarr.ts:169</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/hamk-uas/observatory/blob/f3d9df2bfa91d49a3d72260db8d5775363278e74/packages/data/src/zarr.ts#L172">packages/data/src/zarr.ts:172</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

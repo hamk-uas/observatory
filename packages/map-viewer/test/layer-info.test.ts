@@ -108,6 +108,30 @@ it('opens source information in a floating panel, shows catalog links and closes
   } finally { wrapper.unmount(); }
 });
 
+it('edits conversion equivalence without replacing its layer identity or losing source rights', async () => {
+  const layer: ViewerLayer = { id: 'c', name: 'Converted', compute: { kind: 'convert', input: 's', fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' } };
+  const wrapper = mount(LayerInfoPanel, { props: {
+    row: { id: 'c', raster: false, geometry: false, layers: [layer] }, title: 'Converted', layers: [...layers, layer],
+    inputs: inputs.map(input => ({ ...input, computed: ['m', 'p', 's'].includes(input.id) })), details,
+    labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer, editable: false,
+  } });
+  try {
+    expect(wrapper.get('.expression').text()).toContain('1 mol / year = 4.40095e-11 Mt / year');
+    expect(wrapper.findAll('.source-rights')).toHaveLength(3);
+    expect(wrapper.find('input').exists()).toBe(false);
+    await wrapper.setProps({ editable: true });
+    await wrapper.get('[data-conversion="toValue"]').setValue('2');
+    await wrapper.get('[data-conversion="toUnit"]').setValue('kg / year');
+    await wrapper.get('form').trigger('submit');
+    expect((wrapper.emitted('save')![0]![0] as ViewerLayer[]).at(-1)).toMatchObject({
+      id: 'c', compute: { kind: 'convert', input: 's', fromUnit: 'mol / year', toValue: '2', toUnit: 'kg / year' },
+    });
+    await wrapper.get('[data-conversion="toValue"]').setValue('0');
+    expect(wrapper.get('[role="alert"]').text()).toContain('positive finite');
+    expect(wrapper.get('.save-computation').attributes('disabled')).toBeDefined();
+  } finally { wrapper.unmount(); }
+});
+
 it('shows the complete computation, previews original rights on input edits, and saves without changing IDs', async () => {
   const wrapper = mount(LayerInfoPanel, { props: {
     row: { id: 's', raster: false, geometry: false, layers: [layers[5]!] }, title: 'Total', layers, inputs, details,

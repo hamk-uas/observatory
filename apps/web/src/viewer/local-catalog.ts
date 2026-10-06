@@ -21,7 +21,6 @@ export interface LocalRasterSpec {
 }
 
 export const localRasters: readonly LocalRasterSpec[] = [
-  { id: 'pixel-area', variable: 'pixel_area', title: 'Grid cell area', description: 'Surface area of each JSBACH-HIMMELI grid cell.', file: 'data/pixel-area.tif', units: 'm2' },
   { id: 'mask-finland', variable: 'mask_finland', title: 'Finland mask', description: '1 for cells belonging to Finland, 0 elsewhere.', file: 'data/mask-finland.tif', units: '1' },
   { id: 'mask-maakunta', variable: 'mask_maakunta', title: 'Region mask', description: 'Region (maakunta) code of each cell, 0 outside Finland.', file: 'data/mask-maakunta.tif', units: '1' },
 ];
@@ -39,14 +38,13 @@ async function loadRaster(spec: LocalRasterSpec, feature: DataFeature): Promise<
 export interface LocalCatalog {
   catalog: DataCatalog;
   flux: DataItemNode;
-  pixelArea: DataItemNode;
   maskFinland: DataItemNode;
   maskMaakunta: DataItemNode;
 }
 
 export function createLocalCatalog(load: RasterLoader = loadRaster): LocalCatalog {
   const flux = new DataItemNode({ rel: 'item', href: carbonBalanceItemHref, title: 'JSBACH-HIMMELI net CO2 flux' });
-  const [pixelArea, maskFinland, maskMaakunta] = localRasters.map(spec => DataItemNode.local({
+  const [maskFinland, maskMaakunta] = localRasters.map(spec => DataItemNode.local({
     id: spec.id,
     title: spec.title,
     description: spec.description,
@@ -54,12 +52,12 @@ export function createLocalCatalog(load: RasterLoader = loadRaster): LocalCatalo
     type: GEOTIFF,
     bbox: jsbachExtent,
     properties: { units: spec.units },
-  }, feature => load(spec, feature))) as [DataItemNode, DataItemNode, DataItemNode];
+  }, feature => load(spec, feature))) as [DataItemNode, DataItemNode];
   const catalog = DataCatalog.local({
     id: 'hiket-viewer',
     title: 'HIKET viewer data',
     description: 'Data shown in the viewer: STAC items, local rasters and products computed from them.',
-    itemNodes: [flux, pixelArea, maskFinland, maskMaakunta],
+    itemNodes: [flux, maskFinland, maskMaakunta],
   });
-  return { catalog, flux, pixelArea, maskFinland, maskMaakunta };
+  return { catalog, flux, maskFinland, maskMaakunta };
 }

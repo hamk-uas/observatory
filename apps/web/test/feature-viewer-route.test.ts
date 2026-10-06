@@ -176,6 +176,7 @@ it('re-aliases new compute dependencies together and preserves them on URL resto
       { id: 'new-geometry', geometry: 'builtin(finland_administrative)', keepListed: true, hideFootprint: true },
       { id: 'new-mask', compute: { kind: 'mask', input: 'b', geometry: 'new-geometry' }, name: 'Finland' },
       { id: 'new-sum', compute: { kind: 'sum', input: 'new-mask' }, name: 'Total' },
+      { id: 'new-conversion', compute: { kind: 'convert', input: 'new-sum', fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' }, name: 'Mass' },
     ]);
     await flushPromises();
     expect(router.currentRoute.value.query).toMatchObject({ a: 'observations.station', b: 'a.NEE', c: 'builtin(finland_administrative)', d: 'mask(b,c).Finland', e: 'sum(d).Total', listed: 'c' });
@@ -184,7 +185,8 @@ it('re-aliases new compute dependencies together and preserves them on URL resto
     await router.push('/viewer/');
     await router.push(url);
     await flushPromises();
-    expect(viewer.props('layers').at(-1)).toEqual({ id: 'e', compute: { kind: 'sum', input: 'd' }, name: 'Total' });
+    expect(viewer.props('layers').at(-2)).toEqual({ id: 'e', compute: { kind: 'sum', input: 'd' }, name: 'Total' });
+    expect(viewer.props('layers').at(-1)).toEqual({ id: 'f', compute: { kind: 'convert', input: 'e', fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' }, name: 'Mass' });
     viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'd'
       ? { id: 'd', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' } : layer));
     await flushPromises();

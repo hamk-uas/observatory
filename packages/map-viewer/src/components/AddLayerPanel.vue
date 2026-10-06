@@ -5,6 +5,7 @@ import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 import { validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
 import ComputeInputs from './ComputeInputs.vue';
+import { validateUnitConversion } from '../viewer/unit-conversion';
 
 const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly ComputeInputOption[]; labels: AddLayerLabels; catalogHref?: string }>();
 const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>]; close: []; 'open-catalog': [event: MouseEvent] }>();
@@ -16,9 +17,14 @@ const preset = computed(() => builtin.value?.title ?? props.labels.computeName);
 const name = ref(preset.value);
 const nameEdited = ref(false);
 const computation = ref<ComputeOperation>({ kind: 'mask', input: '', geometry: '' });
+const conversionError = computed(() => {
+  if (computation.value.kind !== 'convert') return '';
+  try { validateUnitConversion(computation.value); return ''; }
+  catch (error) { return error instanceof Error ? error.message : String(error); }
+});
 watch(preset, value => { if (!nameEdited.value) name.value = value; });
 const canAdd = computed(() => !!name.value.trim() && (!!builtin.value || (choice.value === 'compute'
-  && validComputeSelection(computation.value, props.layers))));
+  && !conversionError.value && validComputeSelection(computation.value, props.layers))));
 function submit() {
   if (!canAdd.value) return;
   const value = name.value.trim();
@@ -58,6 +64,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
         </label>
         <div v-if="choice === 'compute'" class="compute">
           <ComputeInputs v-model="computation" :layers="layers" :labels="labels" />
+          <p v-if="conversionError" role="alert">{{ conversionError }}</p>
           <p class="pending" role="status">{{ labels.computePending }}</p>
         </div>
       </fieldset>

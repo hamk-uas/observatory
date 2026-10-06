@@ -25,7 +25,7 @@ function fakeDataset(name: string, values: number[] = [0], dims?: string[]): NdD
 vi.mock('@observatory/data/ndarray', () => ({
   loadGeoTIFF: vi.fn(async (href: string, options: { name: string }) => fakeDataset(`${options.name}@${href}`)),
   selectDisplayVariable: (dataset: NdDataset) => [...dataset.variables.values()][0],
-  co2MassRaster: vi.fn(async (flux: NdDataArray, area: NdDataArray) => fakeArray(`mass:${flux.name}:${area.name}`, [1])),
+  co2MassRaster: vi.fn(async (flux: NdDataArray) => fakeArray(`mass:${flux.name}`, [1])),
   sumMasked: vi.fn(async (mass: NdDataArray, mask: NdDataArray) => fakeArray(`sum:${mass.name}:${mask.name}`, [Number(mass.name.match(/flux(\d+)/)![1]) / 1000])),
   createDataArray: vi.fn(async (spec: { name: string; values: Float64Array; dims: string[] }) => fakeArray(spec.name, Array.from(spec.values), spec.dims)),
   createDataset: vi.fn((spec: { variables: NdDataArray[] }) => ({ attrs: {}, variables: new Map(spec.variables.map(array => [array.name, array])), coords: new Map(), dispose() { disposed.push('dataset:series'); } })),
@@ -40,18 +40,18 @@ async function settled(state: { status: string }) {
 
 it('describes the local rasters as out-of-STAC catalog items next to the STAC flux item', async () => {
   const local = createLocalCatalog();
-  expect(local.catalog.itemNodes.map(node => node.origin)).toEqual(['stac', 'local', 'local', 'local']);
+  expect(local.catalog.itemNodes.map(node => node.origin)).toEqual(['stac', 'local', 'local']);
   expect(local.flux.href).toContain('jsbach-himmeli-co2.json');
-  const area = await local.pixelArea.get();
-  expect(area.id).toBe('pixel-area');
-  const areaHref = new URL('/data/pixel-area.tif', window.location.href).toString();
-  expect(area.dataAssets[0]?.href).toBe(areaHref);
-  expect(area.dataAssets[0]?.stac.type).toBe('image/tiff; application=geotiff');
-  expect(area.stac.bbox).toEqual([14, 58, 32, 73]);
-  expect(area.properties.units).toBe('m2');
+  const mask = await local.maskFinland.get();
+  expect(mask.id).toBe('mask-finland');
+  const maskHref = new URL('/data/mask-finland.tif', window.location.href).toString();
+  expect(mask.dataAssets[0]?.href).toBe(maskHref);
+  expect(mask.dataAssets[0]?.stac.type).toBe('image/tiff; application=geotiff');
+  expect(mask.stac.bbox).toEqual([14, 58, 32, 73]);
+  expect(mask.properties.units).toBe('1');
   const dataset = await local.maskFinland.data();
-  expect([...dataset.variables.keys()]).toEqual([`mask_finland@${areaHref.replace('pixel-area', 'mask-finland')}`]);
-  expect(localRasters.map(spec => spec.variable)).toEqual(['pixel_area', 'mask_finland', 'mask_maakunta']);
+  expect([...dataset.variables.keys()]).toEqual([`mask_finland@${maskHref}`]);
+  expect(localRasters.map(spec => spec.variable)).toEqual(['mask_finland', 'mask_maakunta']);
 });
 
 it('computes the masked annual CO2 series once active, registers it as synthetic data and logs it', async () => {
@@ -84,7 +84,7 @@ it('computes the masked annual CO2 series once active, registers it as synthetic
 
   const feature = await series.node.get();
   expect(feature.properties.units).toBe('Mt a-1');
-  expect(feature.properties['observatory:inputs']).toEqual([local.flux.href, local.pixelArea.href, local.maskFinland.href]);
+  expect(feature.properties['observatory:inputs']).toEqual([local.flux.href, local.maskFinland.href]);
   expect(await series.node.data()).toBe(await series.node.data());
 
   active.value = false;
@@ -96,7 +96,7 @@ it('computes the masked annual CO2 series once active, registers it as synthetic
   scope.stop();
   await flushPromises();
   expect(disposed.filter(name => name.startsWith('dataset:'))).toEqual(expect.arrayContaining([
-    expect.stringContaining('dataset:pixel_area@'), expect.stringContaining('dataset:mask_finland@'), expect.stringContaining('dataset:mask_maakunta@'), 'dataset:series',
+    expect.stringContaining('dataset:mask_finland@'), expect.stringContaining('dataset:mask_maakunta@'), 'dataset:series',
   ]));
 });
 

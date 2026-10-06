@@ -68,9 +68,11 @@ async function collect(graph: SpatialComputation, range: readonly [number, numbe
   return parts;
 }
 
-it('generates masked cell areas lazily, ignores source nodata, and retains dates, shapes and units', async () => {
+it('generates masked cell areas lazily with singleton non-spatial axes and ignores source nodata', async () => {
   const data = fixture([2, 2, 2], Array(36).fill(NaN));
   data.frame.timeAxis = { ...data.frame.timeAxis!, nominalValues: Float64Array.from([5, 15, 25]) };
+  Object.assign(data.frame.info.coords[0]!, { bounds: data.frame.timeAxis.bounds, nominalValues: data.frame.timeAxis.nominalValues,
+    cellBounds: data.frame.timeAxis.bounds });
   runtime(data).dispose();
   const definitions: ViewerLayer[] = [...layers.filter(layer => layer.id !== 's'),
     { id: 'area', compute: { kind: 'area', input: 'm' } },
@@ -84,22 +86,32 @@ it('generates masked cell areas lazily, ignores source nodata, and retains dates
     const frame = await graph.frame('area', 10);
     expect(frame.variable.attrs).toMatchObject({ units: 'm^2', standard_name: 'cell_area', long_name: 'Cell area', 'viewer:color-scale': 'sequential' });
     expect(frame.variable.attrs.scale_factor).toBeUndefined();
-    expect(frame.variable.shape).toEqual(data.frame.variable.shape);
-    expect(frame.timeAxis).toEqual(data.frame.timeAxis);
+    expect(frame.variable.shape).toEqual([1, 3, 4]);
+    expect(frame.variable.chunks).toEqual([1, 2, 2]);
+    expect(frame.times).toEqual([10]);
+    expect(frame.timeIndex).toBe(0);
+    expect([...frame.timeAxis!.values]).toEqual([10]);
+    expect([...frame.timeAxis!.bounds!.start]).toEqual([5]);
+    expect([...frame.timeAxis!.bounds!.end]).toEqual([35]);
+    expect([...frame.info.coords.find(coord => coord.dim === 'time')!.values]).toEqual([10]);
+    const time = frame.info.coords.find(coord => coord.dim === 'time')!;
+    expect([...time.bounds!.start]).toEqual([5]);
+    expect([...time.cellBounds!.end]).toEqual([35]);
+    expect([...time.nominalValues!]).toEqual([5]);
     expect(frame.sourceAssetHref).toBe(data.frame.asset.href);
     expect(frame.footprint).toEqual([23.5, 59.5, 26.5, 62.5]);
     const chunk = await frame.client.chunk(frame.asset.href, 'area', [0, 0, 0]);
     const first = geographicCellArea(23.5, 59.5, 24.5, 60.5), second = geographicCellArea(23.5, 60.5, 24.5, 61.5);
-    expect([...chunk.values]).toEqual([first, first, second, NaN, first, first, second, NaN]);
+    expect([...chunk.values]).toEqual([first, first, second, NaN]);
     expect(await frame.client.chunk(frame.asset.href, 'area', [0, 0, 0])).toBe(chunk);
-    const edge = await frame.client.chunk(frame.asset.href, 'area', [1, 1, 1]);
-    expect(edge.origin).toEqual([2, 2, 2]);
+    const edge = await frame.client.chunk(frame.asset.href, 'area', [0, 1, 1]);
+    expect(edge.origin).toEqual([0, 2, 2]);
     expect(edge.shape).toEqual([1, 1, 2]);
     expect([...edge.values]).toEqual([geographicCellArea(25.5, 61.5, 26.5, 62.5), NaN]);
     const total = 3 * first + 2 * second + 3 * geographicCellArea(23.5, 61.5, 24.5, 62.5);
     const parts = await collect(graph);
     for (const value of parts.flatMap(part => [...part.values])) expect(value / total).toBeCloseTo(1, 14);
-    expect(parts.flatMap(part => [...part.axis.nominalValues!])).toEqual([5, 15, 25]);
+    expect(parts.flatMap(part => [...part.axis.nominalValues!])).toEqual([5]);
     expect(parts.every(part => part.attrs.units === 'm^2')).toBe(true);
     expect(data.client.chunk).not.toHaveBeenCalled();
     await expect(frame.client.chunk(frame.asset.href, 'area', [0, 9, 0])).rejects.toThrow('invalid chunk');
@@ -108,19 +120,23 @@ it('generates masked cell areas lazily, ignores source nodata, and retains dates
   } finally { graph.dispose(); }
 });
 
-it('multiplies flux by area with unit cancellation and reduces the result using native time chunks', async () => {
+it.each([false, true])('broadcasts singleton area on either side (%s) and reduces native time chunks', async areaFirst => {
   const data = fixture();
   data.frame.variable.attrs.units = 'mol m-2';
   const definitions: ViewerLayer[] = [
     { id: 'a', featureId: 'f', variable: 'data::v' },
     { id: 'c', compute: { kind: 'area', input: 'a' } },
-    { id: 'p', compute: { kind: 'multiply', left: 'a', right: 'c' } },
+    { id: 'p', compute: { kind: 'multiply', left: areaFirst ? 'c' : 'a', right: areaFirst ? 'a' : 'c' } },
     { id: 's', compute: { kind: 'sum', input: 'p' } },
     { id: 'u', compute: { kind: 'area', input: 'a' }, unit: 'km2' },
   ];
   const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
   try {
     const frame = await graph.frame('p', 10);
+    expect(frame.variable.shape).toEqual(data.frame.variable.shape);
+    expect(frame.variable.chunks).toEqual(data.frame.variable.chunks);
+    expect(frame.timeAxis).toEqual(data.frame.timeAxis);
+    expect(frame.info.coords).toEqual(data.frame.info.coords);
     expect(frame.variable.attrs.units).toBe('mol');
     expect(frame.variable.attrs['viewer:color-range']).toBeUndefined();
     const parts = await collect(graph);
@@ -144,11 +160,73 @@ it('generates areas with reversed axes and nonstandard dimension order', async (
   ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Raster' }]]));
   try {
     const frame = await graph.frame('c', 20);
-    const chunk = await frame.client.chunk(frame.asset.href, 'c', [1, 1, 0]);
+    const chunk = await frame.client.chunk(frame.asset.href, 'c', [1, 0, 0]);
     expect(chunk.shape).toEqual([1, 1, 2]);
-    expect(chunk.origin).toEqual([3, 2, 0]);
+    expect(chunk.origin).toEqual([3, 0, 0]);
     expect([...chunk.values]).toEqual([geographicCellArea(23.5, 61.5, 24.5, 62.5), geographicCellArea(23.5, 60.5, 24.5, 61.5)]);
     expect(data.client.chunk).not.toHaveBeenCalled();
+  } finally { graph.dispose(); }
+});
+
+it('converts broadcast area-weighted flux before or after summation, preserving masks, units and dates', async () => {
+  const data = fixture([2, 2, 2], Array.from({ length: 36 }, (_, index) => index === 0 ? NaN : index - 3));
+  data.frame.variable.attrs.units = 'mol m-2 year-1';
+  data.frame.timeAxis = { ...data.frame.timeAxis!, nominalValues: Float64Array.from([5, 15, 25]) };
+  runtime(data).dispose();
+  const conversion = { fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' };
+  const definitions: ViewerLayer[] = [
+    ...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 'area', compute: { kind: 'area', input: 'm' } },
+    { id: 'p', compute: { kind: 'multiply', left: 'area', right: 'm' } },
+    { id: 'c', compute: { kind: 'convert', input: 'p', ...conversion } },
+    { id: 'sum-first', compute: { kind: 'sum', input: 'p' } },
+    { id: 's', compute: { kind: 'sum', input: 'c' } },
+    { id: 'converted-sum', compute: { kind: 'convert', input: 'sum-first', ...conversion } },
+    { id: 'converted-twice', compute: { kind: 'convert', input: 'converted-sum', fromUnit: 'Mt / year', toValue: '1000000', toUnit: 't / year' } },
+    { id: 'mismatch', compute: { kind: 'convert', input: 'a', ...conversion } },
+    { id: 'sum-mismatch', compute: { kind: 'convert', input: 'sum-first', ...conversion, fromUnit: 'mol' } },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    await expect(graph.frame('mismatch', 10)).rejects.toThrow('requires');
+    expect(data.client.chunk).not.toHaveBeenCalled();
+    const frame = await graph.frame('c', 30);
+    expect(frame.timeIndex).toBe(2);
+    expect(frame.variable.attrs.units).toBe('Mt year^-1');
+    expect(frame.footprint).toEqual([23.5, 59.5, 26.5, 62.5]);
+    const output = await frame.client.chunk(frame.asset.href, 'c', [0, 0, 0]);
+    expect(output.values[0]).toBeNaN();
+    expect(output.values[1]).toBeCloseTo(-2 * geographicCellArea(23.5, 59.5, 24.5, 60.5) * 4.40095e-11, 12);
+    expect(output.values[3]).toBeNaN();
+    const before = await collect(graph);
+    const after = [], twice = [];
+    for await (const part of graph.series('converted-sum', [5, 35], new AbortController().signal)) after.push(part);
+    for await (const part of graph.series('converted-twice', [5, 35], new AbortController().signal)) twice.push(part);
+    expect(after.flatMap(part => [...part.axis.values])).toEqual([10, 20, 30]);
+    expect(after.flatMap(part => [...part.axis.nominalValues!])).toEqual([5, 15, 25]);
+    expect(after.flatMap(part => [...part.axis.bounds!.start])).toEqual([5, 15, 25]);
+    const values = before.flatMap(part => [...part.values]);
+    after.flatMap(part => [...part.values]).forEach((value, index) => expect(value).toBeCloseTo(values[index]!, 12));
+    twice.flatMap(part => [...part.values]).forEach((value, index) => expect(value / 1e6).toBeCloseTo(values[index]!, 12));
+    expect(after.every(part => part.attrs.units === 'Mt year^-1' && part.attrs.standard_name === undefined)).toBe(true);
+    expect(after[0]!.attrs.bbox).toEqual(frame.footprint);
+    await expect(graph.series('sum-mismatch', [5, 35], new AbortController().signal).next()).rejects.toThrow('requires');
+  } finally { graph.dispose(); }
+});
+
+it('converts raster values with a separate scaled range and preserves unit metadata overrides', async () => {
+  const data = fixture();
+  Object.assign(data.frame.variable.attrs, { units: 'mol year-1', 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 10] });
+  const graph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::v' },
+    { id: 'c', unit: 'custom', compute: { kind: 'convert', input: 'a', fromUnit: 'year^-1 mol', toValue: '0.25', toUnit: 'Mt / year' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    const frame = await graph.frame('c', 30);
+    expect(frame.variable.attrs.units).toBe('custom');
+    expect(frame.variable.attrs['viewer:color-range']).toEqual([0, 2.5]);
+    expect(await createRasterProbe(frame)([24, 60])).toBe(25 * 0.25);
+    expect(data.values[24]).toBe(25);
   } finally { graph.dispose(); }
 });
 
@@ -370,6 +448,33 @@ it('gives area an independent useful sequential scale and shares it with area ma
     expect(data.client.chunk).not.toHaveBeenCalled();
     viewer.colorMaximum.c = 7e9;
     expect(viewer.rasters.value[2]!.maximum).toBe(7e9);
+  } finally { scope.stop(); vi.restoreAllMocks(); }
+});
+
+it('renders a conversion of a hidden reduction as a chart with converted units and inherited footprint', async () => {
+  const data = fixture();
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const definitions: ViewerLayer[] = [
+    { id: 'a', featureId: 'f', variable: 'data::v' },
+    { id: 's', compute: { kind: 'sum', input: 'a' } },
+    { id: 'c', name: 'Converted total', hideFootprint: true, compute: { kind: 'convert', input: 's', fromUnit: 'mol', toValue: '2', toUnit: 'kg' } },
+  ];
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => definitions, href => href, source, () => ['a', 's']))!;
+    await vi.waitFor(() => expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe('kg'));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    expect(viewer.charts.value).toHaveLength(1);
+    expect(viewer.chartLayers.value[0]!.variable).toBe('Converted total');
+    expect(viewer.rasters.value).toEqual([]);
+    expect(viewer.timeBounds.value).toEqual([5, 35]);
+    expect(viewer.mapRecords.value).toMatchObject([{ key: 'c', hideFootprint: true, raster: false, record: { bbox: [23.5, 59.5, 27.5, 62.5] } }]);
+    expect(viewer.computationErrors.value).toEqual({});
+    expect(viewer.invalidComputationInputs.value).toEqual([]);
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 

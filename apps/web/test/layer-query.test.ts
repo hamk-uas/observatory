@@ -142,6 +142,16 @@ it('supports forward references and multiple features with the same variable nam
   expect(parsed.features).toHaveLength(2);
 });
 
+it('round-trips conversion equivalences with escaped units and keeps all layer settings', () => {
+  const parsed = parseLayerQuery({ a: 'model.flux', b: 'a.flux', c: 'sum(b)',
+    d: 'convert(c,mol%28CO2%29%20%2F%20year,4%2E40095e-11,Mt%20%2F%20year).CO2%20mass', hidden: 'c', listed: 'd', noOutline: 'd', units: '{"d":"Mt a-1"}' });
+  expect(parsed.layers.at(-1)).toMatchObject({ id: 'd', compute: { kind: 'convert', input: 'c', fromUnit: 'mol(CO2) / year', toValue: '4.40095e-11', toUnit: 'Mt / year' } });
+  expect(parseLayerQuery(serializeLayerQuery(parsed))).toEqual(parsed);
+  for (const d of ['convert(b)', 'convert(b,mol,1)', 'convert(b,mol,1,kg,extra)', 'convert(b,mol,NaN,kg)', 'convert(b,,1,kg)', 'convert(b,mol,0,kg)']) {
+    expect(() => parseLayerQuery({ a: 'model.flux', b: 'a.flux', d })).toThrow();
+  }
+});
+
 it('round-trips unary cell areas with masks, products, overrides and layer flags', () => {
   const query = { a: 'ecosystem-models.jsbach', b: 'a.flux', c: 'area(d).Cell%20area',
     d: 'mask(b,g)', g: 'builtin(finland_administrative)', e: 'multiply(b,c)', f: 'sum(e)',

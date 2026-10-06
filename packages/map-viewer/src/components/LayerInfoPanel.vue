@@ -50,6 +50,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <h3>{{ labels.computation }}</h3>
       <code class="expression">{{ expression }}</code>
       <p v-if="layer.compute.kind === 'area'">{{ computeLabels.areaHint }}</p>
+      <p v-if="layer.compute.kind === 'convert'">{{ computeLabels.conversionHint }}</p>
       <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
     </template>
     <template v-if="!editable">
