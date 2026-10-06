@@ -7,6 +7,33 @@ import { registerUnitConversionPreset } from '../src/viewer/unit-conversion';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('offers a region selector, retains custom names and emits a URL-stable selected builtin', async () => {
+  const panel = mount(AddLayerPanel, { props: { labels: defaultViewerLabels.addLayer, layers: [], builtins: [
+    { name: 'country', title: 'Finland', kind: 'geometry', definition: 'builtin(country)' },
+    { name: 'regions', title: 'Finland regions', kind: 'geometry', definition: 'builtin(regions)', selector: {
+      label: 'Region', options: [{ value: '01', title: 'Uusimaa' }, { value: '21', title: 'Ahvenanmaa' }],
+    } },
+  ] } });
+  try {
+    expect(panel.find('.builtin-selection').exists()).toBe(false);
+    await panel.get('input[value="builtin:regions"]').setValue();
+    expect(panel.get('.builtin-selection').text()).toContain('Region');
+    expect(panel.get<HTMLInputElement>('.name input').element.value).toBe('Uusimaa');
+    await panel.get('.builtin-selection select').setValue('21');
+    expect(panel.get<HTMLInputElement>('.name input').element.value).toBe('Ahvenanmaa');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![0]).toEqual([{ geometry: 'builtin(regions,21)' }]);
+    await panel.get('.name input').setValue('My region');
+    await panel.get('.builtin-selection select').setValue('01');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![1]).toEqual([{ geometry: 'builtin(regions,01)', name: 'My region' }]);
+    await panel.get('.builtin-selection select').setValue('');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('input[value="builtin:country"]').setValue();
+    expect(panel.find('.builtin-selection').exists()).toBe(false);
+  } finally { panel.unmount(); }
+});
+
 it('offers conversion presets and editable text fields, permits reduced series and reports invalid factors', async () => {
   const equivalence = { fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' };
   registerUnitConversionPreset({ id: 'co2', title: 'CO2 to mass', ...equivalence });

@@ -35,6 +35,32 @@ function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
 
 const layer = (id: string, unit = 'mol'): ChartLayer => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit } }, sourceTitle: `${id} station`, source: `source-${id}`, order: 0 });
 
+it('selects the nominal annual date in an integration gap, retaining interval selection elsewhere', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const first = Date.UTC(2023, 0, 1), second = Date.UTC(2024, 0, 1), end = Date.UTC(2025, 0, 1);
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds: [first, end], range: [first, end], mapTime: second,
+  } });
+  try {
+    await flushPromises();
+    const chart = charts[0]!;
+    chart.listener?.({ ...renderChart(chart.spec!, []), columns: [
+      { layer: 'a', time: first, value: 1, x: 50, y: 30, width: 80, height: 20, interval: [first + 2400000, second - 1200000] },
+      { layer: 'a', time: second, value: 2, x: 130, y: 20, width: 80, height: 30, interval: [second + 2400000, end - 1200000] },
+    ] });
+    await flushPromises();
+    const selected = () => wrapper.findAll('[role="button"]').map(button => button.attributes('aria-pressed'));
+    expect(selected()).toEqual(['false', 'true']);
+    await wrapper.setProps({ mapTime: second + 60000 });
+    expect(selected()).toEqual(['false', 'false']);
+    await wrapper.setProps({ mapTime: first + 3600000 });
+    expect(selected()).toEqual(['true', 'false']);
+    await wrapper.setProps({ mapTime: second + 3600000 });
+    expect(selected()).toEqual(['false', 'true']);
+  } finally { wrapper.unmount(); }
+});
+
 it('selects applicable mean levels from a dropdown and restores native without changing units', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts } = fakeClient();

@@ -6,6 +6,15 @@ import { featureViewerQuery, nextViewerAlias, parseLayerQuery, serializeLayerQue
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('persists region codes, Unicode display names and masks without confusing selection codes with aliases', () => {
+  const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_regions,21).%C3%85land', d: 'mask(b,c)', hidden: 'b,c', noOutline: 'c' };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers[1]).toMatchObject({ geometry: 'builtin(finland_regions,21)', name: 'Åland', hidden: true });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  for (const value of ['builtin(finland_regions,)', 'builtin(finland_regions,01,02)', 'builtin(finland_regions,a/b)']) {
+    expect(() => parseLayerQuery({ c: value })).toThrow('Invalid geometry definition');
+  }
+});
 it('round-trips visibility and per-computation unit overrides, rejecting stale or invalid aliases', () => {
   const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_administrative)', d: 'mask(b,c)', e: 'sum(d)',
     hidden: 'b,c,e', listed: 'b,c,d,e', noOutline: 'b,c,d,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };

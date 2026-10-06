@@ -120,6 +120,7 @@ export interface UiMessages {
   previousYear: string;
   nextYear: string;
   methodLabel: string;
+  region: { label: string; hint: string };
   methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling' | 'jsbach-himmeli-co2', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
   chart: { title: string; description: string; loading: string; error: string; missing: string };
@@ -241,6 +242,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousYear: 'Previous year',
     nextYear: 'Next year',
     methodLabel: 'Method',
+    region: { label: 'Region', hint: 'Choose an area here or click it on the map. Repeated clicks cycle through overlapping regions and Finland.' },
     methods: { inventory: 'National inventory', 'inverse-modeling': 'Inverse modeling', ai: 'AI method', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2' },
     partnerNames: {
       helsinki: 'University of Helsinki',
@@ -248,7 +250,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Finnish Meteorological Institute',
       hamk: 'Website: HAMK',
     },
-    chart: { title: 'Annual net CO₂ flux · Finland (calculated from JSBACH-HIMMELI CO2)', description: 'The yearly totals show the modelled balance between carbon dioxide (CO₂) released by Finland’s land areas and CO₂ taken up from the atmosphere. Positive values mean a net release; negative values mean a net uptake, or carbon sink. Values are in million tonnes of CO₂ per year (Mt CO₂/a). These placeholder data are for demonstration, not official national estimates.', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
+    chart: { title: 'Annual net CO₂ flux · {region} (calculated from JSBACH-HIMMELI CO2)', description: 'The yearly totals show the modelled balance between carbon dioxide (CO₂) released and taken up within the selected administrative area. Positive values mean a net release; negative values mean a net uptake, or carbon sink. Values are in million tonnes of CO₂ per year (Mt CO₂/a). Administrative boundaries include water. These placeholder data are for demonstration, not official national or regional estimates.', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
     grid: {
       legendVariable: 'Net CO₂ flux',
     },
@@ -365,6 +367,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousYear: 'Edellinen vuosi',
     nextYear: 'Seuraava vuosi',
     methodLabel: 'Menetelmä',
+    region: { label: 'Alue', hint: 'Valitse alue tästä tai napsauta sitä kartalla. Toistuvat napsautukset kiertävät päällekkäisten maakuntien ja koko Suomen välillä.' },
     methods: { inventory: 'Inventaario', 'inverse-modeling': 'Inversiomallinnus', ai: 'AI-menetelmä', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2' },
     partnerNames: {
       helsinki: 'Helsingin yliopisto',
@@ -372,7 +375,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Ilmatieteen laitos',
       hamk: 'Sivuston toteutus: HAMK',
     },
-    chart: { title: 'Vuotuinen CO₂-nettovuo · Suomi (laskettu JSBACH-HIMMELI CO2 -aineistosta)', description: 'Vuosisummat kuvaavat mallinnettua tasetta Suomen maa-alueilta vapautuvan ja ilmakehästä sitoutuvan hiilidioksidin (CO₂) välillä. Positiivinen arvo tarkoittaa nettopäästöä, negatiivinen arvo nettosidontaa eli hiilinielua. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia arvioita.', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
+    chart: { title: 'Vuotuinen CO₂-nettovuo · {region} (laskettu JSBACH-HIMMELI CO2 -aineistosta)', description: 'Vuosisummat kuvaavat mallinnettua tasetta valitulla hallinnollisella alueella vapautuvan ja sitoutuvan hiilidioksidin (CO₂) välillä. Positiivinen arvo tarkoittaa nettopäästöä, negatiivinen arvo nettosidontaa eli hiilinielua. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Hallinnolliset rajat sisältävät vesialueita. Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia tai alueellisia arvioita.', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
     grid: {
       legendVariable: 'CO₂-nettovuo',
     },
@@ -489,6 +492,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousYear: 'Föregående år',
     nextYear: 'Nästa år',
     methodLabel: 'Metod',
+    region: { label: 'Område', hint: 'Välj ett område här eller klicka på kartan. Upprepade klick växlar mellan överlappande landskap och hela Finland.' },
     methods: { inventory: 'Nationell inventering', 'inverse-modeling': 'Inversmodellering', ai: 'AI-metod', upscaling: 'Uppskalning', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2' },
     partnerNames: {
       helsinki: 'Helsingfors universitet',
@@ -496,7 +500,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Meteorologiska institutet',
       hamk: 'Webbplats: HAMK',
     },
-    chart: { title: 'Årligt nettoflöde av CO₂ · Finland (beräknat från JSBACH-HIMMELI CO2)', description: 'Årssummorna visar den modellerade balansen mellan koldioxid (CO₂) som släpps ut från Finlands landområden och CO₂ som tas upp från atmosfären. Positiva värden betyder nettoutsläpp; negativa värden betyder nettoupptag, eller en kolsänka. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Dessa exempeldata är avsedda för demonstration, inte som officiella nationella uppskattningar.', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
+    chart: { title: 'Årligt nettoflöde av CO₂ · {region} (beräknat från JSBACH-HIMMELI CO2)', description: 'Årssummorna visar den modellerade balansen mellan koldioxid (CO₂) som släpps ut och tas upp inom det valda administrativa området. Positiva värden betyder nettoutsläpp; negativa värden betyder nettoupptag, eller en kolsänka. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Administrativa gränser omfattar vattenområden. Dessa exempeldata är avsedda för demonstration, inte som officiella nationella eller regionala uppskattningar.', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
     grid: {
       legendVariable: 'Netto-CO₂-flöde',
     },

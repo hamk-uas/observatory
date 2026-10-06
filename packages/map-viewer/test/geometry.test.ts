@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
-import { geometryTitle, loadGeometry, parseGeometryDefinition, registerBuiltinGeometry } from '../src/viewer/geometry';
+import { geometrySource, geometryTitle, listBuiltinLayers, loadGeometry, parseGeometryDefinition, registerBuiltinGeometry } from '../src/viewer/geometry';
 import { groupLayerRows, reorderLayerRows, type ViewerLayer } from '../src/viewer/layers';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
@@ -21,8 +21,30 @@ const collection = { type: 'FeatureCollection', features: [
 
 it('parses builtin geometry definitions only', () => {
   expect(parseGeometryDefinition('builtin(finland_administrative)')).toEqual({ type: 'builtin', name: 'finland_administrative' });
-  for (const value of ['builtin()', 'builtin(a b)', 'builtin(a)(b)', 'other(finland)', 'a.flux', 'builtin(a']) expect(parseGeometryDefinition(value)).toBeUndefined();
+  expect(parseGeometryDefinition('builtin(finland_regions,01)')).toEqual({ type: 'builtin', name: 'finland_regions', selection: '01' });
+  for (const value of ['builtin()', 'builtin(a b)', 'builtin(a)(b)', 'other(finland)', 'a.flux', 'builtin(a', 'builtin(a,)', 'builtin(a,01,02)', 'builtin(a,../01)']) expect(parseGeometryDefinition(value)).toBeUndefined();
   expect(() => registerBuiltinGeometry('bad name', { load: () => square })).toThrow();
+});
+
+it('validates selections, caches each separately and invalidates all variants on re-registration', async () => {
+  const selector = { label: 'Region', options: [{ value: '01', title: 'First' }, { value: '02', title: 'Second' }] };
+  const load = vi.fn(async (selection?: string) => ({ type: 'Feature', geometry: square, properties: { code: selection } }));
+  const builtin = { selector, title: 'Regions', load, metadata: { license: 'CC-BY-4.0' }, href: 'https://example.org/regions' };
+  registerBuiltinGeometry('test_regions', builtin);
+  expect(listBuiltinLayers().find(option => option.name === 'test_regions')?.selector).toEqual(selector);
+  expect(geometryTitle('builtin(test_regions,01)')).toBe('First');
+  expect(geometrySource('builtin(test_regions,02)')).toMatchObject({ href: builtin.href, metadata: builtin.metadata });
+  await Promise.all([loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,02)')]);
+  expect(load.mock.calls).toEqual([['01'], ['02']]);
+  for (const definition of ['builtin(test_regions)', 'builtin(test_regions,99)']) await expect(loadGeometry(definition)).rejects.toThrow('Invalid selection');
+  registerBuiltinGeometry('test_unselected', { load: () => square });
+  await expect(loadGeometry('builtin(test_unselected,01)')).rejects.toThrow('Invalid selection');
+  registerBuiltinGeometry('test_regions', builtin);
+  await Promise.all([loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,02)')]);
+  expect(load).toHaveBeenCalledTimes(4);
+  for (const options of [[], [{ value: 'x,y', title: 'Bad' }], [{ value: '01', title: '' }], [selector.options[0]!, selector.options[0]!]]) {
+    expect(() => registerBuiltinGeometry('bad_selector', { load, selector: { label: 'Region', options } })).toThrow('Invalid builtin geometry selector');
+  }
 });
 
 it('loads registered GeoJSON once, normalizing collections, features and bare geometries', async () => {

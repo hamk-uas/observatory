@@ -15,7 +15,7 @@ describe('deployment configuration', () => {
           const pathname = `${prefix}/${locale}${route}`;
           expect(resolveRouterBase(pathname)).toBe(`${prefix}/${locale}/`);
           expect(publicAssetHref('/images/test.png', pathname)).toBe(`${prefix}/images/test.png`);
-          expect(publicAssetHref('country-borders.geojson', pathname)).toBe(`${prefix}/country-borders.geojson`);
+          expect(publicAssetHref('data/boundaries-2025/country-FI.wkb.gz', pathname)).toBe(`${prefix}/data/boundaries-2025/country-FI.wkb.gz`);
           expect(localizedHref('sv', route, pathname)).toBe(`${prefix}/sv${route}`);
         }
       }

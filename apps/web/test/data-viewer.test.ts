@@ -5,15 +5,37 @@ import { thematics } from '../src/thematics';
 import { messages } from '../src/i18n';
 import DataViewerView from '../src/views/DataViewerView.vue';
 import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
+import TimeSeriesChart from '@observatory/map-viewer/components/TimeSeriesChart.vue';
+import TimeRangeTimeline from '@observatory/map-viewer/components/TimeRangeTimeline.vue';
 
-vi.mock('../src/components/FinlandMap.vue', () => ({ __esModule: true, default: { name: 'FinlandMap', props: ['raster', 'padding'], template: '<div class="map" />' } }));
-vi.mock('../src/viewer/useCarbonBalanceGrid', () => ({
-  useCarbonBalanceGrid: () => ({ state: { status: 'ready', error: '', raster: {
-    variable: 'CO2_flux_net', units: 'mol m-2 year-1', range: [-20, 20],
-    url: 'data:image/png;base64,', extent: [14, 58, 32, 73], projection: 'EPSG:4326',
-  } }, datasets: { get: vi.fn(), dispose: vi.fn() } }),
-}));
-vi.mock('../src/viewer/useAnnualCO2Series', () => ({ useAnnualCO2Series: () => ({ state: { status: 'ready', years: [2015, 2024], values: [56, -10], error: '' }, retry: vi.fn() }) }));
+vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ __esModule: true, default: { name: 'CatalogMap', props: ['rasters', 'padding', 'selectedKeys', 'selectionMode'], emits: ['select'], template: '<div class="map" />' } }));
+vi.mock('@observatory/map-viewer/components/TimeSeriesChart.vue', () => ({ default: {
+  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels'],
+  emits: ['selectYear', 'update:range'],
+  template: '<div class="series-chart">{{ variable.name }}</div>',
+} }));
+vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
+  const { computed, ref } = await import('vue');
+  const { finlandRegionOptions: regionOptions } = await import('../src/viewer/builtin-geometries');
+  return { useNationalCarbonBalance: (active: { value: boolean }, date: { value: string }, title: string) => {
+    const region = ref('FI');
+    const selectedRegion = computed(() => regionOptions.find(option => option.value === region.value)!);
+    const chartTitle = computed(() => title.replace('{region}', selectedRegion.value.title));
+    return {
+    region, selectedRegion, regionOptions, chartTitle,
+    selectRegion(keys: string[]) { region.value = regionOptions.find(option => keys.includes(option.key))!.value; },
+    series: {}, charts: computed(() => active.value ? [{ id: 'mass', layers: [{ id: 'mass', definition: { name: chartTitle.value, metadata: { units: 'Mt / year' } } }] }] : []),
+    rasters: computed(() => active.value ? [{ id: 'flux', maximum: 15, frame: {
+      variable: { name: 'CO2_flux_net', attrs: { units: 'mol m-2 year-1' } },
+      asset: { metadata: {} },
+    } }] : []),
+    mapRecords: ref([]), timeRange: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]),
+    timeBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), cursorTime: ref(),
+    mapTime: computed(() => Date.parse(date.value)), years: ref([2015, 2024]),
+    errors: ref([]), warnings: ref([]), loading: ref(false), colorMaximum: {}, colorMinimum: {},
+    rasterBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), extent: ref([19, 59, 32, 71]), retry: vi.fn(),
+  }; } };
+});
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -49,30 +71,28 @@ it.each([
     expect(wrapper.find('.map-resizer').exists()).toBe(desktop);
     wrapper.findComponent(MapOverlayLayout).vm.$emit('padding', [20, 80, 120, 400]);
     await flushPromises();
-    expect(wrapper.findComponent({ name: 'FinlandMap' }).props('padding')).toEqual([20, 80, 120, 400]);
-    const legend = wrapper.find('.color-legend');
-    expect(legend.find('figcaption').text()).toBe(`${messages.grid.legendVariable}(mol/m²/a)`);
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('padding')).toEqual([20, 80, 120, 400]);
+    const legend = wrapper.find('.raster-legend');
+    expect(legend.text()).toContain('CO2_flux_net');
     expect(legend.text()).not.toContain('2024');
-    expect(legend.findAll('.legend-tick').map(tick => tick.text())).toEqual(['20', '10', '0', '-10', '-20']);
+    expect(legend.find('input').element).toHaveProperty('value', '15');
     expect(legend.find('.legend-bar').attributes('style')).toContain('linear-gradient(to top');
-    expect(legend.find('.legend-clip-above').attributes('style')).toBe('background: rgb(255, 214, 0);');
-    expect(legend.find('.legend-clip-below').attributes('style')).toBe('background: rgb(0, 224, 224);');
     expect(wrapper.find('.grid-status').exists()).toBe(false);
     expect(legend.classes()).toContain('map-control');
     if (overlay) {
       const layout = wrapper.find('.viewer-layout');
-      const chartElement = wrapper.find('.annual-chart').element;
+      const chartElement = wrapper.find('.series-chart').element;
       const existingMap = wrapper.find('.map').element;
-      expect(wrapper.find('.overlay-charts-right > .align-center .annual-chart').exists()).toBe(true);
+      expect(wrapper.find('.overlay-charts-right > .align-center .series-chart').exists()).toBe(true);
       changeChartLayout({ matches: false });
       await flushPromises();
       expect(layout.classes()).not.toContain('chart-overlay');
-      expect(wrapper.find('.overlay-below .annual-chart').exists()).toBe(true);
+      expect(wrapper.find('.overlay-below .series-chart').exists()).toBe(true);
       expect((layout.element as HTMLElement).style.getPropertyValue('--section-peek')).toBe('48px');
       changeChartLayout({ matches: true });
       await flushPromises();
-      expect(wrapper.find('.overlay-charts-right > .align-center .annual-chart').exists()).toBe(true);
-      expect(wrapper.find('.annual-chart').element).toBe(chartElement);
+      expect(wrapper.find('.overlay-charts-right > .align-center .series-chart').exists()).toBe(true);
+      expect(wrapper.find('.series-chart').element).toBe(chartElement);
       expect(wrapper.find('.map').element).toBe(existingMap);
     }
     const mapElement = wrapper.find('.map').element;
@@ -99,15 +119,39 @@ it.each([
     expect(timeToggle.text()).toContain('2024');
     expect(methodToggle.text()).toContain('JSBACH-HIMMELI CO2');
     expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'jsbach-himmeli-co2');
-    expect(wrapper.find('.annual-chart').text()).toContain('calculated from JSBACH-HIMMELI CO2');
+    const regionControl = wrapper.get('.region-disclosure select');
+    expect(regionControl.findAll('option')).toHaveLength(20);
+    expect(regionControl.element).toHaveProperty('value', 'FI');
+    await regionControl.setValue('01');
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('selectedKeys')).toEqual(['region-01']);
+    expect(wrapper.find('.series-chart').text()).toContain('Uusimaa');
+    wrapper.findComponent({ name: 'CatalogMap' }).vm.$emit('select', ['finland']);
+    await flushPromises();
+    expect(regionControl.element).toHaveProperty('value', 'FI');
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('selectionMode')).toBe('cycle');
+    await wrapper.get('.region-disclosure .selector-toggle').trigger('click');
+    expect(wrapper.get('.region-disclosure .selector-toggle').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('.series-chart').text()).toContain('calculated from JSBACH-HIMMELI CO2');
+    const chart = wrapper.findComponent(TimeSeriesChart);
+    expect(chart.props('variable').metadata).toMatchObject({ units: 'Mt / year', description: messages.chart.description });
+    expect(chart.props('rasterYears')).toEqual([2015, 2024]);
+    expect(chart.props('aggregationLevels')).toContainEqual({ step: 'P1Y', label: 'Yearly' });
     expect(wrapper.find('.time-disclosure .selector-content').isVisible()).toBe(false);
     await timeToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe('true');
-    await wrapper.find('.year-timeline input').setValue();
-    expect(wrapper.find('.annual-chart [aria-pressed="true"]').text()).toContain('2015');
-    await wrapper.findAll('.annual-chart [role="button"]')[1]!.trigger('click');
-    expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2024-01-01T00:00:00.000Z');
-    await wrapper.findAll('.annual-chart [role="button"]')[0]!.trigger('click');
+    expect(wrapper.get('.region-disclosure .selector-toggle').attributes('aria-expanded')).toBe(desktop ? 'true' : 'false');
+    if (desktop) await wrapper.get('.region-disclosure .selector-toggle').trigger('click');
+    const timeline = wrapper.findComponent(TimeRangeTimeline);
+    timeline.vm.$emit('update:mapTime', Date.UTC(2015, 0, 1));
+    await flushPromises();
+    expect(chart.props('mapTime')).toBe(Date.UTC(2015, 0, 1));
+    chart.vm.$emit('selectYear', 2024);
+    await flushPromises();
+    expect(timeline.props('mapTime')).toBe(Date.UTC(2024, 0, 1));
+    chart.vm.$emit('selectYear', 2015);
+    chart.vm.$emit('update:range', [Date.UTC(2016, 0, 1), Date.UTC(2025, 0, 1)]);
+    await flushPromises();
+    expect(timeline.props('modelValue')).toEqual([Date.UTC(2016, 0, 1), Date.UTC(2025, 0, 1)]);
     expect(timeToggle.text()).not.toContain('2015');
     await methodToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
@@ -118,10 +162,10 @@ it.each([
       await flushPromises();
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', method);
       const hasData = method === 'jsbach-himmeli-co2';
-      expect(wrapper.find('.annual-chart').exists()).toBe(hasData);
-      expect(wrapper.find('.color-legend').exists()).toBe(hasData);
+      expect(wrapper.find('.series-chart').exists()).toBe(hasData);
+      expect(wrapper.find('.raster-legend').exists()).toBe(hasData);
       expect(wrapper.find('.map-fade').exists()).toBe(hasData && !overlay);
-      expect(wrapper.findComponent({ name: 'FinlandMap' }).props('raster')).toEqual(hasData ? expect.objectContaining({ variable: 'CO2_flux_net' }) : null);
+      expect(wrapper.findComponent({ name: 'CatalogMap' }).props('rasters')).toHaveLength(hasData ? 1 : 0);
       expect(wrapper.find('.map').element).toBe(mapElement);
       expect(wrapper.findAll('.method-selector input')).toHaveLength(2);
     }
@@ -134,8 +178,9 @@ it.each([
       await router.push(`/data/${thematic.id}/`);
       await flushPromises();
       expect(wrapper.find('.viewer').classes()).toContain('viewer-workspace');
-      expect(wrapper.find('.color-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
-      expect(wrapper.find('.annual-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.raster-legend').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.series-chart').exists()).toBe(thematic.id === 'national-carbon-balance');
+      expect(wrapper.find('.region-disclosure').exists()).toBe(thematic.id === 'national-carbon-balance');
       expect(wrapper.find('.map-fade').exists()).toBe(thematic.id === 'national-carbon-balance' && !overlay);
       expect(wrapper.find('.section-scroll').exists()).toBe(false);
       expect(wrapper.find('.thematic-content').text()).toContain(thematic.description.en);
@@ -144,10 +189,10 @@ it.each([
       expect(panel.find('.panel-image').attributes('src')).toContain(thematic.image.replace(/^\//, ''));
       expect(panel.find('.ai-watermark').text()).toBe('AI');
       expect(panel.find('.case-chip').exists()).toBe(!thematic.featured);
-      expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2015-01-01T00:00:00.000Z');
+      if (thematic.id !== 'national-carbon-balance') expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2015-01-01T00:00:00.000Z');
       expect(wrapper.findAll('.map')).toHaveLength(1);
       expect(wrapper.find('.map').element).toBe(mapElement);
-      expect(wrapper.findAll('.year-timeline')).toHaveLength(1);
+      expect(wrapper.findAll('.year-timeline')).toHaveLength(thematic.id === 'national-carbon-balance' ? 0 : 1);
       expect(wrapper.find('.theme-controller .arrow-next').exists()).toBe(true);
       expect(wrapper.findAll('.theme-controller .dot')).toHaveLength(thematics.length);
       expect(wrapper.find('.back-link').exists()).toBe(false);

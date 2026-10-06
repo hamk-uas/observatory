@@ -51,7 +51,7 @@ function change(event: Event, lower = false) {
 .legend-maximum:hover, .legend-maximum:focus { box-shadow: inset 0 -1px currentColor; }
 .legend-maximum:focus-visible { outline: none; }
 @media (max-width: 36rem) {
-  .raster-legend { max-width: 9rem; }
+  .raster-legend { max-width: min(100%, 9rem); }
   .legend-scale { flex-basis: 8rem; }
 }
 :global(.overlay-item:has(> .raster-legend)) { display: flex; flex-direction: column; min-height: 0; }

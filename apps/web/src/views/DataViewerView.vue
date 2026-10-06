@@ -4,25 +4,25 @@ import { useRoute, useRouter } from 'vue-router';
 import { ChevronDown, Play, X } from '@lucide/vue';
 import MapSelector from '../components/MapSelector';
 import { BlurHalo } from '@observatory/blur-halo/vue';
-import { createNumberFormatter } from '@observatory/map-viewer/number-format';
 import YearTimeline from '../components/YearTimeline.vue';
-import AnnualFluxChart from '../components/AnnualFluxChart.vue';
+import TimeSeriesChart from '@observatory/map-viewer/components/TimeSeriesChart.vue';
+import TimeRangeTimeline from '@observatory/map-viewer/components/TimeRangeTimeline.vue';
+import RasterLegend from '@observatory/map-viewer/components/RasterLegend.vue';
+import LoadingDots from '@observatory/map-viewer/components/LoadingDots.vue';
 import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
 import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
-import { useCarbonBalanceGrid } from '../viewer/useCarbonBalanceGrid';
-import { useAnnualCO2Series } from '../viewer/useAnnualCO2Series';
-import { createLocalCatalog } from '../viewer/local-catalog';
-import { clipColor, divergingColor } from '../viewer/colormap';
+import { useNationalCarbonBalance } from '../viewer/useNationalCarbonBalance';
+import { chartAggregationLevels } from '../site-config';
+import { viewerTimeLabels } from '../viewer/time-labels';
 import MapOverlayLayout from '../viewer/MapOverlayLayout';
 import type { OverlayItem } from '../viewer/overlay-layout';
 
 const route = useRoute();
 const router = useRouter();
-const FinlandMap = defineAsyncComponent(() => import('../components/FinlandMap.vue'));
+const CatalogMap = defineAsyncComponent(() => import('@observatory/map-viewer/components/CatalogMap.vue'));
 const strip = ref<HTMLElement | null>(null);
-const colorLegend = ref<HTMLElement | null>(null);
 const themeController = ref<HTMLElement | null>(null);
 const attributionTarget = ref<HTMLElement>();
 const mapPadding = ref<number[]>();
@@ -35,23 +35,27 @@ const desktopQuery = window.matchMedia('(min-width: 56.501rem)');
 const desktop = ref(desktopQuery.matches);
 const timeExpanded = ref(false);
 const methodExpanded = ref(false);
+const regionExpanded = ref(false);
 
 function updateSelectorLayout(event: MediaQueryListEvent) {
   desktop.value = event.matches;
   timeExpanded.value = false;
   methodExpanded.value = false;
+  regionExpanded.value = false;
 }
 
 watch(timeExpanded, expanded => {
-  if (expanded && !desktop.value) methodExpanded.value = false;
+  if (expanded && !desktop.value) { methodExpanded.value = false; regionExpanded.value = false; }
 });
 watch(methodExpanded, expanded => {
-  if (expanded && !desktop.value) timeExpanded.value = false;
+  if (expanded && !desktop.value) { timeExpanded.value = false; regionExpanded.value = false; }
+});
+watch(regionExpanded, expanded => {
+  if (expanded && !desktop.value) { timeExpanded.value = false; methodExpanded.value = false; }
 });
 const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear().toString());
 const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id === route.params.thematicId));
 const activeThematic = computed(() => thematics[activeIndex.value]);
-const { state: grid, datasets } = useCarbonBalanceGrid(selectedYear);
 const isNationalBalance = computed(() => activeThematic.value?.id === 'national-carbon-balance');
 const showGrid = computed(() => isNationalBalance.value && nationalMethod.value === 'jsbach-himmeli-co2');
 const selectedMethod = computed({
@@ -61,42 +65,42 @@ const selectedMethod = computed({
     else otherMethod.value = method;
   },
 });
-const { state: annualSeries, retry: retrySeries } = useAnnualCO2Series(createLocalCatalog(), datasets, showGrid);
+const balance = useNationalCarbonBalance(showGrid, selectedDate, messages.chart.title, isNationalBalance);
+const { region, selectedRegion, regionOptions, chartTitle } = balance;
+const { series, charts, rasters, mapRecords, timeRange, timeBounds, cursorTime, mapTime, years, errors, warnings, loading } = balance;
+const tileError = ref('');
+const tilesLoading = ref(false);
+const mapTimes = computed(() => years.value.map(year => Date.UTC(year, 0, 1)));
+const selectedMapTime = computed({
+  get: () => Date.parse(selectedDate.value),
+  set: (instant: number) => { selectedDate.value = new Date(Date.UTC(new Date(instant).getUTCFullYear(), 0, 1)).toISOString(); },
+});
+const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
+const timeLabels = viewerTimeLabels[locale];
+const warningsLabel = { en: 'Data and metadata warnings', fi: 'Datan ja metatietojen varoitukset', sv: 'Data- och metadatavarningar' }[locale];
+const annualCharts = computed(() => charts.value.map(chart => ({ ...chart, layers: chart.layers.map(layer => ({
+  ...layer, definition: { ...layer.definition, metadata: { ...layer.definition.metadata, description: messages.chart.description } },
+})) })));
+function selectYear(year: number) { selectedDate.value = new Date(Date.UTC(year, 0, 1)).toISOString(); }
+function stepYear(direction: number) {
+  const index = years.value.indexOf(Number(selectedYear.value)) + direction;
+  const year = years.value[index];
+  if (year !== undefined) selectYear(year);
+}
+watch(showGrid, () => { tileError.value = ''; tilesLoading.value = false; });
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
+  ...(errors.value.length || tileError.value || warnings.value.length
+    ? [{ id: 'notices', label: warningsLabel, region: 'top', alignment: 'end', maxWidth: '28rem' } as OverlayItem] : []),
   { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
+  ...(isNationalBalance.value ? [{ id: 'region', label: messages.region.label, region: 'bottom', alignment: 'center' } as OverlayItem] : []),
   { id: 'attribution', label: messages.overlay.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
   ...(showGrid.value ? [
-    { id: 'annual', label: messages.chart.title, region: 'charts-right', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
-    ...(grid.raster ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end' } as OverlayItem] : []),
+    { id: 'annual', label: chartTitle.value, region: 'charts-right', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
+    ...(rasters.value.length ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end', minHeight: '12rem' } as OverlayItem] : []),
   ] : []),
 ]);
-const legendGradient = `linear-gradient(to top, ${[-1, 0, 1].map(value => `rgb(${divergingColor(value).join(' ')})`).join(', ')})`;
-const legendClip = { above: `rgb(${clipColor.above.join(' ')})`, below: `rgb(${clipColor.below.join(' ')})` };
-const legendNumber = createNumberFormatter(locale, { maximumSignificantDigits: 3 });
-const legendTicks = computed(() => {
-  if (!grid.raster) return [];
-  const [minimum, maximum] = grid.raster.range;
-  const span = maximum - minimum;
-  const endpointTicks = [maximum, minimum];
-  if (span <= 0) return [{ position: 0, label: legendNumber.format(maximum) }];
-
-  const targetStep = span / 4;
-  const magnitude = 10 ** Math.floor(Math.log10(targetStep));
-  const normalized = targetStep / magnitude;
-  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
-  const minimumDistance = span * 0.17;
-  const integerTicks: number[] = [];
-  for (let value = Math.floor(maximum / step) * step; value > minimum; value -= step) {
-    if (Number.isInteger(value) && maximum - value >= minimumDistance && value - minimum >= minimumDistance) integerTicks.push(value);
-  }
-  const ticks = [...endpointTicks.slice(0, 1), ...integerTicks, ...endpointTicks.slice(1)];
-  return ticks.map(value => ({
-    position: (maximum - value) / span,
-    label: legendNumber.format(value),
-  }));
-});
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingIndex: number | undefined;
 let resizeObserver: ResizeObserver | undefined;
@@ -164,7 +168,18 @@ onBeforeUnmount(() => {
 <template>
   <MapOverlayLayout v-if="activeIndex !== -1" :items="overlays" resizable :resize-label="messages.resizeMap" :labels="messages.overlay" @padding="mapPadding = $event">
     <template #map>
-      <FinlandMap :raster="showGrid ? grid.raster : null" :padding="mapPadding" :attribution-target="attributionTarget" />
+      <CatalogMap :records="mapRecords" :rasters="rasters" :padding="mapPadding" :attribution-target="attributionTarget"
+        :selected-keys="isNationalBalance ? [selectedRegion.key] : []" :selection-mode="isNationalBalance ? 'cycle' : 'geometry'" @select="balance.selectRegion"
+        projection="EPSG:3067" :locale="locale" :label="messages.thematicsLabel" interactive
+        :fit-extent="balance.extent.value" :fit-ready="!!balance.extent.value" @loading="tilesLoading = $event" @raster-error="tileError = $event" />
+    </template>
+    <template #map-status><LoadingDots v-if="loading || tilesLoading" class="map-loading" :label="messages.chart.loading" /></template>
+    <template #notices>
+      <div v-if="errors.length || tileError || warnings.length" class="data-notices map-control-surface">
+        <p v-for="error in [...errors, tileError].filter(Boolean)" :key="error" role="alert">{{ error }}</p>
+        <button v-if="errors.length || tileError" type="button" @click="tileError = ''; balance.retry()">{{ messages.browser.retry }}</button>
+        <details v-if="warnings.length"><summary>{{ warningsLabel }}</summary><p v-for="warning in warnings" :key="warning">{{ warning }}</p></details>
+      </div>
     </template>
     <template #theme>
       <section ref="themeController" class="theme-controller map-control" :class="{ 'has-floating-content': thematicExpanded }" :aria-label="messages.thematicsLabel" @keydown.esc.capture.stop.prevent="closeThematic">
@@ -223,23 +238,16 @@ onBeforeUnmount(() => {
       </section>
     </template>
     <template #legend>
-      <figure ref="colorLegend" class="color-legend map-control">
-        <BlurHalo :source="colorLegend" />
-        <figcaption>
-          <span class="legend-variable">{{ messages.grid.legendVariable }}</span>
-          <span class="legend-unit">(mol/m²/a)</span>
-        </figcaption>
-        <div class="legend-scale">
-          <div class="legend-clip legend-clip-above" :style="{ background: legendClip.above }" aria-hidden="true"></div>
-          <div class="legend-bar" :style="{ background: legendGradient }" aria-hidden="true"></div>
-          <div class="legend-clip legend-clip-below" :style="{ background: legendClip.below }" aria-hidden="true"></div>
-          <span v-for="tick of legendTicks" :key="tick.position" class="legend-tick" :style="{ top: `${tick.position * 100}%` }">{{ tick.label }}</span>
-        </div>
-      </figure>
+      <RasterLegend v-for="raster in rasters" :key="raster.id" :raster="raster" :locale="locale"
+        @scale="balance.colorMaximum[raster.id] = $event" @minimum="balance.colorMinimum[raster.id] = $event" />
     </template>
     <template #time>
         <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="selectedYear">
-          <YearTimeline v-model="selectedDate" :show-legend="false" />
+          <TimeRangeTimeline v-if="showGrid && timeBounds[1] > 1" v-model="timeRange" v-model:map-time="selectedMapTime"
+            :bounds="timeBounds" :map-bounds="balance.rasterBounds.value" :map-times="mapTimes" :map-time-label="selectedYear"
+            :map-previous-disabled="Number(selectedYear) === years[0]" :map-next-disabled="Number(selectedYear) === years.at(-1)"
+            :locale="locale" :from-label="timeLabels.from" :through-label="timeLabels.through" :invalid-date-label="timeLabels.invalidDate" @step-map-time="stepYear" />
+          <YearTimeline v-else v-model="selectedDate" :show-legend="false" />
         </MapSelector>
     </template>
     <template #method>
@@ -247,10 +255,23 @@ onBeforeUnmount(() => {
           <MethodSelector v-model="selectedMethod" :show-legend="false" :methods="isNationalBalance ? ['inventory', 'jsbach-himmeli-co2'] : undefined" />
         </MapSelector>
     </template>
+    <template #region>
+      <MapSelector v-model:expanded="regionExpanded" class="region-disclosure" :label="messages.region.label" :value="selectedRegion.title">
+        <select v-model="region" :aria-label="messages.region.label" @keydown.stop>
+          <option v-for="option in regionOptions" :key="option.value" :value="option.value">{{ option.title }}</option>
+        </select>
+        <p class="region-hint">{{ messages.region.hint }}</p>
+      </MapSelector>
+    </template>
     <template #attribution><div ref="attributionTarget" class="map-attribution"></div></template>
     <template #annual>
-      <section class="chart-section" :aria-label="messages.chart.title">
-        <AnnualFluxChart v-model="selectedDate" :series="annualSeries" @retry="retrySeries()" />
+      <section class="chart-section" :aria-label="chartTitle">
+        <TimeSeriesChart v-for="chart in annualCharts" :key="chart.id" v-model:range="timeRange" v-model:cursor-time="cursorTime"
+          :client="series" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds"
+          :map-time="mapTime" :raster-years="years" :loading="loading" :loading-label="messages.chart.loading"
+          :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="timeLabels.aggregation" :more="messages.browser.showMore" :less="messages.browser.showLess"
+          @select-year="selectYear" />
+        <p v-if="!annualCharts.length && loading" role="status">{{ messages.chart.loading }}</p>
       </section>
     </template>
   </MapOverlayLayout>
@@ -263,6 +284,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chart-section { min-width: 0; }
+.region-disclosure { max-width: 20rem; }
+.region-disclosure select { box-sizing: border-box; width: 100%; min-height: 2.5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
+.region-hint { margin: 0.5rem 0 0; font-size: 0.8125rem; }
+.map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.data-notices { box-sizing: border-box; max-width: 100%; max-height: 15rem; overflow: auto; padding: 0.75rem; font-size: 0.8125rem; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }
 .viewer-layout:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; }
 
@@ -368,36 +394,6 @@ onBeforeUnmount(() => {
 .dot.active .dot-mark { background: var(--control-active); width: 0.65rem; height: 0.65rem; }
 .dot:hover .dot-mark { background: var(--control-active); }
 
-.color-legend {
-  position: relative;
-  box-sizing: border-box;
-  width: 8.5rem;
-  max-width: 4.8rem;
-  margin: 0;
-  padding: 0.25rem 0 0.75rem;
-  font-size: 0.8125rem;
-  line-height: 1.3;
-  text-align: right;
-}
-.legend-variable, .legend-unit { display: block; overflow-wrap: anywhere; }
-.legend-variable { font-weight: 600; }
-.legend-scale { position: relative; height: 5rem; margin-top: 0.5rem; }
-.legend-bar { width: 1rem; height: 100%; margin-left: var(--legend-bar-margin, auto); }
-.legend-clip { position: absolute; left: var(--legend-left, auto); right: var(--legend-right, 0); width: 1rem; height: 0.375rem; }
-.legend-clip-above { top: -0.5rem; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.legend-clip-below { bottom: -0.5rem; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.legend-tick { position: absolute; left: var(--legend-label-left, auto); right: var(--legend-label-right, 1rem); padding: var(--legend-label-padding, 0 0.625rem 0 0); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
-.legend-tick::before { content: ''; position: absolute; left: var(--legend-left, auto); right: var(--legend-right, 0); top: 50%; width: 0.375rem; border-top: 1px solid currentColor; }
-:global(.overlay-left .color-legend),
-:global(:is(.overlay-top, .overlay-bottom) > .align-start .color-legend) {
-  --legend-bar-margin: 0;
-  --legend-left: 0;
-  --legend-right: auto;
-  --legend-label-left: 1rem;
-  --legend-label-right: auto;
-  --legend-label-padding: 0 0 0 0.625rem;
-  text-align: left;
-}
 .not-found { padding: 2rem; }
 
 @media (max-width: 56.5rem) {

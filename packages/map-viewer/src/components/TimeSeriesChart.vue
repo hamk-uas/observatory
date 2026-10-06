@@ -96,9 +96,12 @@ const xOf = (time: number) => {
 };
 function columnSelected(column: ChartColumn): boolean {
   const time = props.mapTime ?? cursorTime.value;
-  return time !== undefined && (column.interval
-    ? column.interval[0] <= time && time < column.interval[1]
-    : column.time === time);
+  if (time === undefined) return false;
+  if (!column.interval) return column.time === time;
+  if (column.interval[0] <= time && time < column.interval[1]) return true;
+  // A nominal start can precede effective coverage; interval ends remain exclusive.
+  return column.time === time && time < column.interval[0] && !frame.value?.columns?.some(candidate =>
+    candidate.interval && candidate.interval[0] <= time && time < candidate.interval[1]);
 }
 const columnTargets = computed(() => {
   if (!frame.value) return [];

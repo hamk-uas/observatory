@@ -6,7 +6,7 @@ import { register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
-// The app registers ETRS-TM35FIN the same way (catalog/spatial.ts, FinlandMap.vue).
+// The viewer registers ETRS-TM35FIN the same way (catalog/spatial.ts).
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
 

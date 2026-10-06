@@ -4,7 +4,8 @@ import { X } from '@lucide/vue';
 import { parseUnit } from '@observatory/data/units';
 import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
-import { isComputeLayer, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { isComputeLayer, isGeometryLayer, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { listBuiltinLayers, parseGeometryDefinition } from '../viewer/geometry';
 import { computationExpression, layerDependsOn, layerRights, type LayerDetails } from '../viewer/layer-info';
 import type { AddLayerLabels, LayerInfoLabels } from '../labels';
 
@@ -13,6 +14,11 @@ const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
 const layer = computed(() => props.row.layers.find(isComputeLayer));
+const geometryLayer = computed(() => props.row.layers.find(isGeometryLayer));
+const geometryDefinition = computed(() => geometryLayer.value && parseGeometryDefinition(geometryLayer.value.geometry));
+const geometryBuiltin = computed(() => listBuiltinLayers().find(builtin => builtin.name === geometryDefinition.value?.name));
+const geometrySelection = ref('');
+watch(geometryDefinition, value => { geometrySelection.value = value?.selection ?? ''; }, { immediate: true });
 const computation = ref<ComputeOperation>({ kind: 'sum', input: '' });
 const name = ref('');
 const unit = ref('');
@@ -25,12 +31,15 @@ watch(() => props.row.layers, values => {
 watch(layer, value => { if (value) { computation.value = { ...value.compute }; name.value = value.name ?? ''; unit.value = value.unit ?? ''; } }, { immediate: true });
 const inputs = computed(() => props.inputs.filter(input => !layer.value || !layerDependsOn(input.id, layer.value.id, props.layers)));
 const candidate = computed(() => props.editable ? props.layers.map(value => {
-  const next = layer.value?.id === value.id ? { ...layer.value, compute: computation.value, name: name.value.trim() || undefined, unit: unit.value.trim() || undefined } : value;
+  const next = layer.value?.id === value.id ? { ...layer.value, compute: computation.value, name: name.value.trim() || undefined, unit: unit.value.trim() || undefined }
+    : geometryLayer.value?.id === value.id && geometryBuiltin.value?.selector
+      ? { ...geometryLayer.value, geometry: `builtin(${geometryBuiltin.value.name},${geometrySelection.value})` } : value;
   if (keepListed.value[value.id] === undefined) return next;
   const { keepListed: _keepListed, hideFootprint: _hideFootprint, ...rest } = next;
   return { ...rest, ...(keepListed.value[value.id] ? { keepListed: true } : {}), ...(hideFootprint.value[value.id] ? { hideFootprint: true } : {}) };
 }) : props.layers);
 const error = computed(() => {
+  if (geometryBuiltin.value?.selector && !geometryBuiltin.value.selector.options.some(option => option.value === geometrySelection.value)) return props.labels.invalid;
   if (!layer.value) return '';
   if (!validComputeSelection(computation.value, inputs.value)) return props.labels.invalid;
   try { if (unit.value.trim()) parseUnit(unit.value.trim()); validateLayerGraph(candidate.value); return ''; }
@@ -54,10 +63,16 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
     </template>
     <template v-if="!editable">
+      <p v-if="geometryBuiltin?.selector">{{ geometryBuiltin.selector.label }}: {{ geometryBuiltin.selector.options.find(option => option.value === geometryDefinition?.selection)?.title ?? geometryDefinition?.selection }}</p>
       <p v-for="value in row.layers.filter(value => value.keepListed)" :key="value.id" class="keep-listed">{{ labels.keepListed }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
       <p v-for="value in row.layers.filter(value => value.hideFootprint)" :key="value.id" class="hide-footprint">{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
     </template>
     <form v-if="editable" @submit.prevent="save">
+      <label v-if="geometryBuiltin?.selector" class="name builtin-selection">{{ geometryBuiltin.selector.label }}
+        <select v-model="geometrySelection" required>
+          <option v-for="option in geometryBuiltin.selector.options" :key="option.value" :value="option.value">{{ option.title }}</option>
+        </select>
+      </label>
       <template v-if="layer">
         <h3>{{ labels.computation }}</h3>
         <code class="expression">{{ expression }}</code>
@@ -100,7 +115,7 @@ form { display: grid; gap: 0.5rem; }
 .rights-details { margin-top: 0.75rem; }
 summary { cursor: pointer; font-weight: 600; }
 .name { display: grid; gap: 0.3rem; font-weight: 600; }
-.name input { box-sizing: border-box; width: 100%; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
+.name input, .name select { box-sizing: border-box; width: 100%; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
 .save-computation { justify-self: end; padding: 0.5rem 0.9rem; border: 0; border-radius: 4px; background: var(--accent); color: var(--surface-raised); font: inherit; font-weight: 700; cursor: pointer; }
 .save-computation:disabled { opacity: 0.45; cursor: default; }
 </style>

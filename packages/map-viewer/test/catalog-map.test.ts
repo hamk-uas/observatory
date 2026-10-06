@@ -6,9 +6,15 @@ import { transformExtent } from 'ol/proj';
 import CatalogMap from '../src/components/CatalogMap.vue';
 import { finlandExtent } from '../src/catalog/spatial';
 import VectorSource from 'ol/source/Vector';
+import VectorLayer from 'ol/layer/Vector';
+import type BaseLayer from 'ol/layer/Base';
+import * as spatial from '../src/catalog/spatial';
+import type Feature from 'ol/Feature';
 
 const mapHandlers: Record<string, (event: unknown) => void> = {};
 let mapSize: number[] | undefined;
+let hitFeatures: Feature[] = [];
+let mapLayers: BaseLayer[] = [];
 vi.mock('ol/Map', () => ({ default: class {
   constructor(private options: { view: View; target?: HTMLElement }) {
     if (mapSize) options.view.setViewportSize(mapSize);
@@ -16,8 +22,14 @@ vi.mock('ol/Map', () => ({ default: class {
   on(type: string, handler: (event: unknown) => void) { mapHandlers[type] = handler; }
   un() {}
   render() {}
+  forEachFeatureAtPixel(_pixel: number[], callback: (feature: Feature) => unknown) {
+    for (const feature of hitFeatures) {
+      const result = callback(feature);
+      if (result) return result;
+    }
+  }
   updateSize() {}
-  addLayer() {}
+  addLayer(layer: BaseLayer) { mapLayers.push(layer); }
   getSize() { return mapSize; }
   getView() { return this.options.view; }
   setView(view: View) { this.options.view = view; }
@@ -42,9 +54,90 @@ beforeEach(() => {
     disconnect() {}
   });
 });
-afterEach(() => { mapSize = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { mapSize = undefined; hitFeatures = []; mapLayers = []; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 const record = { type: 'Feature', geometry: { type: 'Point', coordinates: [25, 65] }, properties: {} };
 
+it('retains boundary projection cache entries across twelve metadata updates, invalidating changed geometries and CRSs', async () => {
+  const project = vi.spyOn(spatial, 'projectGeometry');
+  const boundaries = Array.from({ length: 20 }, (_, index) => ({
+    key: `region-${index}`, record: { type: 'Feature', properties: {}, geometry: { type: 'Polygon',
+      coordinates: [[[24, 60 + index / 10], [25, 60 + index / 10], [25, 61 + index / 10], [24, 60 + index / 10]]] } },
+  }));
+  const wrapper = mount(CatalogMap, { props: {
+    label: 'Map', interactive: true, projection: 'EPSG:3067', records: boundaries, selectedKeys: ['region-0'], selectionMode: 'cycle',
+  } });
+  const draw = () => {
+    for (const layer of mapLayers) if (layer instanceof VectorLayer) {
+      for (const feature of layer.getSource()!.getFeatures()) layer.getStyleFunction()!(feature, 1000);
+    }
+  };
+  try {
+    intersect(true);
+    draw();
+    expect(project).toHaveBeenCalledTimes(20);
+    const source = (mapLayers.find(layer => layer instanceof VectorLayer) as VectorLayer<VectorSource>).getSource()!;
+    const original = source.getFeatures();
+    const changed = vi.spyOn(source, 'changed');
+    for (let year = 2015; year <= 2026; year++) {
+      await wrapper.setProps({ records: [...boundaries.map(entry => ({ ...entry })), {
+        key: 'mass', record: { type: 'Feature', geometry: null, bbox: [19, 59, 32, 71], properties: { year } }, hideFootprint: true,
+      }], selectedKeys: ['region-0'] });
+      draw();
+    }
+    expect(project).toHaveBeenCalledTimes(20);
+    expect(source.getFeatures()).toEqual(original);
+    expect(changed).not.toHaveBeenCalled();
+
+    boundaries[0]!.record.geometry.coordinates[0]![1]![0] = 25.5;
+    await wrapper.setProps({ records: [...boundaries] });
+    draw();
+    expect(project).toHaveBeenCalledTimes(21);
+    await wrapper.setProps({ selectedKeys: ['region-1'] });
+    draw();
+    expect(project).toHaveBeenCalledTimes(21);
+    await wrapper.setProps({ projection: 'EPSG:3857' });
+    draw();
+    expect(project).toHaveBeenCalledTimes(41);
+  } finally { wrapper.unmount(); }
+});
+
+it('cycles all hit keys in stable record order, independent of drawing order and duplicate geometries', async () => {
+  const add = vi.spyOn(VectorSource.prototype, 'addFeature');
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, selectionMode: 'cycle', selectedKeys: ['country'],
+    records: [{ key: 'one', record }, { key: 'two', record }, { key: 'country', record }, { key: 'country', record }] } });
+  try {
+    intersect(true);
+    hitFeatures = add.mock.calls.map(([feature]) => feature).reverse();
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')).toEqual([[['one']]]);
+    await wrapper.setProps({ selectedKeys: ['one'] });
+    hitFeatures.reverse();
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')!.at(-1)).toEqual([['two']]);
+    await wrapper.setProps({ selectedKeys: ['two'] });
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')!.at(-1)).toEqual([['country']]);
+    hitFeatures = hitFeatures.filter(feature => feature.get('nodeKey') !== 'two');
+    mapHandlers.singleclick!({ pixel: [11, 10] });
+    expect(wrapper.emitted('select')!.at(-1)).toEqual([['one']]);
+    hitFeatures = [];
+    mapHandlers.singleclick!({ pixel: [0, 0] });
+    expect(wrapper.emitted('select')).toHaveLength(4);
+  } finally { wrapper.unmount(); }
+});
+
+it('retains default selection of all records sharing the topmost geometry', () => {
+  const add = vi.spyOn(VectorSource.prototype, 'addFeature');
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true,
+    records: [{ key: 'one', record }, { key: 'duplicate', record },
+      { key: 'different', record: { ...record, geometry: { type: 'Point', coordinates: [26, 65] } } }] } });
+  try {
+    intersect(true);
+    hitFeatures = add.mock.calls.map(([feature]) => feature);
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')).toEqual([[['one', 'duplicate']]]);
+  } finally { wrapper.unmount(); }
+});
 it('omits hidden outlines from rendering and hit detection, retaining their extent for fitting', async () => {
   mapSize = [800, 600];
   const fit = vi.spyOn(View.prototype, 'fit');

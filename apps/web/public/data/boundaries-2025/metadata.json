@@ -1,0 +1,515 @@
+{
+  "title": "National Land Survey of Finland: Division into administrative areas (vector), 1:10 000, 2025",
+  "date": "2025-01-01",
+  "crs": "EPSG:3067",
+  "encoding": "gzip-compressed EWKB, XY float64, SRID 3067",
+  "license": "CC-BY-4.0",
+  "attribution": "Contains National Land Survey of Finland Division into administrative areas (vector) 1:10 000 data, 2025 edition. Distributed via Paituli. Converted to lossless compressed WKB; no coordinate rounding or simplification.",
+  "description": "Administrative areas as of 1 January 2025, based on cadastral boundaries. Region boundaries omit enclaves according to the product specification. Includes water: no coastline or land/water separation.",
+  "source": "https://www.maanmittauslaitos.fi/en/maps-and-spatial-data/datasets-and-interfaces/product-descriptions/division-administrative-areas-vector",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "licenseInformation": "https://www.maanmittauslaitos.fi/en/opendata-licence-cc40",
+  "specification": "tietotuoteseloste_kuntajako_2025_10k.pdf",
+  "sources": [
+    {
+      "name": "SuomenMaakuntajako_2025_10k",
+      "sha256": {
+        "shp": "0fa6d45115b96b4c4dc3d0a4fa1726d81ea21f7ecffb9a51011b6624ff7dc4a6",
+        "shx": "2a3bc763176bd9a1196d87603309469656941e12f7857929f29fa8426029f841",
+        "dbf": "e564e8c380e92b705e9e6a985b9ae7170a85f65c6a9fc238f70ca2d0cdf40529",
+        "prj": "8e9c5bedaa1822e9a10f0219eaf24bac503f688477e3fde6005872d520cf54e4"
+      }
+    },
+    {
+      "name": "SuomenValtakunta_2025_10k",
+      "sha256": {
+        "shp": "91d28bbad11832e5cc2e17967ff50366f8b5de4818b45a328421290e0f765c31",
+        "shx": "2c59986bba3e89172170d2e5a77de5e53f45d432b725411ca035de653f9b8641",
+        "dbf": "59fb8a2f5e6fc375378dd8e290da4615640b1596716cc138c629db1dcae6176f",
+        "prj": "8e9c5bedaa1822e9a10f0219eaf24bac503f688477e3fde6005872d520cf54e4"
+      }
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "country-FI",
+      "kind": "country",
+      "code": "FI",
+      "nameFi": "Suomi",
+      "nameSv": "Finland",
+      "properties": {
+        "GML_ID": 28004317,
+        "NATCODE": "FI",
+        "NAMEFIN": "Suomi",
+        "NAMESWE": "Finland"
+      },
+      "file": "data/boundaries-2025/country-FI.wkb.gz",
+      "extent": [
+        61685.541,
+        6605838.894,
+        732907.7,
+        7776450.217
+      ],
+      "vertices": 28891,
+      "bytes": 236753,
+      "wkbBytes": 462273,
+      "sha256": "bf9eca2e3b43ecf4001cfff765290f11b36b664a111dfedf023f6feb5cc859c2"
+    },
+    {
+      "id": "region-01",
+      "kind": "region",
+      "code": "01",
+      "nameFi": "Uusimaa",
+      "nameSv": "Nyland",
+      "properties": {
+        "GML_ID": 28004135,
+        "NATCODE": "01",
+        "NAMEFIN": "Uusimaa",
+        "NAMESWE": "Nyland"
+      },
+      "file": "data/boundaries-2025/region-01.wkb.gz",
+      "extent": [
+        255142.398,
+        6616097.709,
+        480933.846,
+        6746389.452
+      ],
+      "vertices": 12430,
+      "bytes": 108228,
+      "wkbBytes": 198897,
+      "sha256": "fb812cdd8019a263e79d444a9881ebc937f970955d0c1b264d88c071aeefd622"
+    },
+    {
+      "id": "region-02",
+      "kind": "region",
+      "code": "02",
+      "nameFi": "Varsinais-Suomi",
+      "nameSv": "Egentliga Finland",
+      "properties": {
+        "GML_ID": 28004142,
+        "NATCODE": "02",
+        "NAMEFIN": "Varsinais-Suomi",
+        "NAMESWE": "Egentliga Finland"
+      },
+      "file": "data/boundaries-2025/region-02.wkb.gz",
+      "extent": [
+        140852.987,
+        6605838.894,
+        331428.894,
+        6793620.872
+      ],
+      "vertices": 12820,
+      "bytes": 111826,
+      "wkbBytes": 205137,
+      "sha256": "d007d101a5be85f8f4640d65b413df286f05a919c1d82d1ad59a424ac54b0b26"
+    },
+    {
+      "id": "region-04",
+      "kind": "region",
+      "code": "04",
+      "nameFi": "Satakunta",
+      "nameSv": "Satakunta",
+      "properties": {
+        "GML_ID": 28004149,
+        "NATCODE": "04",
+        "NAMEFIN": "Satakunta",
+        "NAMESWE": "Satakunta"
+      },
+      "file": "data/boundaries-2025/region-04.wkb.gz",
+      "extent": [
+        164982.279,
+        6758228.769,
+        284595.879,
+        6916623.958
+      ],
+      "vertices": 8727,
+      "bytes": 77724,
+      "wkbBytes": 139649,
+      "sha256": "e36f98dc1ed4af8d3847a2196184acf0631daa1a07807398be3108a78f0fe81c"
+    },
+    {
+      "id": "region-05",
+      "kind": "region",
+      "code": "05",
+      "nameFi": "Kanta-Häme",
+      "nameSv": "Egentliga Tavastland",
+      "properties": {
+        "GML_ID": 28004156,
+        "NATCODE": "05",
+        "NAMEFIN": "Kanta-Häme",
+        "NAMESWE": "Egentliga Tavastland"
+      },
+      "file": "data/boundaries-2025/region-05.wkb.gz",
+      "extent": [
+        290129.304,
+        6715710.045,
+        406888.001,
+        6800758.64
+      ],
+      "vertices": 21627,
+      "bytes": 184083,
+      "wkbBytes": 346049,
+      "sha256": "7f152efa21959f0df6c57c4624f6ad00796b654ae3197309bee81854f99a154d"
+    },
+    {
+      "id": "region-06",
+      "kind": "region",
+      "code": "06",
+      "nameFi": "Pirkanmaa",
+      "nameSv": "Birkaland",
+      "properties": {
+        "GML_ID": 28004163,
+        "NATCODE": "06",
+        "NAMEFIN": "Pirkanmaa",
+        "NAMESWE": "Birkaland"
+      },
+      "file": "data/boundaries-2025/region-06.wkb.gz",
+      "extent": [
+        256997.596,
+        6760206.71,
+        422729.752,
+        6933246.46
+      ],
+      "vertices": 15687,
+      "bytes": 137657,
+      "wkbBytes": 251009,
+      "sha256": "382d443350b0f9341923000e63b19f8003a9d8148e61c8a3a742555cc71cb036"
+    },
+    {
+      "id": "region-07",
+      "kind": "region",
+      "code": "07",
+      "nameFi": "Päijät-Häme",
+      "nameSv": "Päijät-Häme",
+      "properties": {
+        "GML_ID": 28004170,
+        "NATCODE": "07",
+        "NAMEFIN": "Päijät-Häme",
+        "NAMESWE": "Päijät-Häme"
+      },
+      "file": "data/boundaries-2025/region-07.wkb.gz",
+      "extent": [
+        385742.49,
+        6726998.039,
+        475299.52,
+        6852598.036
+      ],
+      "vertices": 29091,
+      "bytes": 243726,
+      "wkbBytes": 465473,
+      "sha256": "138d2b0b3c68cb1a98a31e861c5aecb188b852ac39587cb19175e7203b2baa98"
+    },
+    {
+      "id": "region-08",
+      "kind": "region",
+      "code": "08",
+      "nameFi": "Kymenlaakso",
+      "nameSv": "Kymmenedalen",
+      "properties": {
+        "GML_ID": 28004177,
+        "NATCODE": "08",
+        "NAMEFIN": "Kymenlaakso",
+        "NAMESWE": "Kymmenedalen"
+      },
+      "file": "data/boundaries-2025/region-08.wkb.gz",
+      "extent": [
+        458816.047,
+        6670541.515,
+        554172.439,
+        6795433.211
+      ],
+      "vertices": 15691,
+      "bytes": 131853,
+      "wkbBytes": 251073,
+      "sha256": "ef5398a59319ac77a3ddc77a28e0d0c14ea771fb67fe8856dd9f4e3f2149efd1"
+    },
+    {
+      "id": "region-09",
+      "kind": "region",
+      "code": "09",
+      "nameFi": "Etelä-Karjala",
+      "nameSv": "Södra Karelen",
+      "properties": {
+        "GML_ID": 28004184,
+        "NATCODE": "09",
+        "NAMEFIN": "Etelä-Karjala",
+        "NAMESWE": "Södra Karelen"
+      },
+      "file": "data/boundaries-2025/region-09.wkb.gz",
+      "extent": [
+        506555.544,
+        6726047.868,
+        665420.369,
+        6863040.773
+      ],
+      "vertices": 12987,
+      "bytes": 110909,
+      "wkbBytes": 207809,
+      "sha256": "0b2a937edb7004c1463937223faf18ee5ff3f8e824c23e5460a8925a06e9e035"
+    },
+    {
+      "id": "region-10",
+      "kind": "region",
+      "code": "10",
+      "nameFi": "Etelä-Savo",
+      "nameSv": "Södra Savolax",
+      "properties": {
+        "GML_ID": 28004191,
+        "NATCODE": "10",
+        "NAMEFIN": "Etelä-Savo",
+        "NAMESWE": "Södra Savolax"
+      },
+      "file": "data/boundaries-2025/region-10.wkb.gz",
+      "extent": [
+        459283.46,
+        6779641.158,
+        641850.718,
+        6933279.584
+      ],
+      "vertices": 41291,
+      "bytes": 348591,
+      "wkbBytes": 660673,
+      "sha256": "683de4134d0cd319c8ad53eb2bb6fc429e299cd46d203f065012b424bf0ee1c0"
+    },
+    {
+      "id": "region-11",
+      "kind": "region",
+      "code": "11",
+      "nameFi": "Pohjois-Savo",
+      "nameSv": "Norra Savolax",
+      "properties": {
+        "GML_ID": 28004198,
+        "NATCODE": "11",
+        "NAMEFIN": "Pohjois-Savo",
+        "NAMESWE": "Norra Savolax"
+      },
+      "file": "data/boundaries-2025/region-11.wkb.gz",
+      "extent": [
+        451260.41,
+        6873070.756,
+        606795.79,
+        7101140.705
+      ],
+      "vertices": 30480,
+      "bytes": 258915,
+      "wkbBytes": 487697,
+      "sha256": "524eba5f5486ee8913d8113a18e9baefcdfa6c4d8fdd5dd5a07d1db296390743"
+    },
+    {
+      "id": "region-12",
+      "kind": "region",
+      "code": "12",
+      "nameFi": "Pohjois-Karjala",
+      "nameSv": "Norra Karelen",
+      "properties": {
+        "GML_ID": 28004205,
+        "NATCODE": "12",
+        "NAMEFIN": "Pohjois-Karjala",
+        "NAMESWE": "Norra Karelen"
+      },
+      "file": "data/boundaries-2025/region-12.wkb.gz",
+      "extent": [
+        564286.912,
+        6845880.073,
+        732907.7,
+        7086294.3
+      ],
+      "vertices": 19765,
+      "bytes": 162380,
+      "wkbBytes": 316257,
+      "sha256": "2149ca0b03170d69ea8fd1f6450ab33e55f254b22ebb7281052d1275a5b0dfcb"
+    },
+    {
+      "id": "region-13",
+      "kind": "region",
+      "code": "13",
+      "nameFi": "Keski-Suomi",
+      "nameSv": "Mellersta Finland",
+      "properties": {
+        "GML_ID": 28004212,
+        "NATCODE": "13",
+        "NAMEFIN": "Keski-Suomi",
+        "NAMESWE": "Mellersta Finland"
+      },
+      "file": "data/boundaries-2025/region-13.wkb.gz",
+      "extent": [
+        345310.441,
+        6830753.345,
+        488625.39,
+        7054997.821
+      ],
+      "vertices": 25047,
+      "bytes": 211829,
+      "wkbBytes": 400769,
+      "sha256": "0fa015cb3c327b1f4ae48d75c2e3f30d574b2576e7a3a77cbdb7ee4a17b0d4e5"
+    },
+    {
+      "id": "region-14",
+      "kind": "region",
+      "code": "14",
+      "nameFi": "Etelä-Pohjanmaa",
+      "nameSv": "Södra Österbotten",
+      "properties": {
+        "GML_ID": 28004219,
+        "NATCODE": "14",
+        "NAMEFIN": "Etelä-Pohjanmaa",
+        "NAMESWE": "Södra Österbotten"
+      },
+      "file": "data/boundaries-2025/region-14.wkb.gz",
+      "extent": [
+        216976.293,
+        6882124.138,
+        376149.768,
+        7046141.493
+      ],
+      "vertices": 14778,
+      "bytes": 130046,
+      "wkbBytes": 236465,
+      "sha256": "f5aa2a3ca6a865a09c47607c7469cc39f2082bb590b8179b98639157885ea1ef"
+    },
+    {
+      "id": "region-15",
+      "kind": "region",
+      "code": "15",
+      "nameFi": "Pohjanmaa",
+      "nameSv": "Österbotten",
+      "properties": {
+        "GML_ID": 28004226,
+        "NATCODE": "15",
+        "NAMEFIN": "Pohjanmaa",
+        "NAMESWE": "Österbotten"
+      },
+      "file": "data/boundaries-2025/region-15.wkb.gz",
+      "extent": [
+        156269.296,
+        6880854.956,
+        338953.924,
+        7106576.568
+      ],
+      "vertices": 14358,
+      "bytes": 125482,
+      "wkbBytes": 229745,
+      "sha256": "0518aa2cc0e623ba61efda0b5eb22813f65e24d9eb7c07236ded2deb277d632f"
+    },
+    {
+      "id": "region-16",
+      "kind": "region",
+      "code": "16",
+      "nameFi": "Keski-Pohjanmaa",
+      "nameSv": "Mellersta Österbotten",
+      "properties": {
+        "GML_ID": 28004233,
+        "NATCODE": "16",
+        "NAMEFIN": "Keski-Pohjanmaa",
+        "NAMESWE": "Mellersta Österbotten"
+      },
+      "file": "data/boundaries-2025/region-16.wkb.gz",
+      "extent": [
+        269757.207,
+        7001300.583,
+        402107.619,
+        7123760.036
+      ],
+      "vertices": 6966,
+      "bytes": 62612,
+      "wkbBytes": 111473,
+      "sha256": "97d1234c26655265ccbd12a5a9fe1f0d8bb3dc765ce8c846a5588517198ee2cc"
+    },
+    {
+      "id": "region-17",
+      "kind": "region",
+      "code": "17",
+      "nameFi": "Pohjois-Pohjanmaa",
+      "nameSv": "Norra Österbotten",
+      "properties": {
+        "GML_ID": 28004240,
+        "NATCODE": "17",
+        "NAMEFIN": "Pohjois-Pohjanmaa",
+        "NAMESWE": "Norra Österbotten"
+      },
+      "file": "data/boundaries-2025/region-17.wkb.gz",
+      "extent": [
+        294973.467,
+        7033796.643,
+        644242.1,
+        7375090.258
+      ],
+      "vertices": 13974,
+      "bytes": 122857,
+      "wkbBytes": 223601,
+      "sha256": "8a7c623a982426deb9c93a799a26f19fd627103186793405b47b46457bf5b2ea"
+    },
+    {
+      "id": "region-18",
+      "kind": "region",
+      "code": "18",
+      "nameFi": "Kainuu",
+      "nameSv": "Kajanaland",
+      "properties": {
+        "GML_ID": 28004247,
+        "NATCODE": "18",
+        "NAMEFIN": "Kainuu",
+        "NAMESWE": "Kajanaland"
+      },
+      "file": "data/boundaries-2025/region-18.wkb.gz",
+      "extent": [
+        487816.578,
+        7060737.936,
+        673111.6,
+        7268481.638
+      ],
+      "vertices": 5863,
+      "bytes": 52156,
+      "wkbBytes": 93825,
+      "sha256": "91aa1f6b5452066041e9c66231ced3e97ac84e152b60002d159f84c6e8f0e3a2"
+    },
+    {
+      "id": "region-19",
+      "kind": "region",
+      "code": "19",
+      "nameFi": "Lappi",
+      "nameSv": "Lappland",
+      "properties": {
+        "GML_ID": 28004254,
+        "NATCODE": "19",
+        "NAMEFIN": "Lappi",
+        "NAMESWE": "Lappland"
+      },
+      "file": "data/boundaries-2025/region-19.wkb.gz",
+      "extent": [
+        243090.91,
+        7244045.428,
+        627859.7,
+        7776450.217
+      ],
+      "vertices": 28631,
+      "bytes": 245118,
+      "wkbBytes": 458113,
+      "sha256": "cbc20134966a143fccd4e4e7f4ee070c3e9089ce478e8425efe77ca6e39f89aa"
+    },
+    {
+      "id": "region-21",
+      "kind": "region",
+      "code": "21",
+      "nameFi": "Ahvenanmaa",
+      "nameSv": "Åland",
+      "properties": {
+        "GML_ID": 28004261,
+        "NATCODE": "21",
+        "NAMEFIN": "Ahvenanmaa",
+        "NAMESWE": "Åland"
+      },
+      "file": "data/boundaries-2025/region-21.wkb.gz",
+      "extent": [
+        61685.541,
+        6609460.914,
+        183780.112,
+        6767208.249
+      ],
+      "vertices": 280,
+      "bytes": 3396,
+      "wkbBytes": 4497,
+      "sha256": "57aa0d9286753ec195979305669168ce8e35987e09fa586904a038c3342b3d7f"
+    }
+  ]
+}

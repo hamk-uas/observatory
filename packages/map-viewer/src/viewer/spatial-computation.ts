@@ -19,6 +19,11 @@ export interface ComputationRaster { source: NetCDFSource; variable: string; sou
 const product = (shape: readonly number[]) => shape.reduce((a, b) => a * b, 1);
 const yieldTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
+function spatialGridKey(frame: NetCDFFrame): string {
+  return JSON.stringify([frame.info.projection ?? 'EPSG:4326', ...[frame.axes.x, frame.axes.y].map(axis =>
+    Array.from(frame.info.coords.find(coord => coord.dim === frame.variable.dims[axis])!.values))]);
+}
+
 /** Spatial axes match exactly; singleton non-spatial axes may broadcast without coordinate alignment. */
 export function assertMatchingGrids(left: NetCDFFrame, right: NetCDFFrame): void {
   rasterLayout(left); rasterLayout(right);
@@ -119,32 +124,26 @@ export class SpatialComputation {
   async footprint(id: string, frame: NetCDFFrame): Promise<number[] | null> {
     const masks = [...new Set(this.#masks(id))].sort();
     if (!masks.length && frame.footprint !== undefined) return frame.footprint;
-    const { extent, dx, dy } = rasterLayout(frame);
+    const { extent, dx, dy, width, height, tileWidth, tileHeight } = rasterLayout(frame);
     const projection = frame.info.projection ?? 'EPSG:4326';
-    const key = JSON.stringify([masks, projection, extent, dx, dy]);
+    const key = JSON.stringify([masks, spatialGridKey(frame)]);
     let pending = this.#footprints.get(key);
     if (!pending) {
       pending = (async () => {
         if (!masks.length) return transformExtent(extent, projection, 'EPSG:4326', 32);
-        const groups = await Promise.all(masks.map(mask => this.#polygons(mask, projection)));
         const x = frame.info.coords.find(coord => coord.dim === frame.variable.dims[frame.axes.x])!.values;
         const y = frame.info.coords.find(coord => coord.dim === frame.variable.dims[frame.axes.y])!.values;
-        const boxes = groups.map(polygons => polygons.map(polygon => polygon.getExtent()));
         const selected = [Infinity, Infinity, -Infinity, -Infinity];
-        for (let row = 0; row < y.length; row++) {
+        for (let row = 0; row < height; row += tileHeight) for (let column = 0; column < width; column += tileWidth) {
           this.#controller.signal.throwIfAborted();
-          if (boxes.every(group => group.some(box => y[row]! >= box[1]! && y[row]! <= box[3]!))) {
-            for (let column = 0; column < x.length; column++) {
-              const point = [x[column]!, y[row]!];
-              if (!groups.every((group, index) => group.some((polygon, at) => {
-                const box = boxes[index]![at]!;
-                return point[0]! >= box[0]! && point[0]! <= box[2]! && polygon.intersectsCoordinate(point);
-              }))) continue;
-              selected[0] = Math.min(selected[0]!, point[0]!); selected[1] = Math.min(selected[1]!, point[1]!);
-              selected[2] = Math.max(selected[2]!, point[0]!); selected[3] = Math.max(selected[3]!, point[1]!);
-            }
+          const blockWidth = Math.min(tileWidth, width - column), blockHeight = Math.min(tileHeight, height - row);
+          const mask = await this.#mask(frame, masks, column, row, blockWidth, blockHeight);
+          for (let iy = 0; iy < blockHeight; iy++) for (let ix = 0; ix < blockWidth; ix++) {
+            if (!mask.values[iy * blockWidth + ix]) continue;
+            const px = x[column + ix]!, py = y[row + iy]!;
+            selected[0] = Math.min(selected[0]!, px); selected[1] = Math.min(selected[1]!, py);
+            selected[2] = Math.max(selected[2]!, px); selected[3] = Math.max(selected[3]!, py);
           }
-          if (row % 32 === 0) await yieldTask();
         }
         if (!Number.isFinite(selected[0])) return null;
         const edges = [selected[0]! - Math.abs(dx) / 2, selected[1]! - Math.abs(dy) / 2,
@@ -186,6 +185,29 @@ export class SpatialComputation {
       pending.catch(() => this.#geometry.delete(key));
     }
     return pending;
+  }
+  #mask(frame: NetCDFFrame, definitions: readonly string[], column: number, row: number, width: number, height: number): Promise<Chunk> {
+    const masks = [...new Set(definitions)].sort();
+    const key = JSON.stringify(['mask', spatialGridKey(frame), masks, column, row, width, height]);
+    return this.#cached(key, async () => {
+      const groups = await Promise.all(masks.map(mask => this.#polygons(mask, frame.info.projection ?? 'EPSG:4326')));
+      const boxes = groups.map(group => group.map(polygon => polygon.getExtent()));
+      const x = frame.info.coords.find(coord => coord.dim === frame.variable.dims[frame.axes.x])!.values;
+      const y = frame.info.coords.find(coord => coord.dim === frame.variable.dims[frame.axes.y])!.values;
+      const values = new Float64Array(width * height);
+      for (let iy = 0; iy < height; iy++) {
+        for (let ix = 0; ix < width; ix++) {
+          const point = [x[column + ix]!, y[row + iy]!];
+          values[iy * width + ix] = Number(groups.every((group, index) => group.some((polygon, at) => {
+            const box = boxes[index]![at]!;
+            return point[0]! >= box[0]! && point[0]! <= box[2]! && point[1]! >= box[1]! && point[1]! <= box[3]!
+              && polygon.intersectsCoordinate(point);
+          })));
+        }
+        if (iy % 32 === 0) { await yieldTask(); this.#controller.signal.throwIfAborted(); }
+      }
+      return { values, origin: [], shape: [height, width] };
+    });
   }
   frame(id: string, instant: number): Promise<NetCDFFrame> {
     const key = JSON.stringify([id, instant]);
@@ -230,10 +252,9 @@ export class SpatialComputation {
     const right = op.kind === 'multiply' ? await this.frame(op.right, instant) : undefined;
     if (right) assertMatchingGrids(left, right);
     const geometry = op.kind === 'mask' ? this.#layers.get(op.geometry) : undefined;
-    const polygons = geometry && isGeometryLayer(geometry) ? await this.#polygons(geometry.geometry, left.info.projection ?? 'EPSG:4326') : undefined;
     const cellAreas = op.kind === 'area' ? rasterCellAreas(left) : undefined;
     const factor = op.kind === 'convert' ? conversionFactor(op, left.variable.attrs.units) : undefined;
-    const areaMasks = cellAreas ? await Promise.all([...new Set(this.#masks(id))].map(mask => this.#polygons(mask, left.info.projection ?? 'EPSG:4326'))) : [];
+    const areaMasks = cellAreas ? [...new Set(this.#masks(id))].sort() : [];
     const attrs = { ...left.variable.attrs };
     for (const key of ['_FillValue', 'missing_value', 'scale_factor', 'add_offset', 'standard_name', 'valid_min', 'valid_max', 'valid_range']) delete attrs[key];
     const units = computedUnit(layer.unit, op.kind === 'convert' ? op.toUnit : cellAreas ? 'm2' : left.variable.attrs.units, right?.variable.attrs.units, !!right);
@@ -289,18 +310,16 @@ export class SpatialComputation {
             if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isInteger(index) || index < 0 || shape[axis]! <= 0)) {
               throw new Error('Cell area: invalid chunk indices');
             }
-            const x = left.info.coords.find(coord => coord.dim === variable.dims[left.axes.x])!.values;
-            const y = left.info.coords.find(coord => coord.dim === variable.dims[left.axes.y])!.values;
             const width = shape[left.axes.x]!, height = shape[left.axes.y]!;
-            const spatialKey = JSON.stringify(['area', href, origin[left.axes.x], origin[left.axes.y], width, height]);
+            // Cell areas and masks depend on the grid, not the asset's year or data values.
+            const spatialKey = JSON.stringify(['area', spatialGridKey(left), areaMasks, origin[left.axes.x], origin[left.axes.y], width, height]);
             const spatial = await this.#cached(spatialKey, async () => {
+              const mask = areaMasks.length ? await this.#mask(left, areaMasks, origin[left.axes.x]!, origin[left.axes.y]!, width, height) : undefined;
               const values = new Float64Array(width * height);
               for (let row = 0; row < height; row++) {
                 for (let column = 0; column < width; column++) {
                   const ix = origin[left.axes.x]! + column, iy = origin[left.axes.y]! + row;
-                  const point = [x[ix]!, y[iy]!];
-                  values[row * width + column] = areaMasks.every(group => group.some(polygon => polygon.intersectsCoordinate(point)))
-                    ? cellAreas.area(ix, iy) : NaN;
+                  values[row * width + column] = !mask || mask.values[row * width + column] ? cellAreas.area(ix, iy) : NaN;
                 }
                 if (row % 32 === 0) { await yieldTask(); signal.throwIfAborted(); }
               }
@@ -329,22 +348,9 @@ export class SpatialComputation {
             }
             else if (factor !== undefined) { operand = Float64Array.of(factor); operandShape = variable.dims.map(() => 1); }
             else {
-              const x = left.info.coords.find(coord => coord.dim === variable.dims[left.axes.x])!.values;
-              const y = left.info.coords.find(coord => coord.dim === variable.dims[left.axes.y])!.values;
               const width = chunk.shape[left.axes.x]!, height = chunk.shape[left.axes.y]!;
-              const maskKey = JSON.stringify(['mask', geometry, left.info.projection, x[0], x.at(-1), x.length, y[0], y.at(-1), y.length,
-                chunk.origin[left.axes.x], chunk.origin[left.axes.y], width, height]);
-              const { values: mask } = await this.#cached(maskKey, async () => {
-                const values = new Float64Array(width * height);
-                for (let row = 0; row < height; row++) {
-                  for (let column = 0; column < width; column++) {
-                    const point = [x[chunk.origin[left.axes.x]! + column]!, y[chunk.origin[left.axes.y]! + row]!];
-                    values[row * width + column] = Number(polygons!.some(polygon => polygon.intersectsCoordinate(point)));
-                  }
-                  if (row % 32 === 0) { await yieldTask(); signal.throwIfAborted(); }
-                }
-                return { values, origin: [], shape: [height, width] };
-              });
+              if (!geometry || !isGeometryLayer(geometry)) throw new Error('Binary masking requires a geometry layer');
+              const { values: mask } = await this.#mask(left, [geometry.geometry], chunk.origin[left.axes.x]!, chunk.origin[left.axes.y]!, width, height);
               const strides = chunk.shape.map((_, axis) => product(chunk.shape.slice(axis + 1)));
               operand = Float64Array.from({ length: chunk.values.length }, (_, offset) =>
                 mask[Math.floor(offset / strides[left.axes.y]!) % height * width + Math.floor(offset / strides[left.axes.x]!) % width]!);

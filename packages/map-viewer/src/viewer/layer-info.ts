@@ -3,12 +3,27 @@ import { resolveHref } from '../markdown';
 import { computeInputs, isComputeLayer, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
 
-export interface RightsField { key: string; text: string; href?: string }
+export interface RightsProvider { name: string; roles: string[]; href?: string; description?: string; extra: { key: string; text: string }[] }
+export interface RightsField { key: string; text: string; href?: string; providers?: (RightsProvider | { text: string })[] }
 export interface RightsSource { id: string; title: string; href?: string; catalogHref?: string; fields: RightsField[]; loading?: boolean; error?: string }
 export type LayerDetails = Readonly<Record<string, readonly RightsSource[]>>;
 const fields = ['license', 'sci:citation', 'sci:doi', 'sci:publications', 'providers', 'attribution', 'copyright', 'rights', 'credits', 'terms', 'use_constraints', 'access_constraints', 'other_constraints'];
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+
+function providerDetails(value: unknown, baseHref?: string): RightsProvider | { text: string } {
+  if (!record(value) || typeof value.name !== 'string' || !value.name.trim()
+    || (value.roles !== undefined && (!Array.isArray(value.roles) || !value.roles.every(role => typeof role === 'string')))
+    || (value.url !== undefined && typeof value.url !== 'string')
+    || (value.description !== undefined && typeof value.description !== 'string')) return { text: text(value) };
+  const href = typeof value.url === 'string' ? resolveHref(value.url, baseHref, false) : undefined;
+  return {
+    name: value.name, roles: Array.isArray(value.roles) ? value.roles : [], href,
+    description: typeof value.description === 'string' ? value.description : undefined,
+    extra: Object.entries(value).filter(([key]) => !['name', 'roles', 'description'].includes(key) && (key !== 'url' || !href))
+      .map(([key, value]) => ({ key, text: text(value) })),
+  };
+}
 
 /** Preserve published declarations, including unknown/custom rights, without inferring permissions. */
 export function rightsFields(metadata: Readonly<Record<string, unknown>>, baseHref?: string): RightsField[] {
@@ -18,7 +33,8 @@ export function rightsFields(metadata: Readonly<Record<string, unknown>>, baseHr
     const href = key === 'sci:doi' && typeof value === 'string'
       ? resolveHref(value.startsWith('10.') ? `https://doi.org/${value}` : value, baseHref, false)
       : typeof value === 'string' && /^https?:\/\//.test(value) ? resolveHref(value, baseHref, false) : undefined;
-    return [{ key, text: text(value), href }];
+    return [{ key, text: text(value), href, ...(key === 'providers' && Array.isArray(value) && value.length
+      ? { providers: value.map(provider => providerDetails(provider, baseHref)) } : {}) }];
   });
   if (Array.isArray(metadata.links)) for (const link of metadata.links) {
     if (!record(link) || !['license', 'cite-as', 'copyright', 'terms-of-service'].includes(String(link.rel)) || typeof link.href !== 'string') continue;

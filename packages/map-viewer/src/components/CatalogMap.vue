@@ -25,7 +25,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; hideFootprint?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; hideFootprint?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -146,6 +146,9 @@ const selectedStyle = new Style({
   image: new Circle({ radius: 7, stroke: selectedStroke, fill: new Fill({ color: '#344018' }) }),
   zIndex: 1,
 });
+// Transparent fills keep polygon interiors clickable without tinting the underlying raster.
+const areaStyle = new Style({ stroke, fill: new Fill({ color: 'transparent' }), image: normalStyle.getImage() ?? undefined });
+const selectedAreaStyle = new Style({ stroke: selectedStroke, fill: new Fill({ color: 'transparent' }), image: selectedStyle.getImage() ?? undefined, zIndex: 1 });
 const rasterStyles = new globalThis.Map<string, Style>();
 function colorStyle(key: string) {
   const color = layerColor(key, dark, props.colors);
@@ -162,6 +165,7 @@ const projected = new WeakMap<object, { resolution: number; geometry: Geometry }
 function featureStyle(feature: FeatureLike, resolution: number): Style {
   const colorKey = (feature.get('colorKey') ?? (feature.get('raster') ? feature.get('nodeKey') : undefined)) as string | undefined;
   const base = colorKey !== undefined ? colorStyle(colorKey)
+    : props.selectionMode === 'cycle' ? (props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedAreaStyle : areaStyle)
     : props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
     : feature.get('collection') ? collectionStyle : normalStyle;
   const source = feature.get('sourceGeometry') as Geometry | undefined;
@@ -224,6 +228,19 @@ function update() {
     placeAttribution();
     updateRasters();
     map.on('singleclick', event => {
+      if (props.selectionMode === 'cycle') {
+        const hits = new Set<string>();
+        map!.forEachFeatureAtPixel(event.pixel, feature => {
+          const key: unknown = feature.get('nodeKey');
+          if (typeof key === 'string') hits.add(key);
+        }, { hitTolerance: 5 });
+        const keys = [...new Set(shapes.value.flatMap(shape => shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
+        if (keys.length) {
+          const current = keys.findIndex(key => props.selectedKeys?.includes(key));
+          emit('select', [keys[(current + 1) % keys.length]!]);
+        }
+        return;
+      }
       const geometryKey = geometryAtPixel(event.pixel);
       if (geometryKey === undefined) return;
       const keys = vectorSources.flatMap(source => source.getFeatures()).filter(feature => feature.get('geometryKey') === geometryKey)
@@ -242,17 +259,30 @@ function update() {
   }
   if (dirty) {
     ensureVectorSlots((props.rasters?.length ?? 0) + 1);
-    vectorSources.forEach(source => source.clear());
-    shapes.value.filter(shape => !shape.hideFootprint).forEach((shape, layerOrder) => vectorSources[Math.min(vectorSlot(shape.order), vectorSources.length - 1)]!.addFeature(new Feature({
-      geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
-      nodeKey: shape.key,
-      collection: shape.collection,
-      raster: shape.raster,
-      colorKey: shape.colorKey,
-      layerOrder,
-      sourceGeometry: shape.geometry,
-      geometryKey: mapGeometryKey(shape.geometry),
-    })));
+    const available = new globalThis.Map<string | undefined, Feature[]>();
+    for (const source of vectorSources) for (const feature of source.getFeatures()) {
+      const key = feature.get('nodeKey') as string | undefined;
+      const group = available.get(key) ?? [];
+      group.push(feature); available.set(key, group);
+    }
+    const desired = vectorSources.map(() => new Set<Feature>());
+    shapes.value.filter(shape => !shape.hideFootprint).forEach((shape, layerOrder) => {
+      const geometryKey = mapGeometryKey(shape.geometry);
+      const candidates = available.get(shape.key);
+      const index = candidates?.findIndex(feature => feature.get('geometryKey') === geometryKey && feature.get('viewProjection') === frame.projection) ?? -1;
+      // Retain feature identity: the refined projection cache is keyed by feature.
+      const feature = index >= 0 ? candidates!.splice(index, 1)[0]! : new Feature({
+        geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
+        sourceGeometry: shape.geometry, geometryKey, viewProjection: frame.projection,
+      });
+      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, layerOrder });
+      desired[Math.min(vectorSlot(shape.order), desired.length - 1)]!.add(feature);
+    });
+    vectorSources.forEach((source, index) => {
+      const features = desired[index]!;
+      for (const feature of source.getFeatures()) if (!features.has(feature)) source.removeFeature(feature);
+      for (const feature of features) if (!source.hasFeature(feature)) source.addFeature(feature);
+    });
     target.value.style.cursor = '';
     dirty = false;
   }
@@ -274,7 +304,7 @@ function resizeViewport() {
   update();
 }
 
-watch(() => [props.selectedKeys, props.colors], () => vectorSources.forEach(source => source.changed()));
+watch([() => JSON.stringify(props.selectedKeys), () => props.colors, () => props.selectionMode], () => vectorSources.forEach(source => source.changed()));
 watch(() => props.rasters, updateRasters);
 watch(() => props.rasters?.map(display => display.id).join('\n'), () => { dirty = true; update(); }, { flush: 'post' });
 watch(() => props.projection, () => { dirty = true; update(); });

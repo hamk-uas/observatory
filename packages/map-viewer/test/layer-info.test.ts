@@ -6,8 +6,10 @@ import type { ViewerLayer } from '../src/viewer/layers';
 import { defaultViewerLabels } from '../src/labels';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
+import RightsSources from '../src/components/RightsSources.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { createFeatureSource } from '../src/viewer/feature-source';
+import { registerBuiltinGeometry } from '../src/viewer/geometry';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const layers: ViewerLayer[] = [
@@ -30,6 +32,27 @@ const setup = () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 };
+it('allows region changes only in edit mode while retaining layer identity, name, flags and dependencies', async () => {
+  registerBuiltinGeometry('info_regions', { load: () => ({}), selector: { label: 'Region',
+    options: [{ value: '01', title: 'Uusimaa' }, { value: '21', title: 'Ahvenanmaa' }] } });
+  const geometry = { id: 'g', geometry: 'builtin(info_regions,01)', name: 'My region', hidden: true, keepListed: true, hideFootprint: true };
+  const mask = { id: 'm', compute: { kind: 'mask' as const, input: 'a', geometry: 'g' } };
+  const values: ViewerLayer[] = [layers[0]!, geometry, mask];
+  const wrapper = mount(LayerInfoPanel, { props: {
+    row: { id: 'g', geometry: true, raster: false, layers: [geometry] }, title: 'My region', layers: values, inputs, details,
+    labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer, editable: false,
+  } });
+  try {
+    expect(wrapper.find('select').exists()).toBe(false);
+    await wrapper.setProps({ editable: true });
+    await wrapper.get('.builtin-selection select').setValue('21');
+    await wrapper.get('form').trigger('submit');
+    expect(wrapper.emitted('save')![0]).toEqual([[layers[0], { ...geometry, geometry: 'builtin(info_regions,21)' }, mask]]);
+    await wrapper.get('.builtin-selection select').setValue('');
+    expect(wrapper.get('[role="alert"]').text()).toBe(defaultViewerLabels.layerInfo.invalid);
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined();
+  } finally { wrapper.unmount(); }
+});
 it('preserves inherited rights, citations, providers, license links and asset-specific overrides', () => {
   const feature = new DataFeature(new STACFeature({ id: 'item', sourceHref: 'https://data.example/item.json',
     links: [{ rel: 'license', href: './terms.html' }], properties: { 'sci:citation': 'Authors (2021).' }, assets: {} }),
@@ -52,6 +75,56 @@ it('preserves inherited rights, citations, providers, license links and asset-sp
 
 it('traces all originals through nested/shared graph nodes without combining licenses', () => {
   expect(layerRights(['s', 'p', 'm', 'a'], layers, details).map(source => source.id)).toEqual(['one', 'geometry', 'two']);
+});
+
+it('formats source providers as linked names and localized roles, including computational provenance', () => {
+  const providers = [
+    { name: 'National Land Survey of Finland', roles: ['producer', 'licensor'], url: './provider',
+      description: 'Administrative boundaries including water.', attribution: 'NLS 2025' },
+    { name: 'Archive', roles: ['host', 'custom-role'] },
+  ];
+  const fields = rightsFields({ license: 'CC-BY-4.0', providers }, 'https://data.example/item.json');
+  const sources = layerRights(['s'], layers, { ...details, g: [{ id: 'geometry', title: 'Region', fields }] });
+  const wrapper = mount(RightsSources, { props: { sources, labels: {
+    ...defaultViewerLabels.layerInfo, providers: 'Tiedontarjoajat', providerRoles: { producer: 'Tuottaja', licensor: 'Lisenssinantaja' },
+  } } });
+  try {
+    expect(fields.find(field => field.key === 'providers')!.text).toBe(JSON.stringify(providers, null, 2));
+    expect(wrapper.text()).toContain('Tiedontarjoajat');
+    const entries = wrapper.findAll('.providers > li');
+    expect(entries).toHaveLength(2);
+    expect(entries[0]!.get('a').text()).toBe('National Land Survey of Finland');
+    expect(entries[0]!.get('a').attributes()).toMatchObject({
+      href: 'https://data.example/provider', target: '_blank', rel: 'noopener noreferrer',
+    });
+    expect(entries[0]!.findAll('.provider-roles li').map(role => role.text())).toEqual(['Tuottaja', 'Lisenssinantaja']);
+    expect(entries[0]!.text()).toContain('Administrative boundaries including water.');
+    expect(entries[0]!.text()).toContain('NLS 2025');
+    expect(entries[1]!.find('a').exists()).toBe(false);
+    expect(entries[1]!.findAll('.provider-roles li').map(role => role.text())).toEqual(['Host', 'custom-role']);
+    expect(wrapper.text()).not.toContain('"name"');
+  } finally { wrapper.unmount(); }
+});
+
+it('preserves malformed provider metadata and escapes provider text and unsafe URLs', () => {
+  const malformed = { name: 'Broken roles', roles: 'producer' };
+  const wrapper = mount(RightsSources, { props: {
+    labels: defaultViewerLabels.layerInfo,
+    sources: [{ id: 'source', title: 'Source', fields: rightsFields({ providers: [
+      { name: '<img src=x onerror=alert(1)>', roles: ['<script>'], description: '<script>alert(1)</script>', url: 'javascript:alert(1)' },
+      malformed, null, 'Unstructured declaration',
+    ] }) }],
+  } });
+  try {
+    expect(wrapper.findAll('.providers > li')).toHaveLength(4);
+    expect(wrapper.findAll('a, img, script')).toHaveLength(0);
+    expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>');
+    expect(wrapper.text()).toContain('javascript:alert(1)');
+    expect(wrapper.text()).toContain(JSON.stringify(malformed, null, 2));
+    expect(wrapper.text()).toContain('null');
+    expect(wrapper.text()).toContain('Unstructured declaration');
+    expect(rightsFields({ providers: { name: 'Non-array declaration' } })[0]!.providers).toBeUndefined();
+  } finally { wrapper.unmount(); }
 });
 
 it('describes area semantics and provenance in view mode and supports changing its grid source', async () => {

@@ -1,18 +1,69 @@
 import { registerBuiltinGeometry } from '@observatory/map-viewer/viewer/geometry';
+import '@observatory/map-viewer/catalog/spatial';
 import { locale } from '../i18n';
 import { assetHref } from '../site-links';
+import boundaries from './boundaries-2025.json';
 
-const finlandAdministrativeTitle = { en: 'Finland (administrative area)', fi: 'Suomi (hallinnollinen alue)', sv: 'Finland (administrativt område)' };
+const finlandAdministrativeTitle = { en: 'Finland (administrative area, 2025)', fi: 'Suomi (hallinnollinen alue, 2025)', sv: 'Finland (administrativt område, 2025)' };
+const regionsTitle = { en: 'Finland regions (2025)', fi: 'Suomen maakunnat (2025)', sv: 'Finlands landskap (2025)' };
+const regionLabel = { en: 'Region', fi: 'Maakunta', sv: 'Landskap' };
+export const finlandRegionOptions = [
+  { value: 'FI', key: 'finland', title: { en: 'Finland', fi: 'Suomi', sv: 'Finland' }[locale], definition: 'builtin(finland_administrative)' },
+  ...boundaries.boundaries.filter(boundary => boundary.kind === 'region')
+    .map(boundary => ({ value: boundary.code, key: `region-${boundary.code}`, title: locale === 'sv' ? boundary.nameSv : boundary.nameFi,
+      definition: `builtin(finland_regions,${boundary.code})` }))
+    .sort((a, b) => a.title.localeCompare(b.title, locale)),
+];
+const metadata = {
+  title: boundaries.title, date: boundaries.date, license: boundaries.license, attribution: boundaries.attribution,
+  use_constraints: boundaries.description,
+  providers: [{ name: 'National Land Survey of Finland', roles: ['producer', 'licensor'], url: boundaries.source }],
+  links: [{ rel: 'license', href: boundaries.licenseUrl, title: 'Creative Commons Attribution 4.0 International' },
+    { rel: 'cite-as', href: boundaries.source, title: boundaries.title }],
+};
+
+async function loadBoundary(boundary: typeof boundaries.boundaries[number]) {
+  const response = await fetch(assetHref(boundary.file));
+  if (!response.ok) throw new Error(`HTTP ${response.status} loading ${boundary.nameFi} (${boundaries.date})`);
+  if (!response.body) throw new Error(`Empty response loading ${boundary.nameFi}`);
+  const payload = new Uint8Array(await response.arrayBuffer());
+  // Some static hosts send Content-Encoding: gzip and Fetch has already decoded the file.
+  const compressed = payload[0] === 0x1f && payload[1] === 0x8b;
+  const [bytes, { default: WKB }, { default: GeoJSON }] = await Promise.all([
+    compressed ? new Response(new Response(payload).body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : payload.buffer,
+    import('ol/format/WKB'), import('ol/format/GeoJSON'),
+  ]);
+  const format = new WKB();
+  if (format.readProjection(bytes)?.getCode() !== boundaries.crs) throw new Error(`Unexpected boundary CRS: ${boundary.id}`);
+  const geometry = format.readGeometry(bytes, { dataProjection: boundaries.crs, featureProjection: 'EPSG:4326' });
+  if (!['Polygon', 'MultiPolygon'].includes(geometry.getType()) || !geometry.getExtent().every(Number.isFinite)) {
+    throw new Error(`Invalid boundary geometry: ${boundary.id}`);
+  }
+  return { type: 'Feature', properties: boundary.properties, geometry: new GeoJSON().writeGeometryObject(geometry) };
+}
 
 /** Registers the demo's builtin geometries, referenced in viewer layers as `builtin(<name>)`. */
 export function registerBuiltinGeometries() {
   registerBuiltinGeometry('finland_administrative', {
     title: finlandAdministrativeTitle[locale],
-    href: new URL(assetHref('country-borders.geojson'), window.location.href).href,
-    async load() {
-      const response = await fetch(assetHref('country-borders.geojson'));
-      if (!response.ok) throw new Error(`HTTP ${response.status} loading Finland administrative area`);
-      return response.json();
+    href: boundaries.source, metadata,
+    load() {
+      const country = boundaries.boundaries.find(boundary => boundary.kind === 'country');
+      if (!country) throw new Error('Missing Finland boundary in the 2025 manifest');
+      return loadBoundary(country);
+    },
+  });
+  registerBuiltinGeometry('finland_regions', {
+    title: regionsTitle[locale],
+    href: boundaries.source, metadata,
+    selector: {
+      label: regionLabel[locale],
+      options: finlandRegionOptions.slice(1).map(({ value, title }) => ({ value, title })),
+    },
+    load(code) {
+      const region = boundaries.boundaries.find(boundary => boundary.kind === 'region' && boundary.code === code);
+      if (!region) throw new Error(`Unknown Finland region: ${code}`);
+      return loadBoundary(region);
     },
   });
 }

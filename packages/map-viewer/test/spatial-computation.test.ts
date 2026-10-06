@@ -9,6 +9,10 @@ import { SeriesEngine } from '../src/viewer/series-engine';
 import type { SeriesResponse } from '../src/viewer/series-protocol';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import WKB from 'ol/format/WKB';
+import GeoJSON from 'ol/format/GeoJSON';
+import Geometry from 'ol/geom/Geometry';
 import { effectScope, ref } from 'vue';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { createFeatureSource } from '../src/viewer/feature-source';
@@ -19,6 +23,7 @@ import { mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import RasterLegend from '../src/components/RasterLegend.vue';
 import { geographicCellArea } from '../src/viewer/raster-cell-area';
+import * as cellArea from '../src/viewer/raster-cell-area';
 
 function fixture(chunks = [2, 2, 2], values = Array.from({ length: 36 }, (_, i) => i + 1)) {
   const timeAxis = createTimeAxis([10, 20, 30], { bounds: { start: Float64Array.from([5, 15, 25]), end: Float64Array.from([15, 25, 35]) } });
@@ -67,6 +72,57 @@ async function collect(graph: SpatialComputation, range: readonly [number, numbe
   for await (const part of graph.series('s', range, signal)) parts.push(part);
   return parts;
 }
+
+it('samples the mask and calculates cell areas once across twelve yearly assets without caching the flux values across years', async () => {
+  const data = fixture([1, 3, 4], Array(36).fill(1));
+  data.frame.variable.shape[0] = 1;
+  runtime(data).dispose();
+  const frames = Array.from({ length: 12 }, (_, index) => {
+    const time = Date.UTC(2015 + index, 0, 1), end = Date.UTC(2016 + index, 0, 1);
+    const timeAxis = createTimeAxis([time], { bounds: { start: Float64Array.of(time), end: Float64Array.of(end) } });
+    const asset = { ...data.frame.asset, href: `https://example.org/${index}.nc`, start: time, end, timeAxis, times: [time] };
+    return { ...data.frame, asset, timeAxis, times: [time], info: { ...data.frame.info, coords: [
+      { ...data.frame.info.coords[0]!, values: timeAxis.values }, ...data.frame.info.coords.slice(1),
+    ] } };
+  });
+  data.source.groups[0]!.assets = frames.map(frame => frame.asset);
+  data.source.frame = async (_selection, instant) => frames.find(frame => instant >= frame.asset.start && instant < frame.asset.end)!;
+  const read = data.client.chunk.getMockImplementation()!;
+  data.client.chunk.mockImplementation(async (href, name, indices) => {
+    const chunk = await read(href, name, indices);
+    const factor = frames.findIndex(frame => frame.asset.href === href) + 1;
+    return { ...chunk, values: Float64Array.from(chunk.values, value => value * factor) };
+  });
+  const definitions: ViewerLayer[] = [...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 'area', compute: { kind: 'area', input: 'm' } },
+    { id: 'weighted', compute: { kind: 'multiply', left: 'm', right: 'area' } },
+    { id: 's', compute: { kind: 'sum', input: 'weighted' } },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  const intersects = vi.spyOn(Geometry.prototype, 'intersectsCoordinate');
+  const areas = vi.fn<(column: number, row: number) => void>();
+  const original = cellArea.rasterCellAreas;
+  const areaFactory = vi.spyOn(cellArea, 'rasterCellAreas').mockImplementation(frame => {
+    const result = original(frame);
+    return { ...result, area: (column, row) => { areas(column, row); return result.area(column, row); } };
+  });
+  try {
+    const series = graph.series('s', [frames[0]!.asset.start, frames.at(-1)!.asset.end], new AbortController().signal);
+    const first = (await series.next()).value!;
+    const maskCalls = intersects.mock.calls.length, areaCalls = areas.mock.calls.length;
+    expect(maskCalls).toBe(9);
+    expect(areaCalls).toBe(8);
+    expect(data.client.chunk).toHaveBeenCalledTimes(1);
+    const rest = [];
+    for await (const part of series) rest.push(part);
+    expect(rest).toHaveLength(11);
+    rest.forEach((part, index) => expect(part.values[0]! / first.values[0]!).toBeCloseTo(index + 2, 12));
+    expect(intersects).toHaveBeenCalledTimes(maskCalls);
+    expect(areas).toHaveBeenCalledTimes(areaCalls);
+    expect(data.client.chunk).toHaveBeenCalledTimes(12);
+    expect([first, ...rest].flatMap(part => [...part.axis.values])).toEqual(frames.map(frame => frame.asset.start));
+  } finally { graph.dispose(); intersects.mockRestore(); areaFactory.mockRestore(); }
+});
 
 it('generates masked cell areas lazily with singleton non-spatial axes and ignores source nodata', async () => {
   const data = fixture([2, 2, 2], Array(36).fill(NaN));
@@ -117,6 +173,36 @@ it('generates masked cell areas lazily with singleton non-spatial axes and ignor
     await expect(frame.client.chunk(frame.asset.href, 'area', [0, 9, 0])).rejects.toThrow('invalid chunk');
     graph.dispose();
     expect(() => frame.client.chunk(frame.asset.href, 'area', [0, 0, 0])).toThrow();
+  } finally { graph.dispose(); }
+});
+
+it('keys static grid chunks by all coordinates and mask definitions, not just extent or chunk indices', async () => {
+  const left = fixture([1, 3, 4]), right = fixture([1, 3, 4]);
+  right.frame.asset.href = 'https://example.org/other.nc';
+  right.frame.info.coords[1]!.values[1] += 1e-6;
+  runtime(left, right).dispose();
+  const definitions: ViewerLayer[] = [...layers,
+    { id: 'area', compute: { kind: 'area', input: 'a' } },
+    { id: 'other', compute: { kind: 'area', input: 'b' } },
+    { id: 'maskedArea', compute: { kind: 'area', input: 'm' } },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([
+    ['a', { source: left.source, variable: 'data::v', sourceTitle: 'Left' }],
+    ['b', { source: right.source, variable: 'data::v', sourceTitle: 'Right' }],
+  ]));
+  try {
+    const read = async (id: string) => {
+      const frame = await graph.frame(id, 10);
+      return frame.client.chunk(frame.asset.href, id, [0, 0, 0]);
+    };
+    const [area, other, masked] = await Promise.all(['area', 'other', 'maskedArea'].map(read));
+    expect(area!.values[4]).toBe(geographicCellArea(23.5, 60.5, 24.5, 61.5));
+    expect(other!.values[4]).toBe(geographicCellArea(23.5, 60.5 + 1e-6, 24.5, 61.5 + 1e-6));
+    expect(other!.values[4]).not.toBe(area!.values[4]);
+    expect(masked!.values[5]).toBeNaN();
+    expect(area!.values[5]).not.toBeNaN();
+    expect(left.client.chunk).not.toHaveBeenCalled();
+    expect(right.client.chunk).not.toHaveBeenCalled();
   } finally { graph.dispose(); }
 });
 
@@ -362,7 +448,10 @@ it('samples the built-in Finland geometry on a projected grid', async () => {
   source.frame.info.coords[1]!.values.set([point[1]!, point[1]! + 1000, point[1]! + 2000]);
   source.frame.info.coords[2]!.values.set([point[0]!, point[0]! + 1000, point[0]! + 2000, point[0]! + 3000]);
   source.frame.info.projection = 'EPSG:3067';
-  registerBuiltinGeometry('finland_administrative', { load: async () => JSON.parse(await readFile(resolve('..', '..', 'apps', 'web', 'public', 'country-borders.geojson'), 'utf8')) });
+  registerBuiltinGeometry('finland_administrative', { load: async () => {
+    const bytes = gunzipSync(await readFile(resolve('..', '..', 'apps', 'web', 'public', 'data', 'boundaries-2025', 'country-FI.wkb.gz')));
+    return new GeoJSON().writeGeometryObject(new WKB().readGeometry(bytes, { dataProjection: 'EPSG:3067', featureProjection: 'EPSG:4326' }));
+  } });
   const graph = new SpatialComputation(layers.map(layer => layer.id === 'g' ? { id: 'g', geometry: 'builtin(finland_administrative)' } : layer),
     new Map([['a', { source: source.source, variable: 'data::v', sourceTitle: 'Finland' }]]));
   try {

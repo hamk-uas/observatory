@@ -13,7 +13,10 @@ const id = useId();
 const panel = ref<HTMLElement>();
 const choice = ref(props.builtins[0] ? `builtin:${props.builtins[0].name}` : 'compute');
 const builtin = computed(() => props.builtins.find(option => choice.value === `builtin:${option.name}`));
-const preset = computed(() => builtin.value?.title ?? props.labels.computeName);
+const selection = ref('');
+watch(builtin, option => { selection.value = option?.selector?.options[0]?.value ?? ''; }, { immediate: true });
+const selectedOption = computed(() => builtin.value?.selector?.options.find(option => option.value === selection.value));
+const preset = computed(() => selectedOption.value?.title ?? builtin.value?.title ?? props.labels.computeName);
 const name = ref(preset.value);
 const nameEdited = ref(false);
 const computation = ref<ComputeOperation>({ kind: 'mask', input: '', geometry: '' });
@@ -23,7 +26,7 @@ const conversionError = computed(() => {
   catch (error) { return error instanceof Error ? error.message : String(error); }
 });
 watch(preset, value => { if (!nameEdited.value) name.value = value; });
-const canAdd = computed(() => !!name.value.trim() && (!!builtin.value || (choice.value === 'compute'
+const canAdd = computed(() => !!name.value.trim() && ((!!builtin.value && (!builtin.value.selector || !!selectedOption.value)) || (choice.value === 'compute'
   && !conversionError.value && validComputeSelection(computation.value, props.layers))));
 function submit() {
   if (!canAdd.value) return;
@@ -33,7 +36,8 @@ function submit() {
     return;
   }
   // A preset name is not stored, so the registered title stays localized.
-  emit('add', { geometry: builtin.value.definition, ...(value !== preset.value ? { name: value } : {}) });
+  const definition = builtin.value.selector ? `builtin(${builtin.value.name},${selection.value})` : builtin.value.definition;
+  emit('add', { geometry: definition, ...(value !== preset.value ? { name: value } : {}) });
 }
 onMounted(() => panel.value?.focus({ preventScroll: true }));
 </script>
@@ -54,6 +58,11 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
         <label v-for="option in builtins" :key="option.name" class="option">
           <input v-model="choice" type="radio" :name="`${id}-choice`" :value="`builtin:${option.name}`" />
           <Pentagon :size="16" aria-hidden="true" /><span>{{ option.title }}</span>
+        </label>
+        <label v-if="builtin?.selector" class="name builtin-selection">{{ builtin.selector.label }}
+          <select v-model="selection" required>
+            <option v-for="option in builtin.selector.options" :key="option.value" :value="option.value">{{ option.title }}</option>
+          </select>
         </label>
       </fieldset>
       <fieldset>
