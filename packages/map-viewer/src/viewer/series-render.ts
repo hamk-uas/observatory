@@ -2,6 +2,7 @@ import type { TimeRange } from '../time-range';
 import type { ChartColumn, ChartFrame, ChartSpec, PlotArea } from './series-protocol';
 import { createNumberFormatter } from '../number-format';
 import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
+import { columnColor } from './series-data';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
 export interface SeriesSegment { time: Float64Array; nominalValues?: Float64Array; values: ArrayLike<number>; bounds?: TimeBounds; integration?: 'instantaneous'; timezoneOffsetMinutes?: number }
@@ -263,7 +264,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
           const column = { layer: layer.id, time: segment.nominalValues?.[index] ?? time[index]!, value, x, y: Math.min(zero, y), width: edge - x, height: Math.max(1, Math.abs(y - zero)),
             interval: [bounds.start[index]!, bounds.end[index]!] as const };
           columns.push(column);
-          bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(layer.color)}" fill-opacity="${1 / Math.max(1, layers.filter(candidate => candidate.segments.some(part => part.bounds)).length)}"/>`);
+          bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(columnColor(value, layer.color, spec.columnColors))}" fill-opacity="${1 / Math.max(1, layers.filter(candidate => candidate.segments.some(part => part.bounds)).length)}"/>`);
         }
         return bars.join('');
       }).join('');

@@ -7,8 +7,10 @@ import { validateLayerGraph } from '@observatory/map-viewer/viewer/layers';
 import { SpatialComputation } from '@observatory/map-viewer/viewer/spatial-computation.ts';
 import type { NetCDFFrame, NetCDFSource } from '@observatory/map-viewer/viewer/netcdf-source.ts';
 import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
-import { nationalCarbonBalanceLayers, useNationalCarbonBalance } from '../src/viewer/useNationalCarbonBalance';
+import { nationalCarbonBalanceLayers, rfMipFeature, useNationalCarbonBalance, type NationalMethod } from '../src/viewer/useNationalCarbonBalance';
 import { co2MolesToMegatonnes } from '../src/viewer/unit-conversion-presets';
+
+const titles = { 'jsbach-himmeli-co2': 'National balance', 'rf-mip-oco2': 'Random forest balance' };
 
 vi.mock('@observatory/map-viewer/viewer/useLayerViewer', async () => {
   const { ref } = await import('vue');
@@ -16,23 +18,23 @@ vi.mock('@observatory/map-viewer/viewer/useLayerViewer', async () => {
     rasterLayers: ref([]), mapTime: ref(), sessions: ref([]), rasterErrors: ref({}), computationErrors: ref({}),
     geometries: ref({}), invalidComputationInputs: ref([]), rasterLoading: ref(false), geometryLoading: ref(false),
     computationLoading: ref([]),
-    mapRecords: ref([]),
+    mapRecords: ref([]), charts: ref([]), timeBounds: ref([0, 1]), timeRange: ref([0, 1]),
   })) };
 });
 
 it('gates the graph by the selected method and shares visibility, dates, errors and retry with the library', async () => {
-  const active = ref(false), date = ref('2024-01-01T00:00:00.000Z');
+  const method = ref<NationalMethod | undefined>(), date = ref('2024-01-01T00:00:00.000Z');
   const scope = effectScope();
-  const viewer = scope.run(() => useNationalCarbonBalance(active, date, 'National balance'))!;
+  const viewer = scope.run(() => useNationalCarbonBalance(method, date, titles))!;
   const [features, layers, , , hidden] = vi.mocked(useLayerViewer).mock.calls.at(-1)!;
   try {
     expect(features()).toEqual([]);
     expect(layers()).toEqual([{ id: 'finland', geometry: 'builtin(finland_administrative)' }]);
-    active.value = true;
+    method.value = 'jsbach-himmeli-co2';
     await nextTick();
     expect(features()).toHaveLength(1);
     expect(layers()).toHaveLength(26);
-    expect(viewer.regionOptions).toHaveLength(20);
+    expect(viewer.regionOptions.value).toHaveLength(20);
     viewer.region.value = '01';
     expect(layers().find(layer => layer.id === 'masked')).toMatchObject({ compute: { geometry: 'region-01' } });
     viewer.selectRegion(['finland']);
@@ -66,7 +68,7 @@ it('gates the graph by the selected method and shares visibility, dates, errors 
     expect(layers()).toEqual([]);
     await retry;
     expect(layers()).toHaveLength(26);
-    active.value = false;
+    method.value = undefined;
     await nextTick();
     expect(features()).toEqual([]);
     expect(layers()).toHaveLength(1);
@@ -74,8 +76,8 @@ it('gates the graph by the selected method and shares visibility, dates, errors 
 });
 
 it('keeps region controls available without model data, with localized titles and country-wide fitting', () => {
-  const active = ref(false), scope = effectScope();
-  const viewer = scope.run(() => useNationalCarbonBalance(active, ref('2024-01-01'), 'Balance: {region}', ref(true)))!;
+  const method = ref<NationalMethod | undefined>(), scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(method, ref('2024-01-01'), { ...titles, 'jsbach-himmeli-co2': 'Balance: {region}' }, ref(true)))!;
   const [features, layers] = vi.mocked(useLayerViewer).mock.calls.at(-1)!;
   try {
     expect(layers()).toHaveLength(20);
@@ -85,10 +87,101 @@ it('keeps region controls available without model data, with localized titles an
     expect(viewer.chartTitle.value).toBe('Balance: Uusimaa');
     viewer.selectRegion([]);
     expect(viewer.region.value).toBe('01');
-    active.value = true;
+    method.value = 'jsbach-himmeli-co2';
     expect(layers().at(-1)).toMatchObject({ name: 'Balance: Uusimaa' });
     expect(layers().find(layer => layer.id === 'masked')).toMatchObject({ compute: { geometry: 'region-01' } });
     expect(() => nationalCarbonBalanceLayers('Invalid', 'XX')).toThrow('Unknown carbon balance region');
+  } finally { scope.stop(); }
+});
+
+it('uses the Random Forest national series without a raster, locks the region to Finland and corrects only the known-bad unit', async () => {
+  const method = ref<NationalMethod | undefined>('jsbach-himmeli-co2'), scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(method, ref('2024-01-01'), titles, ref(true)))!;
+  const [features, layers] = vi.mocked(useLayerViewer).mock.calls.at(-1)!;
+  const chart = (unit: unknown, key = 'unit') => [{ id: 'layer:rf', title: 'predicted_flux', layers: [{ id: 'rf', featureId: 'rfmip', variable: 'predicted_flux',
+    definition: { name: 'predicted_flux', metadata: { [key]: unit, description: 'column' } }, sourceTitle: 'rf-mip-yearly', source: 'feature-1', order: 1 }] }];
+  try {
+    viewer.region.value = '01';
+    expect(viewer.regionOptions.value).toHaveLength(20);
+    expect(viewer.nationalOnly.value).toBe(false);
+
+    method.value = 'rf-mip-oco2';
+    expect(viewer.region.value).toBe('FI');
+    expect(viewer.nationalOnly.value).toBe(true);
+    expect(viewer.regionOptions.value.map(option => option.value)).toEqual(['FI']);
+    viewer.region.value = '19';
+    viewer.selectRegion(['region-19']);
+    expect(viewer.region.value).toBe('FI');
+    expect(features()).toEqual([rfMipFeature]);
+    expect(layers()).toEqual([{ id: 'finland', geometry: 'builtin(finland_administrative)' },
+      { id: 'rf', featureId: 'rfmip', variable: 'predicted_flux', hideFootprint: true }]);
+    expect(viewer.chartTitle.value).toBe('Random forest balance');
+
+    const sessions = vi.mocked(useLayerViewer).mock.results.at(-1)!.value;
+    sessions.charts.value = chart('MtCO2  /  day');
+    expect(viewer.charts.value[0]!.layers[0]).toMatchObject({ sourceTitle: 'Random forest balance', variable: 'predicted_flux',
+      definition: { name: 'Random forest balance', metadata: { unit: 'Mt / year', description: 'column' } } });
+    expect(viewer.warnings.value).toHaveLength(1);
+    expect(viewer.warnings.value[0]).toContain('Source STAC and data values have NOT been changed');
+
+    sessions.charts.value = chart('Mt / year', 'units');
+    expect(viewer.charts.value[0]!.layers[0]!.definition.metadata).toMatchObject({ units: 'Mt / year' });
+    expect(viewer.warnings.value).toEqual([]);
+    sessions.charts.value = chart('MtCO2 / year');
+    expect(viewer.charts.value[0]!.layers[0]!.definition.metadata).toMatchObject({ unit: 'MtCO2 / year' });
+    expect(viewer.warnings.value).toEqual([]);
+
+    method.value = 'jsbach-himmeli-co2';
+    expect(viewer.region.value).toBe('FI');
+    expect(viewer.regionOptions.value).toHaveLength(20);
+    viewer.region.value = '19';
+    expect(viewer.region.value).toBe('19');
+    method.value = 'rf-mip-oco2';
+    method.value = 'jsbach-himmeli-co2';
+    expect(viewer.region.value).toBe('FI');
+    expect(features()).toHaveLength(1);
+    expect(features()[0]).not.toBe(rfMipFeature);
+  } finally { scope.stop(); }
+});
+
+it('shows each method\'s full period after a switch without using the previous method\'s bounds', async () => {
+  const method = ref<NationalMethod | undefined>('jsbach-himmeli-co2'), scope = effectScope();
+  scope.run(() => useNationalCarbonBalance(method, ref('2024-01-01'), titles))!;
+  const viewer = vi.mocked(useLayerViewer).mock.results.at(-1)!.value;
+  const jsbach: [number, number] = [Date.UTC(2015, 0, 1), Date.UTC(2027, 0, 1)], rf: [number, number] = [Date.UTC(2019, 0, 1), Date.UTC(2026, 0, 1)];
+  const session = (bounds: [number, number]) => ({ href: rfMipFeature.href, state: { timeBounds: bounds } });
+  try {
+    viewer.timeBounds.value = jsbach;
+    viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)];
+    await nextTick();
+    expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
+
+    method.value = 'rf-mip-oco2';
+    await nextTick();
+    expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
+    viewer.sessions.value = [session([0, 1])];
+    viewer.timeBounds.value = [0, 1];
+    await nextTick();
+    viewer.sessions.value = [session(rf)];
+    viewer.timeBounds.value = rf;
+    await nextTick();
+    expect(viewer.timeRange.value).toEqual(rf);
+
+    viewer.timeRange.value = [Date.UTC(2021, 0, 1), Date.UTC(2023, 0, 1)];
+    method.value = 'jsbach-himmeli-co2';
+    await nextTick();
+    expect(viewer.timeRange.value).toEqual([Date.UTC(2021, 0, 1), Date.UTC(2023, 0, 1)]);
+    viewer.sessions.value = [];
+    viewer.timeBounds.value = [0, 1];
+    await nextTick();
+    viewer.timeBounds.value = jsbach;
+    await nextTick();
+    expect(viewer.timeRange.value).toEqual(jsbach);
+
+    viewer.timeRange.value = [Date.UTC(2018, 0, 1), Date.UTC(2020, 0, 1)];
+    viewer.timeBounds.value = [...jsbach];
+    await nextTick();
+    expect(viewer.timeRange.value).toEqual([Date.UTC(2018, 0, 1), Date.UTC(2020, 0, 1)]);
   } finally { scope.stop(); }
 });
 

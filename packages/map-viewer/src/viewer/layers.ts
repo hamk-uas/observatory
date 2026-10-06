@@ -1,6 +1,7 @@
 import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
+import type { MarkdownSource } from '../markdown';
 
 export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
 /** A variable of a feature, shown as a chart series or a raster. */
@@ -87,6 +88,7 @@ export function isDataLayer(layer: ViewerLayer): layer is DataLayer {
   return 'featureId' in layer;
 }
 export interface ChartLayer extends DataLayer {
+  descriptions?: readonly MarkdownSource[];
   definition: ChunkVariable;
   sourceTitle: string;
   /** Series engine source holding this feature's data. */

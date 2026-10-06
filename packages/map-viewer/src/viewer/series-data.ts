@@ -1,3 +1,10 @@
+import type { ColumnColors } from './series-protocol';
+
+export function columnColor(value: number | null | undefined, fallback: string, colors?: ColumnColors): string {
+  if (!colors || value == null || !Number.isFinite(value)) return fallback;
+  return value > 0 ? colors.positive : value < 0 ? colors.negative : colors.zero;
+}
+
 const palettes = {
   light: ['#2166ac', '#aa5900', '#167445', '#b32f57', '#7651ab', '#087d88'],
   dark: ['#90c8ff', '#f3b96b', '#83d4a3', '#f29bac', '#b7a6ee', '#76d6db'],

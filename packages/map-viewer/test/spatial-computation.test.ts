@@ -465,7 +465,7 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
   Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 5] });
   runtime(data).dispose(); // Register the test geometry.
   const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
-    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+    properties: { description: 'Source model description.' }, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
   const source = createFeatureSource();
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
   vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
@@ -481,6 +481,10 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     expect(viewer.colorMinimum.a).toBe(0);
     expect(viewer.computationErrors.value).toEqual({});
     expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe('mol^2');
+    expect(viewer.chartLayers.value[0]?.descriptions).toEqual([
+      { text: 'Source model description.', baseHref: feature.href },
+      { text: 'Source model description.', baseHref: feature.href },
+    ]);
     expect(viewer.timeBounds.value).toEqual([5, 35]);
     expect(viewer.sessions.value).toHaveLength(1);
     expect(viewer.mapRecords.value.filter(record => ['m', 'p', 's'].includes(record.key)).map(record => record.record)).toEqual(

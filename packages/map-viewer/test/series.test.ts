@@ -64,6 +64,12 @@ it('renders annual samples as zero-based columns with calendar spacing and no ba
   expect(mixed.columns).toHaveLength(3);
   expect(mixed.svg).toContain('<path class="series"');
   expect(mixed.range).toEqual(spec.range);
+  const signed = renderChart({ ...spec, columnColors: { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' } }, [annual]);
+  expect([...signed.svg.matchAll(/<rect class="series-column"[^>]*fill="([^"]+)"/g)].map(match => match[1])).toEqual(['#0000c8', '#c80000', '#dcdcdc']);
+  expect(signed.columns).toEqual(frame.columns);
+  const unsafe = renderChart({ ...spec, columnColors: { positive: 'red" onload="x', negative: '#0000c8', zero: '#dcdcdc' } }, [annual]);
+  expect(unsafe.svg).not.toContain('onload');
+  expect(unsafe.svg).toContain('fill="currentColor"');
 });
 
 it('does not invent annual bars when samples are explicitly instantaneous', () => {
@@ -297,7 +303,8 @@ it('aggregates across chunks consistently for rendering, probing and export, the
   const hour = 3600000;
   const spec: ChartSpec = { width: 500, height: 260, range: [0, 6 * hour], locale: 'en',
     layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 'mol', title: '' }],
-    scales: [{ key: 'mol', label: 'mol' }], aggregationSteps: ['PT6H', 'PT3H', 'PT1H'] };
+    scales: [{ key: 'mol', label: 'mol' }], aggregationSteps: ['PT6H', 'PT3H', 'PT1H'],
+    columnColors: { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' } };
   const frameAt = (revision: number) => messages.findLast(message => message.type === 'frame' && message.revision === revision);
   const update = async (revision: number, aggregationStep?: string) => {
     engine.handle({ type: 'chart', chart: 'c', revision, spec: structuredClone({ ...spec, aggregationStep }) });
@@ -324,9 +331,12 @@ it('aggregates across chunks consistently for rendering, probing and export, the
     await vi.waitFor(() => expect(messages.some(message => message.type === 'done')).toBe(true), { timeout: 5000 });
     const native = await update(1);
     expect(native.samples).toBe(6);
+    expect([...native.svg.matchAll(/class="series-column"[^>]*fill="([^"]+)"/g)].map(match => match[1]))
+      .toEqual(['#dcdcdc', '#dcdcdc', '#c80000', '#c80000', '#c80000', '#c80000']);
     expect(native.availableAggregationSteps).toEqual(['PT6H', 'PT3H']);
     const three = await update(2, 'PT3H');
     expect(three.columns?.map(column => column.value)).toEqual([3, 3]);
+    expect([...three.svg.matchAll(/class="series-column"[^>]*fill="([^"]+)"/g)].map(match => match[1])).toEqual(['#c80000', '#c80000']);
     expect(three.columns![0]!.x + three.columns![0]!.width).toBeCloseTo(three.columns![1]!.x, 12);
     engine.handle({ type: 'probe', chart: 'c', id: 10, time: hour });
     expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { time: 0, layers: [{ value: 3, quality: { 'flux:count': 3, 'flux:coverage': 1 } }] } });

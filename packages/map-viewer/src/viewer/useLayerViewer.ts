@@ -10,6 +10,7 @@ import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
+import type { MarkdownSource } from '../markdown';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 
@@ -115,19 +116,31 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       if (session.state.timeRange[0] !== timeRange.value[0] || session.state.timeRange[1] !== timeRange.value[1]) session.state.timeRange = timeRange.value;
     }
   }, { deep: true });
+  const sourceDescriptions = (id: string): MarkdownSource[] => dataLayers.value
+    .filter(layer => layerDependsOn(id, layer.id, layers()))
+    .flatMap(layer => {
+      const entry = features().find(feature => feature.id === layer.featureId);
+      const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
+      const text = feature?.effectiveProperties.description;
+      if (!feature || typeof text !== 'string' || !text.trim()) return [];
+      const links = feature.stac.raw.links;
+      const collectionHref = entry?.collectionHref ?? (Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string')?.href : undefined);
+      const inherited = !Object.hasOwn(feature.ownProperties, 'description');
+      return [{ text, baseHref: inherited && collectionHref ? new URL(collectionHref, feature.href).href : feature.href }];
+    });
   const chartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
     if (hidden().includes(layer.id)) return [];
     if (isComputeLayer(layer)) {
       if (!isSeriesLayer(layer, layers()) || !computation.value?.dependenciesReady(layer.id)) return [];
       const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
       return [{ id: layer.id, featureId: layer.id, variable: name, definition: { name, metadata: computedMetadata.value[layer.id] },
-        sourceTitle: name, source: `compute:${layer.id}`, order }];
+        sourceTitle: name, source: `compute:${layer.id}`, descriptions: sourceDescriptions(layer.id), order }];
     }
     if (!isDataLayer(layer)) return [];
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
-    return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, order }] : [];
+    return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, descriptions: sourceDescriptions(layer.id), order }] : [];
   }));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
   const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {

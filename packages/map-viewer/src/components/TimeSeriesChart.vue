@@ -6,20 +6,20 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
 import type { SeriesClient } from '../viewer/series-client';
-import type { ChartColumn, ChartFrame, ChartSpec, ProbeResult } from '../viewer/series-protocol';
-import { layerColor } from '../viewer/series-data';
+import type { ChartColumn, ChartFrame, ChartSpec, ColumnColors, ProbeResult } from '../viewer/series-protocol';
+import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber } from '../number-format';
-import { markdownText } from '../markdown';
+import { markdownText, uniqueDescriptions } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
 import { defaultChartAggregationLabels, type ChartAggregationLabels } from '../labels';
 import { useBoundaryFeedback } from '../boundary-feedback';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -48,13 +48,19 @@ let gesture: { range: TimeRange; x: number; distance: number; width: number; lef
 
 const tracks = computed(() => props.series);
 const trackColor = (track: { id: string; featureId?: string }) => layerColor(track.featureId || track.id, dark.value, props.colors);
+const hasColumns = (id: string) => frame.value?.columns?.some(column => column.layer === id);
+const pointColor = (track: ChartLayer, value: number | null) => columnColor(value, trackColor(track), hasColumns(track.id) ? props.columnColors : undefined);
 const rawUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
 const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track));
 const scaleKey = (track: ChartLayer) => rawUnit(track) || `unknown:${track.id}`;
 const units = computed(() => [...new Map(tracks.value.map(track => [scaleKey(track), trackUnit(track)])).entries()]);
 const unit = computed(() => units.value.map(([, label]) => label || 'Unit not specified').join(' · '));
 const heading = computed(() => tracks.value.length > 1 ? String(props.variable.metadata?.['cf:standard_name'] ?? tracks.value.map(track => track.variable).join(', ')) : props.variable.name);
-const title = computed(() => markdownText(String(props.variable.metadata?.description ?? heading.value)));
+const descriptions = computed(() => uniqueDescriptions([
+  { text: typeof props.variable.metadata?.description === 'string' ? props.variable.metadata.description : '', baseHref: props.baseHref },
+  ...tracks.value.flatMap(track => track.descriptions ?? []),
+]));
+const title = computed(() => markdownText(descriptions.value.map(source => source.text).join('\n\n') || heading.value));
 const number = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 6 }));
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
@@ -79,6 +85,7 @@ watch(aggregationLevels, levels => {
   if (!levels.some(level => level.step === aggregationStep.value)) aggregationStep.value = undefined;
 });
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
+  columnColors: props.columnColors,
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track), title: track.sourceTitle })),
   scales: units.value.map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
@@ -348,7 +355,7 @@ async function download() {
           </template>
         </g>
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
-        <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="trackColor(tracks[index]!)" /></template></template>
+        <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="pointColor(tracks[index]!, layer.value)" /></template></template>
         <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" />
         <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined"
           :aria-pressed="target.selected" :tabindex="target.disabled ? -1 : 0"
@@ -357,9 +364,9 @@ async function download() {
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
-    <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><span class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
+    <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && hasColumns(track.id)"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
     <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ formatNumber(samples, locale) }} samples</span></output>
-    <DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="baseHref" :more="more" :less="less" />
+    <DescriptionText :sources="descriptions" :more="more" :less="less" />
     </div>
   </section>
 </template>

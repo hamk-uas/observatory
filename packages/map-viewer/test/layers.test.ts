@@ -3,7 +3,7 @@ import { groupLayerCharts, groupLayerRows, reorderLayerRows, reorderLayers, type
 import { flushPromises, mount } from '@vue/test-utils';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
-import { DataFeature, STACFeature } from '@observatory/data';
+import { DataCollection, DataFeature, STACCollection, STACFeature } from '@observatory/data';
 import { assignLayerColors, layerColor } from '../src/viewer/series-data';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
@@ -14,6 +14,41 @@ afterEach(() => vi.unstubAllGlobals());
 
 const layer = (id: string, featureId: string, standardName?: string, unit = 'mol'): ChartLayer => ({
   id, featureId, variable: 'flux', definition: { name: 'flux', metadata: { 'cf:standard_name': standardName, unit } }, sourceTitle: featureId, source: featureId, order: 0,
+});
+
+it.each([undefined, 'Item-specific description'])('retains inherited chart context with item description %s without changing variable metadata', async description => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const collection = new DataCollection(new STACCollection({
+    id: 'collection', sourceHref: 'https://example.org/collection.json', description: 'Collection method and [citation](./citation).',
+  }));
+  const feature = new DataFeature(new STACFeature({
+    id: 'item', sourceHref: 'https://example.org/yearly/item.json', geometry: null,
+    properties: description === undefined ? {} : { description },
+    links: [{ rel: 'collection', href: '../collection.json' }],
+    assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } },
+  }), collection.effectiveProperties);
+  const variables = [{ name: 'flux', metadata: { description: '', unit: 'mol' } },
+    { name: 'area', metadata: { description: 'Variable-specific description', unit: 'm2' } }];
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({ key: 'data', document: { header: ['time', 'flux', 'area'], rows: [] },
+    loadDocument: vi.fn(), variables,
+    sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 3600000 }, warnings: [] });
+  const before = JSON.stringify({ variables, stac: feature.stac.raw });
+  const wrapper = mount(MapDataViewer, { props: {
+    features: [{ id: 'a', href: feature.href }],
+    layers: variables.map(variable => ({ id: variable.name, featureId: 'a', variable: variable.name })), source,
+  }, global: { stubs: { CatalogMap: true } } });
+  try {
+    const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
+    await vi.waitFor(() => expect(viewer.chartLayers.value).toHaveLength(2));
+    for (const [index, chart] of viewer.chartLayers.value.entries()) {
+      expect(chart.definition).toEqual(variables[index]);
+      expect(chart.descriptions).toEqual([{ text: description ?? collection.effectiveProperties.description,
+        baseHref: description === undefined ? collection.href : feature.href }]);
+    }
+    expect(JSON.stringify({ variables, stac: feature.stac.raw })).toBe(before);
+  } finally { wrapper.unmount(); vi.restoreAllMocks(); }
 });
 
 it('retains a shared tabular footprint while any visible variable still requests it', async () => {

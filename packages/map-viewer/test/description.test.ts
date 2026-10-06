@@ -27,5 +27,15 @@ it('renders CommonMark descriptions with safe source-relative links and responsi
     expect(wrapper.get('a').attributes('href')).toBe('https://example.org/other/next.md');
     await wrapper.setProps({ text: undefined });
     expect(wrapper.find('.description-text').exists()).toBe(false);
+    await wrapper.setProps({ sources: [
+      { text: '  Shared context  ' }, { text: 'Shared context', baseHref: 'https://example.org/collection.json' },
+      { text: '[Guide](./guide.md)', baseHref: 'https://example.org/collection.json' },
+      { text: '[Guide](./guide.md)', baseHref: 'https://example.org/yearly/item.json' },
+      { text: '  ' },
+    ] });
+    expect(wrapper.findAll('p').map(p => p.text())).toEqual(['Shared context', 'Guide', 'Guide']);
+    expect(wrapper.findAll('a').map(a => a.attributes('href'))).toEqual([
+      'https://example.org/guide.md', 'https://example.org/yearly/guide.md',
+    ]);
   } finally { wrapper.unmount(); }
 });

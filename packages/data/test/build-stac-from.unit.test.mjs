@@ -287,16 +287,24 @@ test('Observatory scan emits literal, idempotent, unit-guarded metadata patches'
   assert.deepEqual(patchesFrom(lintSTACDocument(doc).filter(finding => finding.code === 'variable-metadata')), []);
 });
 
-test('data features inherit top-level collection column and dimension metadata without changing raw documents', async () => {
+test('data features inherit top-level collection descriptions, column and dimension metadata without changing raw documents', async () => {
   const { DataCollection, STACCollection } = await import('../dist/index.js');
   const columns = [{ name: 'value', unit: 'K' }];
   const dimensions = { time: { type: 'temporal', extent: [null, null], step: 'PT30M' } };
   const collection = new DataCollection(new STACCollection(validCollection({ sourceHref: 'https://example.com/collection.json',
+    description: 'Collection method and citation.',
     'table:columns': columns, 'cube:dimensions': dimensions, links: [{ rel: 'item', href: './item.json' }] })));
+  const before = JSON.stringify(collection.stac.raw);
   stubFetch({ 'https://example.com/item.json': validFeature() });
   const feature = await collection.itemNodes[0].get();
   assert.deepEqual(feature.effectiveProperties['table:columns'], columns);
   assert.deepEqual(feature.effectiveProperties['cube:dimensions'], dimensions);
+  assert.equal(feature.effectiveProperties.description, 'Collection method and citation.');
+  assert.equal(feature.ownProperties.description, undefined);
+  assert.equal(feature.stac.raw.properties.description, undefined);
+  const overridden = new DataFeature(new STACFeature(validFeature({ properties: { description: 'Item description.' } })), collection.effectiveProperties);
+  assert.equal(overridden.effectiveProperties.description, 'Item description.');
+  assert.equal(JSON.stringify(collection.stac.raw), before);
   assert.equal(feature.ownProperties['table:columns'], undefined);
   assert.equal(feature.stac.raw.properties['table:columns'], undefined);
 });

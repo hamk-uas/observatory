@@ -12,10 +12,12 @@ export interface SeriesSourceSpec {
 
 export interface ChartLayerSpec { id: string; source: string; variable: string; color: string; scale: string; title: string }
 export interface ChartScaleSpec { key: string; label: string }
+export interface ColumnColors { positive: string; negative: string; zero: string }
 export interface ChartSpec {
   width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[];
   aggregationSteps?: readonly string[];
   aggregationStep?: string;
+  columnColors?: ColumnColors;
 }
 
 export interface PlotArea { left: number; top: number; width: number; height: number }

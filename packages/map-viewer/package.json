@@ -22,6 +22,7 @@
     "./viewer/overlay-layout": "./src/viewer/overlay-layout.ts",
     "./viewer/useFeatureViewer": "./src/viewer/useFeatureViewer.ts",
     "./viewer/layers": "./src/viewer/layers.ts",
+    "./viewer/raster-tiles": "./src/viewer/raster-tiles.ts",
     "./viewer/unit-conversion": "./src/viewer/unit-conversion.ts",
     "./viewer/geometry": "./src/viewer/geometry.ts",
     "./viewer/useLayerViewer": "./src/viewer/useLayerViewer.ts",

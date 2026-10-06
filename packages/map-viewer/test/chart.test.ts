@@ -35,6 +35,63 @@ function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
 
 const layer = (id: string, unit = 'mol'): ChartLayer => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit } }, sourceTitle: `${id} station`, source: `source-${id}`, order: 0 });
 
+it.each([false, true])('uses opt-in signed column colors for bars, probe dots and legend (dark=%s)', async dark => {
+  vi.stubGlobal('matchMedia', () => ({ matches: dark, addEventListener() {}, removeEventListener() {} }));
+  const times = Float64Array.from([2019, 2020, 2021].map(year => Date.UTC(year, 0, 1)));
+  const values = [-4, 3, 0];
+  const colors = { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' };
+  const expected = [colors.negative, colors.positive, colors.zero];
+  const { client, charts } = fakeClient(async time => ({ time, layers: [{ id: 'a', value: values[times.indexOf(time)]!, quality: {}, y: 40 }] }));
+  const bounds = [times[0]!, Date.UTC(2022, 0, 1)] as const;
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds, columnColors: colors,
+  } });
+  try {
+    expect(charts[0]!.spec!.columnColors).toEqual(colors);
+    charts[0]!.listener?.(renderChart(charts[0]!.spec!, [{
+      id: 'a', color: '#123456', scale: 'mol', annual: true, segments: [{ time: times, values }],
+    }]));
+    await flushPromises();
+    expect(wrapper.findAll('.series-column').map(bar => bar.attributes('fill'))).toEqual(expected);
+    expect(wrapper.get('.series-legend').text()).toContain('> 0');
+    expect(wrapper.get('.series-legend').text()).toContain('< 0');
+    expect(wrapper.findAll('.series-swatch').map(swatch => (swatch.element as HTMLElement).style.backgroundColor))
+      .toEqual(['rgb(200, 0, 0)', 'rgb(0, 0, 200)']);
+    for (const [index, time] of times.entries()) {
+      await wrapper.setProps({ cursorTime: time });
+      await flushPromises();
+      expect(wrapper.get('.cursor-point').attributes('fill')).toBe(expected[index]);
+    }
+  } finally { wrapper.unmount(); }
+});
+
+it('combines variable, inherited collection and thematic descriptions in one safe disclosure', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const { client } = fakeClient();
+  const collection = { text: '**Collection method** and [citation](./citation).', baseHref: 'https://example.org/collection.json' };
+  const series = [{ ...layer('a'), descriptions: [collection, { text: 'National totals only.' }] },
+    { ...layer('b'), descriptions: [collection, { text: 'National totals only.  ' }] }];
+  const variable = { name: 'flux', metadata: { description: 'Variable [details](./details).' } };
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable, series, baseHref: 'https://example.org/yearly/item.json', bounds: [0, 100], range: [0, 100],
+  } });
+  try {
+    const description = wrapper.get('.description-text');
+    expect(wrapper.findAll('.description-text')).toHaveLength(1);
+    expect(description.findAll('p').map(p => p.text())).toEqual([
+      'Variable details.', 'Collection method and citation.', 'National totals only.',
+    ]);
+    expect(description.findAll('a').map(a => a.attributes('href'))).toEqual([
+      'https://example.org/yearly/details', 'https://example.org/citation',
+    ]);
+    await wrapper.setProps({ variable: { name: 'flux', metadata: { description: '' } } });
+    expect(description.text()).toContain('Collection method');
+    expect(description.text()).not.toContain('Variable details');
+    expect(variable.metadata.description).toBe('Variable [details](./details).');
+  } finally { wrapper.unmount(); }
+});
+
 it('selects the nominal annual date in an integration gap, retaining interval selection elsewhere', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts } = fakeClient();

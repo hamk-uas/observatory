@@ -8,12 +8,13 @@ import YearTimeline from '../components/YearTimeline.vue';
 import TimeSeriesChart from '@observatory/map-viewer/components/TimeSeriesChart.vue';
 import TimeRangeTimeline from '@observatory/map-viewer/components/TimeRangeTimeline.vue';
 import RasterLegend from '@observatory/map-viewer/components/RasterLegend.vue';
+import { rasterColors } from '@observatory/map-viewer/viewer/raster-tiles';
 import LoadingDots from '@observatory/map-viewer/components/LoadingDots.vue';
 import MethodSelector, { type CarbonMethod } from '../components/MethodSelector.vue';
 import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
-import { useNationalCarbonBalance } from '../viewer/useNationalCarbonBalance';
+import { useNationalCarbonBalance, type NationalMethod } from '../viewer/useNationalCarbonBalance';
 import { chartAggregationLevels } from '../site-config';
 import { viewerTimeLabels } from '../viewer/time-labels';
 import MapOverlayLayout from '../viewer/MapOverlayLayout';
@@ -57,7 +58,11 @@ const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear(
 const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id === route.params.thematicId));
 const activeThematic = computed(() => thematics[activeIndex.value]);
 const isNationalBalance = computed(() => activeThematic.value?.id === 'national-carbon-balance');
-const showGrid = computed(() => isNationalBalance.value && nationalMethod.value === 'jsbach-himmeli-co2');
+const nationalDataMethod = computed<NationalMethod | undefined>(() => isNationalBalance.value
+  && (nationalMethod.value === 'jsbach-himmeli-co2' || nationalMethod.value === 'rf-mip-oco2') ? nationalMethod.value : undefined);
+const showGrid = computed(() => nationalDataMethod.value === 'jsbach-himmeli-co2');
+const showChart = computed(() => !!nationalDataMethod.value);
+const nationalMethods: CarbonMethod[] = ['inventory', 'jsbach-himmeli-co2', 'rf-mip-oco2'];
 const selectedMethod = computed({
   get: () => isNationalBalance.value ? nationalMethod.value : otherMethod.value,
   set: (method: CarbonMethod) => {
@@ -65,8 +70,10 @@ const selectedMethod = computed({
     else otherMethod.value = method;
   },
 });
-const balance = useNationalCarbonBalance(showGrid, selectedDate, messages.chart.title, isNationalBalance);
-const { region, selectedRegion, regionOptions, chartTitle } = balance;
+const balance = useNationalCarbonBalance(nationalDataMethod, selectedDate, {
+  'jsbach-himmeli-co2': messages.chart.title, 'rf-mip-oco2': messages.chart.rfMipTitle,
+}, isNationalBalance);
+const { region, selectedRegion, regionOptions, nationalOnly, chartTitle } = balance;
 const { series, charts, rasters, mapRecords, timeRange, timeBounds, cursorTime, mapTime, years, errors, warnings, loading } = balance;
 const tileError = ref('');
 const tilesLoading = ref(false);
@@ -77,10 +84,17 @@ const selectedMapTime = computed({
 });
 const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
 const timeLabels = viewerTimeLabels[locale];
+const hexColor = (rgb: readonly number[]) => `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
+const columnColors = { positive: hexColor(rasterColors.above), negative: hexColor(rasterColors.below), zero: hexColor(rasterColors.centre) };
 const warningsLabel = { en: 'Data and metadata warnings', fi: 'Datan ja metatietojen varoitukset', sv: 'Data- och metadatavarningar' }[locale];
 const annualCharts = computed(() => charts.value.map(chart => ({ ...chart, layers: chart.layers.map(layer => ({
-  ...layer, definition: { ...layer.definition, metadata: { ...layer.definition.metadata, description: messages.chart.description } },
+  ...layer, descriptions: [...(layer.descriptions ?? []), {
+    text: showGrid.value ? messages.chart.description : messages.chart.rfMipDescription,
+  }],
 })) })));
+// Without a map layer the selector shows the loaded chart range instead of a map year.
+const timeValue = computed(() => showChart.value && !showGrid.value && timeBounds.value[1] > 1
+  ? `${new Date(timeRange.value[0]).getUTCFullYear()}–${new Date(timeRange.value[1] - 1).getUTCFullYear()}` : selectedYear.value);
 function selectYear(year: number) { selectedDate.value = new Date(Date.UTC(year, 0, 1)).toISOString(); }
 function stepYear(direction: number) {
   const index = years.value.indexOf(Number(selectedYear.value)) + direction;
@@ -96,9 +110,9 @@ const overlays = computed<OverlayItem[]>(() => [
   { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
   ...(isNationalBalance.value ? [{ id: 'region', label: messages.region.label, region: 'bottom', alignment: 'center' } as OverlayItem] : []),
   { id: 'attribution', label: messages.overlay.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
-  ...(showGrid.value ? [
+  ...(showChart.value ? [
     { id: 'annual', label: chartTitle.value, region: 'charts-right', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
-    ...(rasters.value.length ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end', minHeight: '12rem' } as OverlayItem] : []),
+    ...(showGrid.value && rasters.value.length ? [{ id: 'legend', label: messages.grid.legendVariable, region: 'right', alignment: 'end', minHeight: '12rem' } as OverlayItem] : []),
   ] : []),
 ]);
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -242,33 +256,35 @@ onBeforeUnmount(() => {
         @scale="balance.colorMaximum[raster.id] = $event" @minimum="balance.colorMinimum[raster.id] = $event" />
     </template>
     <template #time>
-        <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="selectedYear">
+        <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="timeValue">
           <TimeRangeTimeline v-if="showGrid && timeBounds[1] > 1" v-model="timeRange" v-model:map-time="selectedMapTime"
             :bounds="timeBounds" :map-bounds="balance.rasterBounds.value" :map-times="mapTimes" :map-time-label="selectedYear"
             :map-previous-disabled="Number(selectedYear) === years[0]" :map-next-disabled="Number(selectedYear) === years.at(-1)"
             :locale="locale" :from-label="timeLabels.from" :through-label="timeLabels.through" :invalid-date-label="timeLabels.invalidDate" @step-map-time="stepYear" />
-          <YearTimeline v-else v-model="selectedDate" :show-legend="false" />
+          <TimeRangeTimeline v-else-if="showChart && !showGrid && timeBounds[1] > 1" v-model="timeRange" :bounds="timeBounds"
+            :locale="locale" :from-label="timeLabels.from" :through-label="timeLabels.through" :invalid-date-label="timeLabels.invalidDate" />
+          <YearTimeline v-else-if="showGrid || !showChart" v-model="selectedDate" :show-legend="false" />
         </MapSelector>
     </template>
     <template #method>
         <MapSelector v-model:expanded="methodExpanded" class="method-disclosure" :label="messages.methodLabel" :value="messages.methods[selectedMethod]">
-          <MethodSelector v-model="selectedMethod" :show-legend="false" :methods="isNationalBalance ? ['inventory', 'jsbach-himmeli-co2'] : undefined" />
+          <MethodSelector v-model="selectedMethod" :show-legend="false" :methods="isNationalBalance ? nationalMethods : undefined" />
         </MapSelector>
     </template>
     <template #region>
       <MapSelector v-model:expanded="regionExpanded" class="region-disclosure" :label="messages.region.label" :value="selectedRegion.title">
-        <select v-model="region" :aria-label="messages.region.label" @keydown.stop>
+        <select v-model="region" :aria-label="messages.region.label" :disabled="nationalOnly" @keydown.stop>
           <option v-for="option in regionOptions" :key="option.value" :value="option.value">{{ option.title }}</option>
         </select>
-        <p class="region-hint">{{ messages.region.hint }}</p>
+        <p class="region-hint">{{ nationalOnly ? messages.region.nationalOnly : messages.region.hint }}</p>
       </MapSelector>
     </template>
     <template #attribution><div ref="attributionTarget" class="map-attribution"></div></template>
     <template #annual>
       <section class="chart-section" :aria-label="chartTitle">
         <TimeSeriesChart v-for="chart in annualCharts" :key="chart.id" v-model:range="timeRange" v-model:cursor-time="cursorTime"
-          :client="series" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds"
-          :map-time="mapTime" :raster-years="years" :loading="loading" :loading-label="messages.chart.loading"
+          :client="series" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :column-colors="columnColors"
+          :map-time="showGrid ? mapTime : undefined" :raster-years="showGrid ? years : undefined" :loading="loading" :loading-label="messages.chart.loading"
           :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="timeLabels.aggregation" :more="messages.browser.showMore" :less="messages.browser.showLess"
           @select-year="selectYear" />
         <p v-if="!annualCharts.length && loading" role="status">{{ messages.chart.loading }}</p>

@@ -1,5 +1,19 @@
 import MarkdownIt from 'markdown-it';
 
+export interface MarkdownSource { text: string; baseHref?: string }
+
+export function uniqueDescriptions(sources: readonly MarkdownSource[]): MarkdownSource[] {
+  const seen = new Set<string>();
+  return sources.flatMap(source => {
+    const text = source.text.trim();
+    if (!text) return [];
+    const key = renderMarkdown(text, source.baseHref);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ ...source, text }];
+  });
+}
+
 export function resolveHref(href: string, baseHref: unknown, image: boolean): string | undefined {
   try {
     const url = new URL(href, typeof baseHref === 'string' ? baseHref : undefined);

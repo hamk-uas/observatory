@@ -1,6 +1,6 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
-import type { ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import type { ChartLayer, ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { spatialGeometries } from '@observatory/map-viewer/catalog/spatial';
 import { metadataRewriteWarning } from '@observatory/map-viewer/viewer/metadata-rewrites.ts';
 import { createEmpty, extend } from 'ol/extent';
@@ -14,6 +14,28 @@ export const carbonBalanceFeature: ViewerFeature = {
 };
 const finland: ViewerLayer = { id: 'finland', geometry: 'builtin(finland_administrative)' };
 const regionLayers: ViewerLayer[] = finlandRegionOptions.map(option => ({ id: option.key, geometry: option.definition }));
+
+export type NationalMethod = 'jsbach-himmeli-co2' | 'rf-mip-oco2';
+
+/** A ready-made national yearly time series: it has no raster and no regional breakdown. */
+export const rfMipFeature: ViewerFeature = {
+  id: 'rfmip',
+  href: 'https://lake.fmi.fi/hiket-stac/data-driven-methods/fmi/ml-fluxes-satellite/rf-mip-yearly-20180501-20251231/rf-mip-yearly-20180501-20251231.json',
+  collectionHref: 'https://lake.fmi.fi/hiket-stac/data-driven-methods/fmi/ml-fluxes-satellite/collection.json',
+};
+const rfMipLayer: ViewerLayer = { id: 'rf', featureId: rfMipFeature.id, variable: 'predicted_flux', hideFootprint: true };
+const rfMipLayers: ViewerLayer[] = [finland, rfMipLayer];
+const rfMipDeclaredUnit = 'MtCO2 / day';
+const rfMipUnit = co2MolesToMegatonnes.toUnit;
+const rfMipUnitWarning = `Emergency STAC metadata fix for this viewer session: table:columns declares predicted_flux in "${rfMipDeclaredUnit}", but this yearly file contains annual national totals, so the chart labels them "${rfMipUnit}". The fix applies only while the published unit is exactly "${rfMipDeclaredUnit}". Source STAC and data values have NOT been changed.`;
+
+function correctedRfMipLayer(layer: ChartLayer, title: string): { layer: ChartLayer; corrected: boolean } {
+  const { unit, units, ...metadata } = layer.definition.metadata ?? {};
+  const declared = String(unit ?? units ?? '').replace(/\s+/g, ' ').trim();
+  const corrected = declared === rfMipDeclaredUnit;
+  return { corrected, layer: { ...layer, sourceTitle: title, definition: { ...layer.definition, name: title,
+    metadata: corrected ? { ...metadata, unit: rfMipUnit } : layer.definition.metadata } } };
+}
 
 export function nationalCarbonBalanceLayers(title: string, region = 'FI'): ViewerLayer[] {
   const selected = finlandRegionOptions.find(option => option.value === region);
@@ -30,16 +52,36 @@ export function nationalCarbonBalanceLayers(title: string, region = 'FI'): Viewe
 }
 
 /** The thematic view and generic viewer use the same graph, native chunks and chart worker. */
-export function useNationalCarbonBalance(active: Ref<boolean>, selectedDate: Ref<string>, title: string, regionsEnabled: Ref<boolean> = active) {
+export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>, selectedDate: Ref<string>, titles: Record<NationalMethod, string>, regionsEnabled: Ref<boolean> = computed(() => !!method.value)) {
   const restarting = ref(false);
-  const region = ref('FI');
+  const nationalOnly = computed(() => method.value === 'rf-mip-oco2');
+  const requestedRegion = ref('FI');
+  // Selecting a national-only method resets the shared selection, so leaving it later keeps showing Finland.
+  watch(nationalOnly, only => { if (only) requestedRegion.value = 'FI'; }, { flush: 'sync' });
+  const region = computed({
+    get: () => nationalOnly.value ? 'FI' : requestedRegion.value,
+    set: (value: string) => { if (!nationalOnly.value && finlandRegionOptions.some(option => option.value === value)) requestedRegion.value = value; },
+  });
   const selectedRegion = computed(() => finlandRegionOptions.find(option => option.value === region.value)!);
-  const chartTitle = computed(() => title.replace('{region}', selectedRegion.value.title));
-  const enabled = computed(() => active.value && !restarting.value);
-  const graph = computed(() => nationalCarbonBalanceLayers(chartTitle.value, region.value));
-  const layers = computed(() => restarting.value ? [] : enabled.value ? graph.value : regionsEnabled.value ? regionLayers : [finland]);
-  const viewer = useLayerViewer(() => enabled.value ? [carbonBalanceFeature] : [], () => layers.value, resolveViewerHref,
+  const regionOptions = computed(() => nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions);
+  const chartTitle = computed(() => titles[method.value ?? 'jsbach-himmeli-co2'].replace('{region}', selectedRegion.value.title));
+  const rasterEnabled = computed(() => method.value === 'jsbach-himmeli-co2' && !restarting.value);
+  const layers = computed(() => restarting.value ? []
+    : method.value === 'jsbach-himmeli-co2' ? nationalCarbonBalanceLayers(chartTitle.value, region.value)
+      : method.value === 'rf-mip-oco2' ? rfMipLayers : regionsEnabled.value ? regionLayers : [finland]);
+  const viewer = useLayerViewer(() => restarting.value ? [] : method.value === 'jsbach-himmeli-co2' ? [carbonBalanceFeature]
+    : method.value === 'rf-mip-oco2' ? [rfMipFeature] : [], () => layers.value, resolveViewerHref,
     undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id));
+  // Each method spans its own period: show all of it after a switch, once the new method's bounds (not the old one's) exist.
+  let resetRange = false;
+  watch(method, () => { resetRange = true; }, { flush: 'sync' });
+  watch([() => viewer.timeBounds.value, () => viewer.sessions.value], ([bounds]) => {
+    if (!resetRange || bounds[1] <= 1) return;
+    const rf = viewer.sessions.value.find(session => session.href === rfMipFeature.href);
+    if (method.value === 'rf-mip-oco2' ? !(rf && rf.state.timeBounds[1] > 1) : !!rf || !method.value) return;
+    resetRange = false;
+    viewer.timeRange.value = bounds;
+  });
   const years = computed(() => {
     const values = new Set<number>();
     for (const layer of viewer.rasterLayers.value) for (const group of layer.source.groups) {
@@ -52,7 +94,7 @@ export function useNationalCarbonBalance(active: Ref<boolean>, selectedDate: Ref
     return [...values].sort((a, b) => a - b);
   });
   watch([years, selectedDate], ([available, date]) => {
-    if (!enabled.value || !available.length) return;
+    if (!rasterEnabled.value || !available.length) return;
     const year = new Date(date).getUTCFullYear();
     if (!available.includes(year)) selectedDate.value = new Date(Date.UTC(available.at(-1)!, 0, 1)).toISOString();
     viewer.mapTime.value = Date.parse(selectedDate.value);
@@ -62,10 +104,15 @@ export function useNationalCarbonBalance(active: Ref<boolean>, selectedDate: Ref
     ...Object.values(viewer.rasterErrors.value), ...Object.values(viewer.computationErrors.value),
     ...Object.values(viewer.geometries.value).map(state => state.error), ...viewer.invalidComputationInputs.value,
   ].filter((message): message is string => !!message))]);
-  const warnings = computed(() => [...new Set(viewer.sessions.value.flatMap(({ state }) => [
-    ...state.warnings,
-    ...(state.rewrites.length || state.raster?.compatibility ? [metadataRewriteWarning(state.rewrites, state.raster?.compatibility)] : []),
-  ]))]);
+  const corrections = computed(() => viewer.charts.value.map(chart => chart.layers.map(layer => layer.id === rfMipLayer.id ? correctedRfMipLayer(layer, chartTitle.value) : { layer, corrected: false })));
+  const charts = computed(() => viewer.charts.value.map((chart, index) => ({ ...chart, layers: corrections.value[index]!.map(({ layer }) => layer) })));
+  const warnings = computed(() => [...new Set([
+    ...viewer.sessions.value.flatMap(({ state }) => [
+      ...state.warnings,
+      ...(state.rewrites.length || state.raster?.compatibility ? [metadataRewriteWarning(state.rewrites, state.raster?.compatibility)] : []),
+    ]),
+    ...(corrections.value.some(chart => chart.some(({ corrected }) => corrected)) ? [rfMipUnitWarning] : []),
+  ])]);
   const extent = computed(() => {
     const bounds = createEmpty();
     for (const feature of viewer.geometries.value['builtin(finland_administrative)']?.features ?? []) {
@@ -94,5 +141,5 @@ export function useNationalCarbonBalance(active: Ref<boolean>, selectedDate: Ref
     await nextTick();
     restarting.value = false;
   }
-  return { ...viewer, mapRecords, region, selectedRegion, regionOptions: finlandRegionOptions, chartTitle, selectRegion, years, errors, warnings, loading, extent, retry };
+  return { ...viewer, charts, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, errors, warnings, loading, extent, retry };
 }
