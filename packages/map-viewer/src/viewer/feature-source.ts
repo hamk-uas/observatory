@@ -6,6 +6,9 @@ import { createNetCDFClient, inspectNetCDFFeature, rasterAssets, type MetadataRe
 import type { NetCDFClient } from './netcdf-client';
 import { asCollectionRasterFeature, CollectionRasterFeature, inspectCollectionRasters } from './collection-source';
 
+/** Maps an asset href to the URL to request. `report` receives a warning when the mapping is a temporary fix for the published STAC. */
+export type HrefResolver = (href: string, report?: (message: string) => void) => string;
+
 export interface InspectedCSV {
   key: string;
   document: CSVDocument;
@@ -67,7 +70,7 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   return feature;
 }
 
-function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => string = href => href): Promise<InspectedCSV> {
+function inspectFeatureCSV(feature: DataFeature, resolveHref: HrefResolver = href => href): Promise<InspectedCSV> {
   rememberFeature(feature);
   const entry = remembered.get(feature.href)!;
   if (entry.inspection) return entry.inspection;
@@ -83,9 +86,9 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: (href: string) => 
       }
       return pending;
     };
-    const document = await loadDocument(resolveHref(asset.href), { signal: entry.controller.signal });
-    const advertised = listFeatureVariables(feature);
     const warnings: string[] = [];
+    const document = await loadDocument(resolveHref(asset.href, message => { if (!warnings.includes(message)) warnings.push(message); }), { signal: entry.controller.signal });
+    const advertised = listFeatureVariables(feature);
     const declaredTime = readTemporalMetadata(assetMetadata(feature, asset.key));
     for (const other of csvAssets(feature).slice(1)) {
       const temporal = readTemporalMetadata(assetMetadata(feature, other.key));

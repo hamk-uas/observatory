@@ -3,7 +3,7 @@ import type { DataFeature } from '@observatory/data';
 import { csvSampleTime, parseCSVTimestamp, planCSVFeatureCube, type CSVSampling } from '@observatory/data/csv';
 import { parseUTC } from '@observatory/data/temporal';
 import type { ChunkVariable } from '@observatory/data/ndarray';
-import { assetMetadata, csvAssets, createFeatureSource, hasRasterAssets, type InspectedCSV } from './feature-source';
+import { assetMetadata, csvAssets, createFeatureSource, hasRasterAssets, type HrefResolver, type InspectedCSV } from './feature-source';
 import { createSeriesClient, type SeriesClient } from './series-client';
 import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
@@ -12,7 +12,7 @@ import { type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 let sessions = 0;
 
 /** One feature's CSV session. Data lives in the series engine; pass a shared client so charts can combine features. */
-export function useFeatureViewer(href: () => string, requested: () => readonly string[] | undefined, collection: () => string | undefined, resolveHref: (href: string) => string = href => href, source = createFeatureSource(), series?: SeriesClient) {
+export function useFeatureViewer(href: () => string, requested: () => readonly string[] | undefined, collection: () => string | undefined, resolveHref: HrefResolver = href => href, source = createFeatureSource(), series?: SeriesClient) {
   const { forgetFeature, inspectFeatureCSV, loadViewerFeature } = source;
   const sourceId = `feature-${++sessions}`;
   let ownedClient: SeriesClient | undefined;
@@ -52,6 +52,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   const reload = ref(0);
   const title = computed(() => String(feature.value?.effectiveProperties.title ?? feature.value?.id ?? 'Data viewer'));
   const warn = (message: string) => { if (!warnings.value.includes(message)) warnings.value = [...warnings.value, message]; };
+  const resolve = (href: string) => resolveHref(href, warn);
   const dateValue = (value: unknown) => typeof value === 'string' ? value.slice(0, 10) : '';
 
   function settle() {
@@ -129,7 +130,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
         origin: settings.irregular || !settings.origin.trim() ? undefined : parseUTC(settings.origin.trim()),
         toleranceMilliseconds: settings.irregular ? undefined : inspection.sampling.toleranceMilliseconds, timezoneOffsetMinutes: offset };
       Object.assign(sampling, configured);
-      const plan = planCSVFeatureCube(feature.value, { sampling: configured, assetEnd: settings.assetEnd, resolveHref, onWarning: warn,
+      const plan = planCSVFeatureCube(feature.value, { sampling: configured, assetEnd: settings.assetEnd, resolveHref: resolve, onWarning: warn,
         interval: asset => {
           if (asset.key === inspection!.key && configured.calendarStep === 'P1Y' && configured.timestampFormat === 'yyyy' && configured.startColumn === inspection!.sampling.startColumn && inspection!.interval) {
             const column = inspection!.document.header.indexOf(configured.startColumn);
@@ -180,7 +181,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       if (disposed || current !== featureGeneration) return;
       feature.value = item;
       if (hasRasterAssets(item)) {
-        const inspected = await source.inspectFeatureNetCDF(item, resolveHref, rewrite => {
+        const inspected = await source.inspectFeatureNetCDF(item, resolve, rewrite => {
           if (!disposed && current === featureGeneration) rewrites.value = [...rewrites.value.filter(value => value.asset !== rewrite.asset), rewrite];
         });
         if (disposed || current !== featureGeneration) return;

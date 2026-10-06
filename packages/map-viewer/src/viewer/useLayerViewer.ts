@@ -1,5 +1,5 @@
 import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowRef, watch, type EffectScope } from 'vue';
-import { createFeatureSource, type FeatureSource } from './feature-source';
+import { createFeatureSource, type FeatureSource, type HrefResolver } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
@@ -14,7 +14,7 @@ import type { MarkdownSource } from '../markdown';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 
-export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: (href: string) => string, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => []) {
+export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: HrefResolver, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => []) {
   const series = createSeriesClient();
   const visibleLayers = computed(() => layers().filter(layer => !hidden().includes(layer.id)));
   const dataLayers = computed(() => layers().filter(isDataLayer));

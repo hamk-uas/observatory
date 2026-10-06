@@ -2,6 +2,7 @@ import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFeatureViewer } from '../src/viewer/useFeatureViewer';
 import { createFeatureSource, forgetFeature } from '../src/viewer/feature-source';
+import { resolveViewerHref } from '../src/viewer/asset-href';
 import { useLayerViewer } from '../../../packages/map-viewer/src/viewer/useLayerViewer';
 import { createSeriesClient, type SeriesClient } from '../../../packages/map-viewer/src/viewer/series-client';
 import type { TimeRange } from '../../../packages/map-viewer/src/time-range';
@@ -43,6 +44,33 @@ it.each([
     expect(viewer.sampling.timezoneOffsetMinutes).toBe(offset);
     expect(viewer.failures.value).toEqual([]);
   } finally { handle?.dispose(); scope.stop(); series.dispose(); }
+});
+
+it('reads CORS-less Zenodo CSV assets through the API link and reports the session-only STAC fix', async () => {
+  const download = 'https://zenodo.org/records/7850309/files/years.csv?download=1';
+  const api = 'https://zenodo.org/api/records/7850309/files/years.csv/content';
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'zenodo-years', geometry: null, links: [],
+    properties: { datetime: null, start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2021-12-31T23:59:59Z',
+      'cube:dimensions': { time: { type: 'temporal', extent: ['2020', '2021'], 'obs:timezone_offset': 120 } } },
+    assets: { data: { href: download, type: 'text/csv', roles: ['data'], 'table:columns': [{ name: 'v', type: 'number' }] } } };
+  const before = JSON.stringify(item);
+  const fetcher = vi.fn(async (input: string | URL | Request) => new Response(String(input) === api ? 'year,v\n2020,1\n2021,2\n' : JSON.stringify(item)));
+  vi.stubGlobal('fetch', fetcher);
+  const series = createSeriesClient({ worker: false });
+  const scope = effectScope();
+  const viewer = scope.run(() => useFeatureViewer(() => href, () => ['v'], () => undefined, resolveViewerHref, createFeatureSource(), series))!;
+  try {
+    await vi.waitFor(() => expect(viewer.status.value, viewer.error.value + JSON.stringify(viewer.failures.value)).toBe('ready'), { timeout: 5000 });
+    const requested = fetcher.mock.calls.map(([input]) => String(input));
+    expect(requested).toContain(api);
+    expect(requested).not.toContain(download);
+    const fixes = viewer.warnings.value.filter(message => message.includes('Emergency STAC link fix for this viewer session'));
+    expect(fixes).toHaveLength(1);
+    expect(fixes[0]).toContain(download);
+    expect(fixes[0]).toContain(api);
+    expect(viewer.feature.value!.stac.raw).toEqual(JSON.parse(before));
+    expect(viewer.feature.value!.dataAssets[0]!.href).toBe(download);
+  } finally { scope.stop(); series.dispose(); }
 });
 
 it('recomputes inferred yearly CSV coverage after a fixed-offset setting changes', async () => {
