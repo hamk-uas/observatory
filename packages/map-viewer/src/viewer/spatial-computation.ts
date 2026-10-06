@@ -9,6 +9,7 @@ import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, validateLa
 import { isAnnualRasterGroup, sourceAssetHref, type NetCDFFrame, type NetCDFSource } from './netcdf-source';
 import { rasterLayout, rasterVariableLabel } from './raster-tiles';
 import { computedUnit } from './computed-unit';
+import { rasterCellAreas } from './raster-cell-area';
 import { ndarray } from './ndarray';
 import '../catalog/spatial';
 
@@ -210,15 +211,25 @@ export class SpatialComputation {
     if (right) assertMatchingGrids(left, right);
     const geometry = op.kind === 'mask' ? this.#layers.get(op.geometry) : undefined;
     const polygons = geometry && isGeometryLayer(geometry) ? await this.#polygons(geometry.geometry, left.info.projection ?? 'EPSG:4326') : undefined;
+    const cellAreas = op.kind === 'area' ? rasterCellAreas(left) : undefined;
+    const areaMasks = cellAreas ? await Promise.all([...new Set(this.#masks(id))].map(mask => this.#polygons(mask, left.info.projection ?? 'EPSG:4326'))) : [];
     const attrs = { ...left.variable.attrs };
     for (const key of ['_FillValue', 'missing_value', 'scale_factor', 'add_offset', 'standard_name', 'valid_min', 'valid_max', 'valid_range']) delete attrs[key];
-    const units = computedUnit(layer.unit, left.variable.attrs.units, right?.variable.attrs.units, !!right);
+    const units = computedUnit(layer.unit, cellAreas ? 'm2' : left.variable.attrs.units, right?.variable.attrs.units, !!right);
     if (units === undefined) delete attrs.units; else attrs.units = units;
-    if (right) {
+    if (right || cellAreas) {
       delete attrs.cell_methods;
+      delete attrs['viewer:color-scale'];
+      delete attrs['viewer:color-range'];
     }
-    attrs.long_name = right ? `${rasterVariableLabel(left)} * ${rasterVariableLabel(right)}` : rasterVariableLabel(left);
+    attrs.long_name = cellAreas ? 'Cell area' : right ? `${rasterVariableLabel(left)} * ${rasterVariableLabel(right)}` : rasterVariableLabel(left);
     attrs.description = attrs.long_name;
+    if (cellAreas) {
+      attrs.standard_name = 'cell_area';
+      attrs['viewer:color-scale'] = 'sequential';
+      attrs['viewer:color-range'] = [0, cellAreas.maximum];
+      attrs.description = 'WGS84 ellipsoidal cell area; geometry masks retained, source missing values ignored. No terrain correction.';
+    }
     const variable = { ...left.variable, name: id, attrs };
     const href = JSON.stringify([id, op, layer.unit, geometry, left.asset.href, left.variable.name, right?.asset.href, right?.variable.name]);
     const footprint = await this.footprint(id, left);
@@ -228,6 +239,35 @@ export class SpatialComputation {
         if (level) return Promise.reject(new Error('Computed rasters use native resolution only'));
         return this.#cached(JSON.stringify([href, indices]), async () => {
           const signal = this.#controller.signal;
+          if (cellAreas) {
+            const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
+            const shape = variable.shape.map((size, axis) => Math.min(variable.chunks[axis]!, size - origin[axis]!));
+            if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isInteger(index) || index < 0 || shape[axis]! <= 0)) {
+              throw new Error('Cell area: invalid chunk indices');
+            }
+            const x = left.info.coords.find(coord => coord.dim === variable.dims[left.axes.x])!.values;
+            const y = left.info.coords.find(coord => coord.dim === variable.dims[left.axes.y])!.values;
+            const width = shape[left.axes.x]!, height = shape[left.axes.y]!;
+            const spatialKey = JSON.stringify(['area', href, origin[left.axes.x], origin[left.axes.y], width, height]);
+            const spatial = await this.#cached(spatialKey, async () => {
+              const values = new Float64Array(width * height);
+              for (let row = 0; row < height; row++) {
+                for (let column = 0; column < width; column++) {
+                  const ix = origin[left.axes.x]! + column, iy = origin[left.axes.y]! + row;
+                  const point = [x[ix]!, y[iy]!];
+                  values[row * width + column] = areaMasks.every(group => group.some(polygon => polygon.intersectsCoordinate(point)))
+                    ? cellAreas.area(ix, iy) : NaN;
+                }
+                if (row % 32 === 0) { await yieldTask(); signal.throwIfAborted(); }
+              }
+              return { values, origin: [], shape: [height, width] };
+            });
+            signal.throwIfAborted();
+            const strides = shape.map((_, axis) => product(shape.slice(axis + 1)));
+            const values = Float64Array.from({ length: product(shape) }, (_, offset) =>
+              spatial.values[Math.floor(offset / strides[left.axes.y]!) % height * width + Math.floor(offset / strides[left.axes.x]!) % width]!);
+            return { values, origin, shape };
+          }
           const chunk = await left.client.chunk(left.asset.href, left.variable.name, indices);
           signal.throwIfAborted();
           const api = await ndarray();

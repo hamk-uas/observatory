@@ -471,8 +471,7 @@ onBeforeUnmount(() => {
 .viewer-workspace.has-chart { flex: none; height: clamp(min(var(--map-min), calc(100svh - var(--viewer-top))), var(--map-height), calc(100svh - var(--viewer-top))); }
 .overlay-map { position: absolute; inset: 0; }
 .overlay-board { position: absolute; inset: 0 0 var(--section-peek); display: flex; flex-direction: column; gap: var(--overlay-gap); padding: 0.5rem; pointer-events: none; z-index: 2; }
-.overlay-board:has(.has-floating-content) { z-index: 5; }
-.overlay-board:has(.layer-info-panel, .add-layer-panel) { z-index: 8; }
+.overlay-board:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)) { z-index: 8; }
 .overlay-region, .overlay-group { display: flex; gap: var(--overlay-gap); min-width: 0; }
 .overlay-region { flex: 0 0 auto; }
 .overlay-top, .overlay-bottom { flex-wrap: wrap; }
@@ -510,7 +509,8 @@ onBeforeUnmount(() => {
 .overlay-roi { position: relative; flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
 .overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
 .overlay-item.item-grow { flex: 1 1 20rem; }
-.overlay-item:has(.has-floating-content) { z-index: 10; }
+.overlay-item:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)) { z-index: 10; }
+.overlay-item:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)):focus-within { z-index: 11; }
 .overlay-middle .overlay-item.item-grow { flex: 0 0 auto; }
 .overlay-grip { position: fixed; inset: auto; z-index: 20; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin: 0; padding: 0; overflow: visible; border: 1px solid rgb(255 255 255 / 35%); border-radius: 50%; background: rgb(2 6 21 / 92%); box-shadow: 0 3px 10px rgb(0 0 0 / 35%); cursor: grab; touch-action: none; opacity: 0; pointer-events: none; }
 .overlay-grip[data-visible="true"] { opacity: 1; pointer-events: auto; }

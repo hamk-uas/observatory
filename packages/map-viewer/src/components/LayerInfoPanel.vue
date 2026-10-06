@@ -8,7 +8,7 @@ import { isComputeLayer, validComputeSelection, validateLayerGraph, type Compute
 import { computationExpression, layerDependsOn, layerRights, type LayerDetails } from '../viewer/layer-info';
 import type { AddLayerLabels, LayerInfoLabels } from '../labels';
 
-const props = defineProps<{ row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; labels: LayerInfoLabels; computeLabels: AddLayerLabels }>();
+const props = withDefaults(defineProps<{ editable?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; labels: LayerInfoLabels; computeLabels: AddLayerLabels }>(), { editable: true });
 const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
@@ -16,9 +16,20 @@ const layer = computed(() => props.row.layers.find(isComputeLayer));
 const computation = ref<ComputeOperation>({ kind: 'sum', input: '' });
 const name = ref('');
 const unit = ref('');
+const keepListed = ref<Record<string, boolean>>({});
+const hideFootprint = ref<Record<string, boolean>>({});
+watch(() => props.row.layers, values => {
+  keepListed.value = Object.fromEntries(values.map(value => [value.id, !!value.keepListed]));
+  hideFootprint.value = Object.fromEntries(values.map(value => [value.id, !!value.hideFootprint]));
+}, { immediate: true });
 watch(layer, value => { if (value) { computation.value = { ...value.compute }; name.value = value.name ?? ''; unit.value = value.unit ?? ''; } }, { immediate: true });
 const inputs = computed(() => props.inputs.filter(input => !layer.value || !layerDependsOn(input.id, layer.value.id, props.layers)));
-const candidate = computed(() => props.layers.map(value => layer.value?.id === value.id ? { ...layer.value, compute: computation.value, name: name.value.trim() || undefined, unit: unit.value.trim() || undefined } : value));
+const candidate = computed(() => props.editable ? props.layers.map(value => {
+  const next = layer.value?.id === value.id ? { ...layer.value, compute: computation.value, name: name.value.trim() || undefined, unit: unit.value.trim() || undefined } : value;
+  if (keepListed.value[value.id] === undefined) return next;
+  const { keepListed: _keepListed, hideFootprint: _hideFootprint, ...rest } = next;
+  return { ...rest, ...(keepListed.value[value.id] ? { keepListed: true } : {}), ...(hideFootprint.value[value.id] ? { hideFootprint: true } : {}) };
+}) : props.layers);
 const error = computed(() => {
   if (!layer.value) return '';
   if (!validComputeSelection(computation.value, inputs.value)) return props.labels.invalid;
@@ -28,21 +39,35 @@ const error = computed(() => {
 const titles = computed(() => new Map(props.inputs.map(input => [input.id, input.title])));
 const expression = computed(() => layer.value ? computationExpression(layer.value.id, candidate.value, titles.value) : '');
 const sources = computed(() => layerRights(props.row.layers.map(layer => layer.id), error.value ? props.layers : candidate.value, props.details));
-function save() { if (layer.value && !error.value) emit('save', candidate.value); }
+function save() { if (props.editable && !error.value) emit('save', [...candidate.value]); }
 onMounted(() => panel.value?.focus({ preventScroll: true }));
 </script>
 
 <template>
   <section ref="panel" class="layer-info-panel map-floating-panel map-control-surface" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="emit('close')">
     <header><h2 :id="`${id}-title`">{{ labels.title }}: {{ title }}</h2><button class="control-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button></header>
-    <form v-if="layer" @submit.prevent="save">
+    <template v-if="layer && !editable">
       <h3>{{ labels.computation }}</h3>
       <code class="expression">{{ expression }}</code>
-      <ComputeInputs v-model="computation" :layers="inputs" :labels="computeLabels" />
-      <p>{{ computeLabels.computePending }}</p>
-      <label class="name">{{ computeLabels.name }}<input v-model="name" type="text" /></label>
-      <label class="name unit-override">{{ labels.unit }}<input v-model="unit" type="text" :placeholder="labels.automaticUnit" :aria-describedby="`${id}-unit-hint`" /></label>
-      <p :id="`${id}-unit-hint`">{{ labels.unitHint }}</p>
+      <p v-if="layer.compute.kind === 'area'">{{ computeLabels.areaHint }}</p>
+      <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
+    </template>
+    <template v-if="!editable">
+      <p v-for="value in row.layers.filter(value => value.keepListed)" :key="value.id" class="keep-listed">{{ labels.keepListed }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
+      <p v-for="value in row.layers.filter(value => value.hideFootprint)" :key="value.id" class="hide-footprint">{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
+    </template>
+    <form v-if="editable" @submit.prevent="save">
+      <template v-if="layer">
+        <h3>{{ labels.computation }}</h3>
+        <code class="expression">{{ expression }}</code>
+        <ComputeInputs v-model="computation" :layers="inputs" :labels="computeLabels" />
+        <p>{{ computeLabels.computePending }}</p>
+        <label class="name">{{ computeLabels.name }}<input v-model="name" type="text" /></label>
+        <label class="name unit-override">{{ labels.unit }}<input v-model="unit" type="text" :placeholder="labels.automaticUnit" :aria-describedby="`${id}-unit-hint`" /></label>
+        <p :id="`${id}-unit-hint`">{{ labels.unitHint }}</p>
+      </template>
+      <label v-for="value in row.layers" :key="value.id" class="keep-listed"><input v-model="keepListed[value.id]" type="checkbox" :data-listed-layer="value.id" /><span>{{ labels.keepListed }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
+      <label v-for="value in row.layers" :key="value.id" class="hide-footprint"><input v-model="hideFootprint[value.id]" type="checkbox" :data-footprint-layer="value.id" /><span>{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
       <p v-if="error" role="alert">{{ error }}</p>
       <button class="save-computation" type="submit" :disabled="!!error">{{ labels.save }}</button>
     </form>
@@ -68,6 +93,8 @@ h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
 h3 { font-size: 0.85rem; margin: 0.75rem 0 0.4rem; }
 p { margin: 0.4rem 0; }
 form { display: grid; gap: 0.5rem; }
+.keep-listed, .hide-footprint { display: flex; align-items: start; gap: 0.4rem; margin: 0.5rem 0; }
+.keep-listed input, .hide-footprint input { flex: none; accent-color: var(--accent); }
 .expression { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rights-details { margin-top: 0.75rem; }
 summary { cursor: pointer; font-weight: 600; }

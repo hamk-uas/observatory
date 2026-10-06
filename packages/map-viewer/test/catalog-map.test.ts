@@ -45,6 +45,29 @@ beforeEach(() => {
 afterEach(() => { mapSize = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 const record = { type: 'Feature', geometry: { type: 'Point', coordinates: [25, 65] }, properties: {} };
 
+it('omits hidden outlines from rendering and hit detection, retaining their extent for fitting', async () => {
+  mapSize = [800, 600];
+  const fit = vi.spyOn(View.prototype, 'fit');
+  const add = vi.spyOn(VectorSource.prototype, 'addFeature');
+  const region = { type: 'Feature', geometry: null, bbox: [4, 40, 8, 46], properties: {} };
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', projection: 'EPSG:4326', interactive: true,
+    records: [{ key: 'hidden', record: region, raster: true, hideFootprint: true }] } });
+  try {
+    intersect(true);
+    resizeElement();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(add).not.toHaveBeenCalled();
+    expect(fit.mock.calls[0]![0]).toEqual([4, 40, 8, 46]);
+    await wrapper.setProps({ records: [{ key: 'hidden', record: region, raster: true }] });
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0]![0].get('nodeKey')).toBe('hidden');
+    add.mockClear();
+    await wrapper.setProps({ records: [{ key: 'hidden', record: region, raster: true, hideFootprint: true }] });
+    expect(add).not.toHaveBeenCalled();
+    expect(fit).toHaveBeenCalledTimes(1);
+  } finally { wrapper.unmount(); }
+});
+
 it.each([[390, 600], [1440, 800]])('fits all of Finland in an empty %i by %i viewer', async (width, height) => {
   mapSize = [width, height];
   const fit = vi.spyOn(View.prototype, 'fit');

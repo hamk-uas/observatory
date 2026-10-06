@@ -3,11 +3,11 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 
 export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
 /** A variable of a feature, shown as a chart series or a raster. */
-export interface LayerState { id: string; hidden?: boolean }
+export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean }
 export interface DataLayer extends LayerState { featureId: string; variable: string }
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
 export interface GeometryLayer extends LayerState { geometry: string; name?: string }
-export type ComputeOperation = { kind: 'mask'; input: string; geometry: string } | { kind: 'multiply'; left: string; right: string } | { kind: 'sum'; input: string };
+export type ComputeOperation = { kind: 'mask'; input: string; geometry: string } | { kind: 'multiply'; left: string; right: string } | { kind: 'sum' | 'area'; input: string };
 export interface ComputeLayer extends LayerState { compute: ComputeOperation; name?: string; unit?: string }
 export interface ComputeInputOption { id: string; title: string; kind?: 'raster' | 'geometry' | 'series'; computed?: boolean }
 export function validComputeSelection(operation: ComputeOperation, inputs: readonly ComputeInputOption[]): boolean {
@@ -23,6 +23,7 @@ export function computeInputs(operation: ComputeOperation): string[] {
 export function layerVariableName(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): string {
   if (isDataLayer(layer)) return layer.variable;
   if (!isComputeLayer(layer) || visited.has(layer.id)) return '';
+  if (layer.compute.kind === 'area') return 'Cell area';
   const next = new Set(visited).add(layer.id);
   const name = (id: string) => {
     const input = layers.find(candidate => candidate.id === id);
@@ -56,7 +57,7 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
     visiting.add(id);
     if (isComputeLayer(layer)) {
       const operation = layer.compute;
-      if (!['mask', 'multiply', 'sum'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
+      if (!['mask', 'multiply', 'sum', 'area'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
       const inputs = computeInputs(operation).map(visit);
       if (inputs[0] !== 'raster' || (operation.kind === 'mask' && inputs[1] !== 'geometry') || (operation.kind === 'multiply' && inputs[1] !== 'raster')) {
         throw new Error(`Invalid inputs for ${operation.kind} layer ${id}`);

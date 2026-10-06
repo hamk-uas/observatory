@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { TriangleAlert, X } from '@lucide/vue';
+import { Pencil, TriangleAlert, X } from '@lucide/vue';
+import { BlurHalo } from '@observatory/blur-halo/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
@@ -26,19 +27,23 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: (href: string) => string; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
 const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (props.href ? [{ id: 'source', href: props.href, collectionHref: props.collectionHref }] : []));
 const legacyVariables = ref<string[]>([]);
 const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.variables ?? legacyVariables.value).map(variable => ({ id: variable, featureId: 'source', variable })));
+const editing = ref(!layers.value.length);
+const editButton = ref<HTMLElement | null>(null);
+const editable = computed(() => !props.editControls || editing.value);
+watch(() => layers.value.length, length => { if (!length) editing.value = true; });
 const hiddenLayers = ref<string[]>([]);
-watch(layers, value => { hiddenLayers.value = value.filter(layer => layer.hidden).map(layer => layer.id); }, { immediate: true });
+watch([layers, editable], ([value]) => { hiddenLayers.value = value.filter(layer => layer.hidden).map(layer => layer.id); }, { immediate: true });
 const customView = computed(() => layers.value.some(isComputeLayer));
 function updateHidden(ids: string[]) {
   hiddenLayers.value = ids;
-  updateLayers(layers.value.map(({ hidden: _hidden, ...layer }) => ids.includes(layer.id) ? { ...layer, hidden: true } : layer));
+  if (editable.value) publishLayers(layers.value.map(({ hidden: _hidden, ...layer }) => ids.includes(layer.id) ? { ...layer, hidden: true } : layer));
 }
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
 const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, geometries, geometryLoading } = viewer;
@@ -274,6 +279,7 @@ const rasterLegends = computed(() => {
   return [...groups.values()];
 });
 const overlays = computed<OverlayItem[]>(() => [
+  ...(props.editControls ? [{ id: 'edit-layers', label: labels.value.editLayers, region: 'top' as const, alignment: 'end' as const, fixed: true }] : []),
   ...(customView.value ? [{ id: 'custom-view', label: labels.value.customView.title, region: 'top' as const, alignment: 'start' as const, fixed: true, maxWidth: '28rem' }] : []),
   { id: 'layers', label: labels.value.layers, region: 'right', alignment: 'start', maxWidth: '24rem' },
   { id: 'time', label: labels.value.time, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
@@ -282,6 +288,10 @@ const overlays = computed<OverlayItem[]>(() => [
   ...charts.value.map(chart => ({ id: `series-${chart.id}`, label: chart.title, region: 'charts' as const, alignment: 'center' as const, kind: 'chart' as const, maxWidth: '64rem' })),
 ]);
 function updateLayers(next: ViewerLayer[]) {
+  if (!editable.value) return;
+  publishLayers(next);
+}
+function publishLayers(next: ViewerLayer[]) {
   emit('update:layers', next);
   if (props.layers === undefined) { legacyVariables.value = next.filter(isDataLayer).map(layer => layer.variable); emit('update:variables', legacyVariables.value); }
 }
@@ -291,7 +301,8 @@ function updateLayers(next: ViewerLayer[]) {
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
     <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
-    <template #layers><div class="layer-controls"><ViewerLayers :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" /></template>
     <template #map-overlay><div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
       <div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and metadata warnings">
@@ -309,7 +320,7 @@ function updateLayers(next: ViewerLayer[]) {
         </div>
       </MapSelector>
     </template>
-    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" @scale="colorMaximum[legend.id] = $event" @minimum="colorMinimum[legend.id] = $event" /></template>
+    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :editable="editable" :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" @scale="editable && (colorMaximum[legend.id] = $event)" @minimum="editable && (colorMinimum[legend.id] = $event)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
     <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
   </MapOverlayLayout>
@@ -317,6 +328,8 @@ function updateLayers(next: ViewerLayer[]) {
 
 <style scoped>
 .observatory-viewer:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; }
+.edit-control { position: relative; }
+.edit-layers[aria-pressed="true"] { color: var(--control-active); outline: 2px solid currentColor; outline-offset: -2px; }
 .observatory-viewer :deep(.overlay-middle > .overlay-region:has(.viewer-layers)) { max-width: min(65%, 24rem); }
 .time-control { min-width: 0; width: 100%; }
 .time-control.is-expanded :deep(.selector-toggle) { position: absolute; top: 0; left: 0; min-height: 26px; z-index: 5; }

@@ -75,6 +75,10 @@ it('draws a geometry-only view in layer color, listed with its title and hidden 
     expect(row.attributes('aria-label')).toBe('Region');
     expect(row.findAll('.lucide-pentagon')).toHaveLength(1);
     expect(row.find('.layer-variable').exists()).toBe(false);
+    await wrapper.setProps({ layers: [{ id: 'g', geometry: 'builtin(test_viewer)', hideFootprint: true }] });
+    expect(viewer.mapRecords.value).toHaveLength(2);
+    expect(viewer.mapRecords.value.every(record => record.hideFootprint)).toBe(true);
+    expect(viewer.geometries.value['builtin(test_viewer)']?.features).toHaveLength(2);
     await row.get('input[type="checkbox"]').setValue(false);
     expect(viewer.mapRecords.value).toEqual([]);
     expect(wrapper.find('[data-layer-id="g"]').exists()).toBe(true);

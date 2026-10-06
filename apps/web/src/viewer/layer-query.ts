@@ -21,13 +21,13 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
-    const computation = /^(mask|multiply|sum)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
+    const computation = /^(mask|multiply|sum|area)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
     if (computation) {
       const [, kind, arguments_, name] = computation;
       const inputs = arguments_!.split(',');
-      if (inputs.length !== (kind === 'sum' ? 1 : 2) || !inputs.every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
+      if (inputs.length !== (kind === 'sum' || kind === 'area' ? 1 : 2) || !inputs.every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
       const compute: ComputeOperation = kind === 'mask' ? { kind, input: inputs[0]!, geometry: inputs[1]! }
-        : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! } : { kind: 'sum', input: inputs[0]! };
+        : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! } : { kind: kind === 'area' ? 'area' : 'sum', input: inputs[0]! };
       layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
       continue;
     }
@@ -49,12 +49,14 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   for (const layer of layers.filter(isDataLayer)) {
     if (!features.some(feature => feature.id === layer.featureId)) throw new Error(`Layer ${layer.id} must reference a feature.`);
   }
-  if (query.hidden !== undefined) {
-    if (typeof query.hidden !== 'string' || !query.hidden) throw new Error('Invalid hidden layer list.');
-    for (const id of query.hidden.split(',')) {
+  for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint']] as const) {
+    const value = query[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value) throw new Error(`Invalid ${key} layer list.`);
+    for (const id of value.split(',')) {
       const layer = layers.find(layer => layer.id === id);
-      if (!layer) throw new Error(`Unknown hidden layer: ${id}`);
-      layer.hidden = true;
+      if (!layer) throw new Error(`Unknown ${key} layer: ${id}`);
+      layer[property] = true;
     }
   }
   if (query.units !== undefined) {
@@ -87,8 +89,10 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
       query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
     } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
   }
-  const hidden = value.layers.filter(layer => layer.hidden).map(layer => layer.id);
-  if (hidden.length) query.hidden = hidden.join(',');
+  for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint']] as const) {
+    const ids = value.layers.filter(layer => layer[property]).map(layer => layer.id);
+    if (ids.length) query[key] = ids.join(',');
+  }
   const units = Object.fromEntries(value.layers.filter(isComputeLayer).filter(layer => layer.unit !== undefined).map(layer => [layer.id, layer.unit]));
   if (Object.keys(units).length) query.units = JSON.stringify(units);
   parseLayerQuery(query);

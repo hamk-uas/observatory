@@ -11,8 +11,8 @@ import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 
-const props = withDefaults(defineProps<{ layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels });
+const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels });
 const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
@@ -27,12 +27,13 @@ function showInfo(row: LayerRow, event: MouseEvent) {
   infoButton = event.currentTarget as HTMLButtonElement;
   inspecting.value = inspecting.value === row.id ? undefined : row.id;
 }
-function saveInfo(layers: ViewerLayer[]) { emit('update:layers', layers); closeInfo(); }
+function saveInfo(layers: ViewerLayer[]) { if (props.editable) emit('update:layers', layers); closeInfo(); }
 function closeAdd() {
   adding.value = false;
   addButton.value?.focus();
 }
 function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
+  if (!props.editable) return;
   const used = new Set(props.layers.map(existing => existing.id));
   let index = 1;
   while (used.has(`layer-${index}`)) index++;
@@ -50,7 +51,12 @@ function openCatalog(event: MouseEvent) {
 }
 const moving = ref<string>();
 const target = ref<string>();
-const rows = computed(() => groupLayerRows(props.layers, new Set(props.rasters)));
+const excluded = ref(new Set(props.hidden));
+const rows = computed(() => groupLayerRows(props.editable ? props.layers : props.layers.filter(layer => layer.keepListed || !excluded.value.has(layer.id)), new Set(props.rasters)));
+watch(() => props.editable, editable => {
+  if (!editable) excluded.value = new Set(props.hidden);
+  adding.value = false; inspecting.value = undefined; finish(true);
+});
 const infoRow = computed(() => rows.value.find(row => row.id === inspecting.value));
 watch(infoRow, row => { if (!row) inspecting.value = undefined; });
 const targetAfter = computed(() => moving.value !== undefined && target.value !== undefined
@@ -75,7 +81,7 @@ const iconClass = (row: LayerRow) => row.geometry ? 'layer-icon-geometry' : row.
 const shown = (row: LayerRow) => row.layers.filter(layer => !props.hidden.includes(layer.id));
 let origin: { pointer: number; x: number; y: number; element: HTMLElement } | undefined;
 function start(row: LayerRow, event: PointerEvent) {
-  if (event.button !== 0 || (event.target as Element).closest('button, input')) return;
+  if (!props.editable || event.button !== 0 || (event.target as Element).closest('button, input')) return;
   moving.value = row.id;
   target.value = row.id;
   origin = { pointer: event.pointerId, x: event.clientX, y: event.clientY, element: event.currentTarget as HTMLElement };
@@ -88,10 +94,11 @@ function track(event: PointerEvent) {
   if (row && origin.element.parentElement?.contains(row)) target.value = row.dataset.layerId;
 }
 function finish(cancel = false) {
-  if (!cancel && moving.value && target.value && moving.value !== target.value) emit('update:layers', reorderLayerRows(rows.value, moving.value, target.value));
+  if (props.editable && !cancel && moving.value && target.value && moving.value !== target.value) emit('update:layers', reorderLayerRows(rows.value, moving.value, target.value));
   moving.value = undefined; target.value = undefined; origin = undefined;
 }
 function key(row: LayerRow, event: KeyboardEvent) {
+  if (!props.editable || event.target !== event.currentTarget) return;
   if (event.key === 'Escape') { finish(true); return; }
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   event.preventDefault();
@@ -104,19 +111,19 @@ function toggle(row: LayerRow, visible: boolean) {
   emit('update:hidden', visible ? props.hidden.filter(id => !ids.includes(id)) : [...props.hidden, ...ids.filter(id => !props.hidden.includes(id))]);
 }
 function remove(row: LayerRow) {
-  if (hasDependents(row)) return;
+  if (!props.editable || hasDependents(row)) return;
   const ids = row.layers.map(layer => layer.id);
   emit('update:layers', props.layers.filter(layer => !ids.includes(layer.id)));
 }
 </script>
 
 <template>
-  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!infoRow }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
-    <template v-if="addLabels && expanded" #actions>
+  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!infoRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
+    <template v-if="editable && addLabels && expanded" #actions>
       <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding" :title="addLabels.open" @click="inspecting = undefined; expanded = true; adding ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
     </template>
     <ol v-if="rows.length">
-      <li v-for="row in rows" :key="row.id" :data-layer-id="row.id" data-overlay-drag-ignore tabindex="0" :aria-label="rowLabel(row)"
+      <li v-for="row in rows" :key="row.id" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
         :class="{ 'is-dragging': moving === row.id, 'is-target': moving && target === row.id && moving !== row.id, 'is-target-after': target === row.id && targetAfter }"
         @pointerdown.stop="start(row, $event)" @pointermove.stop="track" @pointerup.stop="finish()" @pointercancel.stop="finish(true)" @keydown.stop="key(row, $event)">
         <input class="layer-visibility" type="checkbox" :checked="shown(row).length === row.layers.length" :indeterminate="shown(row).length > 0 && shown(row).length < row.layers.length" :aria-label="rowLabel(row)" :title="`${shown(row).length ? 'Hide' : 'Show'} ${names(row)}`" @change="toggle(row, ($event.target as HTMLInputElement).checked)" />
@@ -130,13 +137,13 @@ function remove(row: LayerRow) {
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
         <button class="control-button layer-info" type="button" aria-haspopup="dialog" :aria-expanded="inspecting === row.id" :title="`${infoLabels.open}: ${names(row)}`" :aria-label="`${infoLabels.open}: ${names(row)}`" @click="showInfo(row, $event)"><Info :size="16" aria-hidden="true" /></button>
-        <button class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
+        <button v-if="editable" class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
       </li>
     </ol>
-    <template v-if="addLabels">
+    <template v-if="editable && addLabels">
       <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @close="closeAdd" @open-catalog="openCatalog" />
     </template>
-    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" @close="closeInfo" @save="saveInfo" />
+    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" @close="closeInfo" @save="saveInfo" />
   </MapSelector>
 </template>
 <style scoped>
@@ -150,6 +157,7 @@ function remove(row: LayerRow) {
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }
 ol { margin: 0; padding: 0; list-style: none; max-height: min(24rem, 50svh); overflow: auto; }
 li { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; user-select: none; }
+.is-readonly li { cursor: auto; touch-action: auto; user-select: text; }
 li:focus-visible { outline-offset: -2px; }
 .is-dragging { opacity: 0.5; cursor: grabbing; }
 .is-target { box-shadow: inset 0 2px var(--control-active); }

@@ -25,7 +25,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; hideFootprint?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -35,8 +35,8 @@ function visibleGeometries(record: unknown, inherited?: unknown) {
   return props.interactive && isGlobalSpatialRecord(record) ? [] : spatialGeometries(record, inherited);
 }
 const shapes = computed(() => [
-  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined })),
-  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order }))),
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false })),
+  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint }))),
 ]);
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
@@ -243,7 +243,7 @@ function update() {
   if (dirty) {
     ensureVectorSlots((props.rasters?.length ?? 0) + 1);
     vectorSources.forEach(source => source.clear());
-    shapes.value.forEach((shape, layerOrder) => vectorSources[Math.min(vectorSlot(shape.order), vectorSources.length - 1)]!.addFeature(new Feature({
+    shapes.value.filter(shape => !shape.hideFootprint).forEach((shape, layerOrder) => vectorSources[Math.min(vectorSlot(shape.order), vectorSources.length - 1)]!.addFeature(new Feature({
       geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
       nodeKey: shape.key,
       collection: shape.collection,

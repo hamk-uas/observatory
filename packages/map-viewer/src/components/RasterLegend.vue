@@ -5,7 +5,7 @@ import { BlurHalo } from '@observatory/blur-halo/vue';
 import { rasterColor, rasterColors, sequentialRasterColor, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
-const props = defineProps<{ raster: RasterDisplay; locale: string; layerColors?: readonly string[] }>();
+const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDisplay; locale: string; layerColors?: readonly string[] }>(), { editable: true });
 const legend = ref<HTMLElement | null>(null);
 const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number] }>();
 const sequential = computed(() => props.raster.minimum !== undefined);
@@ -13,6 +13,7 @@ const minimum = computed(() => props.raster.minimum ?? -props.raster.maximum);
 const gradient = computed(() => `linear-gradient(to top, ${Array.from({ length: 17 }, (_, index) => `rgb(${(sequential.value ? sequentialRasterColor(index / 16) : rasterColor(index / 8 - 1)).join(' ')})`).join(', ')})`);
 const format = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 3 }));
 function change(event: Event, lower = false) {
+  if (!props.editable) return;
   const input = event.target as HTMLInputElement;
   const value = Number(input.value);
   const valid = Number.isFinite(value) && (lower ? value < props.raster.maximum : sequential.value ? value > minimum.value : value > 0);
@@ -31,7 +32,7 @@ function change(event: Event, lower = false) {
   <div ref="legend" class="raster-legend map-control"><BlurHalo :source="legend" />
     <div class="legend-caption"><span class="legend-variable"><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></div>
     <div class="legend-scale"><div class="legend-bar" :style="{ background: gradient }" /><div class="legend-cap above" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(1) : rasterColors.clipAbove).join(' ')})` }" /><div class="legend-cap below" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(0) : rasterColors.clipBelow).join(' ')})` }" />
-      <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? 'Maximum value' : 'Maximum absolute value'" :title="sequential ? 'Maximum value' : 'Maximum absolute value'" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" aria-label="Minimum value" title="Minimum value" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
+      <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? 'Maximum value' : 'Maximum absolute value'" :title="sequential ? 'Maximum value' : 'Maximum absolute value'" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" aria-label="Minimum value" title="Minimum value" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
     </div>
   </div>
 </template>

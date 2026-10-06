@@ -54,6 +54,28 @@ it('traces all originals through nested/shared graph nodes without combining lic
   expect(layerRights(['s', 'p', 'm', 'a'], layers, details).map(source => source.id)).toEqual(['one', 'geometry', 'two']);
 });
 
+it('describes area semantics and provenance in view mode and supports changing its grid source', async () => {
+  const area: ViewerLayer = { id: 'c', name: 'Cell area', compute: { kind: 'area', input: 'm' } };
+  const wrapper = mount(LayerInfoPanel, { props: {
+    row: { id: 'c', raster: true, geometry: false, layers: [area] }, title: 'Cell area', layers: [...layers, area], inputs, details,
+    labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer, editable: false,
+  } });
+  try {
+    expect(wrapper.get('.expression').text()).toBe('area(mask(Flux, Region))');
+    expect(wrapper.text()).toContain(defaultViewerLabels.addLayer.areaHint);
+    expect(wrapper.findAll('.source-rights')).toHaveLength(2);
+    expect(wrapper.find('form').exists()).toBe(false);
+    await wrapper.setProps({ editable: true });
+    expect(wrapper.findAll('[role="combobox"]')).toHaveLength(1);
+    await wrapper.get('[role="combobox"]').trigger('click');
+    await wrapper.get('[role="option"][data-value="b"]').trigger('click');
+    expect(wrapper.findAll('.source-rights')).toHaveLength(1);
+    await wrapper.get('form').trigger('submit');
+    const saved = wrapper.emitted('save')![0]![0] as ViewerLayer[];
+    expect(saved.at(-1)).toMatchObject({ id: 'c', compute: { kind: 'area', input: 'b' } });
+  } finally { wrapper.unmount(); }
+});
+
 it('opens source information in a floating panel, shows catalog links and closes only the panel on Escape', async () => {
   setup();
   const wrapper = mount(ViewerLayers, { attachTo: document.body, props: {
@@ -105,10 +127,36 @@ it('shows the complete computation, previews original rights on input edits, and
     expect(wrapper.get('[role="alert"]').text()).toContain('Unsupported unit');
     expect(wrapper.get('.save-computation').attributes('disabled')).toBeDefined();
     await wrapper.get('.unit-override input').setValue('kg / m2');
+    await wrapper.get('.keep-listed input').setValue(true);
+    await wrapper.get('.hide-footprint input').setValue(true);
     await wrapper.get('form').trigger('submit');
     const saved = wrapper.emitted('save')![0]![0] as ViewerLayer[];
-    expect(saved.at(-1)).toEqual({ id: 's', name: 'Total', unit: 'kg / m2', compute: { kind: 'multiply', left: 'b', right: 'a' } });
+    expect(saved.at(-1)).toEqual({ id: 's', name: 'Total', unit: 'kg / m2', keepListed: true, hideFootprint: true, compute: { kind: 'multiply', left: 'b', right: 'a' } });
     expect(layers.at(-1)).toEqual({ id: 's', name: 'Total', compute: { kind: 'sum', input: 'p' } });
+  } finally { wrapper.unmount(); }
+});
+
+it.each([
+  { id: 'a', raster: true, geometry: false, layers: [layers[0]!] },
+  { id: 'g', raster: false, geometry: true, layers: [layers[2]!] },
+  { id: 'a', raster: false, geometry: false, layers: [layers[0]!, layers[1]!] },
+])('edits listing preferences for each layer in row $id without affecting visibility', async row => {
+  const wrapper = mount(LayerInfoPanel, { props: { row, title: 'Source', layers, inputs, details,
+    labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer } });
+  try {
+    expect(wrapper.findAll('.keep-listed input')).toHaveLength(row.layers.length);
+    expect(wrapper.findAll('.hide-footprint input')).toHaveLength(row.layers.length);
+    await wrapper.get('.keep-listed input').setValue(true);
+    await wrapper.get('.hide-footprint input').setValue(true);
+    expect(wrapper.emitted('save')).toBeUndefined();
+    await wrapper.get('form').trigger('submit');
+    const saved = wrapper.emitted<[ViewerLayer[]]>('save')![0]![0];
+    expect(saved).toEqual(layers.map(layer => layer.id === row.id ? { ...layer, keepListed: true, hideFootprint: true } : layer));
+    await wrapper.setProps({ layers: saved, row: { ...row, layers: saved.filter(layer => row.layers.some(value => value.id === layer.id)) } });
+    await wrapper.get('.keep-listed input').setValue(false);
+    await wrapper.get('.hide-footprint input').setValue(false);
+    await wrapper.get('form').trigger('submit');
+    expect(wrapper.emitted<[ViewerLayer[]]>('save')!.at(-1)![0]).toEqual(layers);
   } finally { wrapper.unmount(); }
 });
 
@@ -122,17 +170,18 @@ it('keeps the custom-view title for hidden computations, and restores and emits 
   const wrapper = mount(MapDataViewer, { props: { features: [], layers: definitions }, global: { stubs: { CatalogMap: true } } });
   try {
     await flushPromises();
-    expect(wrapper.get('.overlay-top [data-overlay-id="custom-view"] .custom-view strong').text()).toBe('Custom view with user-derived data');
+    expect(wrapper.get('.overlay-top [data-overlay-id="custom-view"] .custom-view strong').text()).toBe('Custom view with user-defined computation');
     expect(wrapper.find('[data-overlay-id="custom-view"] .overlay-grip').exists()).toBe(false);
     expect(wrapper.find('.custom-view .remove-layer').exists()).toBe(false);
     await wrapper.get('.custom-view button').trigger('click');
     expect(wrapper.get('.custom-view-disclaimer').text()).toContain('not endorsed');
     expect(wrapper.get('.custom-view-disclaimer').classes()).toContain('map-control-surface');
     expect(wrapper.get('.custom-view-disclaimer').element.parentElement?.closest('.map-control-surface')).toBeNull();
-    expect(wrapper.get('.custom-view-heading').classes()).toContain('map-control-surface');
+    expect(wrapper.get('.custom-view-heading').classes()).not.toContain('map-control-surface');
+    expect(wrapper.get('.custom-view').classes()).toContain('map-control');
     await wrapper.get('.custom-view').trigger('keydown', { key: 'Escape' });
     expect(wrapper.find('.custom-view-disclaimer').exists()).toBe(false);
-    expect(wrapper.get('.custom-view strong').text()).toBe('Custom view with user-derived data');
+    expect(wrapper.get('.custom-view strong').text()).toBe('Custom view with user-defined computation');
     expect((wrapper.get('[data-layer-id="s"] input').element as HTMLInputElement).checked).toBe(false);
     await wrapper.get('[data-layer-id="s"] input').setValue(true);
     expect(wrapper.emitted('update:layers')?.[0]?.[0]).toEqual(definitions.map(layer => layer.id === 's' ? { id: 's', compute: { kind: 'sum', input: 'a' } } : layer));

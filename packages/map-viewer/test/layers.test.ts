@@ -16,6 +16,31 @@ const layer = (id: string, featureId: string, standardName?: string, unit = 'mol
   id, featureId, variable: 'flux', definition: { name: 'flux', metadata: { 'cf:standard_name': standardName, unit } }, sourceTitle: featureId, source: featureId, order: 0,
 });
 
+it('retains a shared tabular footprint while any visible variable still requests it', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const feature = new DataFeature(new STACFeature({ id: 'station', sourceHref: 'https://example.org/footprint.json',
+    geometry: { type: 'Point', coordinates: [25, 60] }, properties: {},
+    assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({ key: 'data', document: { header: ['time', 'flux', 'area'], rows: [] },
+    loadDocument: vi.fn(), variables: [{ name: 'flux' }, { name: 'area' }],
+    sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 3600000 }, warnings: [] });
+  const definitions = [{ id: 'b', featureId: 'a', variable: 'flux', hideFootprint: true }, { id: 'c', featureId: 'a', variable: 'area' }];
+  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: definitions, source }, global: { stubs: { CatalogMap: true } } });
+  try {
+    const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
+    await vi.waitFor(() => expect(viewer.mapRecords.value).toHaveLength(1));
+    expect(viewer.mapRecords.value[0]!.hideFootprint).toBeFalsy();
+    await wrapper.setProps({ layers: definitions.map(layer => ({ ...layer, hideFootprint: true })) });
+    expect(viewer.mapRecords.value[0]!.hideFootprint).toBe(true);
+    await wrapper.setProps({ layers: definitions.map(layer => layer.id === 'c' ? { ...layer, hidden: true } : layer) });
+    expect(viewer.mapRecords.value[0]!.hideFootprint).toBe(true);
+    await wrapper.setProps({ layers: definitions });
+    expect(viewer.mapRecords.value[0]!.hideFootprint).toBeFalsy();
+  } finally { wrapper.unmount(); vi.restoreAllMocks(); }
+});
+
 it('groups explicit CF definitions across features in layer order, retaining different units', () => {
   const layers = [layer('b', 'a', 'carbon_flux'), layer('d', 'c', 'temperature'), layer('e', 'c', 'carbon_flux', 'mmol')];
   expect(groupLayerCharts(layers).map(chart => chart.layers.map(layer => layer.id))).toEqual([['b', 'e'], ['d']]);

@@ -4,6 +4,14 @@ import { createDataWorkspace } from '../src/viewer/data-workspace';
 import { createWorkspaceTabs } from '../src/viewer/workspace-tabs';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
 
+it('preserves saved visibility and listing preferences when catalog variables are added', () => {
+  const workspace = createDataWorkspace();
+  workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b' };
+  workspace.add(['observations', 'first'], ['CO2']);
+  expect(workspace.viewer.value).toEqual({ a: 'observations.first', c: 'a.CO2', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b' });
+  expect(workspace.selection.value.layers.find(layer => layer.id === 'b')).toMatchObject({ hidden: true, keepListed: true });
+});
+
 it('adds multiple features with stable aliases and deduplicates repeated additions', () => {
   const workspace = createDataWorkspace();
   workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', debug: 'true' };

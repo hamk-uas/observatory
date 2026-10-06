@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import MapDataViewer from '../src/MapDataViewer.vue';
+import ViewerLayers from '../src/components/ViewerLayers.vue';
+import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
+import { defaultViewerLabels } from '../src/labels';
+import { registerBuiltinGeometry } from '../src/viewer/geometry';
+import type { ViewerLayer } from '../src/viewer/layers';
+
+const layers: ViewerLayer[] = [
+  { id: 'a', featureId: 'f', variable: 'flux', hidden: true },
+  { id: 'b', featureId: 'f', variable: 'area' },
+  { id: 'g', geometry: 'builtin(edit_mode_test)', hidden: true },
+  { id: 's', name: 'Total', compute: { kind: 'sum', input: 'a' }, unit: 'mol' },
+];
+const global = { stubs: { CatalogMap: true } };
+
+function media(desktop: boolean) {
+  vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} }));
+}
+beforeEach(() => {
+  media(true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  registerBuiltinGeometry('edit_mode_test', { load: () => ({ type: 'Polygon', coordinates: [
+    [[24, 60], [25, 60], [25, 61], [24, 60]],
+  ] }) });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it('opens shared views read-only with a fixed top-right pen, retaining hidden computation inputs', async () => {
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true }, global });
+  try {
+    await flushPromises();
+    expect(wrapper.get('.overlay-top .align-end [data-overlay-id="edit-layers"] .edit-layers').attributes('aria-pressed')).toBe('false');
+    expect(wrapper.find('[data-overlay-id="edit-layers"] .overlay-grip').exists()).toBe(false);
+    expect(wrapper.get('.edit-control').classes()).toContain('map-control');
+    expect(wrapper.get('.edit-layers').classes()).not.toContain('map-control-surface');
+    expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('[data-layer-id="a"]').exists()).toBe(false);
+    expect(wrapper.find('[data-layer-id="g"]').exists()).toBe(false);
+    expect(wrapper.findAll('.layer-variable').map(line => line.text())).toEqual(['area', 'flux']);
+    expect(wrapper.findAll('.add-layer, .remove-layer')).toHaveLength(0);
+    expect(wrapper.findAll('.layer-visibility')).toHaveLength(2);
+    expect(wrapper.getComponent(ViewerLayers).props('layers')).toEqual(layers);
+    await wrapper.get('[data-layer-id="s"]').trigger('keydown', { key: 'ArrowUp' });
+    await wrapper.get('[data-layer-id="s"] .layer-info').trigger('click');
+    const panel = wrapper.getComponent(LayerInfoPanel);
+    expect(panel.get('.expression').text()).toContain('sum(flux)');
+    expect(panel.text()).toContain('mol');
+    expect(panel.findAll('form, input, select, .save-computation')).toHaveLength(0);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    await wrapper.get('[data-layer-id="b"] .layer-visibility').setValue(false);
+    expect(wrapper.getComponent(ViewerLayers).props('hidden')).toEqual(['a', 'g', 'b']);
+    expect(wrapper.findAll('.layer-variable').map(line => line.text())).toEqual(['area', 'flux']);
+    await wrapper.get('[data-layer-id="b"] .layer-visibility').setValue(true);
+    expect(wrapper.getComponent(ViewerLayers).props('hidden')).toEqual(['a', 'g']);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});
+
+it('toggles editing without changing layer visibility or emitting URL updates, and discards open drafts', async () => {
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true }, global });
+  try {
+    await flushPromises();
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('[data-layer-id="g"]').exists()).toBe(true);
+    expect(wrapper.getComponent(ViewerLayers).props('hidden')).toEqual(['a', 'g']);
+    expect(wrapper.find('.layer-variable.is-hidden').text()).toBe('flux');
+    expect(wrapper.find('.add-layer').exists()).toBe(true);
+    expect(wrapper.findAll('.remove-layer').length).toBeGreaterThan(0);
+    await wrapper.get('[data-layer-id="s"] .layer-info').trigger('click');
+    await wrapper.get('.layer-info-panel .name input').setValue('Unsaved name');
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.find('.layer-info-panel').exists()).toBe(false);
+    await wrapper.get('[data-layer-id="s"] .layer-info').trigger('click');
+    expect(wrapper.get('.layer-info-panel').text()).not.toContain('Unsaved name');
+    expect(wrapper.find('.save-computation').exists()).toBe(false);
+    await wrapper.get('.edit-layers').trigger('click');
+    await wrapper.get('.add-layer').trigger('click');
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(true);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+  } finally { wrapper.unmount(); }
+  const reopened = mount(MapDataViewer, { props: { features: [], layers, editControls: true }, global });
+  try { await flushPromises(); expect(reopened.get('.edit-layers').attributes('aria-pressed')).toBe('false'); }
+  finally { reopened.unmount(); }
+});
+
+it('starts empty mobile views expanded and editable, keeping editing enabled as layers arrive', async () => {
+  media(false);
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: [], editControls: true }, global });
+  try {
+    await flushPromises();
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('.add-layer').exists()).toBe(true);
+    await wrapper.setProps({ layers });
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('true');
+    await wrapper.get('.edit-layers').trigger('click');
+    await wrapper.setProps({ layers: [] });
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('true');
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps viewing visibility temporary, restores saved visibility on editing, and saves only edit-mode changes', async () => {
+  const definitions: ViewerLayer[] = [
+    { id: 'a', geometry: 'builtin(edit_mode_test)' },
+    { id: 'b', geometry: 'builtin(edit_mode_test)', hidden: true },
+  ];
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: definitions, editControls: true }, global });
+  const visibility = (id: string) => wrapper.get(`[data-layer-id="${id}"] .layer-visibility`);
+  const applyVisibility = async (id: string, visible: boolean) => {
+    await visibility(id).setValue(visible);
+    const next = wrapper.emitted<[ViewerLayer[]]>('update:layers')!.at(-1)![0];
+    await wrapper.setProps({ layers: next });
+    return next;
+  };
+  try {
+    await flushPromises();
+    expect(wrapper.find('[data-layer-id="b"]').exists()).toBe(false);
+    await visibility('a').setValue(false);
+    expect(visibility('a').element).toHaveProperty('checked', false);
+    expect(wrapper.getComponent(ViewerLayers).props('hidden')).toEqual(['b', 'a']);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(visibility('a').element).toHaveProperty('checked', true);
+    expect(visibility('b').element).toHaveProperty('checked', false);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    await applyVisibility('a', false);
+    await applyVisibility('b', true);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.find('[data-layer-id="a"]').exists()).toBe(false);
+    expect(visibility('b').element).toHaveProperty('checked', true);
+    const savedCount = wrapper.emitted('update:layers')!.length;
+    await visibility('b').setValue(false);
+    expect(visibility('b').element).toHaveProperty('checked', false);
+    expect(wrapper.find('.add-layer, .remove-layer').exists()).toBe(false);
+    expect(wrapper.emitted('update:layers')).toHaveLength(savedCount);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.findAll('.layer-visibility')).toHaveLength(2);
+    expect(visibility('b').element).toHaveProperty('checked', true);
+    await applyVisibility('b', false);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.findAll('.layer-visibility')).toHaveLength(0);
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('false');
+    expect(wrapper.getComponent(ViewerLayers).props('layers')).toHaveLength(2);
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps opted-in hidden geometry, data and computed layers listed without making them visible', async () => {
+  const definitions: ViewerLayer[] = [
+    { id: 'a', featureId: 'f', variable: 'flux', hidden: true, keepListed: true },
+    { id: 'g', geometry: 'builtin(edit_mode_test)', hidden: true, keepListed: true },
+    { id: 's', compute: { kind: 'sum', input: 'a' }, hidden: true, keepListed: true },
+    { id: 'excluded', geometry: 'builtin(edit_mode_test)', hidden: true },
+  ];
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: definitions, editControls: true }, global });
+  try {
+    await flushPromises();
+    expect(wrapper.findAll('li[data-layer-id]').map(row => row.attributes('data-layer-id'))).toEqual(['a', 'g', 's']);
+    expect(wrapper.findAll('.layer-visibility').every(input => !(input.element as HTMLInputElement).checked)).toBe(true);
+    await wrapper.get('[data-layer-id="g"] .layer-visibility').setValue(true);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    await wrapper.get('[data-layer-id="g"] .layer-info').trigger('click');
+    expect(wrapper.get('.layer-info-panel .keep-listed').text()).toBe(defaultViewerLabels.layerInfo.keepListed);
+    expect(wrapper.find('.layer-info-panel form').exists()).toBe(false);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.findAll('.layer-visibility')).toHaveLength(4);
+    expect(wrapper.get('[data-layer-id="g"] .layer-visibility').element).toHaveProperty('checked', false);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(wrapper.findAll('.layer-visibility')).toHaveLength(3);
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps a populated mobile layer list collapsed and preserves embedded viewer editing', async () => {
+  media(false);
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true }, global });
+  try {
+    await flushPromises();
+    expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('false');
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('false');
+  } finally { wrapper.unmount(); }
+  const embedded = mount(MapDataViewer, { props: { features: [], layers }, global });
+  try {
+    await flushPromises();
+    expect(embedded.find('.edit-layers').exists()).toBe(false);
+    expect(embedded.getComponent(ViewerLayers).props('editable')).toBe(true);
+  } finally { embedded.unmount(); }
+});
+
+it('shows hidden source rights in read-only computed information without edit controls', async () => {
+  const wrapper = mount(ViewerLayers, { props: { layers, hidden: ['a', 'g'], editable: false,
+    sources: [], label: 'Layers', removeLabel: 'Remove', addLabels: defaultViewerLabels.addLayer,
+    details: { a: [{ id: 'original', title: 'Original flux', catalogHref: 'https://example.org/catalog',
+      fields: [{ key: 'license', text: 'CC-BY-4.0' }] }] } } });
+  try {
+    await wrapper.get('[data-layer-id="s"] .layer-info').trigger('click');
+    const panel = wrapper.get('.layer-info-panel');
+    expect(panel.text()).toContain('CC-BY-4.0');
+    expect(panel.get('a').attributes('href')).toBe('https://example.org/catalog');
+    expect(panel.find('.save-computation').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});

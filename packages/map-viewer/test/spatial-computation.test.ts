@@ -18,6 +18,7 @@ import { createDataArray, multiplyArrays, sumSpatial } from '@observatory/data/n
 import { mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import RasterLegend from '../src/components/RasterLegend.vue';
+import { geographicCellArea } from '../src/viewer/raster-cell-area';
 
 function fixture(chunks = [2, 2, 2], values = Array.from({ length: 36 }, (_, i) => i + 1)) {
   const timeAxis = createTimeAxis([10, 20, 30], { bounds: { start: Float64Array.from([5, 15, 25]), end: Float64Array.from([15, 25, 35]) } });
@@ -66,6 +67,90 @@ async function collect(graph: SpatialComputation, range: readonly [number, numbe
   for await (const part of graph.series('s', range, signal)) parts.push(part);
   return parts;
 }
+
+it('generates masked cell areas lazily, ignores source nodata, and retains dates, shapes and units', async () => {
+  const data = fixture([2, 2, 2], Array(36).fill(NaN));
+  data.frame.timeAxis = { ...data.frame.timeAxis!, nominalValues: Float64Array.from([5, 15, 25]) };
+  runtime(data).dispose();
+  const definitions: ViewerLayer[] = [...layers.filter(layer => layer.id !== 's'),
+    { id: 'area', compute: { kind: 'area', input: 'm' } },
+    { id: 's', compute: { kind: 'sum', input: 'area' } },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([
+    ['a', { source: data.source, variable: 'data::v', sourceTitle: 'Raster' }],
+    ['b', { source: data.source, variable: 'data::v', sourceTitle: 'Raster' }],
+  ]));
+  try {
+    const frame = await graph.frame('area', 10);
+    expect(frame.variable.attrs).toMatchObject({ units: 'm^2', standard_name: 'cell_area', long_name: 'Cell area', 'viewer:color-scale': 'sequential' });
+    expect(frame.variable.attrs.scale_factor).toBeUndefined();
+    expect(frame.variable.shape).toEqual(data.frame.variable.shape);
+    expect(frame.timeAxis).toEqual(data.frame.timeAxis);
+    expect(frame.sourceAssetHref).toBe(data.frame.asset.href);
+    expect(frame.footprint).toEqual([23.5, 59.5, 26.5, 62.5]);
+    const chunk = await frame.client.chunk(frame.asset.href, 'area', [0, 0, 0]);
+    const first = geographicCellArea(23.5, 59.5, 24.5, 60.5), second = geographicCellArea(23.5, 60.5, 24.5, 61.5);
+    expect([...chunk.values]).toEqual([first, first, second, NaN, first, first, second, NaN]);
+    expect(await frame.client.chunk(frame.asset.href, 'area', [0, 0, 0])).toBe(chunk);
+    const edge = await frame.client.chunk(frame.asset.href, 'area', [1, 1, 1]);
+    expect(edge.origin).toEqual([2, 2, 2]);
+    expect(edge.shape).toEqual([1, 1, 2]);
+    expect([...edge.values]).toEqual([geographicCellArea(25.5, 61.5, 26.5, 62.5), NaN]);
+    const total = 3 * first + 2 * second + 3 * geographicCellArea(23.5, 61.5, 24.5, 62.5);
+    const parts = await collect(graph);
+    for (const value of parts.flatMap(part => [...part.values])) expect(value / total).toBeCloseTo(1, 14);
+    expect(parts.flatMap(part => [...part.axis.nominalValues!])).toEqual([5, 15, 25]);
+    expect(parts.every(part => part.attrs.units === 'm^2')).toBe(true);
+    expect(data.client.chunk).not.toHaveBeenCalled();
+    await expect(frame.client.chunk(frame.asset.href, 'area', [0, 9, 0])).rejects.toThrow('invalid chunk');
+    graph.dispose();
+    expect(() => frame.client.chunk(frame.asset.href, 'area', [0, 0, 0])).toThrow();
+  } finally { graph.dispose(); }
+});
+
+it('multiplies flux by area with unit cancellation and reduces the result using native time chunks', async () => {
+  const data = fixture();
+  data.frame.variable.attrs.units = 'mol m-2';
+  const definitions: ViewerLayer[] = [
+    { id: 'a', featureId: 'f', variable: 'data::v' },
+    { id: 'c', compute: { kind: 'area', input: 'a' } },
+    { id: 'p', compute: { kind: 'multiply', left: 'a', right: 'c' } },
+    { id: 's', compute: { kind: 'sum', input: 'p' } },
+    { id: 'u', compute: { kind: 'area', input: 'a' }, unit: 'km2' },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    const frame = await graph.frame('p', 10);
+    expect(frame.variable.attrs.units).toBe('mol');
+    expect(frame.variable.attrs['viewer:color-range']).toBeUndefined();
+    const parts = await collect(graph);
+    const expected = [0, 1, 2].map(time => data.values.slice(time * 12, (time + 1) * 12).reduce((sum, value, index) =>
+      sum + value * geographicCellArea(23.5, 59.5 + Math.floor(index / 4), 24.5, 60.5 + Math.floor(index / 4)), 0));
+    parts.flatMap(part => [...part.values]).forEach((value, index) => expect(value / expected[index]!).toBeCloseTo(1, 14));
+    const override = await graph.frame('u', 10);
+    expect(override.variable.attrs.units).toBe('km^2');
+    expect(await createRasterProbe(override)([24, 60])).toBe(geographicCellArea(23.5, 59.5, 24.5, 60.5));
+  } finally { graph.dispose(); }
+});
+
+it('generates areas with reversed axes and nonstandard dimension order', async () => {
+  const data = fixture();
+  Object.assign(data.frame.variable, { dims: ['lon', 'time', 'lat'], shape: [4, 3, 3], chunks: [3, 2, 2] });
+  data.frame.axes = { x: 0, y: 2, time: 1 };
+  data.frame.info.coords[1]!.values.set([62, 61, 60]);
+  data.frame.info.coords[2]!.values.set([27, 26, 25, 24]);
+  const graph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::v' }, { id: 'c', compute: { kind: 'area', input: 'a' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Raster' }]]));
+  try {
+    const frame = await graph.frame('c', 20);
+    const chunk = await frame.client.chunk(frame.asset.href, 'c', [1, 1, 0]);
+    expect(chunk.shape).toEqual([1, 1, 2]);
+    expect(chunk.origin).toEqual([3, 2, 0]);
+    expect([...chunk.values]).toEqual([geographicCellArea(23.5, 61.5, 24.5, 62.5), geographicCellArea(23.5, 60.5, 24.5, 61.5)]);
+    expect(data.client.chunk).not.toHaveBeenCalled();
+  } finally { graph.dispose(); }
+});
 
 it('the JAX reduction removes spatial dimensions in any axis order and sums float32 inputs in float64', async () => {
   const input = await createDataArray({ name: 'v', dims: ['y', 'time', 'x'], shape: [2, 2, 2],
@@ -233,6 +318,11 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     expect(viewer.sessions.value).toHaveLength(1);
     expect(viewer.mapRecords.value.filter(record => ['m', 'p', 's'].includes(record.key)).map(record => record.record)).toEqual(
       Array(3).fill({ type: 'Feature', geometry: null, bbox: [23.5, 59.5, 26.5, 62.5], properties: {} }));
+    const rendered = viewer.rasters.value.map(raster => raster.frame.asset.href);
+    definitions.value = layers.map(layer => ({ ...layer, hideFootprint: true }));
+    await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideFootprint)).toBe(true));
+    expect(viewer.rasters.value.map(raster => raster.frame.asset.href)).toEqual(rendered);
+    expect(viewer.charts.value).toHaveLength(1);
     viewer.colorMaximum.a = 10;
     definitions.value = layers.map(layer => layer.id === 'm' ? { ...layer, name: 'Renamed mask' } : layer);
     await vi.waitFor(() => expect(viewer.rasters.value[0]!.sourceTitle).toBe('Renamed mask'));
@@ -249,6 +339,37 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     hidden.value = ['a', 'b', 'g', 'm', 'p', 's'];
     await vi.waitFor(() => expect(viewer.charts.value).toEqual([]));
     expect(viewer.rasters.value).toEqual([]);
+  } finally { scope.stop(); vi.restoreAllMocks(); }
+});
+
+it('gives area an independent useful sequential scale and shares it with area masks, not flux', async () => {
+  const data = fixture();
+  Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 5] });
+  runtime(data).dispose();
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const definitions: ViewerLayer[] = [
+    ...layers.filter(layer => ['a', 'g'].includes(layer.id)),
+    { id: 'c', compute: { kind: 'area', input: 'a' } },
+    { id: 'm', compute: { kind: 'mask', input: 'c', geometry: 'g' } },
+  ];
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => definitions, href => href, source, () => ['g']))!;
+    await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(3));
+    expect(viewer.colorMaximum.a).toBe(5);
+    expect(viewer.colorMinimum.c).toBe(0);
+    expect(viewer.colorMaximum.c).toBeGreaterThan(6e9);
+    expect(viewer.colorMaximum.m).toBeUndefined();
+    expect(viewer.rasters.value[1]!.maximum).toBe(viewer.rasters.value[2]!.maximum);
+    expect(viewer.rasters.value[1]!.frame.variable.attrs.units).toBe('m^2');
+    expect(viewer.rasterErrors.value).toEqual({});
+    expect(data.client.chunk).not.toHaveBeenCalled();
+    viewer.colorMaximum.c = 7e9;
+    expect(viewer.rasters.value[2]!.maximum).toBe(7e9);
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 
@@ -277,6 +398,10 @@ it('shares mask legends and live limits with their source across visibility, nes
     await vi.waitFor(() => expect(displayed()).toHaveLength(5));
     expect(legends()).toHaveLength(2);
     expect(legends().map(legend => legend.props('layerColors')?.length)).toEqual([3, 2]);
+    await wrapper.setProps({ editControls: true });
+    expect(legends().every(legend => !legend.find('input').exists())).toBe(true);
+    await wrapper.get('.edit-layers').trigger('click');
+    expect(legends().every(legend => legend.find('input').exists())).toBe(true);
     await legends()[0]!.get('.legend-maximum').setValue('12');
     await legends()[0]!.get('.legend-minimum').setValue('-2');
     expect(displayed().filter(raster => ['a', 'm', 'n'].includes(raster.id)).map(raster => [raster.minimum, raster.maximum]))

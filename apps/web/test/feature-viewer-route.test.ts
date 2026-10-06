@@ -8,7 +8,7 @@ vi.mock('../src/components/CatalogMap', () => ({ default: { template: '<div />' 
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
-vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection'], template: '<div />' } }));
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls'], template: '<div />' } }));
 const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
 beforeEach(() => {
   sessionStorage.clear();
@@ -33,6 +33,7 @@ it('adds from an independent browser without navigating or remounting either pag
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' }).vm;
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('editControls')).toBe('');
     await vi.waitFor(() => expect(browser.findAll('.link-button')).toHaveLength(1));
     await browser.get('.link-button').trigger('click');
     await flushPromises();
@@ -172,12 +173,13 @@ it('re-aliases new compute dependencies together and preserves them on URL resto
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
     viewer.vm.$emit('update:layers', [
       ...viewer.props('layers'),
-      { id: 'new-geometry', geometry: 'builtin(finland_administrative)' },
+      { id: 'new-geometry', geometry: 'builtin(finland_administrative)', keepListed: true, hideFootprint: true },
       { id: 'new-mask', compute: { kind: 'mask', input: 'b', geometry: 'new-geometry' }, name: 'Finland' },
       { id: 'new-sum', compute: { kind: 'sum', input: 'new-mask' }, name: 'Total' },
     ]);
     await flushPromises();
-    expect(router.currentRoute.value.query).toMatchObject({ a: 'observations.station', b: 'a.NEE', c: 'builtin(finland_administrative)', d: 'mask(b,c).Finland', e: 'sum(d).Total' });
+    expect(router.currentRoute.value.query).toMatchObject({ a: 'observations.station', b: 'a.NEE', c: 'builtin(finland_administrative)', d: 'mask(b,c).Finland', e: 'sum(d).Total', listed: 'c' });
+    expect(router.currentRoute.value.query.noOutline).toBe('c');
     const url = router.currentRoute.value.fullPath;
     await router.push('/viewer/');
     await router.push(url);
@@ -192,20 +194,24 @@ it('re-aliases new compute dependencies together and preserves them on URL resto
     await router.push(editedUrl);
     await flushPromises();
     expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'd')).toEqual({ id: 'd', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' });
-    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'b' ? { ...layer, hidden: true }
+    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'b' ? { ...layer, hidden: true, keepListed: true }
       : layer.id === 'd' ? { ...layer, unit: 'kg / m2' } : layer));
     await flushPromises();
     expect(router.currentRoute.value.query.hidden).toBe('b');
+    expect(router.currentRoute.value.query.listed).toBe('b,c');
     expect(router.currentRoute.value.query.units).toBe('{"d":"kg / m2"}');
     const stateUrl = router.currentRoute.value.fullPath;
     await router.push('/viewer/');
     await router.push(stateUrl);
     await flushPromises();
-    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'b')).toMatchObject({ hidden: true });
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'b')).toMatchObject({ hidden: true, keepListed: true });
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'c')).toMatchObject({ hideFootprint: true });
     expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'd')).toMatchObject({ unit: 'kg / m2' });
-    viewer.vm.$emit('update:layers', viewer.props('layers').map(({ hidden: _hidden, unit: _unit, ...layer }: { hidden?: boolean; unit?: string }) => layer));
+    viewer.vm.$emit('update:layers', viewer.props('layers').map(({ hidden: _hidden, unit: _unit, keepListed: _listed, hideFootprint: _outline, ...layer }: { hidden?: boolean; unit?: string; keepListed?: boolean; hideFootprint?: boolean }) => layer));
     await flushPromises();
     expect(router.currentRoute.value.query.hidden).toBeUndefined();
     expect(router.currentRoute.value.query.units).toBeUndefined();
+    expect(router.currentRoute.value.query.listed).toBeUndefined();
+    expect(router.currentRoute.value.query.noOutline).toBeUndefined();
   } finally { wrapper.unmount(); }
 });

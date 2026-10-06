@@ -8,13 +8,16 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('round-trips visibility and per-computation unit overrides, rejecting stale or invalid aliases', () => {
   const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_administrative)', d: 'mask(b,c)', e: 'sum(d)',
-    hidden: 'b,c,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };
+    hidden: 'b,c,e', listed: 'b,c,d,e', noOutline: 'b,c,d,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };
   const parsed = parseLayerQuery(query);
   expect(parsed.layers.filter(layer => layer.hidden).map(layer => layer.id)).toEqual(['b', 'c', 'e']);
+  expect(parsed.layers.filter(layer => layer.keepListed).map(layer => layer.id)).toEqual(['b', 'c', 'd', 'e']);
+  expect(parsed.layers.filter(layer => layer.hideFootprint).map(layer => layer.id)).toEqual(['b', 'c', 'd', 'e']);
   expect(parsed.layers.find(layer => layer.id === 'd')).toMatchObject({ unit: 'mol(CO2) / m2 / s' });
   expect(serializeLayerQuery(parsed)).toEqual(query);
   expect(parseLayerQuery({ a: 'catalog.item', b: 'a.flux' }).layers[0]).not.toHaveProperty('hidden');
-  for (const changes of [{ hidden: 'a' }, { hidden: 'z' }, { hidden: ['b'] }, { units: '{"b":"kg"}' }, { units: '{"d":"mol /"}' }, { units: '[]' }]) {
+  for (const noOutline of ['a', 'z', ['b'], '']) expect(() => parseLayerQuery({ ...query, noOutline })).toThrow();
+  for (const changes of [{ hidden: 'a' }, { hidden: 'z' }, { hidden: ['b'] }, { listed: 'a' }, { listed: 'z' }, { listed: ['b'] }, { listed: '' }, { units: '{"b":"kg"}' }, { units: '{"d":"mol /"}' }, { units: '[]' }]) {
     expect(() => parseLayerQuery({ ...query, ...changes })).toThrow();
   }
 });
@@ -137,6 +140,17 @@ it('supports forward references and multiple features with the same variable nam
   const parsed = parseLayerQuery({ b: 'a.NEE', d: 'c.NEE', a: 'observations.station-one', c: 'observations.station-two' });
   expect(parsed.layers.map(layer => layer.featureId)).toEqual(['a', 'c']);
   expect(parsed.features).toHaveLength(2);
+});
+
+it('round-trips unary cell areas with masks, products, overrides and layer flags', () => {
+  const query = { a: 'ecosystem-models.jsbach', b: 'a.flux', c: 'area(d).Cell%20area',
+    d: 'mask(b,g)', g: 'builtin(finland_administrative)', e: 'multiply(b,c)', f: 'sum(e)',
+    hidden: 'c', listed: 'c', noOutline: 'c', units: '{"c":"m2"}' };
+  expect(serializeLayerQuery(parseLayerQuery(query))).toEqual(query);
+  expect(parseLayerQuery(query).layers.find(layer => layer.id === 'c')).toMatchObject({ compute: { kind: 'area', input: 'd' } });
+  for (const expression of ['area()', 'area(b,d)', 'area(g)', 'area(f)', 'area(c)']) {
+    expect(() => parseLayerQuery({ ...query, c: expression })).toThrow();
+  }
 });
 
 it('round-trips literal dots, percent signs and Unicode within IDs and variables', () => {

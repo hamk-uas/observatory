@@ -50,7 +50,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const computedMetadata = shallowRef<Record<string, Readonly<Record<string, unknown>>>>({});
   const computeLayers = computed(() => layers().filter(isComputeLayer));
   watch([() => layers(), allRasterLayers], (_value, previous) => {
-    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, ...layer }) => layer));
+    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, ...layer }) => layer));
     if (previous?.[0] && layers() !== previous[0] && definition(layers()) === definition(previous[0])
       && allRasterLayers.value.length === previous[1]?.length
       && allRasterLayers.value.every((layer, index) => {
@@ -176,10 +176,10 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         if (!frame) return [];
         frames.forEach(rasterLayout);
         const metadata = layer.source.variables.find(variable => variable.name === layer.variable)?.metadata;
-        const sequential = metadata?.['viewer:color-scale'] === 'sequential';
+        const sequential = (metadata?.['viewer:color-scale'] ?? frame.variable.attrs['viewer:color-scale']) === 'sequential';
         const scaleId = rasterScaleId(layer.id, layers());
         if (colorMaximum[scaleId] === undefined) {
-          const stored = metadata?.['viewer:color-range'];
+          const stored = metadata?.['viewer:color-range'] ?? frame.variable.attrs['viewer:color-range'];
           const original = allRasterLayers.value.find(candidate => candidate.id === scaleId);
           const href = features().find(feature => feature.id === (original?.featureId ?? layer.featureId))?.href;
           const featureId = sessions.value.find(session => session.href === href)?.state.feature?.id;
@@ -285,7 +285,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   }).map(entry => entry.id));
   // Tabular layers of one feature share a single map location, ordered and colored like their Layers row.
   const mapRecords = computed(() => {
-    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string }[] = [];
+    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string; hideFootprint?: boolean }[] = [];
     const tabular = new Map<string, number>();
     layers().forEach((layer, order) => {
       if (isDataLayer(layer) && !tabular.has(layer.featureId) && !rasterLayers.value.some(candidate => candidate.id === layer.id)) tabular.set(layer.featureId, order);
@@ -293,14 +293,14 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     layers().forEach((layer, order) => {
       if (hidden().includes(layer.id)) return;
       if (isGeometryLayer(layer)) {
-        for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id });
+        for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id, hideFootprint: layer.hideFootprint });
         return;
       }
       if (!isDataLayer(layer)) {
         if (isComputeLayer(layer)) {
           const bbox = layer.compute.kind === 'sum' ? computedMetadata.value[layer.id]?.bbox : rasters.value.find(raster => raster.id === layer.id)?.frame.footprint;
           if (Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
-            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: layer.compute.kind !== 'sum', colorKey: layer.id });
+            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: layer.compute.kind !== 'sum', colorKey: layer.id, hideFootprint: layer.hideFootprint });
           }
         }
         return;
@@ -309,8 +309,12 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
       if (!feature) return;
       const raster = rasterLayers.value.some(candidate => candidate.id === layer.id);
-      if (raster) records.push({ key: layer.id, record: feature.stac.raw, order, raster, colorKey: layer.id });
-      else if (!records.some(record => !record.raster && record.colorKey === layer.featureId)) records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId });
+      if (raster) records.push({ key: layer.id, record: feature.stac.raw, order, raster, colorKey: layer.id, hideFootprint: layer.hideFootprint });
+      else {
+        const shared = records.find(record => !record.raster && record.colorKey === layer.featureId);
+        if (shared) shared.hideFootprint = shared.hideFootprint && layer.hideFootprint;
+        else records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId, hideFootprint: layer.hideFootprint });
+      }
     });
     return records;
   });
