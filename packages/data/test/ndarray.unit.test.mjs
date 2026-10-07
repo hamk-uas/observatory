@@ -518,6 +518,52 @@ test('NetCDF range reads cancel the initial body, cache blocks and reject full r
   } finally { if (original === undefined) delete globalThis.XMLHttpRequest; else globalThis.XMLHttpRequest = original; }
 });
 
+test('NetCDF range access retries once bypassing the HTTP cache, then names the failing asset', async () => {
+  const { openNetCDF } = await import('../dist/ndarray.js');
+  const original = globalThis.XMLHttpRequest;
+  const node = {};
+  const headers = [];
+  let failUntilRevalidated = true;
+  globalThis.XMLHttpRequest = class {
+    open() {}
+    setRequestHeader(name, value) { this.headers = { ...this.headers, [name]: value }; }
+    send() {
+      headers.push(this.headers);
+      if (failUntilRevalidated && !this.headers['Cache-Control']) throw new DOMException('Failed to load', 'NetworkError');
+      const [start, end] = this.headers.Range.slice(6).split('-').map(Number);
+      this.status = 206; this.response = new Uint8Array(end - start + 1).fill(7).buffer;
+    }
+    getResponseHeader() { return null; }
+  };
+  const module = { ready: Promise.resolve({ FS: { createLazyFile() { return node; }, unlink() {} } }), Dataset: class {},
+    File: class { constructor() { assert.equal(node.contents.get(0), 7); } keys() { return []; } attrs = {}; close() {} } };
+  const init = [];
+  let fail = 0;
+  const fetchImpl = async (_url, options) => {
+    init.push(options?.cache);
+    if (fail-- > 0) throw new TypeError('Failed to fetch');
+    return new Response(new ReadableStream({ cancel() {} }), { headers: { 'Content-Length': '1000' } });
+  };
+  try {
+    // A healthy request is never revalidated.
+    failUntilRevalidated = false;
+    (await openNetCDF('https://example.org/ok.nc', { h5: module, rangeRequests: true, fetch: fetchImpl })).dispose();
+    assert.deepEqual(init, [undefined]);
+    assert.deepEqual(headers.map(value => value['Cache-Control']), [undefined]);
+    // Failures are retried once with cache bypass, so a cached response without CORS headers is replaced.
+    failUntilRevalidated = true; fail = 1; init.length = 0; headers.length = 0;
+    (await openNetCDF('https://example.org/stale.nc', { h5: module, rangeRequests: true, fetch: fetchImpl })).dispose();
+    assert.deepEqual(init, [undefined, 'reload']);
+    assert.deepEqual(headers.map(value => value['Cache-Control']), [undefined, 'no-cache']);
+    // Persistent failures report the asset and the likely cache cause, not just a browser-internal message.
+    fail = 2;
+    await assert.rejects(openNetCDF('https://example.org/down.nc', { h5: module, rangeRequests: true, fetch: fetchImpl }), /down\.nc.*bypassing the browser cache.*CORS/s);
+    fail = 0;
+    globalThis.XMLHttpRequest = class { open() {} setRequestHeader() {} send() { throw new DOMException('Failed to load', 'NetworkError'); } };
+    await assert.rejects(openNetCDF('https://example.org/blocked.nc', { h5: module, rangeRequests: true, fetch: fetchImpl }), /range request failed for https:\/\/example\.org\/blocked\.nc.*bypassing the browser cache/s);
+  } finally { if (original === undefined) delete globalThis.XMLHttpRequest; else globalThis.XMLHttpRequest = original; }
+});
+
 test('loadNetCDF decodes variables, dims, coords and fill values', async () => {
   const dataset = await loadNetCDF(fixtureBytes, { h5, scratchDir: dir });
   try {

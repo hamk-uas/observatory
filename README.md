@@ -77,7 +77,9 @@ All four TROPOMI Collections (CH4, CO, NO2 and SIF) also expose their measuremen
 
 Ambiguous time axes are rejected, not silently deduplicated or remapped. In particular, the inspected NO2 2018 store has 304 date rows but 303 measurement frames, with repeated dates whose corresponding data differ. It needs a provider-side repair before it can be displayed safely.
 
-Remote assets must allow browser CORS requests. The inspected `tropomi-co-l3.data.lit.fmi.fi` monthly gzip endpoint serves the file but omits `Access-Control-Allow-Origin`; its URL rewrite and decoder work, but direct browser loading needs the provider to enable CORS. The viewer reports this fetch failure rather than bypassing the browser policy.
+Remote assets must allow browser CORS requests (see [Serving data to web applications](#serving-data-to-web-applications-guidance-for-data-hosts)). The inspected `tropomi-co-l3.data.lit.fmi.fi` monthly gzip endpoint serves the file but omits `Access-Control-Allow-Origin`; its URL rewrite and decoder work, but direct browser loading needs the provider to enable CORS. The viewer reports this fetch failure rather than bypassing the browser policy.
+
+NetCDF range access first makes normal, cacheable requests. If the initial length request or a range read fails at the network level, it is retried once bypassing the HTTP cache (`cache: 'reload'` for the fetch, `Cache-Control: no-cache` for the synchronous range XHR), and a second failure names the asset and the likely cause. This recovers from a browser-cached copy without CORS headers, which `lake.fmi.fi` can leave behind because it adds `Access-Control-Allow-Origin` only to requests that carry an `Origin` and sends no `Vary: Origin` on GET/206 responses: any earlier Origin-less request for the same URL (a direct link, an image, a no-cors fetch, possibly from another origin, since some browsers such as the VS Code integrated browser share the HTTP cache across origins) is cached without CORS headers and then served to later CORS requests. Sending `Access-Control-Allow-Origin: *` unconditionally at the server would remove the cause; see [Serving data to web applications](#serving-data-to-web-applications-guidance-for-data-hosts).
 
 The map viewer reads tiled, single-band, north-up GeoTIFF/COG rasters in EPSG:3067 or EPSG:4326 using HTTP byte ranges and their internal resolution pyramids. It does not download full COGs. Rendering chooses overviews for the map resolution; probes read native-resolution values. Header-derived band/dimension metadata is reported as a session-only rewrite. Unsupported grids, masks and multi-band files fail explicitly.
 
@@ -159,6 +161,113 @@ Items with `kind: 'chart'` move below the map on narrow, short, or portrait scre
 Dragging beside another item inserts before or after it, with an insertion line marking the position. This changes order even within the same region and alignment: horizontally in the top/bottom rows (including wrapped rows), vertically in the side columns and chart stacks. It works for controls and multiple charts, including charts stacked below the map on small screens. The destination inherits the neighbor's region and alignment. Order survives responsive changes without remounting item content, but is not saved across reloads. Escape or pointer cancellation leaves the previous order unchanged.
 
 Cross-axis alignment is automatic: all controls align toward their region's outer map edge (top, bottom, left, or right), including when neighboring controls expand. There is no per-item cross-axis setting. The `alignment` field still controls start/center/end placement along a region; chart alignment is unchanged.
+
+## Serving data to web applications: guidance for data hosts
+
+This section is for whoever operates the web server, object storage (S3, Ceph RGW, MinIO, Azure Blob, ...), CDN or proxy that serves data files and STAC documents. It applies to any public data that web applications should read directly in the browser, not only to this viewer. Each point lists what to configure and why it matters.
+
+### 1. Allow cross-origin reads (CORS), preferably unconditionally
+
+Browsers only let a web page from another site read a file if the response says so. For public data, send this header on **every** response for the data and STAC paths, preferably **whether or not the request contains an `Origin` header**:
+
+```http
+Access-Control-Allow-Origin: *
+```
+
+- **Every** means `GET` and `HEAD`, full (`200`) and partial (`206`) responses, `304 Not Modified`, redirects, and errors (`403`, `404`, `416`, `5xx`). Without it on errors, the browser reports a misleading CORS error instead of the actual status.
+- **Unconditional** is preferred because browser caches do not separate responses by `Origin`. If a server adds the header only when `Origin` is present, a request made without one (a plain link, an image, a download, another tool) gets cached without the header. The browser then reuses that copy for a later web-app request and blocks it, until the cache entry expires or the user clears the cache. Clients can recover by retrying without the cache, as this viewer does, so conditional CORS headers, such as those from native object-storage CORS rules, are acceptable (see [Backend notes](#backend-notes)).
+- **No `Vary: Origin` is needed** with `*`, because the response no longer depends on the origin. Adding it anyway only makes shared caches store a copy per origin.
+- **If access must be restricted** to an allowlist of origins, or uses cookies or credentials (where `*` is not allowed): echo the allowed origin and send `Vary: Origin` on **all** responses for those URLs, including responses to requests without `Origin`. Sending `Vary` on only some responses does not prevent the problem above.
+
+Also expose the response headers that range-reading clients need:
+
+```http
+Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified
+```
+
+### 2. Answer preflight requests
+
+For some cross-origin requests the browser first sends an automatic `OPTIONS` request (a *preflight*) to ask permission. It does so, for example, when the request carries headers such as `Range` or `Cache-Control`. If the preflight fails, the real request is never sent. Reply with a `2xx` status (not `403` or `405`) and:
+
+```http
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: GET, HEAD, OPTIONS
+Access-Control-Allow-Headers: Range, Cache-Control, If-None-Match, If-Modified-Since
+Access-Control-Max-Age: 7200
+```
+
+`Access-Control-Max-Age` lets browsers reuse the answer instead of repeating the preflight (browsers cap it, Chromium at 2 hours).
+
+### 3. Support byte-range requests
+
+Large rasters (COG, NetCDF4/HDF5, Zarr shards) are read in pieces, never downloaded whole. For a request with `Range: bytes=START-END`:
+
+- **Partial response:** reply `206 Partial Content` with exactly the requested bytes, `Content-Range: bytes START-END/TOTAL` and a matching `Content-Length`.
+- **Advertising support:** send `Accept-Ranges: bytes`, and an accurate `Content-Length` on `HEAD` and full `GET`. Clients use these to learn the file size before reading.
+- **Invalid ranges:** reply `416 Range Not Satisfiable` for ranges past the end, not `200` with the whole file.
+- **No transparent compression** (`Content-Encoding: gzip`/`br`) for binary data files: byte offsets then refer to the compressed stream and range reads break. Compression is fine for JSON and CSV, which are read whole.
+
+### 4. Make caching predictable, for both changing and final data
+
+Browsers and CDNs keep copies of responses. Without instructions they guess how long a copy stays valid, typically a fraction of the time since `Last-Modified`, which for an older file can be hours or days. A user can then see an outdated mixture of old and new pieces of the same dataset. So always send `Cache-Control`, `ETag` and `Last-Modified`, and pick the cache lifetime by whether the data can still change.
+
+**Data that may still change in place**, for example a Zarr store that receives new time steps into existing chunks or shards, a NetCDF file that is rewritten, or STAC documents:
+
+- **Revalidate before reuse:** send `Cache-Control: no-cache`. Despite its name this allows caching, but makes the client ask the server each time whether its copy is still current. If nothing changed, the answer is a small `304 Not Modified` without the data, so this stays cheap. A short lifetime such as `max-age=300` is an alternative if a few minutes of delay is acceptable.
+- **Validators must change with the content:** the `ETag` and `Last-Modified` of an object must change whenever its bytes change. Object stores do this automatically when an object is overwritten; check this for custom servers and proxies.
+- **Write each object in one step:** upload a chunk, shard or file as a single replacement (an object-store `PUT`, or write to a temporary name and rename), so readers never receive a half-written object.
+- **Write data before metadata:** for Zarr, first write the new or changed chunks and shards, and only then the metadata that makes them visible, such as an enlarged array `shape` in `zarr.json` (or `.zarray`, and `.zmetadata` if consolidated). Update STAC last. A reader that already has the old metadata keeps reading a consistent older view; one that gets the new metadata finds all its chunks in place.
+- **CDN:** after an update, purge or invalidate the changed objects, or keep the CDN lifetime as short as the browser lifetime.
+
+**Data that will no longer change**, for example a finished year, a released dataset version, or a DOI-registered file:
+
+- **Cache for a long time:** send `Cache-Control: public, max-age=31536000, immutable`. Clients then reuse their copy without asking the server again.
+- **Corrections get a new URL:** this only works if the bytes at that URL truly never change. To correct such data, publish the new version under a new path (for example a version or date in the path) and update the STAC links, rather than overwriting it.
+
+The two cases can coexist in one store: long-lived caching for past chunks that are final, and `no-cache` for the metadata and the chunks still being appended to. This needs per-path rules on the server or CDN.
+
+**Tip: keep archived and live data apart.** Put final, archived data and data that is still being updated in separate buckets, or at least under separate top-level path prefixes, for example `.../archive/` and `.../live/`. Each can then get one cache rule (bucket default, prefix rule or CDN behavior) instead of rules per file. Moving a dataset to the archive becomes a one-time copy to a new URL followed by a STAC link update, and no long-cached archive copy ever needs purging. A Zarr array whose past and current time steps share chunks or shards cannot be split this way. For such stores, close a period by writing it to a separate store, for example one store per year.
+
+### 5. Use stable, direct HTTPS URLs
+
+- **Direct file URLs:** STAC asset `href` values should point at the file itself over HTTPS, not at a landing or download page. Download endpoints often lack CORS headers even when the platform has a CORS-enabled API. Zenodo's `/records/ID/files/NAME?download=1` versus `/api/records/ID/files/NAME/content` is one such case.
+- **Redirects:** every hop of a redirect chain also needs the CORS headers, and the final host must support range requests.
+- **No `s3://` hrefs** unless a public HTTPS mapping is documented: browsers cannot read `s3://` URLs.
+- **Real 404s:** a missing file should return `404`, not `200` with an HTML error page.
+- **Correct `Content-Type`:** for example `application/x-netcdf`, `image/tiff; application=geotiff; profile=cloud-optimized`, `text/csv`, `application/json` / `application/geo+json`.
+
+### 6. Prefer file layouts that suit partial reads
+
+- **Cloud-Optimized GeoTIFF:** tiled, with internal overviews.
+- **NetCDF4/HDF5:** chunked datasets with moderate chunk sizes.
+- **Avoid whole-file compression** such as `.nc.gz` for large rasters: it forces a complete download and decompression before any value can be read. Internal, per-chunk compression is fine.
+
+### Backend notes
+
+- **Object storage:** S3-style bucket CORS rules (Amazon S3, Ceph RGW, MinIO and similar) typically add CORS headers only when the request carries an `Origin` header. This is acceptable: a plain bucket CORS rule allowing `GET` and `HEAD` from any origin is enough, and the caching problem in point 1 is rare and recoverable on the client side. It is not worth adding a proxy for. If a reverse proxy, CDN or gateway is already in front of the storage anyway, it can add the header unconditionally.
+- **CDN:** make sure its cache key and stored headers follow the same rule: either always `*`, or `Vary: Origin` honored on all responses.
+- **Proxy examples:**
+  - nginx: `add_header Access-Control-Allow-Origin "*" always;` (the `always` parameter covers error responses).
+  - Apache: `Header always set Access-Control-Allow-Origin "*"`.
+
+### Quick checks
+
+Replace `URL` with a data file URL. Each command that sends an `Origin` header should print `Access-Control-Allow-Origin: *`.
+
+```sh
+# Without Origin: ideally the header is still present (point 1; optional with native object-storage CORS rules)
+curl -sI "URL" | grep -iE "access-control|vary|cache-control|accept-ranges|content-length"
+
+# Range request from a web page: expect 206, Content-Range and the CORS header
+curl -s -o /dev/null -D - -H "Origin: https://example.org" -H "Range: bytes=0-99" "URL"
+
+# Preflight: expect 2xx with the allowed methods and headers
+curl -s -o /dev/null -D - -X OPTIONS -H "Origin: https://example.org" \
+  -H "Access-Control-Request-Method: GET" -H "Access-Control-Request-Headers: range,cache-control" "URL"
+
+# Missing file: expect 404, still with the CORS header
+curl -sI -H "Origin: https://example.org" "URL-that-does-not-exist"
+```
 
 ## Library contracts
 

@@ -320,6 +320,40 @@ export interface LazyNetCDF {
     dispose(): void;
 }
 
+const cacheHint = 'A browser-cached copy without CORS headers (for example from a request made without an Origin) can cause this; clear the browser cache for this host.';
+
+/** Starts a full GET only to learn Content-Length; the caller cancels its body. A failure is retried once bypassing the HTTP cache, which also replaces a cached response lacking CORS headers. */
+async function probeRangeSource(source: string, fetchImpl: typeof fetch, signal?: AbortSignal): Promise<Response> {
+    try { return await fetchImpl(source, { signal }); }
+    catch (cause) {
+        if (!(cause instanceof TypeError) || signal?.aborted) throw cause;
+    }
+    try { return await fetchImpl(source, { signal, cache: 'reload' }); }
+    catch (cause) {
+        if (!(cause instanceof TypeError) || signal?.aborted) throw cause;
+        throw new Error(`Failed to fetch NetCDF asset ${source}, also when bypassing the browser cache. Check network access and the server's CORS Access-Control-Allow-Origin policy. ${cacheHint}`, { cause });
+    }
+}
+
+/** Synchronous range read for the HDF5 virtual file; a network failure is retried once with `Cache-Control: no-cache`, the only cache control a synchronous XHR has. */
+function readRangeBlock(source: string, start: number, end: number): XMLHttpRequest {
+    const send = (revalidate: boolean) => {
+        const request = new XMLHttpRequest();
+        request.open('GET', source, false);
+        request.setRequestHeader('Range', `bytes=${start}-${end}`);
+        if (revalidate) request.setRequestHeader('Cache-Control', 'no-cache');
+        request.responseType = 'arraybuffer';
+        request.send();
+        return request;
+    };
+    try { return send(false); }
+    catch { /* retried below, bypassing cached responses */ }
+    try { return send(true); }
+    catch (cause) {
+        throw new Error(`NetCDF range request failed for ${source}, also when bypassing the browser cache. ${cacheHint}`, { cause });
+    }
+}
+
 /** Downloads once; decodes native HDF5 hyperslabs on demand into jax-backed arrays. */
 export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<LazyNetCDF> {
     if (typeof source !== 'string' || !options.rangeRequests || /\.nc(?:4)?\.gz(?:[?#]|$)/i.test(source)) {
@@ -334,7 +368,7 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
     const path = `${(options.scratchDir ?? '').replace(/\/$/, '')}/observatory-lazy-${Date.now()}-${scratchCounter++}.nc`;
     if (options.rangeRequests && typeof source === 'string') {
         if (typeof document !== 'undefined' || typeof XMLHttpRequest === 'undefined' || !FS.createLazyFile) throw new Error('NetCDF HTTP range access requires a browser worker');
-        const response = await (options.fetch ?? fetch)(source, { signal: options.signal });
+        const response = await probeRangeSource(source, options.fetch ?? fetch, options.signal);
         const length = Number(response.headers.get('content-length'));
         const modified = response.headers.get('last-modified');
         await response.body?.cancel();
@@ -351,11 +385,7 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
                 if (!block) {
                     const start = blockIndex * blockSize;
                     const end = Math.min(length, start + blockSize) - 1;
-                    const request = new XMLHttpRequest();
-                    request.open('GET', source, false);
-                    request.setRequestHeader('Range', `bytes=${start}-${end}`);
-                    request.responseType = 'arraybuffer';
-                    request.send();
+                    const request = readRangeBlock(source, start, end);
                     if (request.status !== 206 || !(request.response instanceof ArrayBuffer) || request.response.byteLength !== end - start + 1) throw new Error('NetCDF server must return the requested byte range (HTTP 206)');
                     if (modified && request.getResponseHeader('last-modified') && request.getResponseHeader('last-modified') !== modified) throw new Error('NetCDF asset changed during range loading; reopen the source');
                     block = new Uint8Array(request.response);
