@@ -25,7 +25,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; hideFootprint?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; hideFootprint?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -38,6 +38,8 @@ const shapes = computed(() => [
   ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false })),
   ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint }))),
 ]);
+const highlightGlobal = computed(() => props.interactive && props.records?.some(entry =>
+  props.highlightedKeys?.includes(entry.key) && isGlobalSpatialRecord(entry.record)));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
 const { tooltip, sample, position: tooltipPosition, hide: hideTooltip } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
@@ -106,6 +108,47 @@ function placeAttribution() {
 }
 const vectorSources: VectorSource[] = [new VectorSource()];
 const vectorLayers: VectorLayer<VectorSource>[] = [];
+const highlightSource = new VectorSource();
+const highlightFades = new WeakMap<FeatureLike, { from: number; to: number; opacity: number; start: number }>();
+let highlightAnimation = 0;
+const highlightLayer = new VectorLayer({
+  source: highlightSource, className: 'catalog-highlight', zIndex: Infinity,
+  style: (feature, resolution) => {
+    const opacity = highlightFades.get(feature)?.opacity ?? 1;
+    const style = opacity === 1 ? highlightStyle : new Style({
+      fill: new Fill({ color: [255, 243, 106, 0.18 * opacity] }),
+      image: new Circle({ radius: 8, fill: new Fill({ color: [255, 243, 106, 0.35 * opacity] }) }),
+    });
+    return projectedStyle(feature, resolution, style);
+  },
+});
+function animateHighlight() {
+  highlightAnimation = 0;
+  let pending = false;
+  let changed = false;
+  const now = performance.now();
+  for (const feature of highlightSource.getFeatures()) {
+    const fade = highlightFades.get(feature);
+    if (!fade) continue;
+    if (fade.opacity === fade.to) {
+      if (fade.to === 0) highlightSource.removeFeature(feature);
+      continue;
+    }
+    const progress = Math.min(1, (now - fade.start) / 140);
+    const opacity = progress === 1 ? fade.to : fade.from + (fade.to - fade.from) * (1 - (1 - progress) ** 2);
+    changed ||= opacity !== fade.opacity;
+    fade.opacity = opacity;
+    if (progress < 1) pending = true;
+    else if (fade.to === 0) highlightSource.removeFeature(feature);
+  }
+  if (changed) highlightLayer.changed();
+  if (pending) highlightAnimation = requestAnimationFrame(animateHighlight);
+}
+function refreshHighlightAnimation() {
+  cancelAnimationFrame(highlightAnimation);
+  animateHighlight();
+}
+let hoverPixel: number[] | undefined;
 // Layers stack top-first as vectors[0], raster[0], vectors[1], raster[1], ..., vectors[n]; z-indexes count up from the basemap.
 const stackIndex = (rasterCount: number, position: number) => Math.max(1, 2 * rasterCount + 2 - position);
 function restackVectors() {
@@ -149,6 +192,10 @@ const selectedStyle = new Style({
 // Transparent fills keep polygon interiors clickable without tinting the underlying raster.
 const areaStyle = new Style({ stroke, fill: new Fill({ color: 'transparent' }), image: normalStyle.getImage() ?? undefined });
 const selectedAreaStyle = new Style({ stroke: selectedStroke, fill: new Fill({ color: 'transparent' }), image: selectedStyle.getImage() ?? undefined, zIndex: 1 });
+const highlightStyle = new Style({
+  fill: new Fill({ color: 'rgb(255 243 106 / 18%)' }),
+  image: new Circle({ radius: 8, fill: new Fill({ color: 'rgb(255 243 106 / 35%)' }) }),
+});
 const rasterStyles = new globalThis.Map<string, Style>();
 function colorStyle(key: string) {
   const color = layerColor(key, dark, props.colors);
@@ -168,6 +215,9 @@ function featureStyle(feature: FeatureLike, resolution: number): Style {
     : props.selectionMode === 'cycle' ? (props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedAreaStyle : areaStyle)
     : props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedStyle
     : feature.get('collection') ? collectionStyle : normalStyle;
+  return projectedStyle(feature, resolution, base);
+}
+function projectedStyle(feature: FeatureLike, resolution: number, base: Style): Style {
   const source = feature.get('sourceGeometry') as Geometry | undefined;
   const code = map?.getView().getProjection().getCode();
   if (!source || !code || code === 'EPSG:4326' || !(source instanceof Polygon || source instanceof MultiPolygon)) return base;
@@ -183,7 +233,55 @@ function featureStyle(feature: FeatureLike, resolution: number): Style {
 
 function geometryAtPixel(pixel: number[]): string | undefined {
   return map?.forEachFeatureAtPixel(pixel, feature => feature.get('nodeKey') !== undefined
-    ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5 });
+    ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
+}
+function selectionAtPixel(pixel: number[]): string[] {
+  if (props.selectionMode === 'cycle') {
+    const hits = new Set<string>();
+    map?.forEachFeatureAtPixel(pixel, feature => {
+      const key: unknown = feature.get('nodeKey');
+      if (typeof key === 'string') hits.add(key);
+    }, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
+    const keys = [...new Set(shapes.value.flatMap(shape => shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
+    const current = keys.findIndex(key => props.selectedKeys?.includes(key));
+    return keys.length ? [keys[(current + 1) % keys.length]!] : [];
+  }
+  const geometryKey = geometryAtPixel(pixel);
+  if (geometryKey === undefined) return [];
+  return [...new Set(vectorSources.flatMap(source => source.getFeatures()).filter(feature => feature.get('geometryKey') === geometryKey)
+    .map(feature => feature.get('nodeKey') as string | undefined).filter((key): key is string => key !== undefined))];
+}
+function updateHighlight() {
+  if (!map) return;
+  const keys = new Set([...(props.highlightedKeys ?? []), ...(hoverPixel && props.selectionMode === 'cycle' ? selectionAtPixel(hoverPixel) : [])]);
+  const features = vectorSources.flatMap(source => source.getFeatures()).filter(feature => keys.has(feature.get('nodeKey')));
+  // Hidden outlines are projected only while highlighted; ordinary features share their refinement cache.
+  const code = map.getView().getProjection().getCode();
+  for (const shape of shapes.value) if (shape.hideFootprint && shape.key !== undefined && keys.has(shape.key)) {
+    let feature = highlightSource.getFeatures().find(candidate => candidate.get('sourceGeometry') === shape.geometry && candidate.get('viewProjection') === code);
+    if (!feature) feature = new Feature({
+      geometry: shape.geometry.clone().transform('EPSG:4326', code), sourceGeometry: shape.geometry,
+      nodeKey: shape.key, viewProjection: code,
+    });
+    features.push(feature);
+  }
+  const desired = new Set(features);
+  for (const feature of desired) if (!highlightSource.hasFeature(feature)) {
+    highlightFades.set(feature, { from: 0, to: 1, opacity: 0, start: performance.now() });
+    highlightSource.addFeature(feature);
+  }
+  for (const feature of highlightSource.getFeatures()) {
+    if (feature.get('viewProjection') !== code) { highlightSource.removeFeature(feature); continue; }
+    const fade = highlightFades.get(feature)!;
+    const to = desired.has(feature) ? 1 : 0;
+    if (fade.to !== to) Object.assign(fade, { from: fade.opacity, to, start: performance.now() });
+  }
+  refreshHighlightAnimation();
+}
+function clearHover() {
+  hoverPixel = undefined;
+  if (target.value) target.value.style.cursor = '';
+  updateHighlight();
 }
 
 // The basemap uses the Blue Marble pyramid in the view projection when one exists; a reprojected EPSG:4326
@@ -216,8 +314,9 @@ function update() {
       layers: [basemapLayer],
     });
     ensureVectorSlots(1);
+    map.addLayer(highlightLayer);
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
-    map.on('movestart', hideTooltip);
+    map.on('movestart', () => { hideTooltip(); clearHover(); });
     map.on('change:size', event => {
       const before = event.oldValue as number[] | undefined;
       const after = map?.getSize();
@@ -228,27 +327,13 @@ function update() {
     placeAttribution();
     updateRasters();
     map.on('singleclick', event => {
-      if (props.selectionMode === 'cycle') {
-        const hits = new Set<string>();
-        map!.forEachFeatureAtPixel(event.pixel, feature => {
-          const key: unknown = feature.get('nodeKey');
-          if (typeof key === 'string') hits.add(key);
-        }, { hitTolerance: 5 });
-        const keys = [...new Set(shapes.value.flatMap(shape => shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
-        if (keys.length) {
-          const current = keys.findIndex(key => props.selectedKeys?.includes(key));
-          emit('select', [keys[(current + 1) % keys.length]!]);
-        }
-        return;
-      }
-      const geometryKey = geometryAtPixel(event.pixel);
-      if (geometryKey === undefined) return;
-      const keys = vectorSources.flatMap(source => source.getFeatures()).filter(feature => feature.get('geometryKey') === geometryKey)
-        .map(feature => feature.get('nodeKey') as string | undefined).filter((key): key is string => key !== undefined);
-      emit('select', [...new Set(keys)]);
+      const keys = selectionAtPixel(event.pixel);
+      if (keys.length) emit('select', keys);
     });
     map.on('pointermove', event => {
+      hoverPixel = event.dragging ? undefined : event.pixel;
       if (target.value) target.value.style.cursor = !event.dragging && geometryAtPixel(event.pixel) !== undefined ? 'pointer' : '';
+      updateHighlight();
     });
   }
   if (!map.getTarget()) map.setTarget(target.value);
@@ -285,6 +370,7 @@ function update() {
     });
     target.value.style.cursor = '';
     dirty = false;
+    updateHighlight();
   }
   const fit = () => {
     if (!map || !visible || props.fitReady === false) return;
@@ -304,7 +390,11 @@ function resizeViewport() {
   update();
 }
 
-watch([() => JSON.stringify(props.selectedKeys), () => props.colors, () => props.selectionMode], () => vectorSources.forEach(source => source.changed()));
+watch([() => JSON.stringify(props.selectedKeys), () => props.colors, () => props.selectionMode], () => {
+  vectorSources.forEach(source => source.changed());
+  updateHighlight();
+});
+watch(() => props.highlightedKeys, updateHighlight);
 watch(() => props.rasters, updateRasters);
 watch(() => props.rasters?.map(display => display.id).join('\n'), () => { dirty = true; update(); }, { flush: 'post' });
 watch(() => props.projection, () => { dirty = true; update(); });
@@ -323,7 +413,7 @@ onMounted(() => {
   observer = new IntersectionObserver(entries => {
     visible = entries.some(entry => entry.isIntersecting);
     if (visible) update();
-    else map?.setTarget(undefined);
+    else { clearHover(); map?.setTarget(undefined); }
   });
   observer.observe(target.value);
   resize = new ResizeObserver(update);
@@ -336,19 +426,22 @@ onBeforeUnmount(() => {
   clearTimeout(fitTimer);
   window.removeEventListener('resize', resizeViewport);
   theme?.removeEventListener?.('change', onTheme);
+  cancelAnimationFrame(highlightAnimation);
   observer?.disconnect();
   resize?.disconnect();
   attributionHalo?.destroy();
   rasterCache.forEach(layer => { layer.getSource()?.dispose(); layer.dispose(); });
   rasterCache.clear();
   rasterQueue.dispose();
+  highlightSource.clear();
+  highlightLayer.dispose();
   map?.dispose();
   map = undefined;
 });
 </script>
 
 <template>
-  <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" />
+  <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive, 'highlight-global': highlightGlobal }" role="group" :aria-label="label" @pointerleave="clearHover" @pointercancel="clearHover" />
   <Teleport to="body">
     <div v-if="sample" ref="tooltip" class="raster-tooltip" role="tooltip" :style="tooltipPosition">
       <strong v-if="sample.raster.sourceTitle" class="raster-tooltip-source">{{ sample.raster.sourceTitle }}</strong>
@@ -360,8 +453,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.catalog-map { width: 100%; max-width: 24rem; height: 16rem; min-width: 0; overflow: hidden; border-radius: var(--radius-sm, 4px); background: #020615; }
+.catalog-map { position: relative; width: 100%; max-width: 24rem; height: 16rem; min-width: 0; overflow: hidden; border-radius: var(--radius-sm, 4px); background: #020615; }
 .interactive-map { max-width: none; height: 100%; border-radius: 0; }
+.catalog-map::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: rgb(255 243 106 / 18%); opacity: 0; transition: opacity 140ms ease-out; }
+.highlight-global::after { opacity: 1; }
 .raster-tooltip { position: fixed; z-index: 30; pointer-events: none; display: grid; gap: 0.2rem; box-sizing: border-box; width: max-content; max-width: min(17rem, calc(100vw - 16px)); padding: 0.55rem 0.7rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 4px; background: rgb(20 24 28 / 94%); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
 .raster-tooltip-asset { font-size: 0.7rem; color: #cbd0d5; }
 .raster-tooltip-value { font-variant-numeric: tabular-nums; }

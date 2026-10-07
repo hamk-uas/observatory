@@ -62,11 +62,18 @@ it('retains a shared tabular footprint while any visible variable still requests
     loadDocument: vi.fn(), variables: [{ name: 'flux' }, { name: 'area' }],
     sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 3600000 }, warnings: [] });
   const definitions = [{ id: 'b', featureId: 'a', variable: 'flux', hideFootprint: true }, { id: 'c', featureId: 'a', variable: 'area' }];
-  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: definitions, source }, global: { stubs: { CatalogMap: true } } });
+  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: definitions, source },
+    global: { stubs: { CatalogMap: { name: 'CatalogMap', props: ['highlightedKeys'], template: '<div />' } } } });
   try {
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await vi.waitFor(() => expect(viewer.mapRecords.value).toHaveLength(1));
     expect(viewer.mapRecords.value[0]!.hideFootprint).toBeFalsy();
+    await wrapper.getComponent(ViewerLayers).get('.selector-toggle').trigger('click');
+    await wrapper.get('[data-layer-id]').trigger('pointerenter');
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('highlightedKeys')).toEqual(['b', 'c']);
+    expect(viewer.mapRecords.value[0]!.key).toBe('b');
+    await wrapper.get('[data-layer-id]').trigger('pointerleave');
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('highlightedKeys')).toEqual([]);
     await wrapper.setProps({ layers: definitions.map(layer => ({ ...layer, hideFootprint: true })) });
     expect(viewer.mapRecords.value[0]!.hideFootprint).toBe(true);
     await wrapper.setProps({ layers: definitions.map(layer => layer.id === 'c' ? { ...layer, hidden: true } : layer) });
@@ -80,6 +87,43 @@ it('groups explicit CF definitions across features in layer order, retaining dif
   const layers = [layer('b', 'a', 'carbon_flux'), layer('d', 'c', 'temperature'), layer('e', 'c', 'carbon_flux', 'mmol')];
   expect(groupLayerCharts(layers).map(chart => chart.layers.map(layer => layer.id))).toEqual([['b', 'e'], ['d']]);
   expect(groupLayerCharts(reorderLayers(layers, 'd', 'b').map(entry => layers.find(layer => layer.id === entry.id)!)).map(chart => chart.id)).toEqual(['cf:temperature', 'cf:carbon_flux']);
+});
+
+it('highlights every member of a grouped row and clears on leave, cancellation, removal, collapse and unmount', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const wrapper = mount(ViewerLayers, { props: {
+    layers: [layer('b', 'a'), layer('c', 'a'), { id: 'g', geometry: 'builtin(finland)' }, layer('r', 'a')],
+    rasters: ['r'], sources: [], label: 'Layers', removeLabel: 'Remove layer',
+  } });
+  try {
+    await wrapper.get('.selector-toggle').trigger('click');
+    const rows = wrapper.findAll('[data-layer-id]');
+    await rows[0]!.trigger('pointerenter');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([['b', 'c']]);
+    expect(rows[0]!.classes()).toContain('is-highlighted');
+    expect(rows[0]!.get('.layer-highlight').attributes('data-blur-halo')).toBe('ignore');
+    expect(rows[0]!.attributes('data-blur-halo')).toBeUndefined();
+    await rows[0]!.trigger('pointerleave');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(wrapper.find('.is-highlighted').exists()).toBe(false);
+    await wrapper.get('[data-layer-id="g"]').trigger('pointerenter');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([['g']]);
+    await wrapper.get('[data-layer-id="g"]').trigger('pointercancel');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    await wrapper.get('[data-layer-id="r"]').trigger('pointerenter');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([['r']]);
+    await wrapper.get('.selector-toggle').trigger('click');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(wrapper.find('.is-highlighted').exists()).toBe(false);
+    await wrapper.get('.selector-toggle').trigger('click');
+    await wrapper.get('[data-layer-id="r"]').trigger('pointerenter');
+    await wrapper.setProps({ layers: [layer('b', 'a')] });
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    await wrapper.get('[data-layer-id]').trigger('pointerenter');
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    expect(wrapper.emitted('update:hidden')).toBeUndefined();
+  } finally { wrapper.unmount(); }
+  expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
 });
 
 it('does not group by variable name or infer missing CF definitions', () => {
@@ -168,10 +212,14 @@ it.each([
     await wrapper.get('.selector-toggle').trigger('click');
     const source = wrapper.get(`[data-layer-id="${from}"]`);
     const target = wrapper.get(`[data-layer-id="${to}"]`);
+    await source.trigger('pointerenter');
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[from]]);
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target.element });
     source.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
     source.element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 20 }));
     await flushPromises();
+    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(wrapper.find('.is-highlighted').exists()).toBe(false);
     expect(target.classes()).toContain('is-target');
     expect(target.classes().includes('is-target-after')).toBe(after);
     await source.trigger('pointerup');

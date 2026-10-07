@@ -13,7 +13,7 @@ import type { BuiltinLayerOption } from '../viewer/geometry';
 
 const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
   /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent] }>();
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 watch(() => props.layers.length === 0, empty => { if (empty) expanded.value = true; });
@@ -43,7 +43,7 @@ function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
 }
 function onExpanded(value: boolean) {
   finish(true);
-  if (!value) { adding.value = false; inspecting.value = undefined; }
+  if (!value) { adding.value = false; inspecting.value = undefined; hovered.value = undefined; }
 }
 function openCatalog(event: MouseEvent) {
   emit('open-catalog', event);
@@ -53,6 +53,11 @@ const moving = ref<string>();
 const target = ref<string>();
 const excluded = ref(new Set(props.hidden));
 const rows = computed(() => groupLayerRows(props.editable ? props.layers : props.layers.filter(layer => layer.keepListed || !excluded.value.has(layer.id)), new Set(props.rasters)));
+const hovered = ref<string>();
+watch(() => rows.value.find(row => row.id === hovered.value)?.layers.map(layer => layer.id) ?? [], ids => {
+  if (!ids.length) hovered.value = undefined;
+  emit('highlight', ids);
+});
 watch(() => props.editable, editable => {
   if (!editable) excluded.value = new Set(props.hidden);
   adding.value = false; inspecting.value = undefined; finish(true);
@@ -68,7 +73,7 @@ const theme = window.matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(theme.matches);
 const onTheme = () => { dark.value = theme.matches; };
 theme.addEventListener('change', onTheme);
-onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
+onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); emit('highlight', []); });
 const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
@@ -90,6 +95,7 @@ function start(row: LayerRow, event: PointerEvent) {
 }
 function track(event: PointerEvent) {
   if (!origin || event.pointerId !== origin.pointer || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4) return;
+  hovered.value = undefined;
   const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-layer-id]');
   if (row && origin.element.parentElement?.contains(row)) target.value = row.dataset.layerId;
 }
@@ -124,8 +130,10 @@ function remove(row: LayerRow) {
     </template>
     <ol v-if="rows.length">
       <li v-for="row in rows" :key="row.id" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
-        :class="{ 'is-dragging': moving === row.id, 'is-target': moving && target === row.id && moving !== row.id, 'is-target-after': target === row.id && targetAfter }"
-        @pointerdown.stop="start(row, $event)" @pointermove.stop="track" @pointerup.stop="finish()" @pointercancel.stop="finish(true)" @keydown.stop="key(row, $event)">
+        :class="{ 'is-highlighted': hovered === row.id, 'is-dragging': moving === row.id, 'is-target': moving && target === row.id && moving !== row.id, 'is-target-after': target === row.id && targetAfter }"
+        @pointerenter="hovered = row.id" @pointerleave="hovered = undefined"
+        @pointerdown.stop="start(row, $event)" @pointermove.stop="track" @pointerup.stop="finish()" @pointercancel.stop="hovered = undefined; finish(true)" @keydown.stop="key(row, $event)">
+        <span class="layer-highlight" aria-hidden="true" data-blur-halo="ignore" />
         <input class="layer-visibility" type="checkbox" :checked="shown(row).length === row.layers.length" :indeterminate="shown(row).length > 0 && shown(row).length < row.layers.length" :aria-label="rowLabel(row)" :title="`${shown(row).length ? 'Hide' : 'Show'} ${names(row)}`" @change="toggle(row, ($event.target as HTMLInputElement).checked)" />
         <span class="layer-name">
           <span class="layer-title">
@@ -156,9 +164,11 @@ function remove(row: LayerRow) {
 .layer-computed { display: inline; vertical-align: -0.15em; color: var(--text-muted); }
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }
 ol { margin: 0; padding: 0; list-style: none; max-height: min(24rem, 50svh); overflow: auto; }
-li { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; user-select: none; }
+li { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; user-select: none; }
 .is-readonly li { cursor: auto; touch-action: auto; user-select: text; }
 li:focus-visible { outline-offset: -2px; }
+.layer-highlight { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: rgb(255 243 106 / 18%); opacity: 0; transition: opacity 140ms ease-out; }
+.is-highlighted > .layer-highlight { opacity: 1; }
 .is-dragging { opacity: 0.5; cursor: grabbing; }
 .is-target { box-shadow: inset 0 2px var(--control-active); }
 .is-target.is-target-after { box-shadow: inset 0 -2px var(--control-active); }
