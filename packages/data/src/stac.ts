@@ -2,6 +2,7 @@ import type { STACLink, STACComponentType } from './types.js';
 
 import { validateLoadedSTACDocument, type STACValidationWarning } from './validation.js';
 import { isRecord, isSTACAsset, isSTACLink } from './document-fields.js';
+import { rewriteSTACDocument, type STACMetadataRewrite } from './stac-rewrites.js';
 
 /** @internal */
 // Raw constructor input shared by all STAC classes: validated enough to load,
@@ -11,6 +12,7 @@ type STACComponentInput = Record<string, unknown> & {
     stac_version?: string;
     sourceHref?: string;
     validationWarnings?: readonly STACValidationWarning[];
+    metadataRewrites?: readonly STACMetadataRewrite[];
 };
 
 /** @internal */
@@ -64,7 +66,10 @@ async function loadSTACData(href: string): Promise<STACLoadedData> {
 }
 
 async function parseSTACData(rawData: unknown, sourceHref: string): Promise<STACLoadedData> {
-    const validationWarnings = await validateLoadedSTACDocument(rawData, sourceHref);
+    const rewritten = rewriteSTACDocument(rawData, sourceHref);
+    rawData = rewritten.data;
+    const validationWarnings = [...rewritten.warnings, ...await validateLoadedSTACDocument(rawData, sourceHref)];
+    const metadataRewrites = rewritten.rewrites;
 
     if (!isRecord(rawData)) {
         throw new Error(`STAC component from ${sourceHref} is not a JSON object`);
@@ -75,11 +80,11 @@ async function parseSTACData(rawData: unknown, sourceHref: string): Promise<STAC
         // This switch exists to narrow the raw payload into an honest TS union
         // before the class layer performs field-specific normalization.
         case 'Catalog':
-            return { ...rawData, type: 'Catalog', sourceHref, validationWarnings };
+            return { ...rawData, type: 'Catalog', sourceHref, validationWarnings, metadataRewrites };
         case 'Collection':
-            return { ...rawData, type: 'Collection', sourceHref, validationWarnings };
+            return { ...rawData, type: 'Collection', sourceHref, validationWarnings, metadataRewrites };
         case 'Feature':
-            return { ...rawData, type: 'Feature', sourceHref, validationWarnings };
+            return { ...rawData, type: 'Feature', sourceHref, validationWarnings, metadataRewrites };
         default:
             throw new Error(`STAC component from ${sourceHref} has an unsupported or missing "type"`);
     }
@@ -116,13 +121,15 @@ export abstract class STACComponent {
     readonly sourceHref: string;
     /** Non-fatal schema mismatches discovered while loading this component. */
     readonly validationWarnings: readonly STACValidationWarning[];
+    /** Session-only metadata repairs, including visible before/after diffs. */
+    readonly metadataRewrites: readonly STACMetadataRewrite[];
     readonly raw: Readonly<Record<string, unknown>>;
 
     constructor(data: STACComponentInput) {
-        const { sourceHref: _sourceHref, validationWarnings: _warnings, ...rawFields } = data;
+        const { sourceHref: _sourceHref, validationWarnings: _warnings, metadataRewrites: _rewrites, ...rawFields } = data;
         // Mirror the payload's own fields onto the instance so downstream code can
         // read spec fields directly (`component.description`, `component.license`,
-        // etc.) while `raw` retains an immutable snapshot of the original object.
+        // etc.) while `raw` retains a frozen snapshot of the validated runtime payload.
         for (const [key, value] of Object.entries(rawFields)) {
             Object.defineProperty(this, key, { configurable: true, enumerable: true, writable: true, value });
         }
@@ -131,6 +138,7 @@ export abstract class STACComponent {
         this.id = data.id ?? '';
         this.sourceHref = data.sourceHref ?? '';
         this.validationWarnings = data.validationWarnings?.slice() ?? [];
+        this.metadataRewrites = data.metadataRewrites?.slice() ?? [];
     }
 }
 

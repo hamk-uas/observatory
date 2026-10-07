@@ -26,6 +26,7 @@ import { locale, messages } from '../i18n';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import CatalogSourcePreview from '../components/CatalogSourcePreview.vue';
+import NetCDFNotice from '@observatory/map-viewer/components/NetCDFNotice.vue';
 
 interface DisplayLink {
   description?: string;
@@ -677,6 +678,8 @@ watch(() => query.value.node, value => {
               </button>
             </div>
           </header>
+
+          <NetCDFNotice :rewrites="selectedComponent.metadataRewrites" compact />
 
           <CatalogMap :record="selectedRecord" :records="selectedChildRecords" :selected-keys="mapSelectedKeys" :label="selectedTitle" @select="selectMapNodes" />
 

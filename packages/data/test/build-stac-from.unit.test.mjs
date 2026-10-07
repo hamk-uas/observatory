@@ -72,6 +72,65 @@ function omitKey(object, key) {
   return rest;
 }
 
+test('repairs only the verified PREBAS Items before validation, without mutating published input', async () => {
+  const base = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/';
+  for (const id of ['prebas-nbe', 'prebas-cstock']) {
+    const href = `${base}${id}/${id}.json`;
+    const geometry = { type: 'Polygon', coordinates: [[[20.6456, 59.8464], [32, 59.8464], [32, 70.1642], [20.6456, 70.1642], [20.6456, 59.8464]]] };
+    const original = validFeature({ id, geometry, bbox: [20.6456, 59.8464, 31.5161, 70.1642],
+      links: [{ rel: 'collection', href: '../collection.json' }],
+      assets: { data: { href: 'https://example.org/data.xlsx', roles: ['data'] } } });
+    const snapshot = structuredClone(original);
+    stubFetch({ [href]: original });
+    const result = await buildSTACFrom(href);
+    assert.equal(result.raw.collection, 'uh-prebas-data');
+    assert.deepEqual(result.raw.geometry, geometry);
+    assert.deepEqual(result.raw.assets, original.assets);
+    assert.deepEqual(result.raw.bbox, [20.6456, 59.8464, id === 'prebas-nbe' ? 32 : 31.5161, 70.1642]);
+    assert.ok(result.validationWarnings.some(warning => warning.path === '/collection' && warning.message.includes('Published STAC')));
+    assert.equal(result.metadataRewrites.length, id === 'prebas-nbe' ? 2 : 1);
+    assert.deepEqual(result.metadataRewrites.map(rewrite => rewrite.asset), id === 'prebas-nbe' ? ['/collection', '/bbox'] : ['/collection']);
+    assert.match(result.metadataRewrites[0].diff, /^\+.*"collection": "uh-prebas-data"/m);
+    assert.equal(Object.hasOwn(result.raw, 'metadataRewrites'), false);
+    assert.deepEqual(original, snapshot);
+    stubFetch({ [href]: result.raw });
+    const corrected = await buildSTACFrom(href);
+    assert.equal(corrected.validationWarnings.filter(warning => warning.message.includes('Emergency')).length, 0);
+    assert.deepEqual(corrected.metadataRewrites, []);
+    const changed = { ...original, collection: 'provider-corrected', geometry: null };
+    stubFetch({ [href]: changed });
+    const preserved = await buildSTACFrom(href);
+    assert.equal(preserved.raw.collection, 'provider-corrected');
+    assert.deepEqual(preserved.raw.bbox, original.bbox);
+    const otherHref = `https://example.org/${id}.json`;
+    stubFetch({ [otherHref]: original });
+    await assert.rejects(buildSTACFrom(otherHref), /collection/);
+  }
+});
+
+test('repairs PREBAS Collection navigation and leaves already corrected metadata alone', async () => {
+  const href = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/collection.json';
+  const original = validCollection({ id: 'uh-prebas-data', links: [
+    { rel: 'parent', href: './catalog.json' }, { rel: 'root', href: './catalog.json' },
+    { rel: 'self', href: './collection.json' }, { rel: 'item', href: './prebas-nbe/prebas-nbe.json' },
+  ] });
+  stubFetch({ [href]: original });
+  const result = await buildSTACFrom(href);
+  assert.deepEqual(result.links.map(link => new URL(link.href, href).href), [
+    'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/catalog.json',
+    'https://lake.fmi.fi/hiket-stac/catalog.json', href,
+    'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/prebas-nbe/prebas-nbe.json',
+  ]);
+  assert.equal(result.validationWarnings.filter(warning => warning.message.includes('Emergency')).length, 3);
+  assert.equal(result.metadataRewrites.length, 3);
+  assert.match(result.metadataRewrites[0].diff, /^-.*"href": "\.\/catalog.json"/m);
+  assert.match(result.metadataRewrites[0].diff, /^\+.*"href": "\.\.\/\.\.\/catalog.json"/m);
+  assert.equal(original.links[0].href, './catalog.json');
+  stubFetch({ [href]: result.raw });
+  const corrected = await buildSTACFrom(href);
+  assert.equal(corrected.validationWarnings.filter(warning => warning.message.includes('Emergency')).length, 0);
+});
+
 /**
  * Installs a fake `fetch` that serves the given documents keyed by absolute URL.
  * Returns a call counter so tests can assert de-duplication of in-flight requests.

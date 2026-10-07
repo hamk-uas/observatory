@@ -1,7 +1,7 @@
 import { openZarrStore, type ZarrStore } from '@observatory/data/zarr';
 import { applyCFPacking, type NdAttributes, type NdCoordinate, type NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime } from '@observatory/data/temporal';
-import { createPatch } from 'diff';
+import { MetadataRewriteSession } from '@observatory/data/metadata';
 import type { NetCDFInfo, RasterOpenOptions } from './netcdf-client';
 import { tropomiZarrRewrite } from './tropomi-metadata';
 type ZarrArray = Awaited<ReturnType<ZarrStore['array']>>;
@@ -76,7 +76,8 @@ export async function openZarrRaster(href: string, options: RasterOpenOptions = 
   const arrays = new Map<string, ZarrArray>();
   const variables: NetCDFVariable[] = [];
   const coords: NdCoordinate[] = [];
-  const rewrites: NonNullable<NetCDFInfo['rewrites']> = [];
+  const rewriteSession = new MetadataRewriteSession(href, 'Zarr');
+  const rewrites = rewriteSession.rewrites;
   const rewrite = options.tropomi ? tropomiZarrRewrite(href) : undefined;
   const opened: ZarrArray[] = [];
   for (let offset = 0; offset < paths.length; offset += 4) opened.push(...await Promise.all(paths.slice(offset, offset + 4).map(name => store.array(name))));
@@ -122,18 +123,17 @@ export async function openZarrRaster(href: string, options: RasterOpenOptions = 
     createTimeAxis(times);
     coords.push({ name: 'time', dim: 'time', values: times, attrs: { standard_name: 'time', units: 'milliseconds since 1970-01-01T00:00:00Z' } });
     if (rewrite) {
-      const transform = rewrite.attributes['spatial:transform'];
+      const before = { attributes: store.attributes, arrays: Object.fromEntries(paths.map((name, index) => [name, { dimension_names: opened[index]!.dimensionNames }])) };
+      const metadata = rewriteSession.apply({ asset: 'zarr.json', reason: 'TROPOMI uses an orthogonal EPSG:4326 pixel grid, 50-90 N and -180-180 E, using spatial/proj conventions and generated cell centers. Every native mesh cell in the 2018-2026 stores was verified on 2026-10-05 within float32 precision. No latitude/longitude arrays are fetched. Dates still come from validated native date chunks, preserving gaps and frame indices.' },
+        before, draft => ({ attributes: { ...draft.attributes, ...rewrite.attributes },
+          arrays: Object.fromEntries(paths.map(name => [name, { dimension_names: rewrite.dimensions }])) }));
+      const transform = metadata.attributes['spatial:transform'];
       for (const [name, axis, units] of [['latitude', 0, 'degrees_north'], ['longitude', 1, 'degrees_east']] as const) {
         const step = transform[axis === 0 ? 4 : 0]!;
         const origin = transform[axis === 0 ? 5 : 2]!;
-        coords.push({ name, dim: name, values: Float64Array.from({ length: rewrite.attributes['spatial:shape'][axis]! }, (_, index) => origin + (index + 0.5) * step),
+        coords.push({ name, dim: name, values: Float64Array.from({ length: metadata.attributes['spatial:shape'][axis]! }, (_, index) => origin + (index + 0.5) * step),
           attrs: { standard_name: name, units } });
       }
-      const before = { attributes: store.attributes, arrays: Object.fromEntries(paths.map((name, index) => [name, { dimension_names: opened[index]!.dimensionNames }])) };
-      const after = { attributes: { ...store.attributes, ...rewrite.attributes },
-        arrays: Object.fromEntries(paths.map(name => [name, { dimension_names: rewrite.dimensions }])) };
-      rewrites.push({ target: 'Zarr', asset: 'zarr.json', message: 'Session-only TROPOMI Zarr metadata rewrite: orthogonal EPSG:4326 pixel grid, 50-90 N and -180-180 E, using spatial/proj conventions and generated cell centers. Every native mesh cell in the 2018-2026 stores was verified on 2026-10-05 within float32 precision. No latitude/longitude arrays are fetched. Dates still come from validated native date chunks, preserving gaps and frame indices. Published Zarr and STAC are unchanged.',
-        diff: createPatch('zarr.json (viewer metadata)', JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') });
     } else {
       for (const [name, axis, units] of [['latitude', 1, 'degrees_north'], ['longitude', 2, 'degrees_east']] as const) {
         const array = await store.array(name);

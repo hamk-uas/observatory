@@ -180,13 +180,14 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       const item = await loadViewerFeature(value, collection(), signal);
       if (disposed || current !== featureGeneration) return;
       feature.value = item;
+      rewrites.value = [...item.metadataRewrites];
       if (hasRasterAssets(item)) {
         const inspected = await source.inspectFeatureNetCDF(item, resolve, rewrite => {
           if (!disposed && current === featureGeneration) rewrites.value = [...rewrites.value.filter(value => value.asset !== rewrite.asset), rewrite];
         });
         if (disposed || current !== featureGeneration) return;
         raster.value = inspected;
-        rewrites.value = [...inspected.rewrites];
+        rewrites.value = [...item.metadataRewrites, ...inspected.rewrites];
         variables.value = inspected.variables;
         const assets = inspected.groups.flatMap(group => group.assets).filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
         if (assets.length) timeBounds.value = [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))];

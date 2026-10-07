@@ -153,6 +153,7 @@ export abstract class DataComponent<TSTAC extends STACComponent = STACComponent>
     get stac_version() { return this.stac.stac_version; }
     get type() { return this.stac.type; }
     get validationWarnings() { return this.stac.validationWarnings; }
+    get metadataRewrites() { return this.stac.metadataRewrites; }
 }
 
 /**

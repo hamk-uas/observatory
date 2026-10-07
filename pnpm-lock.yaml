@@ -108,6 +108,9 @@ importers:
       ajv-formats-draft2019:
         specifier: ^1.6.1
         version: 1.6.1(ajv@8.20.0)
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
       geotiff:
         specifier: ^3.0.5
         version: 3.0.5

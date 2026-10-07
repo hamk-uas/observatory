@@ -1,7 +1,7 @@
 import type { DataFeature, RasterMosaicPlan, RasterWindow } from '@observatory/data';
 import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
-import { createPatch } from 'diff';
+import { MetadataRewriteSession } from '@observatory/data/metadata';
 import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite } from './netcdf-client';
 import { tropomiDisplayDefaults } from './tropomi-metadata';
 
@@ -35,10 +35,15 @@ function isPaituliRoihu(feature: DataFeature, key: string): boolean {
   return feature.stac.raw.collection === 'luke_carbon_stock_at_paituli' && key === 'luke_carbon_stock_at_roihu_tiff';
 }
 
-export function rasterAssets(feature: DataFeature): RasterAsset[] {
+export function rasterAssets(feature: DataFeature, session = new MetadataRewriteSession(feature.href, 'STAC')): RasterAsset[] {
   const templates = record(feature.effectiveProperties.item_assets);
+  let retained = record(feature.stac.raw.assets) ?? {};
+  for (const key of Object.keys(retained).filter(key => isPaituliRoihu(feature, key))) {
+    retained = session.apply({ asset: key, reason: 'The Roihu /dataset path is a non-public duplicate of the working Paituli COG. It is excluded from viewer selection; the public Paituli asset is used through the configured CORS proxy.' },
+      retained, draft => { delete draft[key]; return draft; });
+  }
   return feature.dataAssets.flatMap(asset => {
-    if (isPaituliRoihu(feature, asset.key)) return [];
+    if (!Object.hasOwn(retained, asset.key)) return [];
     const metadata = { ...feature.effectiveProperties, ...record(templates?.[asset.key]), ...asset.ownProperties };
     if (!isCOGAsset({ href: asset.href, metadata }) && !isZarrAsset({ href: asset.href, metadata }) && !/^(application\/(?:x-)?netcdf(?:4)?)(?:;|$)/i.test(String(metadata.type ?? '')) && !/\.nc(?:4)?(?:\.gz)?(?:[?#]|$)/i.test(asset.href)) return [];
     return [{ key: asset.key, href: asset.href, start: Date.parse(String(metadata.start_datetime ?? metadata.datetime)),
@@ -110,18 +115,13 @@ export function cubeMetadata(info: NetCDFInfo) {
 export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (href: string) => string, client: NetCDFClient,
   report: (rewrite: MetadataRewrite) => void) {
   const groups = new Map<string, RasterGroup>();
-  const assets = rasterAssets(feature);
+  const rewriteSession = new MetadataRewriteSession(feature.href, 'STAC', report);
+  const assets = rasterAssets(feature, rewriteSession);
   const product = tropomiProduct(String(feature.stac.raw.collection ?? ''));
   const tropomi = !!product && new RegExp(`^${product}-\\d{4}(?:-\\d{2})?$`).test(feature.id);
   const rewrittenAssets: Record<string, unknown> = {};
-  const rewrites: MetadataRewrite[] = [];
+  const rewrites: MetadataRewrite[] = rewriteSession.rewrites;
   const originalAssets = record(feature.stac.raw.assets) ?? {};
-  for (const key of Object.keys(originalAssets).filter(key => isPaituliRoihu(feature, key))) {
-    const rewrite = { asset: key, message: 'Emergency STAC metadata fix for this viewer session: the Roihu /dataset path is a non-public duplicate of the working Paituli COG. It is excluded from viewer selection; the public Paituli asset is used through the configured CORS proxy. Published STAC is unchanged.',
-      diff: createPatch('item.json (viewer assets excerpt)', JSON.stringify({ assets: { [key]: originalAssets[key] } }, null, 2) + '\n', JSON.stringify({ assets: {} }, null, 2) + '\n') };
-    rewrites.push(rewrite); report(rewrite);
-    console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
-  }
   for (const asset of assets) {
     if (!tropomi) continue;
     const before = record(originalAssets[asset.key]) ?? {};
@@ -137,12 +137,10 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       if (s3.protocol === 's3:' && new URL(href).hostname === `${s3.hostname}.lake.fmi.fi` && /\.zarr\/?$/.test(s3.pathname)) href = new URL(s3.pathname, href).href;
     }
     if (href === asset.href) continue;
-    asset.href = href;
-    rewrittenAssets[asset.key] = { ...before, href };
-    const rewrite = { asset: `${asset.key}:href`, message: 'Emergency STAC asset URL fix for this viewer session: the TROPOMI monthly {date} placeholder is expanded to YYYYMM from the Item ID, or the Zarr bucket root is replaced by the store path explicitly published in alternate.s3.href. Published STAC is unchanged.',
-      diff: createPatch('item.json (asset URL excerpt)', JSON.stringify({ assets: { [asset.key]: before } }, null, 2) + '\n', JSON.stringify({ assets: { [asset.key]: rewrittenAssets[asset.key] } }, null, 2) + '\n') };
-    rewrites.push(rewrite); report(rewrite);
-    console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
+    const metadata = rewriteSession.apply({ asset: `${asset.key}:href`, reason: 'The TROPOMI monthly {date} placeholder is expanded to YYYYMM from the Item ID, or the Zarr bucket root is replaced by the store path explicitly published in alternate.s3.href.' },
+      before, draft => ({ ...draft, href }));
+    asset.href = String(metadata.href);
+    rewrittenAssets[asset.key] = metadata;
   }
   const cifMonthly = feature.id === 'cif-flexpart-co2' && assets.length > 0 && assets.every(asset => /^\d{4}$/.test(asset.key));
   const compatibility = assets.some(asset => /^\d{4}-(hourly|yearly)$/.test(asset.key));
@@ -169,43 +167,39 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       const { name, ...definition } = declaration;
       const variables = { [name]: { ...definition, dimensions: definition.dimensions ?? dimensionNames } };
       if (validCubeVariables(variables)) {
-        const metadata = { 'cube:variables': variables };
+        const metadata = rewriteSession.apply<Record<string, unknown>>({ asset: 'cube:variables', reason: 'CIF-FLEXPART cube:variables is an array instead of a name-keyed object. The single Optimized_CO2_flux variable uses the declared lat, lon and time cube:dimensions. Units and description are preserved from STAC. No NetCDF metadata was read for this repair.' },
+          { 'cube:variables': declaredVariables }, () => ({ 'cube:variables': variables }));
         for (const group of groups.values()) for (const asset of group.assets) {
           if (validCubeVariables(asset.metadata['cube:variables'])) continue;
           asset.metadata = { ...asset.metadata, ...metadata };
           rewrittenAssets[asset.key] = { ...record(originalAssets[asset.key]), ...metadata };
         }
-        const collection = feature.stac.raw.type === 'Collection';
-        const before = collection ? { 'cube:variables': declaredVariables } : { properties: { 'cube:variables': declaredVariables } };
-        const after = collection ? metadata : { properties: metadata };
-        const rewrite = { asset: 'cube:variables', message: 'Emergency STAC metadata fix for this viewer session: CIF-FLEXPART cube:variables is an array instead of a name-keyed object. The single Optimized_CO2_flux variable uses the declared lat, lon and time cube:dimensions. Units and description are preserved from STAC. No NetCDF metadata was read for this repair; the source STAC has NOT been changed. The diff shows the temporary variable map used by the viewer.',
-          diff: createPatch(`${collection ? 'collection' : 'item'}.json (variable metadata excerpt)`, JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
-        rewrites.push(rewrite); report(rewrite);
-        console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
       }
     }
   }
   if (cifMonthly) {
-    const beforeAssets: Record<string, unknown> = {};
-    const afterAssets: Record<string, unknown> = {};
-    for (const asset of groups.get('monthly')!.assets) {
+    const monthlyAssets = groups.get('monthly')!.assets;
+    const beforeAssets = Object.fromEntries(monthlyAssets.map(asset => [asset.key, originalAssets[asset.key]]));
+    const updates = monthlyAssets.map(asset => {
       const year = Number(asset.key);
-      if (!Number.isFinite(asset.start)) asset.start = Date.UTC(year, 0, 1);
-      if (!Number.isFinite(asset.end) || asset.end <= asset.start) asset.end = Date.UTC(year + 1, 0, 1);
-      asset.times = Array.from({ length: 12 }, (_, month) => Date.UTC(year, month, 1)).filter(time => time >= asset.start && time < asset.end);
-      const values = asset.times.map(time => new Date(time).toISOString());
+      const start = Number.isFinite(asset.start) ? asset.start : Date.UTC(year, 0, 1);
+      const end = Number.isFinite(asset.end) && asset.end > start ? asset.end : Date.UTC(year + 1, 0, 1);
+      const times = Array.from({ length: 12 }, (_, month) => Date.UTC(year, month, 1)).filter(time => time >= start && time < end);
+      const values = times.map(time => new Date(time).toISOString());
       const dimensions = record(asset.metadata['cube:dimensions']) ?? {};
-      const coverage = { start_datetime: new Date(asset.start).toISOString(), end_datetime: new Date(asset.end - 1000).toISOString(),
+      const coverage = { start_datetime: new Date(start).toISOString(), end_datetime: new Date(end - 1000).toISOString(),
         'cube:dimensions': { ...dimensions, time: { ...record(dimensions.time), type: 'temporal', extent: [values[0], values.at(-1)], step: 'P1M', values } } };
+      return { asset, start, end, times, coverage };
+    });
+    const afterAssets = rewriteSession.apply({ asset: 'monthly', reason: 'CIF-FLEXPART year-keyed assets are yearly file partitions of one monthly time series, not separate selectable datasets or annual aggregates. All years are included together. Missing asset coverage and month-start availability values with P1M cadence are filled from the year keys under this dataset-specific rule, so all monthly markers are available immediately. Native frame timestamps replace these availability values when a file is used. No NetCDF metadata was read for this repair.' },
+      beforeAssets, draft => Object.fromEntries(updates.map(({ asset, coverage }) => [asset.key, { ...record(draft[asset.key]), ...coverage }])));
+    for (const { asset, start, end, times } of updates) {
+      const applied = afterAssets[asset.key]!;
+      const coverage = { start_datetime: applied.start_datetime, end_datetime: applied.end_datetime, 'cube:dimensions': applied['cube:dimensions'] };
+      Object.assign(asset, { start, end, times });
       asset.metadata = { ...asset.metadata, ...coverage };
-      beforeAssets[asset.key] = originalAssets[asset.key];
-      afterAssets[asset.key] = { ...record(originalAssets[asset.key]), ...coverage };
       rewrittenAssets[asset.key] = { ...record(rewrittenAssets[asset.key] ?? originalAssets[asset.key]), ...coverage };
     }
-    const rewrite = { asset: 'monthly', message: 'Emergency STAC grouping fix for this viewer session: CIF-FLEXPART year-keyed assets are yearly file partitions of one monthly time series, not separate selectable datasets or annual aggregates. All years are included together. Missing asset coverage and month-start availability values with P1M cadence are filled from the year keys under this dataset-specific rule, so all monthly markers are available immediately. Native frame timestamps replace these availability values when a file is used. No NetCDF metadata was read for this repair; the source STAC has NOT been changed.',
-      diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (yearly file coverage excerpt)`, JSON.stringify({ assets: beforeAssets }, null, 2) + '\n', JSON.stringify({ assets: afterAssets }, null, 2) + '\n') };
-    rewrites.push(rewrite); report(rewrite);
-    console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
   }
   function variableAxis(asset: RasterAsset, info: NetCDFInfo, variable: NetCDFVariable): TimeAxis | undefined {
     const coordinate = info.coords.find(coord => variable.dims.includes(coord.dim) && coordinateAxis(coord) === 'time');
@@ -329,16 +323,17 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           }
           const metadata = { ...(missingVariables || tropomi || isCOGAsset(asset) ? recovered : {}), ...coverage };
           const before = { stac_extensions: Array.isArray(feature.stac.raw.stac_extensions) ? feature.stac.raw.stac_extensions : [], assets: { [asset.key]: rewrittenAssets[asset.key] ?? originalAssets[asset.key] } };
-          const after = { stac_extensions: [...new Set([...before.stac_extensions, datacube])], assets: { [asset.key]: { ...record(before.assets[asset.key]), ...metadata } } };
-          rewrittenAssets[asset.key] = after.assets[asset.key];
-          asset.metadata = { ...asset.metadata, ...metadata };
           const reason = [missingVariables ? 'missing or invalid cube:variables (including inherited metadata)' : '', Object.keys(coverage).length ? `invalid temporal coverage, recovered from ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} time coordinates/bounds` : ''].filter(Boolean).join('; ');
-          const rewrite = { asset: asset.key, message: isCOGAsset(asset)
-            ? `Emergency STAC metadata fix for this viewer session: ${asset.key} uses band_1 and spatial dimensions read from the GeoTIFF headers (${info.projection}). ${info.overviews?.length ?? 0} resolution overviews are available; only requested tiles are fetched using HTTP ranges, never a full-file download. Native nodata, scale and offset are honored. Declared STAC or file units are preserved and conflicting units are rejected; no carbon-stock units or temporal aggregation have been guessed. The source STAC has NOT been changed.`
-            : `Emergency STAC metadata fix for this viewer session: ${asset.key} has ${reason}. Metadata was read from this ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} asset to keep it usable in the viewer.${Array.isArray(declared) ? ' Datacube v2.2.0 requires a name-keyed cube:variables object, not an array; published names, units and descriptions are preserved, with dimensions verified from the asset.' : ''}${tropomi ? ' TROPOMI uses stored display presets, not sampled data extrema. Monthly NetCDF retains native coordinates and datetime_start/datetime_stop. Verified yearly Zarr grids use a separately reported Zarr metadata rewrite; other layouts retain native coordinate validation. Dates always come from native date chunks. A yearly Zarr Item is a daily file partition, not an annual average.' : ''}${/\.nc\.gz(?:[?#]|$)/i.test(asset.href) ? ' Gzip NetCDF requires a complete download and decompression before chunk reads.' : ''} The diff shows the temporary asset metadata; the source STAC has NOT been changed. This fix covers only this inspected asset.`,
-            diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (inspected asset excerpt)`, JSON.stringify(before, null, 2) + '\n', JSON.stringify(after, null, 2) + '\n') };
-          rewrites.push(rewrite); report(rewrite);
-          console.warn(rewrite.message, { source: feature.href, asset: asset.href, diff: rewrite.diff });
+          const rule = { asset: asset.key, reason: isCOGAsset(asset)
+            ? `${asset.key} uses band_1 and spatial dimensions read from the GeoTIFF headers (${info.projection}). ${info.overviews?.length ?? 0} resolution overviews are available; only requested tiles are fetched using HTTP ranges, never a full-file download. Native nodata, scale and offset are honored. Declared STAC or file units are preserved and conflicting units are rejected; no carbon-stock units or temporal aggregation have been guessed.`
+            : `${asset.key} has ${reason}. Metadata was read from this ${isZarrAsset(asset) ? 'Zarr' : 'NetCDF'} asset to keep it usable in the viewer.${Array.isArray(declared) ? ' Datacube v2.2.0 requires a name-keyed cube:variables object, not an array; published names, units and descriptions are preserved, with dimensions verified from the asset.' : ''}${tropomi ? ' TROPOMI uses stored display presets, not sampled data extrema. Monthly NetCDF retains native coordinates and datetime_start/datetime_stop. Verified yearly Zarr grids use a separately reported Zarr metadata rewrite; other layouts retain native coordinate validation. Dates always come from native date chunks. A yearly Zarr Item is a daily file partition, not an annual average.' : ''}${/\.nc\.gz(?:[?#]|$)/i.test(asset.href) ? ' Gzip NetCDF requires a complete download and decompression before chunk reads.' : ''} This fix covers only this inspected asset.`,
+          };
+          const after = rewriteSession.apply(rule, before, draft => ({
+            stac_extensions: [...new Set([...draft.stac_extensions, datacube])],
+            assets: { [asset.key]: { ...record(draft.assets[asset.key]), ...metadata } },
+          }));
+          rewrittenAssets[asset.key] = after.assets[asset.key];
+          asset.metadata = { ...asset.metadata, ...record(after.assets[asset.key]) };
         }
         return info;
       }).catch(error => { infos.delete(asset.href); throw error; });
@@ -372,28 +367,26 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     const hour = 3600000;
     if (nativeTimes.length > 1 && nativeTimes.every((time, index) => index === 0 || time - nativeTimes[index - 1]! === hour)) {
       const offset = ((nativeTimes[0]! % hour) + hour) % hour;
-      const beforeAssets: Record<string, unknown> = {};
-      const afterAssets: Record<string, unknown> = {};
-      for (const asset of hourly.assets) {
-        if (asset.times || !Number.isFinite(asset.start) || !Number.isFinite(asset.end) || asset.end <= asset.start || asset.end - asset.start > 366 * 86400000) continue;
+      const candidates = hourly.assets.filter(asset => !asset.times && Number.isFinite(asset.start) && Number.isFinite(asset.end)
+        && asset.end > asset.start && asset.end - asset.start <= 366 * 86400000);
+      const beforeAssets = Object.fromEntries(candidates.map(asset => [asset.key, rewrittenAssets[asset.key] ?? originalAssets[asset.key]]));
+      const updates = candidates.flatMap(asset => {
         const start = Math.ceil((asset.start - offset) / hour) * hour + offset;
         const count = Math.max(0, Math.ceil((asset.end - start) / hour));
-        if (!count) continue;
-        asset.times = Array.from({ length: count }, (_, index) => start + index * hour);
+        if (!count) return [];
+        const times = Array.from({ length: count }, (_, index) => start + index * hour);
         const dimensions = record(asset.metadata['cube:dimensions']) ?? {};
         const temporal = Object.keys(dimensions).find(name => record(dimensions[name])?.type === 'temporal') ?? 'time';
         const metadata = { 'cube:dimensions': { ...dimensions, [temporal]: { ...record(dimensions[temporal]), type: 'temporal',
-          extent: [new Date(start).toISOString(), new Date(asset.times.at(-1)!).toISOString()], step: 'PT1H' } } };
-        asset.metadata = { ...asset.metadata, ...metadata };
-        beforeAssets[asset.key] = rewrittenAssets[asset.key] ?? originalAssets[asset.key];
-        afterAssets[asset.key] = { ...record(beforeAssets[asset.key]), ...metadata };
+          extent: [new Date(start).toISOString(), new Date(times.at(-1)!).toISOString()], step: 'PT1H' } } };
+        return [{ asset, times, metadata }];
+      });
+      const afterAssets = rewriteSession.apply({ asset: 'hourly', reason: `JSBACH-HIMMELI hourly availability is inferred for unopened yearly files from their declared coverage and the regular one-hour cadence and timestamp offset in ${first.key}. All hourly markers are available immediately, including leap days. This dataset-specific assumption does not verify missing frames in unopened files. Native frame timestamps replace inferred availability when a file is used. No additional yearly files were opened for this repair.` },
+        beforeAssets, draft => ({ ...draft, ...Object.fromEntries(updates.map(({ asset, metadata }) => [asset.key, { ...record(draft[asset.key]), ...metadata }])) }));
+      for (const { asset, times } of updates) {
+        asset.times = times;
+        asset.metadata = { ...asset.metadata, 'cube:dimensions': record(afterAssets[asset.key])!['cube:dimensions'] };
         rewrittenAssets[asset.key] = afterAssets[asset.key];
-      }
-      if (Object.keys(afterAssets).length) {
-        const rewrite = { asset: 'hourly', message: `Emergency STAC metadata fix for this viewer session: JSBACH-HIMMELI hourly availability is inferred for unopened yearly files from their declared coverage and the regular one-hour cadence and timestamp offset in ${first.key}. All hourly markers are available immediately, including leap days. This dataset-specific assumption does not verify missing frames in unopened files. Native frame timestamps replace inferred availability when a file is used. No additional yearly files were opened for this repair; published STAC, data and units are unchanged.`,
-          diff: createPatch('item.json (hourly availability excerpt)', JSON.stringify({ assets: beforeAssets }, null, 2) + '\n', JSON.stringify({ assets: afterAssets }, null, 2) + '\n') };
-        rewrites.push(rewrite); report(rewrite);
-        console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });
       }
     }
   }
@@ -452,12 +445,9 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
         if (nominalYear && bounds && !(bounds.start[0]! <= instant && instant < bounds.end[0]!) && !nominalYearReported.has(asset.key)) {
           nominalYearReported.add(asset.key);
           const iso = (time: number) => new Date(time).toISOString();
-          const rewrite = { asset: asset.key, message: `Emergency STAC metadata fix for this viewer session: ${asset.key} is catalogued as a whole calendar year, but its native time bounds (${iso(bounds.start[0]!)} to ${iso(bounds.end[0]!)}) do not cover it. Under the legacy annual compatibility rule the year is selected as one frame at its nominal start; native timestamps, bounds, data and units are unchanged. The producer should declare matching asset coverage or explicit obs:origin / obs:integration metadata. The source STAC has NOT been changed.`,
-            diff: createPatch(`${feature.stac.raw.type === 'Collection' ? 'collection' : 'item'}.json (annual coverage excerpt)`,
-              JSON.stringify({ assets: { [asset.key]: { start_datetime: iso(asset.start), end_datetime: iso(asset.end - 1000) } } }, null, 2) + '\n',
-              JSON.stringify({ assets: { [asset.key]: { 'native time bounds': [iso(bounds.start[0]!), iso(bounds.end[0]!)] } } }, null, 2) + '\n') };
-          rewrites.push(rewrite); report(rewrite);
-          console.warn(rewrite.message, { source: feature.href, asset: asset.href, diff: rewrite.diff });
+          rewriteSession.apply<Record<string, unknown>>({ asset: asset.key, reason: `${asset.key} is catalogued as a whole calendar year, but its native time bounds (${iso(bounds.start[0]!)} to ${iso(bounds.end[0]!)}) do not cover it. Under the legacy annual compatibility rule the year is selected as one frame at its nominal start; native timestamps, bounds, data and units are unchanged. The producer should declare matching asset coverage or explicit obs:origin / obs:integration metadata.` },
+            { start_datetime: iso(asset.start), end_datetime: iso(asset.end - 1000) },
+            () => ({ 'native time bounds': [iso(bounds.start[0]!), iso(bounds.end[0]!)] }));
         }
         return { asset, info, variable: displayVariable, axes, timeIndex, times, timeAxis, selection, client };
       }

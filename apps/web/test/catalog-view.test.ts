@@ -65,6 +65,43 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it('shows PREBAS emergency rewrite warnings and diffs outside tabs for Collections and XLSX Items', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
+  const collectionHref = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/collection.json';
+  const itemHref = new URL('./prebas-nbe/prebas-nbe.json', collectionHref).href;
+  const documents: Record<string, unknown> = {
+    [rootHref]: { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root',
+      links: [{ rel: 'child', href: collectionHref }] },
+    [collectionHref]: { stac_version: '1.1.0', type: 'Collection', id: 'uh-prebas-data', description: 'PREBAS', license: 'CC-BY-4.0',
+      extent: { spatial: { bbox: [[20, 59, 32, 71]] }, temporal: { interval: [[null, null]] } },
+      links: [{ rel: 'parent', href: './catalog.json' }, { rel: 'root', href: './catalog.json' },
+        { rel: 'self', href: './collection.json' }, { rel: 'item', href: itemHref }] },
+    [itemHref]: { stac_version: '1.1.0', type: 'Feature', id: 'prebas-nbe', geometry: null,
+      properties: { datetime: '2023-08-15T02:27:11Z' }, links: [{ rel: 'collection', href: '../collection.json' }],
+      assets: { data: { href: 'https://example.org/data.xlsx', roles: ['data'] } } },
+  };
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(documents[input]))));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/catalog/?node=uh-prebas-data');
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  try {
+    await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('uh-prebas-data'));
+    const notice = wrapper.get('.netcdf-notice');
+    expect(notice.isVisible()).toBe(true);
+    expect(notice.get('[role="alert"]').text()).toContain('Emergency STAC metadata fix');
+    expect(notice.element.closest('.tab-panel')).toBeNull();
+    expect(notice.findAll('.rewrite-diff')).toHaveLength(3);
+    expect(notice.findAll('.rewrite-diff')[0]!.text()).toMatch(/^\+.*"href": "\.\.\/\.\.\/catalog.json"/m);
+    expect(notice.findAll('.rewrite-diff')[0]!.text()).toMatch(/^-.*"href": "\.\/catalog.json"/m);
+    await wrapper.get('.link-button').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('prebas-nbe'));
+    expect(wrapper.get('.netcdf-notice').isVisible()).toBe(true);
+    expect(wrapper.get('.netcdf-notice').element.closest('.tab-panel')).toBeNull();
+    expect(wrapper.get('.netcdf-notice .rewrite-diff').text()).toMatch(/^\+.*"collection": "uh-prebas-data"/m);
+  } finally { wrapper.unmount(); }
+});
+
 it('exposes scans only in debug mode and supports stopping, restarting and opening report nodes', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';

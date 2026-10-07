@@ -384,7 +384,7 @@ describe('NetCDF metadata compatibility', () => {
       expect(source.variables[0]!.metadata).toMatchObject({ unit: 'gC m-2 hr-1', description: 'Optimized total CO2 flux from CIF-FLEXPART inversion', dimensions: ['lat', 'lon', 'time'] });
       expect(source.rewrites[0]!.message).toContain('No NetCDF metadata was read');
       expect(source.rewrites[0]!.message).toMatch(/^Emergency STAC metadata fix/);
-      expect(source.rewrites[0]!.message).not.toContain('Publish');
+      expect(source.rewrites[0]!.message).toContain('Published STAC and data values are unchanged');
       expect(source.rewrites[0]!.diff).toContain('"dimensions"');
       const api = createFeatureSource();
       vi.spyOn(api, 'loadViewerFeature').mockResolvedValue(feature);
@@ -475,7 +475,7 @@ describe('NetCDF metadata compatibility', () => {
       expect(report).toHaveBeenCalledOnce();
       expect(source.rewrites[0]!.message).toContain('invalid temporal coverage');
       expect(source.rewrites[0]!.message).toMatch(/^Emergency STAC metadata fix/);
-      expect(source.rewrites[0]!.message).not.toContain('Publish');
+      expect(source.rewrites[0]!.message).toContain('Published STAC and data values are unchanged');
       expect(source.rewrites[0]!.diff).toContain('2018-12-31T23:59:59.000Z');
       expect(JSON.stringify(feature.stac.raw)).toBe(before);
     } finally { warn.mockRestore(); }
