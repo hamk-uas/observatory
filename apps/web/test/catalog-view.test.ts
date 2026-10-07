@@ -225,7 +225,7 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     expect(wrapper.find('.detail-header h2').text()).toBe('item/name');
     expect(wrapper.get('.view-data').text()).toBe('View data');
     expect(wrapper.get('.view-data').classes()).toContain('utility-button');
-    expect(wrapper.get('.view-data .lucide-chart-no-axes-column-increasing').attributes()).toMatchObject({ width: '16', height: '16' });
+    expect(wrapper.get('.view-data .lucide-map').attributes()).toMatchObject({ width: '16', height: '16' });
     expect(wrapper.find('.view-data .new-tab-icon').exists()).toBe(true);
     expect(wrapper.find('.open-viewer').exists()).toBe(false);
     expect(wrapper.find('.detail-toolbar .view-data').exists()).toBe(false);
@@ -251,7 +251,7 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     await flushPromises();
     await wrapper.get('.add-to-view').trigger('click');
     await vi.waitFor(() => expect(wrapper.get('.add-to-view').text()).toBe('Added to view'));
-    expect(wrapper.get('.open-viewer .lucide-chart-no-axes-column-increasing').attributes()).toMatchObject({ width: '16', height: '16' });
+    expect(wrapper.get('.open-viewer .lucide-map').attributes()).toMatchObject({ width: '16', height: '16' });
     expect(viewer.viewer.value).toEqual({ a: 'item%2Fname', b: 'a.flux' });
     expect(wrapper.find('.workspace-switch').exists()).toBe(false);
     expect(router.currentRoute.value.path).toBe('/catalog/');

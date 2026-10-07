@@ -137,7 +137,7 @@ Metadata is based on the supplied `tietotuoteseloste_kuntajako_2025_10k.pdf` and
 
 The build emits localized entry points at `/`, `/en/`, `/fi/`, and `/sv/`, plus a static `index.html` for every in-app route (e.g. `/fi/data/peatland-forests/`), so history-mode URLs (no `#`) deep-link on static hosting without server rewrites. The app selects its language from the current pathname, so those URLs share the same JavaScript application code.
 
-The home page displays the thematic data grid; the former `/data/` landing route redirects to home. The header's Data button toggles the data navigation menu on desktop and mobile without navigating. The brand link returns to home.
+The home page displays the thematic data grid and Data Viewer link buttons for **INAR CO2 flux** (Hyytiälä and Värriö NEE), **TROPOMI L3 NO2**, and **Tree carbon stock**. These links preserve the configured layer selections and variable escaping, use the current deployment and locale route base, and do not embed a localhost hostname or workspace ID. The former `/data/` landing route redirects to home. The header's Data button toggles the data navigation menu on desktop and mobile without navigating. The brand link returns to home.
 
 ```sh
 pnpm dev            # start the dev server at http://localhost:5173

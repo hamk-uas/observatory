@@ -6,6 +6,7 @@ import { locales, localizedHref, publicAssetHref, resolveRouterBase, staticRoute
 import App from '../src/App.vue';
 import DataView from '../src/views/DataView.vue';
 import { router as appRouter } from '../src/router';
+import { parseLayerQuery } from '../src/viewer/layer-query';
 
 describe('deployment configuration', () => {
   it('resolves images and language links at root and subpath deployments', () => {
@@ -67,7 +68,7 @@ describe('deployment configuration', () => {
     expect(staticRouteDirs(thematics.map(thematic => thematic.id))).toEqual(['catalog', 'data', 'viewer', ...thematics.map(thematic => `data/${thematic.id}`)]);
   });
 
-  it.each(['/', '/observatory/fi/'])('renders the data landing page at home at base %s', async base => {
+  it.each(['/', '/observatory/', ...locales.flatMap(locale => [`/${locale}/`, `/observatory/${locale}/`])])('renders the data landing page and viewer links at base %s', async base => {
     const router = createRouter({ history: createMemoryHistory(base), routes: appRouter.options.routes });
     await router.push('/');
     const wrapper = mount(App, { global: { plugins: [router] } });
@@ -77,6 +78,25 @@ describe('deployment configuration', () => {
       expect(router.currentRoute.value.path).toBe('/');
       expect(wrapper.findComponent(DataView).exists()).toBe(true);
       expect(wrapper.get('.brand').attributes('href')).toBe(base);
+      const links = wrapper.findAll('.viewer-link');
+      for (const link of links) {
+        expect(link.classes()).toContain('utility-button');
+        expect(link.get('.lucide-map').attributes()).toMatchObject({ width: '16', height: '16', 'aria-hidden': 'true' });
+      }
+      expect(wrapper.get('.viewer-examples p').text()).toBe('View sample data:');
+      expect(wrapper.find('.viewer-examples h2').exists()).toBe(false);
+      expect(wrapper.get('.grid-wrap').element.lastElementChild).toBe(wrapper.get('.viewer-examples').element);
+      expect(links.map(link => link.text())).toEqual(['INAR CO2 flux', 'TROPOMI L3 NO2', 'Tree carbon stock']);
+      expect(links.map(link => link.attributes('href'))).toEqual([
+        `${base}viewer/?a=in-situ-observations.uh-inar-data.smear-data.Hyytiala_2_flux&c=in-situ-observations.uh-inar-data.smear-data.Varrio_1_flux&d=c.NEE&b=a.NEE`,
+        `${base}viewer/?a=remote-sensing-data.tropomi-catalog.tropomi-l3-no2&b=a.data%253A%253Atropospheric_NO2_column_number_density`,
+        `${base}viewer/?c=large-scale-inventories.hiket-luke-paituli-stac.luke_carbon_stock_at_paituli&d=c.luke_carbon_stock_at_paituli_tiff%253A%253Aband_1`,
+      ]);
+      expect(links.map(link => parseLayerQuery(Object.fromEntries(new URL(link.attributes('href')!, 'https://deployment.example').searchParams)).layers)).toEqual([
+        [{ id: 'd', featureId: 'c', variable: 'NEE' }, { id: 'b', featureId: 'a', variable: 'NEE' }],
+        [{ id: 'b', featureId: 'a', variable: 'data::tropospheric_NO2_column_number_density' }],
+        [{ id: 'd', featureId: 'c', variable: 'luke_carbon_stock_at_paituli_tiff::band_1' }],
+      ]);
       await router.push('/data/?debug=true#grid');
       expect(router.currentRoute.value.fullPath).toBe('/?debug=true#grid');
       expect(wrapper.findComponent(DataView).exists()).toBe(true);

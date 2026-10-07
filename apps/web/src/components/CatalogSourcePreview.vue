@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { ArrowUpRight, ChartNoAxesColumnIncreasing, Check, Plus } from '@lucide/vue';
+import { ArrowUpRight, Map, Check, Plus } from '@lucide/vue';
 import { DataFeature } from '@observatory/data';
 import { resolveViewerHref } from '../viewer/asset-href';
 import type { ChunkVariable } from '@observatory/data/ndarray';
@@ -69,8 +69,8 @@ function openViewer() {
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="supported" class="viewer-actions">
-        <button class="utility-button add-to-view view-data" type="button" :title="hasData ? undefined : text.newTab" :disabled="!selected.length || added || adding" :aria-busy="adding || undefined" @click="add"><component :is="added ? Check : hasData ? Plus : ChartNoAxesColumnIncreasing" :size="16" aria-hidden="true" />{{ adding ? text.adding : added ? text.added : hasData ? text.add : text.view }}<ArrowUpRight v-if="!hasData" class="new-tab-icon" :size="14" aria-hidden="true" /></button>
-        <button v-if="hasData" class="utility-button open-viewer" type="button" :title="text.newTab" @click="openViewer"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ text.open }}<ArrowUpRight class="new-tab-icon" :size="14" aria-hidden="true" /></button>
+        <button class="utility-button add-to-view view-data" type="button" :title="hasData ? undefined : text.newTab" :disabled="!selected.length || added || adding" :aria-busy="adding || undefined" @click="add"><component :is="added ? Check : hasData ? Plus : Map" :size="16" aria-hidden="true" />{{ adding ? text.adding : added ? text.added : hasData ? text.add : text.view }}<ArrowUpRight v-if="!hasData" class="new-tab-icon" :size="14" aria-hidden="true" /></button>
+        <button v-if="hasData" class="utility-button open-viewer" type="button" :title="text.newTab" @click="openViewer"><Map :size="16" aria-hidden="true" />{{ text.open }}<ArrowUpRight class="new-tab-icon" :size="14" aria-hidden="true" /></button>
       </div>
     </template>
   </FeatureSourceControl>

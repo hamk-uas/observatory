@@ -1252,31 +1252,6 @@ watch(() => query.value.node, value => {
   color: var(--heading);
 }
 
-.utility-button, :deep(.catalog-source-preview .utility-button) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
-  min-height: 2.25rem;
-  padding: 0.7rem 1.35rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--navy-tint) 70%, var(--surface-raised));
-  box-shadow: var(--shadow-card);
-  color: var(--heading);
-  font-size: var(--font-size-ui);
-  font-weight: 600;
-  text-decoration: none;
-  transition: background 160ms ease, transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
-}
-
-.utility-button:hover, :deep(.catalog-source-preview .utility-button:hover) {
-  border-color: var(--muted);
-  background: color-mix(in srgb, var(--navy-tint) 88%, var(--surface-raised));
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-card-hover);
-}
-
 .external-arrow {
   transform: rotate(-45deg);
 }
