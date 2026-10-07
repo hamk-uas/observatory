@@ -125,6 +125,8 @@ The default raster color limits are ±15 `mol / m² / year` for JSBACH and ±0.2
 
 All national carbon balance methods color positive chart values red and negative values blue, matching the raster palette endpoints; zero is neutral grey. This applies to regional results and temporal averages as well. Probe dots and the sign legend use the same colors, without changing values or the coloring of other viewers.
 
+The national carbon balance page logs data and metadata warnings to the browser console instead of showing a warning panel. Load errors and Retry controls remain visible. Rewrite warnings and diffs remain visible in the STAC browser and standalone Data Viewer.
+
 #### Builtin administrative boundaries
 
 The demo bundles the National Land Survey of Finland's **Division into administrative areas (vector), 1:10 000, 2025** under **CC BY 4.0**, from the supplied Paituli shapefiles. Existing `builtin(finland_administrative)` links now use `SuomenValtakunta_2025_10k`. Add layer also offers the 19 regions (*maakunnat*, Swedish *landskap*) from `SuomenMaakuntajako_2025_10k`, with selections saved as `builtin(finland_regions,01)` (Uusimaa), for example. Region selection can be changed in layer information in edit mode. Source Finnish/Swedish names and stable two-character `NATCODE` identifiers are retained. English mainland region names come from the `region` column in the PREBAS NBE workbook; the app adds **Åland** and **Finland**. The boundary generator preserves these translations as `nameEn` in both manifests, with separate English-name provenance rather than attributing them to NLS. Loaded GeoJSON properties expose `name:en`, `name:fi`, and `name:sv` alongside unchanged NLS attributes; selectors and map labels follow the UI language.

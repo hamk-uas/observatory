@@ -40,7 +40,7 @@ vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
     mapRecords: ref([]), timeRange: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]),
     timeBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), cursorTime: ref(),
     mapTime: computed(() => Date.parse(date.value)), years: ref([2015, 2024]), mapTimes: ref([Date.UTC(2015, 0, 1), Date.UTC(2024, 0, 1)]),
-    errors: ref([]), warnings: ref([]), loading: ref(false), colorMaximum: {}, colorMinimum: {},
+    errors: ref([]), warnings: computed(() => method.value ? ['Test metadata warning'] : []), loading: ref(false), colorMaximum: {}, colorMinimum: {},
     rasterBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), extent: ref([19, 59, 32, 71]), retry: vi.fn(),
   }; } };
 });
@@ -52,6 +52,7 @@ it.each([
   { desktop: true, overlay: false },
   { desktop: true, overlay: true },
 ])('uses persistent selectors with desktop=$desktop and overlay=$overlay', async ({ desktop, overlay }) => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   let changeChartLayout: (event: { matches: boolean }) => void = () => {};
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
     matches: query.includes('72rem') ? overlay : desktop,
@@ -74,6 +75,16 @@ it.each([
   const wrapper = mount(DataViewerView, { global: { plugins: [router] } });
   try {
     await flushPromises();
+    expect(warn).toHaveBeenCalledWith('Test metadata warning');
+    expect(wrapper.find('.data-notices').exists()).toBe(false);
+    expect(wrapper.findComponent(MapOverlayLayout).props('items').some((item: { id: string }) => item.id === 'notices')).toBe(false);
+    const map = wrapper.findComponent({ name: 'CatalogMap' });
+    map.vm.$emit('raster-error', 'Test raster failure');
+    await flushPromises();
+    expect(wrapper.get('.data-notices [role="alert"]').text()).toBe('Test raster failure');
+    expect(wrapper.find('.data-notices details').exists()).toBe(false);
+    await wrapper.get('.data-notices button').trigger('click');
+    expect(wrapper.find('.data-notices').exists()).toBe(false);
     expect(wrapper.find('.strip').element.scrollTo).toHaveBeenCalled();
     expect(wrapper.find('.viewer-layout').classes().includes('chart-overlay')).toBe(overlay);
     expect(wrapper.find('.map-resizer').exists()).toBe(desktop);

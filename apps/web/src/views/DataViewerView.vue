@@ -75,6 +75,16 @@ const balance = useNationalCarbonBalance(nationalDataMethod, selectedDate, {
 }, isNationalBalance);
 const { region, selectedRegion, regionOptions, nationalOnly, chartTitle, prebasClimate, prebasHarvest } = balance;
 const { series, charts, rasters, mapRecords, timeRange, timeBounds, cursorTime, mapTime, years, errors, warnings, loading } = balance;
+const visibleWarnings = computed(() => isNationalBalance.value ? [] : warnings.value);
+const loggedWarnings = new Set<string>();
+watch([isNationalBalance, warnings], ([national, values]) => {
+  if (!national) return;
+  for (const warning of values) {
+    if (loggedWarnings.has(warning)) continue;
+    console.warn(warning);
+    loggedWarnings.add(warning);
+  }
+}, { immediate: true });
 const tileError = ref('');
 const tilesLoading = ref(false);
 const mapTimes = computed(() => balance.mapTimes.value);
@@ -124,7 +134,7 @@ function stepYear(direction: number) {
 watch(nationalDataMethod, () => { tileError.value = ''; tilesLoading.value = false; });
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
-  ...(errors.value.length || tileError.value || warnings.value.length
+  ...(errors.value.length || tileError.value || visibleWarnings.value.length
     ? [{ id: 'notices', label: warningsLabel, region: 'top', alignment: 'end', maxWidth: '28rem' } as OverlayItem] : []),
   { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
@@ -213,10 +223,10 @@ onBeforeUnmount(() => {
     </template>
     <template #map-status><LoadingDots v-if="loading || tilesLoading" class="map-loading" :label="loadingLabel" /></template>
     <template #notices>
-      <div v-if="errors.length || tileError || warnings.length" class="data-notices map-control-surface">
+      <div v-if="errors.length || tileError || visibleWarnings.length" class="data-notices map-control-surface">
         <p v-for="error in [...errors, tileError].filter(Boolean)" :key="error" role="alert">{{ error }}</p>
         <button v-if="errors.length || tileError" type="button" @click="tileError = ''; balance.retry()">{{ messages.browser.retry }}</button>
-        <details v-if="warnings.length"><summary>{{ warningsLabel }}</summary><p v-for="warning in warnings" :key="warning">{{ warning }}</p></details>
+        <details v-if="visibleWarnings.length"><summary>{{ warningsLabel }}</summary><p v-for="warning in visibleWarnings" :key="warning">{{ warning }}</p></details>
       </div>
     </template>
     <template #theme>
