@@ -16,7 +16,7 @@ import Geometry from 'ol/geom/Geometry';
 import { effectScope, ref } from 'vue';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { createFeatureSource } from '../src/viewer/feature-source';
-import { useLayerViewer } from '../src/viewer/useLayerViewer';
+import { useLayerViewer, type ComputedSeriesTransform } from '../src/viewer/useLayerViewer';
 import { transform } from 'ol/proj';
 import { createDataArray, multiplyArrays, sumSpatial } from '@observatory/data/ndarray';
 import { mount } from '@vue/test-utils';
@@ -494,6 +494,12 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideFootprint)).toBe(true));
     expect(viewer.rasters.value.map(raster => raster.frame.asset.href)).toEqual(rendered);
     expect(viewer.charts.value).toHaveLength(1);
+    const dispose = vi.spyOn(SpatialComputation.prototype, 'dispose');
+    definitions.value = layers.map(layer => ({ ...layer, hideFootprint: true, hideLabel: true }));
+    await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideLabel)).toBe(true));
+    expect(dispose).not.toHaveBeenCalled();
+    expect(viewer.rasters.value.map(raster => raster.frame.asset.href)).toEqual(rendered);
+    dispose.mockRestore();
     viewer.colorMaximum.a = 10;
     definitions.value = layers.map(layer => layer.id === 'm' ? { ...layer, name: 'Renamed mask' } : layer);
     await vi.waitFor(() => expect(viewer.rasters.value[0]!.sourceTitle).toBe('Renamed mask'));
@@ -510,6 +516,42 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     hidden.value = ['a', 'b', 'g', 'm', 'p', 's'];
     await vi.waitFor(() => expect(viewer.charts.value).toEqual([]));
     expect(viewer.rasters.value).toEqual([]);
+  } finally { scope.stop(); vi.restoreAllMocks(); }
+});
+
+it.each([
+  { id: 'jsbach-himmeli-co2-flux', variable: 'yearly::CO2_flux_net', units: 'mol m-2 year-1', maximum: 15 },
+  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 0.25 },
+  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m^-2 hr^-1', maximum: 0.25 },
+  { id: 'another-model', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 1 },
+  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 day-1', maximum: 1 },
+  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 0.05, stored: [-0.05, 0.05] },
+])('defaults $id ($units) to $maximum without changing data or overriding edits', async ({ id, variable, units, maximum, stored }) => {
+  const data = fixture();
+  data.frame.variable.attrs.units = units;
+  data.source.variables[0]!.name = variable;
+  if (stored) Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-range': stored });
+  const feature = new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }],
+      () => [{ id: 'flux', featureId: 'f', variable }], href => href, source))!;
+    await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(1));
+    expect(viewer.rasters.value[0]!.maximum).toBeCloseTo(maximum, 12);
+    expect(viewer.rasters.value[0]!.frame.variable.attrs.units).toBe(units);
+    viewer.mapTime.value = 20;
+    await vi.waitFor(() => expect(viewer.rasters.value[0]!.frame.timeIndex).toBe(1));
+    expect(viewer.rasters.value[0]!.maximum).toBe(maximum);
+    viewer.colorMaximum.flux = 0.03;
+    viewer.mapTime.value = 30;
+    await vi.waitFor(() => expect(viewer.rasters.value[0]!.frame.timeIndex).toBe(2));
+    expect(viewer.rasters.value[0]!.maximum).toBe(0.03);
+    expect(data.client.chunk).not.toHaveBeenCalled();
+    expect(viewer.rasterErrors.value).toEqual({});
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 
@@ -544,7 +586,7 @@ it('gives area an independent useful sequential scale and shares it with area ma
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 
-it('renders a conversion of a hidden reduction as a chart with converted units and inherited footprint', async () => {
+it.each([false, true])('renders a hidden reduction with converted units and footprint (host transform=%s)', async transformed => {
   const data = fixture();
   const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
     properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
@@ -557,9 +599,17 @@ it('renders a conversion of a hidden reduction as a chart with converted units a
     { id: 'c', name: 'Converted total', hideFootprint: true, compute: { kind: 'convert', input: 's', fromUnit: 'mol', toValue: '2', toUnit: 'kg' } },
   ];
   const scope = effectScope();
+  const fail = ref(false);
+  const transform: ComputedSeriesTransform = async function* (range, read) {
+    if (fail.value) throw new Error('Invalid annual input');
+    for await (const part of read(range)) yield { ...part, values: Float64Array.from(part.values, value => value / 1000),
+      attrs: { ...part.attrs, units: 't' } };
+  };
   try {
-    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => definitions, href => href, source, () => ['a', 's']))!;
-    await vi.waitFor(() => expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe('kg'));
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => definitions, href => href, source, () => ['a', 's'],
+      () => transformed || fail.value ? { c: transform } : {}))!;
+    const publish = vi.spyOn(viewer.series, 'computed');
+    await vi.waitFor(() => expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe(transformed ? 't' : 'kg'));
     await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
     expect(viewer.charts.value).toHaveLength(1);
     expect(viewer.chartLayers.value[0]!.variable).toBe('Converted total');
@@ -568,6 +618,13 @@ it('renders a conversion of a hidden reduction as a chart with converted units a
     expect(viewer.mapRecords.value).toMatchObject([{ key: 'c', hideFootprint: true, raster: false, record: { bbox: [23.5, 59.5, 27.5, 62.5] } }]);
     expect(viewer.computationErrors.value).toEqual({});
     expect(viewer.invalidComputationInputs.value).toEqual([]);
+    const values = publish.mock.calls.flatMap(call => Array.from(call[2]?.values ?? []));
+    expect(values).toEqual([156, 444, 732].map(value => transformed ? value / 1000 : value));
+    if (!transformed) {
+      fail.value = true;
+      await vi.waitFor(() => expect(viewer.computationErrors.value.c).toContain('Invalid annual input'));
+      expect(publish).toHaveBeenLastCalledWith('compute:c', 'Converted total', undefined, false, true);
+    }
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 

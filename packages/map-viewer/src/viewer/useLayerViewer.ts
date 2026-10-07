@@ -11,10 +11,15 @@ import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
 import type { MarkdownSource } from '../markdown';
+import type { TemporalSeries } from '@observatory/data/computation';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
+export type ComputedSeriesTransform = (range: TimeRange, read: (range: TimeRange) => AsyncIterable<TemporalSeries>) => AsyncIterable<TemporalSeries>;
+const annualMolarFluxMaximum = 15;
+const hourlyCarbonFluxMaximum = 0.25;
 
-export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: HrefResolver, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => []) {
+export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: HrefResolver, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => [],
+  seriesTransforms: () => Readonly<Record<string, ComputedSeriesTransform | undefined>> = () => ({})) {
   const series = createSeriesClient();
   const visibleLayers = computed(() => layers().filter(layer => !hidden().includes(layer.id)));
   const dataLayers = computed(() => layers().filter(isDataLayer));
@@ -51,7 +56,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const computedMetadata = shallowRef<Record<string, Readonly<Record<string, unknown>>>>({});
   const computeLayers = computed(() => layers().filter(isComputeLayer));
   watch([() => layers(), allRasterLayers], (_value, previous) => {
-    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, ...layer }) => layer));
+    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, ...layer }) => layer));
     if (previous?.[0] && layers() !== previous[0] && definition(layers()) === definition(previous[0])
       && allRasterLayers.value.length === previous[1]?.length
       && allRasterLayers.value.every((layer, index) => {
@@ -203,7 +208,9 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
             colorMaximum[scaleId] = stored[1];
           } else if (!sequential && featureId === 'jsbach-himmeli-co2-flux' && (original?.variable ?? layer.variable) === 'hourly::CO2_flux_net'
             && ['mol(CO2) m-2(grid box) s-1', 'mol(CO2) m^-2(grid box) s^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = 0.00001;
-          else if (!sequential && ['mol m-2 year-1', 'mol m^-2 year^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = 15;
+          else if (!sequential && ['mol m-2 year-1', 'mol m^-2 year^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = annualMolarFluxMaximum;
+          else if (!sequential && featureId === 'cif-flexpart-co2' && (original?.variable ?? layer.variable) === 'monthly::Optimized_CO2_flux'
+            && ['gC m-2 hr-1', 'gC m^-2 hr^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = hourlyCarbonFluxMaximum;
           else {
             if (sequential) colorMinimum[scaleId] = 0;
             colorMaximum[scaleId] = 1;
@@ -261,7 +268,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       return state && !['idle', 'preparing'].includes(state.status) ? [`Computation input ${layer.id} is not an available raster.`] : [];
     });
   });
-  watch([computation, timeRange, reductions], ([runtime, range, selected], _previous, onCleanup) => {
+  watch([computation, timeRange, reductions, seriesTransforms], ([runtime, range, selected, transforms], _previous, onCleanup) => {
     const controller = new AbortController();
     const ids = selected.map(layer => `compute:${layer.id}`);
     onCleanup(() => { controller.abort(); ids.forEach(id => series.close(id)); });
@@ -275,7 +282,8 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       series.computed(id, name, undefined, true, true);
       void (async () => {
         try {
-          for await (const result of runtime.series(layer.id, range, controller.signal)) {
+          const read = (range: TimeRange) => runtime.series(layer.id, range, controller.signal);
+          for await (const result of transforms[layer.id]?.(range, read) ?? read(range)) {
             if (controller.signal.aborted) return;
             computedMetadata.value = { ...computedMetadata.value, [layer.id]: result.attrs };
             series.computed(id, name, result, true);
@@ -298,35 +306,44 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   }).map(entry => entry.id));
   // Tabular layers of one feature share a single map location, ordered and colored like their Layers row.
   const mapRecords = computed(() => {
-    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string; hideFootprint?: boolean }[] = [];
+    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string; label: string; labelOrder: number; hideFootprint?: boolean; hideLabel?: boolean }[] = [];
     const tabular = new Map<string, number>();
     layers().forEach((layer, order) => {
       if (isDataLayer(layer) && !tabular.has(layer.featureId) && !rasterLayers.value.some(candidate => candidate.id === layer.id)) tabular.set(layer.featureId, order);
     });
     layers().forEach((layer, order) => {
       if (hidden().includes(layer.id)) return;
+      const appearance = { hideFootprint: layer.hideFootprint, hideLabel: layer.hideLabel, labelOrder: order };
       if (isGeometryLayer(layer)) {
-        for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id, hideFootprint: layer.hideFootprint });
+        const label = layer.name ?? geometryTitle(layer.geometry);
+        for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id, label, ...appearance });
         return;
       }
       if (!isDataLayer(layer)) {
         if (isComputeLayer(layer)) {
           const bbox = isSeriesLayer(layer, layers()) ? computedMetadata.value[layer.id]?.bbox : rasters.value.find(raster => raster.id === layer.id)?.frame.footprint;
           if (Array.isArray(bbox) && bbox.length === 4 && bbox.every(Number.isFinite)) {
-            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: !isSeriesLayer(layer, layers()), colorKey: layer.id, hideFootprint: layer.hideFootprint });
+            const label = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
+            records.push({ key: layer.id, record: { type: 'Feature', geometry: null, bbox, properties: {} }, order, raster: !isSeriesLayer(layer, layers()), colorKey: layer.id, label, ...appearance });
           }
         }
         return;
       }
       const entry = features().find(feature => feature.id === layer.featureId);
-      const feature = sessions.value.find(session => session.href === entry?.href)?.state.feature;
+      const state = sessions.value.find(session => session.href === entry?.href)?.state;
+      const feature = state?.feature;
       if (!feature) return;
       const raster = rasterLayers.value.some(candidate => candidate.id === layer.id);
-      if (raster) records.push({ key: layer.id, record: feature.stac.raw, order, raster, colorKey: layer.id, hideFootprint: layer.hideFootprint });
+      const label = state!.title;
+      if (raster) records.push({ key: layer.id, record: feature.stac.raw, order, raster, colorKey: layer.id, label, ...appearance });
       else {
         const shared = records.find(record => !record.raster && record.colorKey === layer.featureId);
-        if (shared) shared.hideFootprint = shared.hideFootprint && layer.hideFootprint;
-        else records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId, hideFootprint: layer.hideFootprint });
+        if (shared) {
+          shared.hideFootprint = shared.hideFootprint && layer.hideFootprint;
+          if (shared.hideLabel && !layer.hideLabel) shared.labelOrder = order;
+          shared.hideLabel = shared.hideLabel && layer.hideLabel;
+        }
+        else records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId, label, ...appearance });
       }
     });
     return records;

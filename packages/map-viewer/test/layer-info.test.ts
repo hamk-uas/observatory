@@ -226,9 +226,10 @@ it('shows the complete computation, previews original rights on input edits, and
     await wrapper.get('.unit-override input').setValue('kg / m2');
     await wrapper.get('.keep-listed input').setValue(true);
     await wrapper.get('.hide-footprint input').setValue(true);
+    await wrapper.get('.hide-label input').setValue(true);
     await wrapper.get('form').trigger('submit');
     const saved = wrapper.emitted('save')![0]![0] as ViewerLayer[];
-    expect(saved.at(-1)).toEqual({ id: 's', name: 'Total', unit: 'kg / m2', keepListed: true, hideFootprint: true, compute: { kind: 'multiply', left: 'b', right: 'a' } });
+    expect(saved.at(-1)).toEqual({ id: 's', name: 'Total', unit: 'kg / m2', keepListed: true, hideFootprint: true, hideLabel: true, compute: { kind: 'multiply', left: 'b', right: 'a' } });
     expect(layers.at(-1)).toEqual({ id: 's', name: 'Total', compute: { kind: 'sum', input: 'p' } });
   } finally { wrapper.unmount(); }
 });
@@ -243,15 +244,22 @@ it.each([
   try {
     expect(wrapper.findAll('.keep-listed input')).toHaveLength(row.layers.length);
     expect(wrapper.findAll('.hide-footprint input')).toHaveLength(row.layers.length);
+    expect(wrapper.findAll('.hide-label input')).toHaveLength(row.layers.length);
     await wrapper.get('.keep-listed input').setValue(true);
     await wrapper.get('.hide-footprint input').setValue(true);
+    await wrapper.get('.hide-label input').setValue(true);
     expect(wrapper.emitted('save')).toBeUndefined();
     await wrapper.get('form').trigger('submit');
     const saved = wrapper.emitted<[ViewerLayer[]]>('save')![0]![0];
-    expect(saved).toEqual(layers.map(layer => layer.id === row.id ? { ...layer, keepListed: true, hideFootprint: true } : layer));
+    expect(saved).toEqual(layers.map(layer => layer.id === row.id ? { ...layer, keepListed: true, hideFootprint: true, hideLabel: true } : layer));
     await wrapper.setProps({ layers: saved, row: { ...row, layers: saved.filter(layer => row.layers.some(value => value.id === layer.id)) } });
+    await wrapper.setProps({ editable: false });
+    expect(wrapper.get('.hide-label').text()).toContain(defaultViewerLabels.layerInfo.hideLabel);
+    expect(wrapper.find('.hide-label input').exists()).toBe(false);
+    await wrapper.setProps({ editable: true });
     await wrapper.get('.keep-listed input').setValue(false);
     await wrapper.get('.hide-footprint input').setValue(false);
+    await wrapper.get('.hide-label input').setValue(false);
     await wrapper.get('form').trigger('submit');
     expect(wrapper.emitted<[ViewerLayer[]]>('save')!.at(-1)![0]).toEqual(layers);
   } finally { wrapper.unmount(); }

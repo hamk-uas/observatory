@@ -17,6 +17,8 @@ export interface ChartSpec {
   width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[];
   aggregationSteps?: readonly string[];
   aggregationStep?: string;
+  aggregationMethod?: 'mean' | 'sum';
+  aggregationPartial?: 'allow' | 'reject';
   columnColors?: ColumnColors;
 }
 

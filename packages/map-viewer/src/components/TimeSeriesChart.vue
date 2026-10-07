@@ -20,7 +20,7 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
 const HEIGHT = 260;
 const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
-const emit = defineEmits<{ selectYear: [year: number] }>();
+const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const expanded = ref(true);
@@ -50,10 +50,11 @@ const tracks = computed(() => props.series);
 const trackColor = (track: { id: string; featureId?: string }) => layerColor(track.featureId || track.id, dark.value, props.colors);
 const hasColumns = (id: string) => frame.value?.columns?.some(column => column.layer === id);
 const pointColor = (track: ChartLayer, value: number | null) => columnColor(value, trackColor(track), hasColumns(track.id) ? props.columnColors : undefined);
-const rawUnit = (track: ChartLayer) => String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
-const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track));
-const scaleKey = (track: ChartLayer) => rawUnit(track) || `unknown:${track.id}`;
-const units = computed(() => [...new Map(tracks.value.map(track => [scaleKey(track), trackUnit(track)])).entries()]);
+const rawUnit = (track: ChartLayer, level?: ChartAggregationLevel) => level?.unit ?? String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
+const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track, displayedLevel.value));
+const scaleKey = (track: ChartLayer, level?: ChartAggregationLevel) => rawUnit(track, level) || `unknown:${track.id}`;
+const unitEntries = (level?: ChartAggregationLevel) => [...new Map(tracks.value.map(track => [scaleKey(track, level), formatUnit(rawUnit(track, level))])).entries()];
+const units = computed(() => unitEntries(displayedLevel.value));
 const unit = computed(() => units.value.map(([, label]) => label || 'Unit not specified').join(' · '));
 const heading = computed(() => tracks.value.length > 1 ? String(props.variable.metadata?.['cf:standard_name'] ?? tracks.value.map(track => track.variable).join(', ')) : props.variable.name);
 const descriptions = computed(() => uniqueDescriptions([
@@ -70,10 +71,14 @@ const aggregationSelection = computed({
   set: (value: string) => { aggregationStep.value = value || undefined; },
 });
 const aggregationLevels = computed(() => props.aggregationLevels ?? defaultChartAggregationLevels);
+const selectedLevel = computed(() => aggregationLevels.value.find(level => level.step === aggregationStep.value));
+const displayedLevel = computed(() => aggregationLevels.value.find(level => level.step === frame.value?.aggregationStep));
 const aggregationLabels = computed(() => props.aggregationLabels ?? defaultChartAggregationLabels);
+const aggregationMethodLabel = (level?: ChartAggregationLevel) => level?.method === 'sum'
+  ? aggregationLabels.value.sum ?? defaultChartAggregationLabels.sum : aggregationLabels.value.mean;
 const availableLevels = computed(() => aggregationLevels.value.filter(level => frame.value?.availableAggregationSteps?.includes(level.step)));
 const aggregationLabel = computed(() => aggregationStep.value
-  ? `${aggregationLabels.value.mean}: ${aggregationLevels.value.find(level => level.step === aggregationStep.value)?.label ?? aggregationStep.value}`
+  ? `${aggregationMethodLabel(selectedLevel.value)}: ${selectedLevel.value?.label ?? aggregationStep.value}`
   : aggregationLabels.value.native);
 const aggregationSymbol = computed(() => {
   if (!aggregationStep.value) return '';
@@ -87,8 +92,9 @@ watch(aggregationLevels, levels => {
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
   columnColors: props.columnColors,
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
-  layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track), title: track.sourceTitle })),
-  scales: units.value.map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
+  aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
+  layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
+  scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
 // Unchanged charts are not re-rendered when sibling layers change.
 watch(() => JSON.stringify(spec.value), () => { renderPending.value = true; probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
 
@@ -135,6 +141,7 @@ function selectColumn(time: number) {
   const target = columnTargets.value.find(target => target.time === time);
   if (!target || target.disabled) return;
   cursorTime.value = time;
+  emit('selectTime', time);
   if (props.rasterYears !== undefined) emit('selectYear', target.year);
 }
 function clickColumn(time: number) {
@@ -311,15 +318,21 @@ async function download() {
             <rect x="2" y="3" width="20" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
             <path d="M7 1v4M17 1v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
             <text v-if="aggregationStep" x="12" y="17" text-anchor="middle" fill="currentColor" :font-size="Math.min(11, 32 / aggregationSymbol.length)" font-weight="600">{{ aggregationSymbol }}</text>
-          </svg>
-          <svg v-if="!aggregationStep" class="native native-cross" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M2 2l20 20M2 22 22 2" />
+            <g v-else class="native-data" fill="currentColor">
+              <circle cx="5" cy="13" r="0.9" />
+              <circle cx="7.3" cy="10.4" r="0.9" />
+              <circle cx="9.7" cy="10.4" r="0.9" />
+              <circle cx="12" cy="13" r="0.9" />
+              <circle cx="14.3" cy="15.6" r="0.9" />
+              <circle cx="16.7" cy="15.6" r="0.9" />
+              <circle cx="19" cy="13" r="0.9" />
+            </g>
           </svg>
           <select v-model="aggregationSelection" class="aggregation-select"
             :title="`${aggregationLabels.title}: ${aggregationLabel}\n${aggregationLabels.hint}`"
             :aria-label="`${aggregationLabels.title}: ${aggregationLabel}`">
             <option value="">{{ aggregationLabels.native }}</option>
-            <option v-for="level in availableLevels" :key="level.step" :value="level.step">{{ aggregationLabels.mean }}: {{ level.label }}</option>
+            <option v-for="level in availableLevels" :key="level.step" :value="level.step">{{ aggregationMethodLabel(level) }}: {{ level.label }}</option>
           </select>
         </div>
         <button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom">
@@ -381,8 +394,6 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 .aggregation-control { position: relative; }
 .aggregation-control.active { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .aggregation-control:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
-.aggregation-control .native { color: var(--text-muted); opacity: 0.65; }
-.native-cross { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); pointer-events: none; }
 .aggregation-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
 .series-legend li { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; max-width: 100%; }

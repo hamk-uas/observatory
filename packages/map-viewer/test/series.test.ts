@@ -297,6 +297,37 @@ it('cancels superseded graph evaluations without publishing stale frames', async
   } finally { release(); engine.dispose(); spy.mockRestore(); }
 });
 
+it('sums monthly computed totals for yearly rendering, probing and export, then restores native values', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const start = Date.UTC(2024, 0, 1), end = Date.UTC(2025, 0, 1);
+  const spec: ChartSpec = { width: 500, height: 260, range: [start, end], locale: 'en',
+    layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 'Mt', title: 'CO2' }],
+    scales: [{ key: 'Mt', label: 'Mt' }], aggregationSteps: ['P1Y'], aggregationMethod: 'sum', aggregationPartial: 'reject' };
+  const update = async (revision: number, aggregationStep?: string, aggregationMethod: 'sum' | 'mean' = 'sum') => {
+    engine.handle({ type: 'chart', chart: 'c', revision, spec: { ...spec, aggregationStep, aggregationMethod } });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.revision === revision)).toBe(true));
+    const message = messages.findLast(message => message.type === 'frame' && message.revision === revision);
+    if (message?.type !== 'frame') throw new Error('Missing frame');
+    expect(message.frame.aggregationError).toBeUndefined();
+    return message.frame;
+  };
+  try {
+    for (let month = 0; month < 12; month++) engine.handle({ type: 'computed', source: 's', variable: 'flux', pending: month !== 11,
+      series: { width: 1, axis: regularTimeAxis({ origin: Date.UTC(2024, month, 1), step: 'P1M' }, 1),
+        values: Float64Array.of(month + 1), attrs: { units: 'Mt / month' } } });
+    expect((await update(1)).samples).toBe(12);
+    expect((await update(2, 'P1Y')).columns?.map(column => column.value)).toEqual([78]);
+    engine.handle({ type: 'probe', chart: 'c', id: 10, time: start });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { layers: [{ value: 78, quality: { 'flux:count': 12, 'flux:coverage': 1 } }] } });
+    engine.handle({ type: 'export', chart: 'c', id: 11 });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('2024-01-01T00:00:00.000Z,78,12,1,2024-01-01T00:00:00.000Z,2025-01-01T00:00:00.000Z') });
+    expect((await update(3, 'P1Y', 'mean')).columns![0]!.value).toBeLessThan(12);
+    expect((await update(4, 'P1Y')).columns?.map(column => column.value)).toEqual([78]);
+    expect((await update(5)).columns?.map(column => column.value)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+  } finally { engine.dispose(); }
+});
+
 it('aggregates across chunks consistently for rendering, probing and export, then restores native samples', async () => {
   const messages: SeriesResponse[] = [];
   const engine = new SeriesEngine(message => messages.push(message));

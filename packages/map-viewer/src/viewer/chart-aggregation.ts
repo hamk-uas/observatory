@@ -1,6 +1,11 @@
 import { aggregateTime, floorSampleIndex, regularTimeAxis, sampleTime, type TimeAxis, type TimeSampling } from '@observatory/data/temporal';
 
-export interface ChartAggregationLevel { step: string; label: string }
+export interface ChartAggregationLevel {
+  step: string; label: string;
+  method?: 'mean' | 'sum';
+  partial?: 'allow' | 'reject';
+  unit?: string;
+}
 export const defaultChartAggregationLevels: readonly ChartAggregationLevel[] = [
   { step: 'P1Y', label: 'Yearly' }, { step: 'P1M', label: 'Monthly' },
   { step: 'P1D', label: 'Daily' }, { step: 'PT6H', label: '6-hourly' },

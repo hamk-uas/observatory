@@ -121,7 +121,7 @@ export interface UiMessages {
   nextYear: string;
   methodLabel: string;
   region: { label: string; hint: string; nationalOnly: string };
-  methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling' | 'jsbach-himmeli-co2' | 'rf-mip-oco2', string>;
+  methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling' | 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2', string>;
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
   chart: { title: string; description: string; rfMipTitle: string; rfMipDescription: string; loading: string; error: string; missing: string };
   grid: {
@@ -243,7 +243,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     nextYear: 'Next year',
     methodLabel: 'Method',
     region: { label: 'Region', hint: 'Choose an area here or click it on the map. Repeated clicks cycle through overlapping regions and Finland.', nationalOnly: 'This method provides only a national total for Finland; regions are not available.' },
-    methods: { inventory: 'National inventory', 'inverse-modeling': 'Inverse modeling', ai: 'AI method', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP' },
+    methods: { inventory: 'National inventory', 'inverse-modeling': 'Inverse modeling', ai: 'AI method', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2' },
     partnerNames: {
       helsinki: 'University of Helsinki',
       luke: 'Luke',
@@ -368,7 +368,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     nextYear: 'Seuraava vuosi',
     methodLabel: 'Menetelmä',
     region: { label: 'Alue', hint: 'Valitse alue tästä tai napsauta sitä kartalla. Toistuvat napsautukset kiertävät päällekkäisten maakuntien ja koko Suomen välillä.', nationalOnly: 'Tämä menetelmä antaa vain Suomen kansallisen kokonaisuuden; maakuntia ei ole saatavilla.' },
-    methods: { inventory: 'Inventaario', 'inverse-modeling': 'Inversiomallinnus', ai: 'AI-menetelmä', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP' },
+    methods: { inventory: 'Inventaario', 'inverse-modeling': 'Inversiomallinnus', ai: 'AI-menetelmä', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2' },
     partnerNames: {
       helsinki: 'Helsingin yliopisto',
       luke: 'Luke',
@@ -493,7 +493,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     nextYear: 'Nästa år',
     methodLabel: 'Metod',
     region: { label: 'Område', hint: 'Välj ett område här eller klicka på kartan. Upprepade klick växlar mellan överlappande landskap och hela Finland.', nationalOnly: 'Den här metoden ger endast en nationell totalsumma för Finland; landskap är inte tillgängliga.' },
-    methods: { inventory: 'Nationell inventering', 'inverse-modeling': 'Inversmodellering', ai: 'AI-metod', upscaling: 'Uppskalning', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP' },
+    methods: { inventory: 'Nationell inventering', 'inverse-modeling': 'Inversmodellering', ai: 'AI-metod', upscaling: 'Uppskalning', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2' },
     partnerNames: {
       helsinki: 'Helsingfors universitet',
       luke: 'Luke',

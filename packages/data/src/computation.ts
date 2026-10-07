@@ -7,7 +7,7 @@ export type ComputationRange = readonly [number, number];
 export type ComputationNode =
     | { readonly id: string; readonly kind: 'source'; readonly source: string }
     | { readonly id: string; readonly kind: 'variable'; readonly input: string; readonly variable: string }
-    | { readonly id: string; readonly kind: 'temporal-mean'; readonly input: string; readonly sampling: TimeSampling; readonly partial?: 'allow' | 'reject' };
+    | { readonly id: string; readonly kind: 'temporal-mean' | 'temporal-sum'; readonly input: string; readonly sampling: TimeSampling; readonly partial?: 'allow' | 'reject' };
 export interface ComputationGraph { readonly nodes: readonly ComputationNode[]; readonly output: string }
 
 /** Borrowed, immutable-by-contract buffers. Raster cells are time-major; scalar series have width 1. */
@@ -95,12 +95,12 @@ function compile(graph: ComputationGraph): Plan {
             const source = nodes.get(node.input);
             if (source?.kind !== 'source' || !source.source || !node.variable) throw new Error('A variable node requires a source node and a variable name');
             plan = { node, key: JSON.stringify(['variable', source.source, node.variable]), dependencies: [{ source: source.source, variable: node.variable }] };
-        } else if (node.kind === 'temporal-mean') {
+        } else if (node.kind === 'temporal-mean' || node.kind === 'temporal-sum') {
             sampleTime(node.sampling, 0);
             if (node.partial !== undefined && !['allow', 'reject'].includes(node.partial)) throw new Error('Invalid partial-coverage policy');
             const input = visit(node.input);
             plan = { node, input, dependencies: input.dependencies, key: JSON.stringify([
-                'temporal-mean', input.key, node.sampling.origin, node.sampling.step,
+                node.kind, input.key, node.sampling.origin, node.sampling.step,
                 node.sampling.timezoneOffsetMinutes ?? 0, node.partial ?? 'reject',
             ]) };
         } else {
@@ -341,8 +341,9 @@ export class ComputationRuntime {
             const source = input.node.kind === 'variable' ? parts[0]! : concatenate(parts);
             const sampling = plan.node.sampling;
             const target = regularTimeAxis(sampling, 1, floorSampleIndex(sampling, range[0]));
+            const method = plan.node.kind === 'temporal-sum' ? 'sum' : 'mean';
             const result = aggregateTime(source.values, source.axis, target, {
-                method: 'mean', width: source.width, partial: plan.node.partial, sourceAggregation: source.aggregation,
+                method, width: source.width, partial: plan.node.partial, sourceAggregation: source.aggregation,
             });
             const attrs = Object.fromEntries(Object.entries(source.attrs).filter(([key]) => ![
                 '_FillValue', 'missing_value', 'scale_factor', 'add_offset', 'sampling_period_ms', 'sampling_calendar_step',
@@ -351,19 +352,19 @@ export class ComputationRuntime {
             const methods = attrs['cf:cell_methods'];
             if (Array.isArray(methods)) {
                 const index = Array.isArray(attrs.dimensions) ? attrs.dimensions.indexOf('time') : methods.length === 1 ? 0 : -1;
-                if (index >= 0) attrs['cf:cell_methods'] = methods.map((method, at) => at !== index ? method
-                    : typeof method === 'string' && method.includes(':') ? updateCFTimeCellMethod(method, 'time', 'mean') : 'mean');
+                if (index >= 0) attrs['cf:cell_methods'] = methods.map((value, at) => at !== index ? value
+                    : typeof value === 'string' && value.includes(':') ? updateCFTimeCellMethod(value, 'time', method) : method);
             }
             const { unit, count } = parseTimeStep(sampling.step);
             const offsetUnit = { year: 'years', month: 'months', day: 'days', hour: 'hours', minute: 'minutes', second: 'seconds', millisecond: 'milliseconds' }[unit];
             return {
                 ...result, width: source.width,
-                attrs: { ...attrs, cell_methods: updateCFTimeCellMethod(source.attrs.cell_methods, 'time', 'mean'),
+                attrs: { ...attrs, cell_methods: updateCFTimeCellMethod(source.attrs.cell_methods, 'time', method),
                     ...(source.attrs.cell_methods !== undefined ? { source_cell_methods: source.attrs.cell_methods } : {}),
                     'obs:integration': { start: {}, end: { [offsetUnit]: count } }, 'obs:timezone_offset': sampling.timezoneOffsetMinutes ?? 0,
                     'obs:origin': new Date(sampling.origin).toISOString(), sampling_step: sampling.step,
                     ...(unit === 'month' || unit === 'year' ? { sampling_calendar_step: sampling.step } : { sampling_period_ms: range[1] - range[0] }),
-                    temporal_aggregation: 'mean', temporal_weighting: result.aggregation.weighting, temporal_time_scale: 'UTC/Unix milliseconds' },
+                    temporal_aggregation: method, temporal_weighting: result.aggregation.weighting, temporal_time_scale: 'UTC/Unix milliseconds' },
             };
         });
     }

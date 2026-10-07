@@ -10,8 +10,8 @@ import TimeRangeTimeline from '@observatory/map-viewer/components/TimeRangeTimel
 
 vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ __esModule: true, default: { name: 'CatalogMap', props: ['rasters', 'padding', 'selectedKeys', 'selectionMode'], emits: ['select'], template: '<div class="map" />' } }));
 vi.mock('@observatory/map-viewer/components/TimeSeriesChart.vue', () => ({ default: {
-  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels', 'columnColors'],
-  emits: ['selectYear', 'update:range'],
+  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels', 'aggregationLabels', 'columnColors'],
+  emits: ['selectYear', 'selectTime', 'update:range'],
   template: '<div class="series-chart">{{ variable.name }}</div>',
 } }));
 vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
@@ -24,7 +24,7 @@ vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
     const regionOptions = computed(() => nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions);
     const selectedRegion = computed(() => finlandRegionOptions.find(option => option.value === region.value)!);
     const chartTitle = computed(() => titles[method.value ?? 'jsbach-himmeli-co2']!.replace('{region}', selectedRegion.value.title));
-    const grid = computed(() => method.value === 'jsbach-himmeli-co2');
+    const grid = computed(() => method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2');
     return {
     region, selectedRegion, regionOptions, nationalOnly, chartTitle,
     selectRegion(keys: string[]) { region.value = finlandRegionOptions.find(option => keys.includes(option.key))!.value; },
@@ -38,7 +38,7 @@ vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
     } }] : []),
     mapRecords: ref([]), timeRange: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]),
     timeBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), cursorTime: ref(),
-    mapTime: computed(() => Date.parse(date.value)), years: ref([2015, 2024]),
+    mapTime: computed(() => Date.parse(date.value)), years: ref([2015, 2024]), mapTimes: ref([Date.UTC(2015, 0, 1), Date.UTC(2024, 0, 1)]),
     errors: ref([]), warnings: ref([]), loading: ref(false), colorMaximum: {}, colorMinimum: {},
     rasterBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), extent: ref([19, 59, 32, 71]), retry: vi.fn(),
   }; } };
@@ -168,18 +168,18 @@ it.each([
     await methodToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
     expect(methodToggle.attributes('aria-expanded')).toBe('true');
-    expect(wrapper.findAll('.method-selector .method-option span').map(option => option.text())).toEqual(['National inventory', 'JSBACH-HIMMELI CO2', 'Random Forest OCO-2 MIP']);
-    for (const method of ['inventory', 'rf-mip-oco2', 'jsbach-himmeli-co2']) {
+    expect(wrapper.findAll('.method-selector .method-option span').map(option => option.text())).toEqual(['National inventory', 'JSBACH-HIMMELI CO2', 'Random Forest OCO-2 MIP', 'CIF-FLEXPART total posterior CO2']);
+    for (const method of ['inventory', 'rf-mip-oco2', 'cif-flexpart-co2', 'jsbach-himmeli-co2']) {
       await wrapper.find(`.method-selector input[value="${method}"]`).setValue();
       await flushPromises();
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', method);
-      const hasGrid = method === 'jsbach-himmeli-co2', hasData = hasGrid || method === 'rf-mip-oco2';
+      const hasGrid = method === 'jsbach-himmeli-co2' || method === 'cif-flexpart-co2', hasData = hasGrid || method === 'rf-mip-oco2';
       expect(wrapper.find('.series-chart').exists()).toBe(hasData);
       expect(wrapper.find('.raster-legend').exists()).toBe(hasGrid);
       expect(wrapper.find('.map-fade').exists()).toBe(hasData && !overlay);
       expect(wrapper.findComponent({ name: 'CatalogMap' }).props('rasters')).toHaveLength(hasGrid ? 1 : 0);
       expect(wrapper.find('.map').element).toBe(mapElement);
-      expect(wrapper.findAll('.method-selector input')).toHaveLength(3);
+      expect(wrapper.findAll('.method-selector input')).toHaveLength(4);
       const regionSelect = wrapper.get('.region-disclosure select');
       expect(regionSelect.attributes('disabled') !== undefined).toBe(method === 'rf-mip-oco2');
       expect(regionSelect.element).toHaveProperty('value', 'FI');
@@ -201,7 +201,22 @@ it.each([
         expect(timeSelector.text()).toContain('2016–2024');
         expect(wrapper.findComponent(TimeRangeTimeline).props('mapBounds')).toBeUndefined();
         expect(wrapper.find('.year-timeline').exists()).toBe(false);
-      } else expect(wrapper.get('.region-hint').text()).toBe(messages.region.hint);
+      } else {
+        expect(wrapper.get('.region-hint').text()).toBe(messages.region.hint);
+        if (method === 'cif-flexpart-co2') {
+          expect(wrapper.find('.series-chart').text()).toBe('CIF-FLEXPART total posterior CO2 · Finland');
+          const monthly = wrapper.findComponent(TimeSeriesChart);
+          expect(monthly.props('aggregationLevels')).toEqual([{ step: 'P1Y', label: 'Yearly', method: 'sum', partial: 'reject', unit: 'Mt / year' }]);
+          expect(monthly.props('aggregationLabels').native).toBe('Native (monthly)');
+          expect(monthly.props('rasterYears')).toBeUndefined();
+          monthly.vm.$emit('selectTime', Date.UTC(2024, 1, 1));
+          await flushPromises();
+          expect(monthly.props('mapTime')).toBe(Date.UTC(2024, 1, 1));
+          expect(monthly.props('series')[0].descriptions).toEqual([
+            { text: 'Collection method and citation.', baseHref: 'https://example.org/collection.json' },
+          ]);
+        }
+      }
     }
     expect(methodToggle.text()).not.toContain('JSBACH-HIMMELI CO2');
     await wrapper.find('.method-selector input:checked').trigger('keydown', { key: 'Escape' });
@@ -223,7 +238,7 @@ it.each([
       expect(panel.find('.panel-image').attributes('src')).toContain(thematic.image.replace(/^\//, ''));
       expect(panel.find('.ai-watermark').text()).toBe('AI');
       expect(panel.find('.case-chip').exists()).toBe(!thematic.featured);
-      if (thematic.id !== 'national-carbon-balance') expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2015-01-01T00:00:00.000Z');
+      if (thematic.id !== 'national-carbon-balance') expect(wrapper.find('.year-timeline input:checked').element).toHaveProperty('value', '2024-01-01T00:00:00.000Z');
       expect(wrapper.findAll('.map')).toHaveLength(1);
       expect(wrapper.find('.map').element).toBe(mapElement);
       expect(wrapper.findAll('.year-timeline')).toHaveLength(thematic.id === 'national-carbon-balance' ? 0 : 1);
@@ -235,7 +250,7 @@ it.each([
       expect(panel.find('.thematic-toggle').attributes('tabindex')).toBe('0');
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', thematic.id === 'national-carbon-balance' ? 'jsbach-himmeli-co2' : 'inventory');
       expect(wrapper.findAll('.method-selector input').map(input => input.attributes('value'))).toEqual(thematic.id === 'national-carbon-balance'
-        ? ['inventory', 'jsbach-himmeli-co2', 'rf-mip-oco2']
+        ? ['inventory', 'jsbach-himmeli-co2', 'rf-mip-oco2', 'cif-flexpart-co2']
         : ['inventory', 'inverse-modeling', 'ai', 'upscaling']);
     }
     expect(wrapper.find('.arrow-next').attributes('disabled')).toBeDefined();

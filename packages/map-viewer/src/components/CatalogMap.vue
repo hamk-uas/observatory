@@ -14,8 +14,8 @@ import type Geometry from 'ol/geom/Geometry';
 import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
-import { Circle, Fill, Stroke, Style } from 'ol/style';
-import { isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
+import { Circle, Fill, Stroke, Style, Text } from 'ol/style';
+import { geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
 import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
@@ -25,7 +25,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; hideFootprint?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -35,9 +35,9 @@ function visibleGeometries(record: unknown, inherited?: unknown) {
   return props.interactive && isGlobalSpatialRecord(record) ? [] : spatialGeometries(record, inherited);
 }
 const shapes = computed(() => [
-  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false })),
-  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint }))),
-]);
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true })),
+  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel }))),
+].map(shape => ({ ...shape, geometryKey: mapGeometryKey(shape.geometry) })));
 const highlightGlobal = computed(() => props.interactive && props.records?.some(entry =>
   props.highlightedKeys?.includes(entry.key) && isGlobalSpatialRecord(entry.record)));
 const target = ref<HTMLDivElement>();
@@ -148,6 +148,59 @@ function refreshHighlightAnimation() {
   cancelAnimationFrame(highlightAnimation);
   animateHighlight();
 }
+const labelSource = new VectorSource();
+const regionSelectionColor = '#d1f5a7';
+const labelLayer = new VectorLayer({
+  source: labelSource, className: 'catalog-labels', zIndex: Infinity, declutter: true,
+  renderOrder: (left, right) => Number(!!right.get('labelSelected')) - Number(!!left.get('labelSelected'))
+    || Number(left.get('labelOrder')) - Number(right.get('labelOrder')),
+});
+function updateLabelSelection() {
+  for (const feature of labelSource.getFeatures()) {
+    const selected = props.selectionMode === 'cycle' && !!props.selectedKeys?.includes(feature.get('nodeKey'));
+    if (feature.get('labelSelected') === selected) continue;
+    const style = feature.getStyle();
+    if (style instanceof Style) {
+      const text = style.getText();
+      text?.getFill()?.setColor(selected ? regionSelectionColor : '#fff');
+      text?.setFont(selected ? '700 13px system-ui, sans-serif' : '600 12px system-ui, sans-serif');
+    }
+    feature.set('labelSelected', selected);
+  }
+}
+function updateLabels(projection: string) {
+  const available = new globalThis.Map(labelSource.getFeatures()
+    .filter(feature => feature.get('viewProjection') === projection).map(feature => [feature.get('geometryKey') as string, feature]));
+  const outlines = new globalThis.Map(vectorSources.flatMap(source => source.getFeatures())
+    .map(feature => [feature.get('geometryKey') as string, feature]));
+  const desired = new Set<Feature>();
+  const seen = new Set<string>();
+  const ordered = shapes.value.map((shape, index) => ({ ...shape, labelOrder: shape.labelOrder ?? shape.order ?? index })).sort((left, right) => left.labelOrder - right.labelOrder);
+  for (const shape of ordered) {
+    const text = shape.label?.trim();
+    if (shape.hideLabel || !text || seen.has(shape.geometryKey)) continue;
+    seen.add(shape.geometryKey);
+    let feature = available.get(shape.geometryKey);
+    if (!feature) {
+      const geometry = outlines.get(shape.geometryKey)?.getGeometry() ?? shape.geometry.clone().transform('EPSG:4326', projection);
+      feature = new Feature({ geometry: geometryLabelPoint(geometry), geometryKey: shape.geometryKey, viewProjection: projection });
+    }
+    if (feature.get('labelText') !== text) {
+      feature.unset('labelSelected', true);
+      const point = ['Point', 'MultiPoint'].includes(shape.geometry.getType());
+      feature.setStyle(new Style({ text: new Text({
+        text, font: '600 12px system-ui, sans-serif', fill: new Fill({ color: '#fff' }),
+        stroke: new Stroke({ color: 'rgb(0 0 0 / 85%)', width: 3 }),
+        offsetY: point ? -10 : 0, textBaseline: point ? 'bottom' : 'middle', padding: [2, 3, 2, 3],
+      }) }));
+    }
+    feature.setProperties({ labelText: text, labelOrder: shape.labelOrder, nodeKey: shape.key });
+    desired.add(feature);
+  }
+  for (const feature of labelSource.getFeatures()) if (!desired.has(feature)) labelSource.removeFeature(feature);
+  for (const feature of desired) if (!labelSource.hasFeature(feature)) labelSource.addFeature(feature);
+  updateLabelSelection();
+}
 let hoverPixel: number[] | undefined;
 // Layers stack top-first as vectors[0], raster[0], vectors[1], raster[1], ..., vectors[n]; z-indexes count up from the basemap.
 const stackIndex = (rasterCount: number, position: number) => Math.max(1, 2 * rasterCount + 2 - position);
@@ -191,7 +244,9 @@ const selectedStyle = new Style({
 });
 // Transparent fills keep polygon interiors clickable without tinting the underlying raster.
 const areaStyle = new Style({ stroke, fill: new Fill({ color: 'transparent' }), image: normalStyle.getImage() ?? undefined });
-const selectedAreaStyle = new Style({ stroke: selectedStroke, fill: new Fill({ color: 'transparent' }), image: selectedStyle.getImage() ?? undefined, zIndex: 1 });
+const selectedAreaStroke = new Stroke({ color: regionSelectionColor, width: 3 });
+const selectedAreaStyle = new Style({ stroke: selectedAreaStroke, fill: new Fill({ color: 'transparent' }),
+  image: new Circle({ radius: 7, stroke: selectedAreaStroke, fill: new Fill({ color: '#344018' }) }), zIndex: 1 });
 const highlightStyle = new Style({
   fill: new Fill({ color: 'rgb(255 243 106 / 18%)' }),
   image: new Circle({ radius: 8, fill: new Fill({ color: 'rgb(255 243 106 / 35%)' }) }),
@@ -315,6 +370,7 @@ function update() {
     });
     ensureVectorSlots(1);
     map.addLayer(highlightLayer);
+    map.addLayer(labelLayer);
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
     map.on('movestart', () => { hideTooltip(); clearHover(); });
     map.on('change:size', event => {
@@ -352,7 +408,7 @@ function update() {
     }
     const desired = vectorSources.map(() => new Set<Feature>());
     shapes.value.filter(shape => !shape.hideFootprint).forEach((shape, layerOrder) => {
-      const geometryKey = mapGeometryKey(shape.geometry);
+      const geometryKey = shape.geometryKey;
       const candidates = available.get(shape.key);
       const index = candidates?.findIndex(feature => feature.get('geometryKey') === geometryKey && feature.get('viewProjection') === frame.projection) ?? -1;
       // Retain feature identity: the refined projection cache is keyed by feature.
@@ -370,6 +426,7 @@ function update() {
     });
     target.value.style.cursor = '';
     dirty = false;
+    updateLabels(frame.projection);
     updateHighlight();
   }
   const fit = () => {
@@ -392,6 +449,7 @@ function resizeViewport() {
 
 watch([() => JSON.stringify(props.selectedKeys), () => props.colors, () => props.selectionMode], () => {
   vectorSources.forEach(source => source.changed());
+  updateLabelSelection();
   updateHighlight();
 });
 watch(() => props.highlightedKeys, updateHighlight);
@@ -435,6 +493,8 @@ onBeforeUnmount(() => {
   rasterQueue.dispose();
   highlightSource.clear();
   highlightLayer.dispose();
+  labelSource.clear();
+  labelLayer.dispose();
   map?.dispose();
   map = undefined;
 });

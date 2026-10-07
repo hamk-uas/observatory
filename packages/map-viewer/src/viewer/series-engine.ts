@@ -34,6 +34,7 @@ const PROGRESS_MS = 500;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const aggregationKey = (spec: ChartSpec) => JSON.stringify([
   spec.layers.map(layer => [layer.id, layer.source, layer.variable]), spec.aggregationSteps ?? [], spec.aggregationStep,
+  spec.aggregationMethod, spec.aggregationPartial,
 ]);
 
 /** Owns jax-js cubes, loading and SVG rendering; runs in a worker or, as a fallback, in-process. */
@@ -332,8 +333,9 @@ export class SeriesEngine {
               graph: { nodes: [
                 { id: 'source', kind: 'source', source: layer.source },
                 { id: 'variable', kind: 'variable', input: 'source', variable: layer.variable },
-                { id: 'mean', kind: 'temporal-mean', input: 'variable', sampling: targets.get(step)![index]!, partial: 'allow' },
-              ], output: 'mean' },
+                { id: 'aggregate', kind: spec.aggregationMethod === 'sum' ? 'temporal-sum' : 'temporal-mean', input: 'variable',
+                  sampling: targets.get(step)![index]!, partial: spec.aggregationPartial ?? 'allow' },
+              ], output: 'aggregate' },
             });
           });
         }

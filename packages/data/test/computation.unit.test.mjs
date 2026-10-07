@@ -78,6 +78,32 @@ test('retains sufficient statistics for chained means and time-major raster cell
     } finally { runtime.dispose(); }
 });
 
+test('sums calendar-month totals, retaining coverage and separating sum and mean caches', async () => {
+    const start = Date.UTC(2024, 0, 1), end = Date.UTC(2025, 0, 1);
+    const axis = regularTimeAxis({ origin: start, step: 'P1M' }, 12);
+    const values = Array.from({ length: 12 }, (_, i) => i + 1);
+    const { runtime } = setup(series(axis, values));
+    const sum = graph('P1Y', { origin: start }, 'reject');
+    sum.nodes[2].kind = 'temporal-sum';
+    try {
+        const result = await runtime.evaluate(sum, { range: [start, end] });
+        assert.deepEqual([...result.values], [78]);
+        assert.deepEqual([...result.counts], [12]);
+        assert.deepEqual([...result.coverage], [1]);
+        assert.equal(result.attrs.cell_methods, 'area: sum time: sum');
+        assert.equal(result.attrs.temporal_aggregation, 'sum');
+        const mean = await runtime.evaluate(graph('P1Y', { origin: start }), { range: [start, end] });
+        assert.ok(mean.values[0] < 12);
+        assert.equal(mean.attrs.temporal_aggregation, 'mean');
+        const partial = series(regularTimeAxis({ origin: start, step: 'P1M' }, 11), values.slice(0, 11));
+        runtime.setSource('s', createMemoryComputationSource(new Map([['flux', partial]])));
+        const incomplete = await runtime.evaluate(sum, { range: [start, end] });
+        assert.ok(Number.isNaN(incomplete.values[0]));
+        assert.equal(incomplete.counts[0], 11);
+        assert.ok(incomplete.coverage[0] < 1);
+    } finally { runtime.dispose(); }
+});
+
 test('updates temporal metadata without losing units or spatial cell methods', async () => {
     const data = hourly();
     data.axis = createTimeAxis(data.axis.values, { integration: 'instantaneous' });

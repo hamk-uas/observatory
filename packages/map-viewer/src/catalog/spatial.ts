@@ -3,7 +3,7 @@ import type Geometry from 'ol/geom/Geometry';
 import Point from 'ol/geom/Point';
 import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon, { fromExtent } from 'ol/geom/Polygon';
-import { containsExtent, createEmpty, extend, type Extent } from 'ol/extent';
+import { containsExtent, createEmpty, extend, getCenter, type Extent } from 'ol/extent';
 import { get as getProjection, getTransform } from 'ol/proj';
 import { register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
@@ -200,6 +200,16 @@ export function projectGeometry(geometry: Geometry, target: string, resolution: 
 export function mapGeometryKey(geometry: Geometry): string {
   return JSON.stringify(new GeoJSON().writeGeometryObject(geometry), (_key, value: unknown) =>
     Array.isArray(value) && typeof value[0] === 'number' ? value.slice(0, 2) : value);
+}
+
+/** One anchor per geometry, inside the largest part of a multipart area rather than on an island. */
+export function geometryLabelPoint(geometry: Geometry): Point {
+  if (geometry instanceof Polygon) return geometry.getInteriorPoint();
+  if (geometry instanceof MultiPolygon) {
+    const largest = geometry.getPolygons().reduce((largest, polygon) => polygon.getArea() > largest.getArea() ? polygon : largest);
+    return largest.getInteriorPoint();
+  }
+  return new Point(geometry.getClosestPoint(getCenter(geometry.getExtent())));
 }
 
 export function spatialFrame(geometries: Geometry[], targetProjection?: string): { extent: Extent; projection: string } {

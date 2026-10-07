@@ -90,6 +90,7 @@ it('draws a geometry-only view in layer color, listed with its title and hidden 
     resolve(collection);
     await flushPromises();
     expect(viewer.geometryLoading.value).toBe(false);
+    expect(viewer.mapRecords.value.every(record => record.label === 'Region')).toBe(true);
     expect(wrapper.getComponent({ name: 'CatalogMap' }).attributes('fit-ready')).toBe('true');
     expect(viewer.mapRecords.value.map(record => [record.key, record.colorKey, record.raster, (record.record as { geometry: { type: string } }).geometry.type])).toEqual([['g', 'g', false, 'MultiPolygon'], ['g', 'g', false, 'Polygon']]);
     const row = wrapper.get('[data-layer-id="g"]');
@@ -101,6 +102,8 @@ it('draws a geometry-only view in layer color, listed with its title and hidden 
     expect(viewer.mapRecords.value).toHaveLength(2);
     expect(viewer.mapRecords.value.every(record => record.hideFootprint)).toBe(true);
     expect(viewer.geometries.value['builtin(test_viewer)']?.features).toHaveLength(2);
+    await wrapper.setProps({ layers: [{ id: 'g', geometry: 'builtin(test_viewer)', name: 'Named region', hideLabel: true }] });
+    expect(viewer.mapRecords.value.every(record => record.label === 'Named region' && record.hideLabel && !record.hideFootprint)).toBe(true);
     await row.get('input[type="checkbox"]').setValue(false);
     expect(viewer.mapRecords.value).toEqual([]);
     expect(wrapper.find('[data-layer-id="g"]').exists()).toBe(true);

@@ -26,7 +26,7 @@ const groupName = useId();
 
 <style scoped>
 .method-selector { width: fit-content; max-width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
-.method-options { display: grid; grid-template-columns: repeat(2, max-content); gap: 0.25rem 0.75rem; }
+.method-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem 0.75rem; }
 .method-option { position: relative; display: flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
 .method-option input { flex: 0 0 auto; }
 .method-option span { overflow-wrap: anywhere; }

@@ -12,6 +12,9 @@ import * as spatial from '../src/catalog/spatial';
 import type Feature from 'ol/Feature';
 import { Circle, Style } from 'ol/style';
 import { asArray } from 'ol/color';
+import Point from 'ol/geom/Point';
+import Polygon from 'ol/geom/Polygon';
+import MultiPolygon from 'ol/geom/MultiPolygon';
 
 const mapHandlers: Record<string, (event: unknown) => void> = {};
 let mapSize: number[] | undefined;
@@ -62,6 +65,119 @@ afterEach(() => { mapSize = undefined; hitFeatures = []; mapLayers = []; vi.rest
 const record = { type: 'Feature', geometry: { type: 'Point', coordinates: [25, 65] }, properties: {} };
 const highlight = () => mapLayers.find(layer => layer.getClassName() === 'catalog-highlight') as VectorLayer<VectorSource>;
 const highlightedKeys = () => highlight().getSource()!.getFeatures().map(feature => feature.get('nodeKey'));
+const labels = () => (mapLayers.find(layer => layer.getClassName() === 'catalog-labels') as VectorLayer<VectorSource>).getSource()!.getFeatures();
+
+it('uses control green for cycle selection and emphasizes its label without rebuilding label anchors', async () => {
+  const anchor = vi.spyOn(spatial, 'geometryLabelPoint');
+  const records = [
+    { key: 'one', record, label: 'One' },
+    { key: 'two', record: { ...record, geometry: { type: 'Point', coordinates: [26, 65] } }, label: 'Two' },
+    { key: 'finland', record, label: 'Finland', hideLabel: true },
+  ];
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, records, selectionMode: 'cycle', selectedKeys: ['one'] } });
+  try {
+    intersect(true);
+    const first = labels().find(feature => feature.get('nodeKey') === 'one')!;
+    const second = labels().find(feature => feature.get('nodeKey') === 'two')!;
+    const text = (feature: Feature) => (feature.getStyle() as Style).getText()!;
+    expect(text(first).getFill()!.getColor()).toBe('#d1f5a7');
+    expect(text(first).getFont()).toBe('700 13px system-ui, sans-serif');
+    expect(text(second).getFill()!.getColor()).toBe('#fff');
+    const vectors = mapLayers[0] as VectorLayer<VectorSource>;
+    const feature = vectors.getSource()!.getFeatures().find(feature => feature.get('nodeKey') === 'one')!;
+    expect((vectors.getStyleFunction()!(feature, 1000) as Style).getStroke()!.getColor()).toBe('#d1f5a7');
+    await wrapper.setProps({ selectedKeys: ['two'] });
+    expect(text(first).getFill()!.getColor()).toBe('#fff');
+    expect(text(first).getFont()).toBe('600 12px system-ui, sans-serif');
+    expect(text(second).getFill()!.getColor()).toBe('#d1f5a7');
+    const labelLayer = mapLayers.find(layer => layer.getClassName() === 'catalog-labels') as VectorLayer<VectorSource>;
+    expect(labelLayer.getRenderOrder()!(second, first)).toBeLessThan(0);
+    expect(anchor).toHaveBeenCalledTimes(2);
+    await wrapper.setProps({ records: records.map(entry => entry.key === 'two' ? { ...entry, label: 'Renamed' } : entry) });
+    expect(text(second).getText()).toBe('Renamed');
+    expect(text(second).getFill()!.getColor()).toBe('#d1f5a7');
+    await wrapper.setProps({ selectedKeys: ['finland'] });
+    expect(labels()).toHaveLength(2);
+    expect(labels().some(feature => feature.get('labelSelected'))).toBe(false);
+    await wrapper.setProps({ selectedKeys: ['one'], selectionMode: 'geometry' });
+    expect(text(first).getFill()!.getColor()).toBe('#fff');
+    expect((vectors.getStyleFunction()!(feature, 1000) as Style).getStroke()!.getColor()).toBe('#ffd600');
+  } finally { wrapper.unmount(); }
+});
+
+it('labels identical point geometries once using the topmost label-enabled layer, independently of outlines', async () => {
+  const records = [
+    { key: 'lower', record, label: 'Lower station', order: 2 },
+    { key: 'upper', record, label: 'Upper station', order: 0, hideFootprint: true },
+  ];
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, records, projection: 'EPSG:4326' } });
+  try {
+    intersect(true);
+    expect(labels()).toHaveLength(1);
+    const label = labels()[0]!;
+    expect(label.get('labelText')).toBe('Upper station');
+    expect(label.getGeometry()).toBeInstanceOf(Point);
+    expect((label.getGeometry() as Point).getCoordinates()).toEqual([25, 65]);
+    const text = (label.getStyle() as Style).getText()!;
+    expect(text.getOffsetY()).toBeLessThan(0);
+    expect(text.getTextBaseline()).toBe('bottom');
+    hitFeatures = labels();
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')).toBeUndefined();
+    await wrapper.setProps({ records: records.map(entry => entry.key === 'upper' ? { ...entry, hideLabel: true } : entry) });
+    expect(labels()).toHaveLength(1);
+    expect(labels()[0]).toBe(label);
+    expect(label.get('labelText')).toBe('Lower station');
+    await wrapper.setProps({ records: records.map(entry => ({ ...entry, hideLabel: true })) });
+    expect(labels()).toEqual([]);
+    expect((mapLayers[0] as VectorLayer<VectorSource>).getSource()!.getFeatures()).toHaveLength(1);
+    await wrapper.setProps({ records: records.map(entry => ({ ...entry, labelOrder: entry.key === 'lower' ? 0 : 2 })) });
+    expect(labels()[0]!.get('labelText')).toBe('Lower station');
+    await wrapper.setProps({ records: [] });
+    expect(labels()).toEqual([]);
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps label anchors cached on metadata and title updates, but reprojects them when the map CRS changes', async () => {
+  const anchor = vi.spyOn(spatial, 'geometryLabelPoint');
+  const polygon = { type: 'Feature', geometry: null, bbox: [24, 60, 28, 64], properties: {} };
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, projection: 'EPSG:3067',
+    records: [{ key: 'area', record: polygon, label: 'Area', hideFootprint: true }] } });
+  try {
+    intersect(true);
+    const original = labels()[0]!;
+    expect(anchor).toHaveBeenCalledTimes(1);
+    for (let year = 2015; year <= 2026; year++) {
+      await wrapper.setProps({ records: [{ key: 'area', record: { ...polygon, properties: { year } }, label: `Area ${year}`, hideFootprint: true }] });
+      expect(labels()[0]).toBe(original);
+      expect(labels()[0]!.get('labelText')).toBe(`Area ${year}`);
+    }
+    expect(anchor).toHaveBeenCalledTimes(1);
+    const layer = mapLayers.find(layer => layer.getClassName() === 'catalog-labels') as VectorLayer<VectorSource>;
+    expect(layer.getZIndex()).toBeGreaterThan((mapLayers[0] as VectorLayer<VectorSource>).getZIndex()!);
+    expect(layer.getDeclutter()).toBeTruthy();
+    await wrapper.setProps({ projection: 'EPSG:4326' });
+    expect(anchor).toHaveBeenCalledTimes(2);
+    expect(labels()[0]).not.toBe(original);
+    expect((labels()[0]!.getGeometry() as Point).getCoordinates().slice(0, 2)).toEqual([26, 62]);
+    await wrapper.setProps({ records: [{ key: 'area', record: { ...polygon, bbox: [20, 60, 24, 64] }, label: 'Changed area' }] });
+    expect(anchor).toHaveBeenCalledTimes(3);
+    expect((labels()[0]!.getGeometry() as Point).getCoordinates().slice(0, 2)).toEqual([22, 62]);
+  } finally { wrapper.unmount(); }
+});
+
+it('anchors area labels inside concave polygons and outside holes, choosing the largest multipart area', () => {
+  const polygon = new Polygon([
+    [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]],
+    [[2, 2], [6, 2], [6, 6], [2, 6], [2, 2]],
+  ]);
+  expect(polygon.intersectsCoordinate(spatial.geometryLabelPoint(polygon).getCoordinates())).toBe(true);
+  const concave = new Polygon([[[0, 0], [8, 0], [8, 2], [2, 2], [2, 8], [0, 8], [0, 0]]]);
+  expect(concave.intersectsCoordinate(spatial.geometryLabelPoint(concave).getCoordinates())).toBe(true);
+  const island = new Polygon([[[20, 20], [21, 20], [21, 21], [20, 21], [20, 20]]]);
+  const multi = new MultiPolygon([island.getCoordinates(), polygon.getCoordinates()]);
+  expect(polygon.intersectsCoordinate(spatial.geometryLabelPoint(multi).getCoordinates())).toBe(true);
+});
 
 it('retains boundary projection cache entries across twelve metadata updates, invalidating changed geometries and CRSs', async () => {
   const project = vi.spyOn(spatial, 'projectGeometry');
@@ -413,11 +529,12 @@ it('suppresses global footprints only in the Data Viewer, retaining regional out
 it('highlights the whole viewport for global layers without restoring world outlines or changing map selection', async () => {
   const global = { type: 'Collection', extent: { spatial: { bbox: [[-180, -90, 180, 90]] } } };
   const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true,
-    records: [{ key: 'world', record: global, hideFootprint: true }, { key: 'local', record }] } });
+    records: [{ key: 'world', record: global, hideFootprint: true, label: 'Global data' }, { key: 'local', record }] } });
   try {
     intersect(true);
     await wrapper.setProps({ highlightedKeys: ['world'] });
     expect(wrapper.get('.catalog-map').classes()).toContain('highlight-global');
+    expect(labels()).toEqual([]);
     expect(highlightedKeys()).toEqual([]);
     mapHandlers.singleclick!({ pixel: [10, 10] });
     expect(wrapper.emitted('select')).toBeUndefined();

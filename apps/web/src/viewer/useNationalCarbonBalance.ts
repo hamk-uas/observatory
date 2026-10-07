@@ -3,10 +3,12 @@ import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
 import type { ChartLayer, ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { spatialGeometries } from '@observatory/map-viewer/catalog/spatial';
 import { metadataRewriteWarning } from '@observatory/map-viewer/viewer/metadata-rewrites.ts';
+import { nearestTimeIndex } from '@observatory/map-viewer/viewer/netcdf-source.ts';
 import { createEmpty, extend } from 'ol/extent';
 import { resolveViewerHref } from './asset-href';
 import { co2MolesToMegatonnes } from './unit-conversion-presets';
 import { finlandRegionOptions } from './builtin-geometries';
+import { monthlyCarbonIntegral } from './monthly-carbon-integral';
 
 export const carbonBalanceFeature: ViewerFeature = {
   id: 'jsbach',
@@ -15,7 +17,12 @@ export const carbonBalanceFeature: ViewerFeature = {
 const finland: ViewerLayer = { id: 'finland', geometry: 'builtin(finland_administrative)' };
 const regionLayers: ViewerLayer[] = finlandRegionOptions.map(option => ({ id: option.key, geometry: option.definition }));
 
-export type NationalMethod = 'jsbach-himmeli-co2' | 'rf-mip-oco2';
+export type NationalMethod = 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2';
+
+export const cifFlexpartFeature: ViewerFeature = {
+  id: 'cif',
+  href: 'https://lake.fmi.fi/hiket-stac/inverse-modelling/fmi/cif-flexpart-co2/collection.json',
+};
 
 /** A ready-made national yearly time series: it has no raster and no regional breakdown. */
 export const rfMipFeature: ViewerFeature = {
@@ -37,17 +44,20 @@ function correctedRfMipLayer(layer: ChartLayer, title: string): { layer: ChartLa
     metadata: corrected ? { ...metadata, unit: rfMipUnit } : layer.definition.metadata } } };
 }
 
-export function nationalCarbonBalanceLayers(title: string, region = 'FI'): ViewerLayer[] {
+export function nationalCarbonBalanceLayers(title: string, region = 'FI', method: 'jsbach-himmeli-co2' | 'cif-flexpart-co2' = 'jsbach-himmeli-co2'): ViewerLayer[] {
   const selected = finlandRegionOptions.find(option => option.value === region);
   if (!selected) throw new Error(`Unknown carbon balance region: ${region}`);
   return [
     ...regionLayers,
-    { id: 'flux', featureId: carbonBalanceFeature.id, variable: 'yearly::CO2_flux_net', hideFootprint: true },
+    { id: 'flux', featureId: method === 'cif-flexpart-co2' ? cifFlexpartFeature.id : carbonBalanceFeature.id,
+      variable: method === 'cif-flexpart-co2' ? 'monthly::Optimized_CO2_flux' : 'yearly::CO2_flux_net', hideFootprint: true },
     { id: 'masked', compute: { kind: 'mask', input: 'flux', geometry: selected.key }, hidden: true },
     { id: 'area', compute: { kind: 'area', input: 'masked' }, hidden: true },
     { id: 'weighted', compute: { kind: 'multiply', left: 'masked', right: 'area' }, hidden: true },
-    { id: 'total', compute: { kind: 'sum', input: 'weighted' }, hidden: true },
-    { id: 'mass', name: title, compute: { kind: 'convert', input: 'total', ...co2MolesToMegatonnes }, hideFootprint: true },
+    ...(method === 'jsbach-himmeli-co2' ? [{ id: 'total', compute: { kind: 'sum' as const, input: 'weighted' }, hidden: true }] : []),
+    method === 'cif-flexpart-co2'
+      ? { id: 'mass', name: title, compute: { kind: 'sum', input: 'weighted' }, hideFootprint: true }
+      : { id: 'mass', name: title, compute: { kind: 'convert', input: 'total', ...co2MolesToMegatonnes }, hideFootprint: true },
   ];
 }
 
@@ -65,20 +75,26 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
   const selectedRegion = computed(() => finlandRegionOptions.find(option => option.value === region.value)!);
   const regionOptions = computed(() => nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions);
   const chartTitle = computed(() => titles[method.value ?? 'jsbach-himmeli-co2'].replace('{region}', selectedRegion.value.title));
-  const rasterEnabled = computed(() => method.value === 'jsbach-himmeli-co2' && !restarting.value);
+  const rasterEnabled = computed(() => (method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2') && !restarting.value);
   const layers = computed(() => restarting.value ? []
-    : method.value === 'jsbach-himmeli-co2' ? nationalCarbonBalanceLayers(chartTitle.value, region.value)
+    : method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2' ? nationalCarbonBalanceLayers(chartTitle.value, region.value, method.value)
       : method.value === 'rf-mip-oco2' ? rfMipLayers : regionsEnabled.value ? regionLayers : [finland]);
   const viewer = useLayerViewer(() => restarting.value ? [] : method.value === 'jsbach-himmeli-co2' ? [carbonBalanceFeature]
-    : method.value === 'rf-mip-oco2' ? [rfMipFeature] : [], () => layers.value, resolveViewerHref,
-    undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id));
+    : method.value === 'rf-mip-oco2' ? [rfMipFeature] : method.value === 'cif-flexpart-co2' ? [cifFlexpartFeature] : [], () => layers.value, resolveViewerHref,
+    undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id),
+    () => method.value === 'cif-flexpart-co2' ? { mass: monthlyCarbonIntegral } : {});
   // Each method spans its own period: show all of it after a switch, once the new method's bounds (not the old one's) exist.
   let resetRange = false;
-  watch(method, () => { resetRange = true; }, { flush: 'sync' });
+  watch(method, () => {
+    resetRange = true;
+    for (const key of Object.keys(viewer.colorMaximum)) delete viewer.colorMaximum[key];
+    for (const key of Object.keys(viewer.colorMinimum)) delete viewer.colorMinimum[key];
+  }, { flush: 'sync' });
   watch([() => viewer.timeBounds.value, () => viewer.sessions.value], ([bounds]) => {
     if (!resetRange || bounds[1] <= 1) return;
-    const rf = viewer.sessions.value.find(session => session.href === rfMipFeature.href);
-    if (method.value === 'rf-mip-oco2' ? !(rf && rf.state.timeBounds[1] > 1) : !!rf || !method.value) return;
+    const href = method.value === 'rf-mip-oco2' ? rfMipFeature.href : method.value === 'cif-flexpart-co2' ? cifFlexpartFeature.href : carbonBalanceFeature.href;
+    if (!method.value || !viewer.sessions.value.some(session => session.href === href && session.state.timeBounds[1] > 1)
+      || viewer.sessions.value.some(session => session.href !== href)) return;
     resetRange = false;
     viewer.timeRange.value = bounds;
   });
@@ -93,10 +109,17 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     }
     return [...values].sort((a, b) => a - b);
   });
-  watch([years, selectedDate], ([available, date]) => {
+  const mapTimes = computed(() => method.value === 'cif-flexpart-co2'
+    ? [...new Set(viewer.rasterLayers.value.flatMap(layer => layer.source.groups
+      .filter(group => group.variables.some(variable => variable.name === layer.variable))
+      .flatMap(group => group.assets.flatMap(asset => Array.from(asset.times ?? [])))))].sort((a, b) => a - b)
+    : years.value.map(year => Date.UTC(year, 0, 1)));
+  watch([mapTimes, selectedDate], ([available, date]) => {
     if (!rasterEnabled.value || !available.length) return;
-    const year = new Date(date).getUTCFullYear();
-    if (!available.includes(year)) selectedDate.value = new Date(Date.UTC(available.at(-1)!, 0, 1)).toISOString();
+    const instant = method.value === 'jsbach-himmeli-co2' ? Date.UTC(new Date(date).getUTCFullYear(), 0, 1) : Date.parse(date);
+    const selected = method.value === 'cif-flexpart-co2' ? available[nearestTimeIndex(available, instant)]!
+      : available.includes(instant) ? instant : available.at(-1)!;
+    if (selected !== Date.parse(date)) selectedDate.value = new Date(selected).toISOString();
     viewer.mapTime.value = Date.parse(selectedDate.value);
   }, { immediate: true });
   const errors = computed(() => [...new Set([
@@ -121,11 +144,11 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     return bounds.every(Number.isFinite) ? bounds : undefined;
   });
   const mapRecords = computed(() => {
-    const keys = new Set(finlandRegionOptions.map(option => option.key));
     const records = viewer.mapRecords.value.map(record => {
-      if (!keys.has(record.key)) return record;
+      const option = finlandRegionOptions.find(option => option.key === record.key);
+      if (!option) return { ...record, hideLabel: true };
       const { colorKey: _colorKey, ...area } = record;
-      return area;
+      return { ...area, label: option.title, hideLabel: (record.key === 'finland' && region.value !== 'FI') || area.hideLabel };
     });
     // Regions precede the enclosing country in the stable click cycle.
     return [...records.filter(record => record.key !== 'finland'), ...records.filter(record => record.key === 'finland')];
@@ -141,5 +164,5 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     await nextTick();
     restarting.value = false;
   }
-  return { ...viewer, charts, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, errors, warnings, loading, extent, retry };
+  return { ...viewer, charts, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, mapTimes, errors, warnings, loading, extent, retry };
 }

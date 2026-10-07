@@ -17,15 +17,17 @@ it('persists region codes, Unicode display names and masks without confusing sel
 });
 it('round-trips visibility and per-computation unit overrides, rejecting stale or invalid aliases', () => {
   const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_administrative)', d: 'mask(b,c)', e: 'sum(d)',
-    hidden: 'b,c,e', listed: 'b,c,d,e', noOutline: 'b,c,d,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };
+    hidden: 'b,c,e', listed: 'b,c,d,e', noOutline: 'b,c,d,e', noLabels: 'b,c,d,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };
   const parsed = parseLayerQuery(query);
   expect(parsed.layers.filter(layer => layer.hidden).map(layer => layer.id)).toEqual(['b', 'c', 'e']);
   expect(parsed.layers.filter(layer => layer.keepListed).map(layer => layer.id)).toEqual(['b', 'c', 'd', 'e']);
   expect(parsed.layers.filter(layer => layer.hideFootprint).map(layer => layer.id)).toEqual(['b', 'c', 'd', 'e']);
+  expect(parsed.layers.filter(layer => layer.hideLabel).map(layer => layer.id)).toEqual(['b', 'c', 'd', 'e']);
   expect(parsed.layers.find(layer => layer.id === 'd')).toMatchObject({ unit: 'mol(CO2) / m2 / s' });
   expect(serializeLayerQuery(parsed)).toEqual(query);
   expect(parseLayerQuery({ a: 'catalog.item', b: 'a.flux' }).layers[0]).not.toHaveProperty('hidden');
   for (const noOutline of ['a', 'z', ['b'], '']) expect(() => parseLayerQuery({ ...query, noOutline })).toThrow();
+  for (const noLabels of ['a', 'z', ['b'], '']) expect(() => parseLayerQuery({ ...query, noLabels })).toThrow();
   for (const changes of [{ hidden: 'a' }, { hidden: 'z' }, { hidden: ['b'] }, { listed: 'a' }, { listed: 'z' }, { listed: ['b'] }, { listed: '' }, { units: '{"b":"kg"}' }, { units: '{"d":"mol /"}' }, { units: '[]' }]) {
     expect(() => parseLayerQuery({ ...query, ...changes })).toThrow();
   }

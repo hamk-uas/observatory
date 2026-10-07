@@ -35,6 +35,45 @@ function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
 
 const layer = (id: string, unit = 'mol'): ChartLayer => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit } }, sourceTitle: `${id} station`, source: `source-${id}`, order: 0 });
 
+it('switches monthly totals to yearly sums and changes displayed units only with the returned frame', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const start = Date.UTC(2024, 0, 1), february = Date.UTC(2024, 1, 1), end = Date.UTC(2025, 0, 1);
+  const track = layer('a', 'Mt / month');
+  const wrapper = mount(TimeSeriesChart, { props: {
+    client, variable: { name: 'CO2' }, series: [track], bounds: [start, end], range: [start, end],
+    aggregationLevels: [{ step: 'P1Y', label: 'Yearly', method: 'sum', partial: 'reject', unit: 'Mt / year' }],
+  } });
+  const chart = charts[0]!;
+  const render = (step?: string) => chart.listener?.({
+    ...renderChart(chart.spec!, []), aggregationStep: step, availableAggregationSteps: ['P1Y'],
+    columns: [{ layer: 'a', time: step ? start : february, value: step ? 78 : 2, x: 50, y: 30, width: 80, height: 20,
+      interval: step ? [start, end] : [february, Date.UTC(2024, 2, 1)] }],
+  });
+  try {
+    render();
+    await flushPromises();
+    expect(wrapper.get('header').text()).toContain('Mt / month');
+    expect(wrapper.get('.aggregation-select').text()).toContain('Sum: Yearly');
+    await wrapper.get('[data-column-time]').trigger('click');
+    expect(wrapper.emitted('selectTime')).toEqual([[february]]);
+    await wrapper.get('.aggregation-select').setValue('P1Y');
+    expect(chart.spec).toMatchObject({ aggregationMethod: 'sum', aggregationPartial: 'reject', scales: [{ key: 'Mt / year', label: 'Mt / year' }] });
+    expect(wrapper.get('header').text()).toContain('Mt / month');
+    render('P1Y');
+    await flushPromises();
+    expect(wrapper.get('header').text()).toContain('Mt / year');
+    expect(wrapper.get('[data-column-time]').attributes('aria-label')).toContain('78 Mt / year');
+    await wrapper.get('.aggregation-select').setValue('');
+    expect(wrapper.get('header').text()).toContain('Mt / year');
+    render();
+    await flushPromises();
+    expect(wrapper.get('header').text()).toContain('Mt / month');
+    expect(wrapper.get('[data-column-time]').attributes('aria-label')).toContain('2 Mt / month');
+    expect(track.definition.metadata!.unit).toBe('Mt / month');
+  } finally { wrapper.unmount(); }
+});
+
 it.each([false, true])('uses opt-in signed column colors for bars, probe dots and legend (dark=%s)', async dark => {
   vi.stubGlobal('matchMedia', () => ({ matches: dark, addEventListener() {}, removeEventListener() {} }));
   const times = Float64Array.from([2019, 2020, 2021].map(year => Date.UTC(year, 0, 1)));
@@ -135,7 +174,8 @@ it('selects applicable mean levels from a dropdown and restores native without c
     const select = aggregation.get('select');
     expect(aggregation.find('svg text').exists()).toBe(false);
     expect(aggregation.get('svg').classes()).toContain('native');
-    expect(aggregation.get('svg.native-cross path').attributes('d')).toBe('M2 2l20 20M2 22 22 2');
+    expect(aggregation.findAll('.native-data circle')).toHaveLength(7);
+    expect(aggregation.findAll('.native-data circle').map(dot => dot.attributes('cy'))).toEqual(['13', '10.4', '10.4', '13', '15.6', '15.6', '13']);
     expect(select.attributes('title')).toContain('Time aggregation: Native');
     expect(select.attributes('aria-label')).toContain('Native');
     expect(select.findAll('option').map(option => [option.attributes('value'), option.text()])).toEqual([
@@ -154,7 +194,7 @@ it('selects applicable mean levels from a dropdown and restores native without c
     expect(aggregation.get('svg text').text()).toBe('Y');
     expect(select.attributes('title')).toContain('Mean: Annual');
     expect(select.attributes('aria-label')).toContain('Mean: Annual');
-    expect(aggregation.find('.native-cross').exists()).toBe(false);
+    expect(aggregation.find('.native-data').exists()).toBe(false);
     expect(aggregation.get('svg').classes()).not.toContain('native');
     expect(aggregation.classes()).toContain('active');
     expect(chart.spec!.scales).toEqual([{ key: 'mol', label: 'mol' }]);
@@ -164,7 +204,7 @@ it('selects applicable mean levels from a dropdown and restores native without c
     await select.setValue('');
     expect(chart.spec!.aggregationStep).toBeUndefined();
     expect(aggregation.find('svg text').exists()).toBe(false);
-    expect(aggregation.find('.native-cross').exists()).toBe(true);
+    expect(aggregation.find('.native-data').exists()).toBe(true);
     expect(aggregation.classes()).not.toContain('active');
     await select.setValue('PT6H');
     expect(chart.spec!.aggregationStep).toBe('PT6H');
@@ -198,7 +238,7 @@ it('identifies default and custom aggregation units in the compact icon', async 
     }
     await aggregation.get('select').setValue('');
     expect(aggregation.find('svg text').exists()).toBe(false);
-    expect(aggregation.find('.native-cross').exists()).toBe(true);
+    expect(aggregation.find('.native-data').exists()).toBe(true);
   } finally { wrapper.unmount(); }
 });
 

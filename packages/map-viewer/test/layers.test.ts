@@ -61,13 +61,18 @@ it('retains a shared tabular footprint while any visible variable still requests
   vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({ key: 'data', document: { header: ['time', 'flux', 'area'], rows: [] },
     loadDocument: vi.fn(), variables: [{ name: 'flux' }, { name: 'area' }],
     sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 3600000 }, warnings: [] });
-  const definitions = [{ id: 'b', featureId: 'a', variable: 'flux', hideFootprint: true }, { id: 'c', featureId: 'a', variable: 'area' }];
+  const definitions = [{ id: 'b', featureId: 'a', variable: 'flux', hideFootprint: true, hideLabel: true }, { id: 'c', featureId: 'a', variable: 'area' }];
   const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: definitions, source },
     global: { stubs: { CatalogMap: { name: 'CatalogMap', props: ['highlightedKeys'], template: '<div />' } } } });
   try {
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await vi.waitFor(() => expect(viewer.mapRecords.value).toHaveLength(1));
     expect(viewer.mapRecords.value[0]!.hideFootprint).toBeFalsy();
+    expect(viewer.mapRecords.value[0]).toMatchObject({ label: 'station', labelOrder: 1 });
+    expect(viewer.mapRecords.value[0]!.hideLabel).toBeFalsy();
+    await wrapper.setProps({ layers: definitions.map(layer => ({ ...layer, hideLabel: true })) });
+    expect(viewer.mapRecords.value[0]!.hideLabel).toBe(true);
+    await wrapper.setProps({ layers: definitions });
     await wrapper.getComponent(ViewerLayers).get('.selector-toggle').trigger('click');
     await wrapper.get('[data-layer-id]').trigger('pointerenter');
     expect(wrapper.findComponent({ name: 'CatalogMap' }).props('highlightedKeys')).toEqual(['b', 'c']);

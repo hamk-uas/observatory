@@ -52,7 +52,7 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   for (const layer of layers.filter(isDataLayer)) {
     if (!features.some(feature => feature.id === layer.featureId)) throw new Error(`Layer ${layer.id} must reference a feature.`);
   }
-  for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint']] as const) {
+  for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint'], ['noLabels', 'hideLabel']] as const) {
     const value = query[key];
     if (value === undefined) continue;
     if (typeof value !== 'string' || !value) throw new Error(`Invalid ${key} layer list.`);
@@ -93,7 +93,7 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
       query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
     } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
   }
-  for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint']] as const) {
+  for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint'], ['noLabels', 'hideLabel']] as const) {
     const ids = value.layers.filter(layer => layer[property]).map(layer => layer.id);
     if (ids.length) query[key] = ids.join(',');
   }

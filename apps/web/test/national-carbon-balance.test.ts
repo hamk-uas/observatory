@@ -7,17 +7,17 @@ import { validateLayerGraph } from '@observatory/map-viewer/viewer/layers';
 import { SpatialComputation } from '@observatory/map-viewer/viewer/spatial-computation.ts';
 import type { NetCDFFrame, NetCDFSource } from '@observatory/map-viewer/viewer/netcdf-source.ts';
 import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
-import { nationalCarbonBalanceLayers, rfMipFeature, useNationalCarbonBalance, type NationalMethod } from '../src/viewer/useNationalCarbonBalance';
+import { carbonBalanceFeature, cifFlexpartFeature, nationalCarbonBalanceLayers, rfMipFeature, useNationalCarbonBalance, type NationalMethod } from '../src/viewer/useNationalCarbonBalance';
 import { co2MolesToMegatonnes } from '../src/viewer/unit-conversion-presets';
 
-const titles = { 'jsbach-himmeli-co2': 'National balance', 'rf-mip-oco2': 'Random forest balance' };
+const titles = { 'jsbach-himmeli-co2': 'National balance', 'rf-mip-oco2': 'Random forest balance', 'cif-flexpart-co2': 'CIF-FLEXPART: {region}' };
 
 vi.mock('@observatory/map-viewer/viewer/useLayerViewer', async () => {
   const { ref } = await import('vue');
   return { useLayerViewer: vi.fn(() => ({
     rasterLayers: ref([]), mapTime: ref(), sessions: ref([]), rasterErrors: ref({}), computationErrors: ref({}),
     geometries: ref({}), invalidComputationInputs: ref([]), rasterLoading: ref(false), geometryLoading: ref(false),
-    computationLoading: ref([]),
+    computationLoading: ref([]), colorMaximum: {}, colorMinimum: {},
     mapRecords: ref([]), charts: ref([]), timeBounds: ref([0, 1]), timeRange: ref([0, 1]),
   })) };
 });
@@ -57,6 +57,9 @@ it('gates the graph by the selected method and shares visibility, dates, errors 
     date.value = '2015-01-01T00:00:00.000Z';
     await nextTick();
     expect(viewer.mapTime.value).toBe(Date.UTC(2015, 0, 1));
+    date.value = '2015-11-01T00:00:00.000Z';
+    await nextTick();
+    expect(date.value).toBe('2015-01-01T00:00:00.000Z');
     date.value = '1990-01-01T00:00:00.000Z';
     await nextTick();
     expect(date.value).toBe('2024-01-01T00:00:00.000Z');
@@ -72,6 +75,42 @@ it('gates the graph by the selected method and shares visibility, dates, errors 
     await nextTick();
     expect(features()).toEqual([]);
     expect(layers()).toHaveLength(1);
+  } finally { scope.stop(); }
+});
+
+it('snaps continuous CIF-FLEXPART slider timestamps to the nearest available month', async () => {
+  const date = ref('2024-01-01T00:00:00.000Z'), scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(ref('cif-flexpart-co2'), date, titles))!;
+  const times = Array.from({ length: 12 }, (_, month) => Date.UTC(2024, month, 1));
+  const variable = 'monthly::Optimized_CO2_flux';
+  const client = { open: async () => ({ variables: [], coords: [] }), chunk: async () => { throw new Error('Unexpected chunk read'); }, dispose() {} };
+  const source: NetCDFSource = {
+    groups: [{ id: 'monthly', label: 'Monthly', variables: [{ name: variable }], assets: [{
+      key: '2024', href: 'https://example.org/2024.nc', metadata: {}, start: times[0]!, end: Date.UTC(2025, 0, 1), times,
+    }] }],
+    variables: [{ name: variable }], client, open: client.open, rewrittenAssets: {}, rewrites: [],
+    compatibility: false, resolveSelection: value => value, frame: async () => undefined,
+  };
+  try {
+    viewer.rasterLayers.value = [{ id: 'flux', featureId: 'cif', variable, source, sourceTitle: 'CIF', bbox: undefined }];
+    await nextTick();
+    const cases = [
+      [Date.UTC(2024, 2, 8, 12, 30, 45, 123), times[2]!],
+      [Date.UTC(2024, 2, 28), times[3]!],
+      [Date.UTC(2024, 7, 10), times[7]!],
+      [Date.UTC(2024, 1, 10), times[1]!],
+      [Date.UTC(2024, 1, 25), times[2]!],
+      [times[5]!, times[5]!],
+      [Date.UTC(2023, 11, 1), times[0]!],
+      [Date.UTC(2025, 0, 1), times[11]!],
+    ];
+    for (const [input, expected] of cases) {
+      date.value = new Date(input!).toISOString();
+      await nextTick();
+      expect(date.value).toBe(new Date(expected!).toISOString());
+      expect(viewer.mapTime.value).toBe(expected);
+    }
+    expect(viewer.mapTimes.value).toEqual(times);
   } finally { scope.stop(); }
 });
 
@@ -91,6 +130,28 @@ it('keeps region controls available without model data, with localized titles an
     expect(layers().at(-1)).toMatchObject({ name: 'Balance: Uusimaa' });
     expect(layers().find(layer => layer.id === 'masked')).toMatchObject({ compute: { geometry: 'region-01' } });
     expect(() => nationalCarbonBalanceLayers('Invalid', 'XX')).toThrow('Unknown carbon balance region');
+  } finally { scope.stop(); }
+});
+
+it('labels administrative regions, showing Finland only when selected and hiding model labels', () => {
+  const scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(ref('jsbach-himmeli-co2'), ref('2024-01-01'), titles))!;
+  try {
+    const result = vi.mocked(useLayerViewer).mock.results.at(-1)!;
+    if (result.type !== 'return') throw new Error('Expected the layer viewer');
+    result.value.mapRecords.value = ['finland', 'region-01', 'flux', 'mass'].map((key, order) => ({
+      key, record: {}, order, labelOrder: order, label: 'Source title', raster: false, colorKey: key,
+    }));
+    expect(viewer.mapRecords.value.find(record => record.key === 'finland')!.hideLabel).toBeFalsy();
+    viewer.region.value = '01';
+    expect(viewer.mapRecords.value.find(record => record.key === 'finland')).toMatchObject({ label: 'Finland', hideLabel: true });
+    viewer.region.value = 'FI';
+    expect(viewer.mapRecords.value.find(record => record.key === 'finland')!.hideLabel).toBeFalsy();
+    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')).toMatchObject({ label: 'Uusimaa' });
+    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')!.hideLabel).toBeFalsy();
+    expect(viewer.mapRecords.value.find(record => record.key === 'flux')).toMatchObject({ hideLabel: true });
+    expect(viewer.mapRecords.value.find(record => record.key === 'mass')).toMatchObject({ hideLabel: true });
+    expect(viewer.mapRecords.value.at(-1)!.key).toBe('finland');
   } finally { scope.stop(); }
 });
 
@@ -144,20 +205,25 @@ it('uses the Random Forest national series without a raster, locks the region to
   } finally { scope.stop(); }
 });
 
-it('shows each method\'s full period after a switch without using the previous method\'s bounds', async () => {
+it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period after a switch without using the previous method bounds', async selectedMethod => {
   const method = ref<NationalMethod | undefined>('jsbach-himmeli-co2'), scope = effectScope();
   scope.run(() => useNationalCarbonBalance(method, ref('2024-01-01'), titles))!;
   const viewer = vi.mocked(useLayerViewer).mock.results.at(-1)!.value;
   const jsbach: [number, number] = [Date.UTC(2015, 0, 1), Date.UTC(2027, 0, 1)], rf: [number, number] = [Date.UTC(2019, 0, 1), Date.UTC(2026, 0, 1)];
-  const session = (bounds: [number, number]) => ({ href: rfMipFeature.href, state: { timeBounds: bounds } });
+  const session = (bounds: [number, number]) => ({ href: selectedMethod === 'rf-mip-oco2' ? rfMipFeature.href : cifFlexpartFeature.href, state: { timeBounds: bounds } });
   try {
+    viewer.sessions.value = [{ href: carbonBalanceFeature.href, state: { timeBounds: jsbach } }];
     viewer.timeBounds.value = jsbach;
     viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)];
+    viewer.colorMaximum.flux = 15;
+    viewer.colorMinimum.flux = -15;
     await nextTick();
     expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
 
-    method.value = 'rf-mip-oco2';
+    method.value = selectedMethod;
     await nextTick();
+    expect(viewer.colorMaximum).toEqual({});
+    expect(viewer.colorMinimum).toEqual({});
     expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
     viewer.sessions.value = [session([0, 1])];
     viewer.timeBounds.value = [0, 1];
@@ -174,6 +240,7 @@ it('shows each method\'s full period after a switch without using the previous m
     viewer.sessions.value = [];
     viewer.timeBounds.value = [0, 1];
     await nextTick();
+    viewer.sessions.value = [{ href: carbonBalanceFeature.href, state: { timeBounds: jsbach } }];
     viewer.timeBounds.value = jsbach;
     await nextTick();
     expect(viewer.timeRange.value).toEqual(jsbach);
@@ -182,6 +249,25 @@ it('shows each method\'s full period after a switch without using the previous m
     viewer.timeBounds.value = [...jsbach];
     await nextTick();
     expect(viewer.timeRange.value).toEqual([Date.UTC(2018, 0, 1), Date.UTC(2020, 0, 1)]);
+  } finally { scope.stop(); }
+});
+
+it('uses CIF-FLEXPART regional reductions with monthly integration and preserves source descriptions', () => {
+  const scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(ref('cif-flexpart-co2'), ref('2024-01-01'), titles))!;
+  const [features, layers, , , , transforms] = vi.mocked(useLayerViewer).mock.calls.at(-1)!;
+  try {
+    expect(features()).toEqual([cifFlexpartFeature]);
+    expect(viewer.nationalOnly.value).toBe(false);
+    viewer.region.value = '01';
+    expect(viewer.chartTitle.value).toBe('CIF-FLEXPART: Uusimaa');
+    validateLayerGraph(layers());
+    expect(layers()).toContainEqual({ id: 'flux', featureId: 'cif', variable: 'monthly::Optimized_CO2_flux', hideFootprint: true });
+    expect(layers().find(layer => layer.id === 'masked')).toMatchObject({ compute: { geometry: 'region-01' } });
+    expect(transforms!().mass).toBeTypeOf('function');
+    const source = vi.mocked(useLayerViewer).mock.results.at(-1)!.value;
+    source.charts.value = [{ id: 'mass', layers: [{ id: 'mass', descriptions: [{ text: 'Total posterior flux from CIF-FLEXPART inversion' }] }] }];
+    expect(viewer.charts.value[0]!.layers[0]!.descriptions).toEqual([{ text: 'Total posterior flux from CIF-FLEXPART inversion' }]);
   } finally { scope.stop(); }
 });
 
