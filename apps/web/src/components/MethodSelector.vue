@@ -7,7 +7,7 @@ export type CarbonMethod = keyof typeof messages.methods;
 const selectedMethod = defineModel<CarbonMethod>({ required: true });
 withDefaults(defineProps<{ showLegend?: boolean; methods?: CarbonMethod[] }>(), {
   showLegend: true,
-  methods: () => ['inventory', 'inverse-modeling', 'ai', 'upscaling'],
+  methods: () => ['inverse-modeling', 'ai', 'upscaling'],
 });
 const groupName = useId();
 </script>

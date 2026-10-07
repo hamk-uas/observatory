@@ -25,7 +25,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
@@ -35,8 +35,8 @@ function visibleGeometries(record: unknown, inherited?: unknown) {
   return props.interactive && isGlobalSpatialRecord(record) ? [] : spatialGeometries(record, inherited);
 }
 const shapes = computed(() => [
-  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true })),
-  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel }))),
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, selectable: true })),
+  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, selectable: entry.selectable !== false }))),
 ].map(shape => ({ ...shape, geometryKey: mapGeometryKey(shape.geometry) })));
 const highlightGlobal = computed(() => props.interactive && props.records?.some(entry =>
   props.highlightedKeys?.includes(entry.key) && isGlobalSpatialRecord(entry.record)));
@@ -157,12 +157,12 @@ const labelLayer = new VectorLayer({
 });
 function updateLabelSelection() {
   for (const feature of labelSource.getFeatures()) {
-    const selected = props.selectionMode === 'cycle' && !!props.selectedKeys?.includes(feature.get('nodeKey'));
+    const selected = feature.get('selectable') !== false && props.selectionMode === 'cycle' && !!props.selectedKeys?.includes(feature.get('nodeKey'));
     if (feature.get('labelSelected') === selected) continue;
     const style = feature.getStyle();
     if (style instanceof Style) {
       const text = style.getText();
-      text?.getFill()?.setColor(selected ? regionSelectionColor : '#fff');
+      text?.getFill()?.setColor(feature.get('selectable') === false ? '#888' : selected ? regionSelectionColor : '#fff');
       text?.setFont(selected ? '700 13px system-ui, sans-serif' : '600 12px system-ui, sans-serif');
     }
     feature.set('labelSelected', selected);
@@ -185,7 +185,7 @@ function updateLabels(projection: string) {
       const geometry = outlines.get(shape.geometryKey)?.getGeometry() ?? shape.geometry.clone().transform('EPSG:4326', projection);
       feature = new Feature({ geometry: geometryLabelPoint(geometry), geometryKey: shape.geometryKey, viewProjection: projection });
     }
-    if (feature.get('labelText') !== text) {
+    if (feature.get('labelText') !== text || feature.get('selectable') !== shape.selectable) {
       feature.unset('labelSelected', true);
       const point = ['Point', 'MultiPoint'].includes(shape.geometry.getType());
       feature.setStyle(new Style({ text: new Text({
@@ -194,7 +194,7 @@ function updateLabels(projection: string) {
         offsetY: point ? -10 : 0, textBaseline: point ? 'bottom' : 'middle', padding: [2, 3, 2, 3],
       }) }));
     }
-    feature.setProperties({ labelText: text, labelOrder: shape.labelOrder, nodeKey: shape.key });
+    feature.setProperties({ labelText: text, labelOrder: shape.labelOrder, nodeKey: shape.key, selectable: shape.selectable });
     desired.add(feature);
   }
   for (const feature of labelSource.getFeatures()) if (!desired.has(feature)) labelSource.removeFeature(feature);
@@ -287,7 +287,7 @@ function projectedStyle(feature: FeatureLike, resolution: number, base: Style): 
 }
 
 function geometryAtPixel(pixel: number[]): string | undefined {
-  return map?.forEachFeatureAtPixel(pixel, feature => feature.get('nodeKey') !== undefined
+  return map?.forEachFeatureAtPixel(pixel, feature => feature.get('selectable') !== false && feature.get('nodeKey') !== undefined
     ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
 }
 function selectionAtPixel(pixel: number[]): string[] {
@@ -295,15 +295,15 @@ function selectionAtPixel(pixel: number[]): string[] {
     const hits = new Set<string>();
     map?.forEachFeatureAtPixel(pixel, feature => {
       const key: unknown = feature.get('nodeKey');
-      if (typeof key === 'string') hits.add(key);
+      if (feature.get('selectable') !== false && typeof key === 'string') hits.add(key);
     }, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
-    const keys = [...new Set(shapes.value.flatMap(shape => shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
+    const keys = [...new Set(shapes.value.flatMap(shape => shape.selectable && shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
     const current = keys.findIndex(key => props.selectedKeys?.includes(key));
     return keys.length ? [keys[(current + 1) % keys.length]!] : [];
   }
   const geometryKey = geometryAtPixel(pixel);
   if (geometryKey === undefined) return [];
-  return [...new Set(vectorSources.flatMap(source => source.getFeatures()).filter(feature => feature.get('geometryKey') === geometryKey)
+  return [...new Set(vectorSources.flatMap(source => source.getFeatures()).filter(feature => feature.get('selectable') !== false && feature.get('geometryKey') === geometryKey)
     .map(feature => feature.get('nodeKey') as string | undefined).filter((key): key is string => key !== undefined))];
 }
 function updateHighlight() {
@@ -416,7 +416,7 @@ function update() {
         geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
         sourceGeometry: shape.geometry, geometryKey, viewProjection: frame.projection,
       });
-      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, layerOrder });
+      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, layerOrder, selectable: shape.selectable });
       desired[Math.min(vectorSlot(shape.order), desired.length - 1)]!.add(feature);
     });
     vectorSources.forEach((source, index) => {

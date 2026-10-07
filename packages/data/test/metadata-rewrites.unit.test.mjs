@@ -5,6 +5,23 @@ import { MetadataRewriteSession } from '../dist/metadata.js';
 
 const rule = { asset: 'item.json', reason: 'Verified source correction.' };
 
+test('asset additions are detected automatically and included in delivered notices', t => {
+    t.mock.method(console, 'warn', () => {});
+    for (const source of [{}, { assets: { data: { href: 'original.nc' } } }]) {
+        const delivered = [];
+        const session = new MetadataRewriteSession('source', 'STAC', rewrite => delivered.push(rewrite));
+        const result = session.apply(rule, source, draft => ({
+            ...draft, assets: { ...draft.assets, areas: { href: 'areas.xlsx' }, second: { href: 'second.xlsx' } },
+        }));
+        assert.deepEqual(delivered[0].addedAssets, ['areas', 'second']);
+        assert.equal(applyPatch(`${JSON.stringify(source, null, 2)}\n`, delivered[0].diff), `${JSON.stringify(result, null, 2)}\n`);
+        session.apply(rule, result, draft => { draft.assets.areas.title = 'Updated'; return draft; });
+        assert.equal(delivered[1].addedAssets, undefined);
+        session.apply(rule, result, draft => { delete draft.assets.areas; return draft; });
+        assert.equal(delivered[2].addedAssets, undefined);
+    }
+});
+
 test('a rule that only changes metadata automatically emits a warning and an exact diff', t => {
     const log = t.mock.method(console, 'warn', () => {});
     const delivered = [];

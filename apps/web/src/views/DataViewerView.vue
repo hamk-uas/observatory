@@ -16,6 +16,7 @@ import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 import { useNationalCarbonBalance, type NationalMethod } from '../viewer/useNationalCarbonBalance';
+import { prebasClimates, prebasHarvests } from '../viewer/prebas';
 import { chartAggregationLevels } from '../site-config';
 import { viewerTimeLabels } from '../viewer/time-labels';
 import MapOverlayLayout from '../viewer/MapOverlayLayout';
@@ -32,38 +33,34 @@ const thematicExpanded = ref(true);
 const thematicContentId = useId();
 const selectedDate = ref('2024-01-01T00:00:00.000Z');
 const nationalMethod = ref<CarbonMethod>('jsbach-himmeli-co2');
-const otherMethod = ref<CarbonMethod>('inventory');
+const otherMethod = ref<CarbonMethod>('inverse-modeling');
 const desktopQuery = window.matchMedia('(min-width: 56.501rem)');
 const desktop = ref(desktopQuery.matches);
 const timeExpanded = ref(false);
 const methodExpanded = ref(false);
 const regionExpanded = ref(false);
+const climateExpanded = ref(false);
+const harvestExpanded = ref(false);
+const selectorExpansion = [timeExpanded, methodExpanded, regionExpanded, climateExpanded, harvestExpanded];
 
 function updateSelectorLayout(event: MediaQueryListEvent) {
   desktop.value = event.matches;
-  timeExpanded.value = false;
-  methodExpanded.value = false;
-  regionExpanded.value = false;
+  selectorExpansion.forEach(expanded => { expanded.value = false; });
 }
 
-watch(timeExpanded, expanded => {
-  if (expanded && !desktop.value) { methodExpanded.value = false; regionExpanded.value = false; }
-});
-watch(methodExpanded, expanded => {
-  if (expanded && !desktop.value) { timeExpanded.value = false; regionExpanded.value = false; }
-});
-watch(regionExpanded, expanded => {
-  if (expanded && !desktop.value) { timeExpanded.value = false; methodExpanded.value = false; }
-});
+selectorExpansion.forEach(selected => watch(selected, expanded => {
+  if (expanded && !desktop.value) selectorExpansion.filter(value => value !== selected).forEach(value => { value.value = false; });
+}));
 const selectedYear = computed(() => new Date(selectedDate.value).getUTCFullYear().toString());
 const activeIndex = computed(() => thematics.findIndex(thematic => thematic.id === route.params.thematicId));
 const activeThematic = computed(() => thematics[activeIndex.value]);
 const isNationalBalance = computed(() => activeThematic.value?.id === 'national-carbon-balance');
 const nationalDataMethod = computed<NationalMethod | undefined>(() => isNationalBalance.value
-  && (nationalMethod.value === 'jsbach-himmeli-co2' || nationalMethod.value === 'rf-mip-oco2' || nationalMethod.value === 'cif-flexpart-co2') ? nationalMethod.value : undefined);
+  && (nationalMethod.value === 'jsbach-himmeli-co2' || nationalMethod.value === 'rf-mip-oco2' || nationalMethod.value === 'cif-flexpart-co2' || nationalMethod.value === 'prebas-nbe') ? nationalMethod.value : undefined);
+const showPrebas = computed(() => nationalDataMethod.value === 'prebas-nbe');
 const showGrid = computed(() => nationalDataMethod.value === 'jsbach-himmeli-co2' || nationalDataMethod.value === 'cif-flexpart-co2');
 const showChart = computed(() => !!nationalDataMethod.value);
-const nationalMethods: CarbonMethod[] = ['inventory', 'jsbach-himmeli-co2', 'rf-mip-oco2', 'cif-flexpart-co2'];
+const nationalMethods: CarbonMethod[] = ['jsbach-himmeli-co2', 'rf-mip-oco2', 'cif-flexpart-co2', 'prebas-nbe'];
 const selectedMethod = computed({
   get: () => isNationalBalance.value ? nationalMethod.value : otherMethod.value,
   set: (method: CarbonMethod) => {
@@ -74,8 +71,9 @@ const selectedMethod = computed({
 const balance = useNationalCarbonBalance(nationalDataMethod, selectedDate, {
   'jsbach-himmeli-co2': messages.chart.title, 'rf-mip-oco2': messages.chart.rfMipTitle,
   'cif-flexpart-co2': `${messages.methods['cif-flexpart-co2']} · {region}`,
+  'prebas-nbe': `${messages.methods['prebas-nbe']} · {region}`,
 }, isNationalBalance);
-const { region, selectedRegion, regionOptions, nationalOnly, chartTitle } = balance;
+const { region, selectedRegion, regionOptions, nationalOnly, chartTitle, prebasClimate, prebasHarvest } = balance;
 const { series, charts, rasters, mapRecords, timeRange, timeBounds, cursorTime, mapTime, years, errors, warnings, loading } = balance;
 const tileError = ref('');
 const tilesLoading = ref(false);
@@ -108,7 +106,7 @@ const columnColors = { positive: hexColor(rasterColors.above), negative: hexColo
 const warningsLabel = { en: 'Data and metadata warnings', fi: 'Datan ja metatietojen varoitukset', sv: 'Data- och metadatavarningar' }[locale];
 const annualCharts = computed(() => charts.value.map(chart => ({ ...chart, layers: chart.layers.map(layer => ({
   ...layer, descriptions: [...(layer.descriptions ?? []), ...(nationalDataMethod.value === 'cif-flexpart-co2' ? [] : [{
-    text: nationalDataMethod.value === 'jsbach-himmeli-co2' ? messages.chart.description : messages.chart.rfMipDescription,
+    text: showPrebas.value ? messages.prebas.description : nationalDataMethod.value === 'jsbach-himmeli-co2' ? messages.chart.description : messages.chart.rfMipDescription,
   }])],
 })) })));
 // Without a map layer the selector shows the loaded chart range instead of a map year.
@@ -131,6 +129,10 @@ const overlays = computed<OverlayItem[]>(() => [
   { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
   ...(isNationalBalance.value ? [{ id: 'region', label: messages.region.label, region: 'bottom', alignment: 'center' } as OverlayItem] : []),
+  ...(showPrebas.value ? [
+    { id: 'climate', label: messages.prebas.climate, region: 'bottom', alignment: 'center' } as OverlayItem,
+    { id: 'harvest', label: messages.prebas.harvest, region: 'bottom', alignment: 'center' } as OverlayItem,
+  ] : []),
   { id: 'attribution', label: messages.overlay.attribution, region: 'bottom', alignment: 'end', minWidth: 'var(--attribution-min-width, 2.25rem)' },
   ...(showChart.value ? [
     { id: 'annual', label: chartTitle.value, region: 'charts-right', alignment: 'center', kind: 'chart', maxWidth: '64rem' } as OverlayItem,
@@ -296,9 +298,22 @@ onBeforeUnmount(() => {
     <template #region>
       <MapSelector v-model:expanded="regionExpanded" class="region-disclosure" :label="messages.region.label" :value="selectedRegion.title">
         <select v-model="region" :aria-label="messages.region.label" :disabled="nationalOnly" @keydown.stop>
-          <option v-for="option in regionOptions" :key="option.value" :value="option.value">{{ option.title }}</option>
+          <option v-for="option in regionOptions" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.title }}</option>
         </select>
-        <p class="region-hint">{{ nationalOnly ? messages.region.nationalOnly : messages.region.hint }}</p>
+      </MapSelector>
+    </template>
+    <template #climate>
+      <MapSelector v-model:expanded="climateExpanded" class="scenario-disclosure" :label="messages.prebas.climate" :value="prebasClimate">
+        <select v-model="prebasClimate" :aria-label="messages.prebas.climate" @keydown.stop>
+          <option v-for="climate in prebasClimates" :key="climate" :value="climate">{{ climate }}</option>
+        </select>
+      </MapSelector>
+    </template>
+    <template #harvest>
+      <MapSelector v-model:expanded="harvestExpanded" class="scenario-disclosure" :label="messages.prebas.harvest" :value="prebasHarvest">
+        <select v-model="prebasHarvest" :aria-label="messages.prebas.harvest" @keydown.stop>
+          <option v-for="harvest in prebasHarvests" :key="harvest" :value="harvest">{{ messages.prebas.harvests[harvest] }}</option>
+        </select>
       </MapSelector>
     </template>
     <template #attribution><div ref="attributionTarget" class="map-attribution"></div></template>
@@ -322,9 +337,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chart-section { min-width: 0; }
-.region-disclosure { max-width: 20rem; }
-.region-disclosure select { box-sizing: border-box; width: 100%; min-height: 2.5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
-.region-hint { margin: 0.5rem 0 0; font-size: 0.8125rem; }
+.region-disclosure, .scenario-disclosure { max-width: 20rem; }
+.region-disclosure select, .scenario-disclosure select { box-sizing: border-box; width: 100%; min-height: 2.5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .data-notices { box-sizing: border-box; max-width: 100%; max-height: 15rem; overflow: auto; padding: 0.75rem; font-size: 0.8125rem; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }

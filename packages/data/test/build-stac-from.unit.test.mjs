@@ -108,6 +108,42 @@ test('repairs only the verified PREBAS Items before validation, without mutating
   }
 });
 
+test('adds the verified PREBAS forest-area asset with automatic provenance, preserving provider assets', async () => {
+  const href = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/prebas-nbe/prebas-nbe.json';
+  const original = validFeature({ id: 'prebas-nbe', assets: {
+    data: { href: 'https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1', roles: ['data'] },
+  } });
+  const snapshot = structuredClone(original);
+  stubFetch({ [href]: original });
+  const result = await buildSTACFrom(href);
+  assert.deepEqual(original, snapshot);
+  assert.deepEqual(result.raw.assets.data, original.assets.data);
+  assert.deepEqual(result.raw.assets.areas, {
+    href: 'https://zenodo.org/records/7850309/files/areas.xlsx?download=1',
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    title: 'Forest areas',
+    description: 'Published forest areas for mainland Finland and its regions, excluding undrained peatlands. Sheet Area_1000ha gives total, mineral-soil and drained-organic-soil areas in thousands of hectares.',
+    roles: ['data'],
+  });
+  assert.equal(result.metadataRewrites.length, 1);
+  assert.deepEqual(result.metadataRewrites[0].addedAssets, ['areas']);
+  assert.equal(result.metadataRewrites[0].asset, '/assets/areas');
+  assert.match(result.metadataRewrites[0].diff, /^\+.*"areas": \{/m);
+  assert.ok(result.validationWarnings.some(warning => warning.path === '/assets/areas' && warning.message.includes('Published STAC')));
+  for (const [url, document] of [
+    [href, result.raw],
+    [href, { ...original, assets: { ...original.assets, areas: { href: 'https://example.org/provider-areas.xlsx', roles: ['data'] } } }],
+    [href, { ...original, assets: { data: { href: 'https://example.org/different.xlsx', roles: ['data'] } } }],
+    ['https://example.org/prebas-nbe.json', original],
+    [href, { ...original, id: 'another-dataset' }],
+  ]) {
+    stubFetch({ [url]: document });
+    const unchanged = await buildSTACFrom(url);
+    assert.deepEqual(unchanged.raw.assets, document.assets);
+    assert.deepEqual(unchanged.metadataRewrites, []);
+  }
+});
+
 test('repairs PREBAS Collection navigation and leaves already corrected metadata alone', async () => {
   const href = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/collection.json';
   const original = validCollection({ id: 'uh-prebas-data', links: [

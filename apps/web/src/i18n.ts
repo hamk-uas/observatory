@@ -12,6 +12,7 @@ export const formatLocale = locale === 'en' ? 'en-CA' : locale;
 export interface UiMessages {
   banner: string;
   browser: {
+    rewriteAddition: string;
     assets: string;
     ambiguousNodeId: string;
     breadcrumbs: string;
@@ -120,8 +121,9 @@ export interface UiMessages {
   previousYear: string;
   nextYear: string;
   methodLabel: string;
-  region: { label: string; hint: string; nationalOnly: string };
-  methods: Record<'inventory' | 'inverse-modeling' | 'ai' | 'upscaling' | 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2', string>;
+  region: { label: string };
+  methods: Record<'inverse-modeling' | 'ai' | 'upscaling' | 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2' | 'prebas-nbe', string>;
+  prebas: { climate: string; harvest: string; description: string; harvests: Record<'BaseHarv' | 'LowHarv' | 'MaxHarv' | 'NoHarv', string> };
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
   chart: { title: string; description: string; rfMipTitle: string; rfMipDescription: string; loading: string; error: string; missing: string };
   grid: {
@@ -133,6 +135,7 @@ const uiMessages: Record<Locale, UiMessages> = {
   en: {
     banner: 'Knowledge hub on carbon sinks',
     browser: {
+      rewriteAddition: 'Added by rewrite',
       assets: 'Assets',
       ambiguousNodeId: 'The catalog path is ambiguous because multiple entries have the ID "{id}".',
       breadcrumbs: 'Catalog path',
@@ -242,8 +245,11 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousYear: 'Previous year',
     nextYear: 'Next year',
     methodLabel: 'Method',
-    region: { label: 'Region', hint: 'Choose an area here or click it on the map. Repeated clicks cycle through overlapping regions and Finland.', nationalOnly: 'This method provides only a national total for Finland; regions are not available.' },
-    methods: { inventory: 'National inventory', 'inverse-modeling': 'Inverse modeling', ai: 'AI method', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2' },
+    region: { label: 'Region' },
+    methods: { 'inverse-modeling': 'Inverse modeling', ai: 'AI method', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2', 'prebas-nbe': 'PREBAS NBE' },
+    prebas: { climate: 'Climate scenario', harvest: 'Harvest scenario',
+      description: 'Mean annual forest net biome emissions, in Mt CO₂-equivalent/year. Published kg CO₂eq/ha values are multiplied by the published forest areas, not administrative polygon areas. Negative values indicate a sink. Finland uses the published Whole Country series; Åland and undrained peatlands are excluded. These scenario projections are not observations or a complete national greenhouse-gas inventory.',
+      harvests: { BaseHarv: 'BaseHarv · 2015–2021 average', LowHarv: 'LowHarv · 0.6 × baseline', MaxHarv: 'MaxHarv · 1.2 × baseline', NoHarv: 'NoHarv · no harvests after 2021' } },
     partnerNames: {
       helsinki: 'University of Helsinki',
       luke: 'Luke',
@@ -258,6 +264,7 @@ const uiMessages: Record<Locale, UiMessages> = {
   fi: {
     banner: 'Hiilinielujen tietopankki',
     browser: {
+      rewriteAddition: 'Metatietolisäys',
       assets: 'Resurssit',
       ambiguousNodeId: 'Katalogipolku on epäselvä, koska useilla kohteilla on tunniste "{id}".',
       breadcrumbs: 'Katalogipolku',
@@ -367,8 +374,11 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousYear: 'Edellinen vuosi',
     nextYear: 'Seuraava vuosi',
     methodLabel: 'Menetelmä',
-    region: { label: 'Alue', hint: 'Valitse alue tästä tai napsauta sitä kartalla. Toistuvat napsautukset kiertävät päällekkäisten maakuntien ja koko Suomen välillä.', nationalOnly: 'Tämä menetelmä antaa vain Suomen kansallisen kokonaisuuden; maakuntia ei ole saatavilla.' },
-    methods: { inventory: 'Inventaario', 'inverse-modeling': 'Inversiomallinnus', ai: 'AI-menetelmä', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2' },
+    region: { label: 'Alue' },
+    methods: { 'inverse-modeling': 'Inversiomallinnus', ai: 'AI-menetelmä', upscaling: 'Upscaling', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2', 'prebas-nbe': 'PREBAS NBE' },
+    prebas: { climate: 'Ilmastoskenaario', harvest: 'Hakkuuskenaario',
+      description: 'Metsien vuotuisen nettobiomipäästön keskiarvo, Mt CO₂-ekvivalenttia/vuosi. Julkaistut kg CO₂ekv/ha -arvot kerrotaan julkaistuilla metsäpinta-aloilla, ei hallinnollisten alueiden pinta-aloilla. Negatiivinen arvo tarkoittaa nielua. Suomi käyttää julkaistua Whole Country -sarjaa; Ahvenanmaa ja ojittamattomat suot eivät sisälly aineistoon. Skenaarioprojektiot eivät ole havaintoja tai koko maan kasvihuonekaasuinventaario.',
+      harvests: { BaseHarv: 'BaseHarv · vuosien 2015–2021 keskiarvo', LowHarv: 'LowHarv · 0,6 × perustaso', MaxHarv: 'MaxHarv · 1,2 × perustaso', NoHarv: 'NoHarv · ei hakkuita vuoden 2021 jälkeen' } },
     partnerNames: {
       helsinki: 'Helsingin yliopisto',
       luke: 'Luke',
@@ -383,6 +393,7 @@ const uiMessages: Record<Locale, UiMessages> = {
   sv: {
     banner: 'Kunskapsnav för kolsänkor',
     browser: {
+      rewriteAddition: 'Metadatatillägg',
       assets: 'Resurser',
       ambiguousNodeId: 'Katalogsökvägen är tvetydig eftersom flera poster har ID:t "{id}".',
       breadcrumbs: 'Katalogsökväg',
@@ -492,8 +503,11 @@ const uiMessages: Record<Locale, UiMessages> = {
     previousYear: 'Föregående år',
     nextYear: 'Nästa år',
     methodLabel: 'Metod',
-    region: { label: 'Område', hint: 'Välj ett område här eller klicka på kartan. Upprepade klick växlar mellan överlappande landskap och hela Finland.', nationalOnly: 'Den här metoden ger endast en nationell totalsumma för Finland; landskap är inte tillgängliga.' },
-    methods: { inventory: 'Nationell inventering', 'inverse-modeling': 'Inversmodellering', ai: 'AI-metod', upscaling: 'Uppskalning', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2' },
+    region: { label: 'Område' },
+    methods: { 'inverse-modeling': 'Inversmodellering', ai: 'AI-metod', upscaling: 'Uppskalning', 'jsbach-himmeli-co2': 'JSBACH-HIMMELI CO2', 'rf-mip-oco2': 'Random Forest OCO-2 MIP', 'cif-flexpart-co2': 'CIF-FLEXPART total posterior CO2', 'prebas-nbe': 'PREBAS NBE' },
+    prebas: { climate: 'Klimatscenario', harvest: 'Avverkningsscenario',
+      description: 'Medelvärde för årliga nettobiomutsläpp från skog, i Mt CO₂-ekvivalenter/år. Publicerade kg CO₂ekv/ha multipliceras med publicerade skogsarealer, inte administrativa polygonarealer. Negativa värden anger en sänka. Finland använder den publicerade Whole Country-serien; Åland och odikade torvmarker ingår inte. Scenarioprojektionerna är inte observationer eller en fullständig nationell växthusgasinventering.',
+      harvests: { BaseHarv: 'BaseHarv · medelvärde 2015–2021', LowHarv: 'LowHarv · 0,6 × basnivån', MaxHarv: 'MaxHarv · 1,2 × basnivån', NoHarv: 'NoHarv · ingen avverkning efter 2021' } },
     partnerNames: {
       helsinki: 'Helsingfors universitet',
       luke: 'Luke',

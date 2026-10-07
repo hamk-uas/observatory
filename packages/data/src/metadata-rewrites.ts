@@ -1,10 +1,13 @@
 import { createPatch } from 'diff';
+import { isRecord } from './document-fields.js';
 
 export interface MetadataRewrite {
     target: 'STAC' | 'Zarr';
     asset: string;
     message: string;
     diff: string;
+    /** STAC asset keys introduced by this transformation, detected before notifying consumers. */
+    addedAssets?: readonly string[];
 }
 
 export interface MetadataRewriteRule {
@@ -39,10 +42,14 @@ export class MetadataRewriteSession {
         const result = transform(draft);
         const after = JSON.stringify(result, null, 2);
         if (before === after) return result;
+        const originalAssets = isRecord(input) && isRecord(input.assets) ? input.assets : {};
+        const addedAssets = this.target === 'STAC' && isRecord(result) && isRecord(result.assets)
+            ? Object.keys(result.assets).filter(key => !Object.hasOwn(originalAssets, key)) : [];
         const rewrite: MetadataRewrite = {
             target: this.target, asset: rule.asset,
             message: `Emergency ${this.target} metadata fix applied for this viewer session. ${rule.reason} Published ${this.target} and data values are unchanged.`,
             diff: createPatch(rule.asset, `${before ?? '(missing)'}\n`, `${after ?? '(missing)'}\n`, 'Published', 'Session'),
+            ...(addedAssets.length ? { addedAssets } : {}),
         };
         this.report?.(rewrite);
         this.rewrites.push(rewrite);

@@ -10,7 +10,13 @@ import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
 import { carbonBalanceFeature, cifFlexpartFeature, nationalCarbonBalanceLayers, rfMipFeature, useNationalCarbonBalance, type NationalMethod } from '../src/viewer/useNationalCarbonBalance';
 import { co2MolesToMegatonnes } from '../src/viewer/unit-conversion-presets';
 
-const titles = { 'jsbach-himmeli-co2': 'National balance', 'rf-mip-oco2': 'Random forest balance', 'cif-flexpart-co2': 'CIF-FLEXPART: {region}' };
+const titles = { 'jsbach-himmeli-co2': 'National balance', 'rf-mip-oco2': 'Random forest balance', 'cif-flexpart-co2': 'CIF-FLEXPART: {region}', 'prebas-nbe': 'PREBAS NBE: {region}' };
+
+vi.mock('../src/viewer/usePrebasSeries', async () => {
+  const { ref } = await import('vue');
+  return { usePrebasSeries: () => ({ climate: ref('RCP4.5'), harvest: ref('BaseHarv'), bounds: ref([0, 1]),
+    charts: ref([]), error: ref(''), loading: ref(false), warnings: ref([]) }) };
+});
 
 vi.mock('@observatory/map-viewer/viewer/useLayerViewer', async () => {
   const { ref } = await import('vue');
@@ -20,6 +26,32 @@ vi.mock('@observatory/map-viewer/viewer/useLayerViewer', async () => {
     computationLoading: ref([]), colorMaximum: {}, colorMinimum: {},
     mapRecords: ref([]), charts: ref([]), timeBounds: ref([0, 1]), timeRange: ref([0, 1]),
   })) };
+});
+
+it('keeps PREBAS regional geometries but disables unavailable Aland, restoring it for other methods', async () => {
+  const method = ref<NationalMethod>('jsbach-himmeli-co2'), scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(method, ref('2024-01-01'), titles))!;
+  try {
+    viewer.region.value = '21';
+    expect(viewer.region.value).toBe('21');
+    method.value = 'prebas-nbe';
+    await nextTick();
+    expect(viewer.region.value).toBe('FI');
+    expect(viewer.regionOptions.value.find(option => option.value === '21')?.disabled).toBe(true);
+    viewer.selectRegion(['region-21']);
+    expect(viewer.region.value).toBe('FI');
+    viewer.region.value = '21';
+    expect(viewer.region.value).toBe('FI');
+    viewer.selectRegion(['region-01']);
+    expect(viewer.region.value).toBe('01');
+    const result = vi.mocked(useLayerViewer).mock.results.at(-1)!;
+    result.value.mapRecords.value = [{ key: 'region-21', record: {} }];
+    expect(viewer.mapRecords.value[0]).toMatchObject({ selectable: false, label: 'Åland' });
+    method.value = 'jsbach-himmeli-co2';
+    expect(viewer.mapRecords.value[0]).toMatchObject({ selectable: true, label: 'Åland' });
+    viewer.region.value = '21';
+    expect(viewer.region.value).toBe('21');
+  } finally { scope.stop(); }
 });
 
 it('gates the graph by the selected method and shares visibility, dates, errors and retry with the library', async () => {

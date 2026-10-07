@@ -21,12 +21,13 @@ vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
     const requested = ref('FI');
     const nationalOnly = computed(() => method.value === 'rf-mip-oco2');
     const region = computed({ get: () => nationalOnly.value ? 'FI' : requested.value, set: (value: string) => { if (!nationalOnly.value) requested.value = value; } });
-    const regionOptions = computed(() => nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions);
+    const regionOptions = computed(() => (nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions)
+      .map(option => ({ ...option, disabled: method.value === 'prebas-nbe' && option.value === '21' })));
     const selectedRegion = computed(() => finlandRegionOptions.find(option => option.value === region.value)!);
     const chartTitle = computed(() => titles[method.value ?? 'jsbach-himmeli-co2']!.replace('{region}', selectedRegion.value.title));
     const grid = computed(() => method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2');
     return {
-    region, selectedRegion, regionOptions, nationalOnly, chartTitle,
+    region, selectedRegion, regionOptions, nationalOnly, chartTitle, prebasClimate: ref('RCP4.5'), prebasHarvest: ref('BaseHarv'),
     selectRegion(keys: string[]) { region.value = finlandRegionOptions.find(option => keys.includes(option.key))!.value; },
     series: {}, charts: computed(() => method.value ? [{ id: 'mass', layers: [{ id: 'mass',
       descriptions: [{ text: 'Collection method and citation.', baseHref: 'https://example.org/collection.json' }],
@@ -168,24 +169,39 @@ it.each([
     await methodToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
     expect(methodToggle.attributes('aria-expanded')).toBe('true');
-    expect(wrapper.findAll('.method-selector .method-option span').map(option => option.text())).toEqual(['National inventory', 'JSBACH-HIMMELI CO2', 'Random Forest OCO-2 MIP', 'CIF-FLEXPART total posterior CO2']);
-    for (const method of ['inventory', 'rf-mip-oco2', 'cif-flexpart-co2', 'jsbach-himmeli-co2']) {
+    expect(wrapper.findAll('.method-selector .method-option span').map(option => option.text())).toEqual(['JSBACH-HIMMELI CO2', 'Random Forest OCO-2 MIP', 'CIF-FLEXPART total posterior CO2', 'PREBAS NBE']);
+    for (const method of ['rf-mip-oco2', 'cif-flexpart-co2', 'prebas-nbe', 'jsbach-himmeli-co2']) {
       await wrapper.find(`.method-selector input[value="${method}"]`).setValue();
       await flushPromises();
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', method);
-      const hasGrid = method === 'jsbach-himmeli-co2' || method === 'cif-flexpart-co2', hasData = hasGrid || method === 'rf-mip-oco2';
+      const hasGrid = method === 'jsbach-himmeli-co2' || method === 'cif-flexpart-co2', hasData = hasGrid || method === 'rf-mip-oco2' || method === 'prebas-nbe';
       expect(wrapper.find('.series-chart').exists()).toBe(hasData);
       expect(wrapper.find('.raster-legend').exists()).toBe(hasGrid);
       expect(wrapper.find('.map-fade').exists()).toBe(hasData && !overlay);
       expect(wrapper.findComponent({ name: 'CatalogMap' }).props('rasters')).toHaveLength(hasGrid ? 1 : 0);
       expect(wrapper.find('.map').element).toBe(mapElement);
       expect(wrapper.findAll('.method-selector input')).toHaveLength(4);
+      expect(wrapper.findAll('.scenario-disclosure')).toHaveLength(method === 'prebas-nbe' ? 2 : 0);
+      expect(wrapper.find('.region-disclosure p').exists()).toBe(false);
+      expect(wrapper.find('.scenario-disclosure p').exists()).toBe(false);
+      if (method === 'prebas-nbe') {
+        const climate = wrapper.get(`select[aria-label="${messages.prebas.climate}"]`);
+        const harvest = wrapper.get(`select[aria-label="${messages.prebas.harvest}"]`);
+        expect(climate.element).toHaveProperty('value', 'RCP4.5');
+        expect(harvest.element).toHaveProperty('value', 'BaseHarv');
+        expect(climate.findAll('option')).toHaveLength(3);
+        expect(harvest.findAll('option')).toHaveLength(4);
+        await climate.setValue('RCP2.6');
+        await harvest.setValue('NoHarv');
+        expect(climate.element).toHaveProperty('value', 'RCP2.6');
+        expect(harvest.element).toHaveProperty('value', 'NoHarv');
+        expect(wrapper.get('.region-disclosure option[value="21"]').attributes('disabled')).toBeDefined();
+      }
       const regionSelect = wrapper.get('.region-disclosure select');
       expect(regionSelect.attributes('disabled') !== undefined).toBe(method === 'rf-mip-oco2');
       expect(regionSelect.element).toHaveProperty('value', 'FI');
       expect(regionSelect.findAll('option')).toHaveLength(method === 'rf-mip-oco2' ? 1 : 20);
       if (method === 'rf-mip-oco2') {
-        expect(wrapper.get('.region-hint').text()).toBe(messages.region.nationalOnly);
         expect(wrapper.find('.series-chart').text()).toBe(messages.chart.rfMipTitle);
         const rfChart = wrapper.findComponent(TimeSeriesChart);
         expect(rfChart.props('columnColors')).toEqual({ positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' });
@@ -202,7 +218,6 @@ it.each([
         expect(wrapper.findComponent(TimeRangeTimeline).props('mapBounds')).toBeUndefined();
         expect(wrapper.find('.year-timeline').exists()).toBe(false);
       } else {
-        expect(wrapper.get('.region-hint').text()).toBe(messages.region.hint);
         if (method === 'cif-flexpart-co2') {
           expect(wrapper.find('.series-chart').text()).toBe('CIF-FLEXPART total posterior CO2 · Finland');
           const monthly = wrapper.findComponent(TimeSeriesChart);
@@ -248,10 +263,10 @@ it.each([
       expect(panel.find('.panel-title .thematic-toggle').exists()).toBe(true);
       expect(wrapper.find('.theme-controller > .thematic-content.map-control-surface').exists()).toBe(true);
       expect(panel.find('.thematic-toggle').attributes('tabindex')).toBe('0');
-      expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', thematic.id === 'national-carbon-balance' ? 'jsbach-himmeli-co2' : 'inventory');
+      expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', thematic.id === 'national-carbon-balance' ? 'jsbach-himmeli-co2' : 'inverse-modeling');
       expect(wrapper.findAll('.method-selector input').map(input => input.attributes('value'))).toEqual(thematic.id === 'national-carbon-balance'
-        ? ['inventory', 'jsbach-himmeli-co2', 'rf-mip-oco2', 'cif-flexpart-co2']
-        : ['inventory', 'inverse-modeling', 'ai', 'upscaling']);
+        ? ['jsbach-himmeli-co2', 'rf-mip-oco2', 'cif-flexpart-co2', 'prebas-nbe']
+        : ['inverse-modeling', 'ai', 'upscaling']);
     }
     expect(wrapper.find('.arrow-next').attributes('disabled')).toBeDefined();
     await wrapper.find('.arrow-prev').trigger('click');

@@ -67,6 +67,34 @@ const highlight = () => mapLayers.find(layer => layer.getClassName() === 'catalo
 const highlightedKeys = () => highlight().getSource()!.getFeatures().map(feature => feature.get('nodeKey'));
 const labels = () => (mapLayers.find(layer => layer.getClassName() === 'catalog-labels') as VectorLayer<VectorSource>).getSource()!.getFeatures();
 
+it('grays unavailable labels and excludes their geometries from click cycles and hover', async () => {
+  const records = [
+    { key: 'unavailable', record, label: 'Åland', selectable: false },
+    { key: 'country', record: { ...record, geometry: { type: 'Point', coordinates: [26, 65] } }, label: 'Finland' },
+  ];
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, records, selectionMode: 'cycle' } });
+  try {
+    intersect(true);
+    await vi.runOnlyPendingTimersAsync();
+    const label = labels().find(feature => feature.get('nodeKey') === 'unavailable')!;
+    expect((label.getStyle() as Style).getText()!.getText()).toBe('Åland');
+    expect((label.getStyle() as Style).getText()!.getFill()!.getColor()).toBe('#888');
+    hitFeatures = mapLayers.filter(layer => layer.getClassName() === 'catalog-footprints')
+      .flatMap(layer => (layer as VectorLayer<VectorSource>).getSource()!.getFeatures())
+      .filter(feature => feature.get('nodeKey') === 'unavailable');
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')).toBeUndefined();
+    mapHandlers.pointermove!({ pixel: [10, 10], dragging: false });
+    expect(highlightedKeys()).toEqual([]);
+    await wrapper.setProps({ records: records.map(entry => ({ ...entry, selectable: true })) });
+    await vi.runOnlyPendingTimersAsync();
+    expect((labels().find(feature => feature.get('nodeKey') === 'unavailable')!.getStyle() as Style).getText()!.getText()).toBe('Åland');
+    expect((labels().find(feature => feature.get('nodeKey') === 'unavailable')!.getStyle() as Style).getText()!.getFill()!.getColor()).toBe('#fff');
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')?.at(-1)).toEqual([['unavailable']]);
+  } finally { wrapper.unmount(); }
+});
+
 it('uses control green for cycle selection and emphasizes its label without rebuilding label anchors', async () => {
   const anchor = vi.spyOn(spatial, 'geometryLabelPoint');
   const records = [

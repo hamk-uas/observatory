@@ -8,11 +8,24 @@ import GeoJSON from 'ol/format/GeoJSON';
 import SimpleGeometry from 'ol/geom/SimpleGeometry';
 import { geometrySource, listBuiltinLayers, loadGeometry } from '@observatory/map-viewer/viewer/geometry';
 import { rightsFields } from '@observatory/map-viewer/viewer/layer-info.ts';
-import { registerBuiltinGeometries } from '../src/viewer/builtin-geometries';
+import { boundaryName, registerBuiltinGeometries } from '../src/viewer/builtin-geometries';
 import boundaries from '../src/viewer/boundaries-2025.json';
 
 afterEach(() => vi.unstubAllGlobals());
 const bytes = (file: string) => readFile(resolve('public', ...file.split('/')));
+
+it('localizes all boundaries using PREBAS English region names while preserving Finnish and Swedish', () => {
+  expect(Object.fromEntries(boundaries.boundaries.map(boundary => [boundary.code, boundaryName(boundary, 'en')]))).toEqual({
+    FI: 'Finland', '01': 'Uusimaa', '02': 'Southwest Finland', '04': 'Satakunta', '05': 'Kanta-Häme', '06': 'Pirkanmaa',
+    '07': 'Päijät-Häme', '08': 'Kymenlaakso', '09': 'South Karelia', '10': 'South Savo', '11': 'North Savo',
+    '12': 'North Karelia', '13': 'Central Finland', '14': 'South Ostrobothnia', '15': 'Ostrobothnia',
+    '16': 'Central Ostrobothnia', '17': 'North Ostrobothnia', '18': 'Kainuu', '19': 'Lapland', '21': 'Åland',
+  });
+  for (const boundary of boundaries.boundaries) {
+    expect(boundaryName(boundary, 'fi')).toBe(boundary.properties.NAMEFIN);
+    expect(boundaryName(boundary, 'sv')).toBe(boundary.properties.NAMESWE);
+  }
+});
 
 it('ships 19 regions and one country as lossless projected WKB with checksums, source attributes and metadata', async () => {
   expect(boundaries.boundaries.filter(boundary => boundary.kind === 'region')).toHaveLength(19);
@@ -52,7 +65,9 @@ it('loads only selected assets, reprojects correctly, retains Unicode names and 
   const regions = listBuiltinLayers().find(option => option.name === 'finland_regions')!;
   expect(regions.selector?.label).toBe('Region');
   expect(regions.selector?.options).toHaveLength(19);
-  expect(regions.selector?.options).toContainEqual({ value: '21', title: 'Ahvenanmaa' });
+  expect(regions.selector?.options).toContainEqual({ value: '21', title: 'Åland' });
+  expect(regions.selector?.options).toContainEqual({ value: '02', title: 'Southwest Finland' });
+  expect(regions.selector?.options).toContainEqual({ value: '19', title: 'Lapland' });
   const [country, uusimaa, again, aland] = await Promise.all([
     loadGeometry('builtin(finland_administrative)'), loadGeometry('builtin(finland_regions,01)'),
     loadGeometry('builtin(finland_regions,01)'), loadGeometry('builtin(finland_regions,21)'),
@@ -64,6 +79,10 @@ it('loads only selected assets, reprojects correctly, retains Unicode names and 
   expect(uusimaa.features).toBe(again.features);
   expect(uusimaa.title).toBe('Uusimaa');
   expect(aland.features[0]!.properties?.NAMESWE).toBe('Åland');
+  expect(aland.features[0]!.properties).toMatchObject({
+    'name:en': 'Åland', 'name:fi': 'Ahvenanmaa', 'name:sv': 'Åland',
+    NAMEFIN: 'Ahvenanmaa', NAMESWE: 'Åland',
+  });
   const read = (value: typeof country) => new GeoJSON().readGeometry(value.features[0]!.geometry);
   expect(read(country).intersectsCoordinate([24.938, 60.169])).toBe(true);
   expect(read(country).intersectsCoordinate([19.938, 60.097])).toBe(true);
@@ -74,6 +93,7 @@ it('loads only selected assets, reprojects correctly, retains Unicode names and 
   for (const definition of ['builtin(finland_administrative)', 'builtin(finland_regions,01)']) {
     const source = geometrySource(definition)!;
     expect(source.href).toBe(boundaries.source);
+    expect(source.metadata?.english_names_source).toBe(boundaries.englishNamesSource);
     expect(rightsFields(source.metadata!)).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'license', text: 'CC-BY-4.0' }),
       expect.objectContaining({ key: 'attribution', text: expect.stringContaining('National Land Survey of Finland') }),

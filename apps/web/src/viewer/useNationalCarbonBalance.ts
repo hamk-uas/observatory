@@ -9,6 +9,8 @@ import { resolveViewerHref } from './asset-href';
 import { co2MolesToMegatonnes } from './unit-conversion-presets';
 import { finlandRegionOptions } from './builtin-geometries';
 import { monthlyCarbonIntegral } from './monthly-carbon-integral';
+import { prebasRegions } from './prebas';
+import { usePrebasSeries } from './usePrebasSeries';
 
 export const carbonBalanceFeature: ViewerFeature = {
   id: 'jsbach',
@@ -17,7 +19,7 @@ export const carbonBalanceFeature: ViewerFeature = {
 const finland: ViewerLayer = { id: 'finland', geometry: 'builtin(finland_administrative)' };
 const regionLayers: ViewerLayer[] = finlandRegionOptions.map(option => ({ id: option.key, geometry: option.definition }));
 
-export type NationalMethod = 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2';
+export type NationalMethod = 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2' | 'prebas-nbe';
 
 export const cifFlexpartFeature: ViewerFeature = {
   id: 'cif',
@@ -66,14 +68,18 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
   const restarting = ref(false);
   const nationalOnly = computed(() => method.value === 'rf-mip-oco2');
   const requestedRegion = ref('FI');
+  const prebasEnabled = computed(() => method.value === 'prebas-nbe' && !restarting.value);
+  const regionAvailable = (value: string) => method.value !== 'prebas-nbe' || prebasRegions.includes(value);
+  watch(method, () => { if (!regionAvailable(requestedRegion.value)) requestedRegion.value = 'FI'; }, { flush: 'sync' });
   // Selecting a national-only method resets the shared selection, so leaving it later keeps showing Finland.
   watch(nationalOnly, only => { if (only) requestedRegion.value = 'FI'; }, { flush: 'sync' });
   const region = computed({
     get: () => nationalOnly.value ? 'FI' : requestedRegion.value,
-    set: (value: string) => { if (!nationalOnly.value && finlandRegionOptions.some(option => option.value === value)) requestedRegion.value = value; },
+    set: (value: string) => { if (!nationalOnly.value && regionAvailable(value) && finlandRegionOptions.some(option => option.value === value)) requestedRegion.value = value; },
   });
   const selectedRegion = computed(() => finlandRegionOptions.find(option => option.value === region.value)!);
-  const regionOptions = computed(() => nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions);
+  const regionOptions = computed(() => (nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions)
+    .map(option => ({ ...option, disabled: !regionAvailable(option.value) })));
   const chartTitle = computed(() => titles[method.value ?? 'jsbach-himmeli-co2'].replace('{region}', selectedRegion.value.title));
   const rasterEnabled = computed(() => (method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2') && !restarting.value);
   const layers = computed(() => restarting.value ? []
@@ -83,6 +89,11 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     : method.value === 'rf-mip-oco2' ? [rfMipFeature] : method.value === 'cif-flexpart-co2' ? [cifFlexpartFeature] : [], () => layers.value, resolveViewerHref,
     undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id),
     () => method.value === 'cif-flexpart-co2' ? { mass: monthlyCarbonIntegral } : {});
+  const prebas = usePrebasSeries(prebasEnabled, region, chartTitle, viewer.series);
+  const timeBounds = computed(() => method.value === 'prebas-nbe' ? prebas.bounds.value : viewer.timeBounds.value);
+  watch([method, prebas.bounds], () => {
+    if (method.value === 'prebas-nbe' && prebas.bounds.value[1] > 1) viewer.timeRange.value = prebas.bounds.value;
+  });
   // Each method spans its own period: show all of it after a switch, once the new method's bounds (not the old one's) exist.
   let resetRange = false;
   watch(method, () => {
@@ -126,15 +137,17 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     ...viewer.sessions.value.flatMap(({ state }) => [state.error, ...state.failures.map(failure => failure.message)]),
     ...Object.values(viewer.rasterErrors.value), ...Object.values(viewer.computationErrors.value),
     ...Object.values(viewer.geometries.value).map(state => state.error), ...viewer.invalidComputationInputs.value,
+    ...(prebasEnabled.value ? [prebas.error.value] : []),
   ].filter((message): message is string => !!message))]);
   const corrections = computed(() => viewer.charts.value.map(chart => chart.layers.map(layer => layer.id === rfMipLayer.id ? correctedRfMipLayer(layer, chartTitle.value) : { layer, corrected: false })));
-  const charts = computed(() => viewer.charts.value.map((chart, index) => ({ ...chart, layers: corrections.value[index]!.map(({ layer }) => layer) })));
+  const charts = computed(() => prebasEnabled.value ? prebas.charts.value : viewer.charts.value.map((chart, index) => ({ ...chart, layers: corrections.value[index]!.map(({ layer }) => layer) })));
   const warnings = computed(() => [...new Set([
     ...viewer.sessions.value.flatMap(({ state }) => [
       ...state.warnings,
       ...(state.rewrites.length || state.raster?.compatibility ? [metadataRewriteWarning(state.rewrites, state.raster?.compatibility)] : []),
     ]),
     ...(corrections.value.some(chart => chart.some(({ corrected }) => corrected)) ? [rfMipUnitWarning] : []),
+    ...(prebasEnabled.value ? prebas.warnings.value : []),
   ])]);
   const extent = computed(() => {
     const bounds = createEmpty();
@@ -148,7 +161,8 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
       const option = finlandRegionOptions.find(option => option.key === record.key);
       if (!option) return { ...record, hideLabel: true };
       const { colorKey: _colorKey, ...area } = record;
-      return { ...area, label: option.title, hideLabel: (record.key === 'finland' && region.value !== 'FI') || area.hideLabel };
+      return { ...area, label: option.title, selectable: regionAvailable(option.value),
+        hideLabel: (record.key === 'finland' && region.value !== 'FI') || area.hideLabel };
     });
     // Regions precede the enclosing country in the stable click cycle.
     return [...records.filter(record => record.key !== 'finland'), ...records.filter(record => record.key === 'finland')];
@@ -158,11 +172,13 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     if (option) region.value = option.value;
   }
   const loading = computed(() => viewer.rasterLoading.value || viewer.geometryLoading.value
-    || viewer.computationLoading.value.length > 0 || viewer.sessions.value.some(({ state }) => ['preparing', 'loading'].includes(state.status)));
+    || viewer.computationLoading.value.length > 0 || viewer.sessions.value.some(({ state }) => ['preparing', 'loading'].includes(state.status))
+    || (prebasEnabled.value && prebas.loading.value));
   async function retry() {
     restarting.value = true;
     await nextTick();
     restarting.value = false;
   }
-  return { ...viewer, charts, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, mapTimes, errors, warnings, loading, extent, retry };
+  return { ...viewer, charts, timeBounds, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, mapTimes, errors, warnings, loading, extent, retry,
+    prebasClimate: prebas.climate, prebasHarvest: prebas.harvest };
 }

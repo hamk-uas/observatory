@@ -79,7 +79,7 @@ it('shows PREBAS emergency rewrite warnings and diffs outside tabs for Collectio
         { rel: 'self', href: './collection.json' }, { rel: 'item', href: itemHref }] },
     [itemHref]: { stac_version: '1.1.0', type: 'Feature', id: 'prebas-nbe', geometry: null,
       properties: { datetime: '2023-08-15T02:27:11Z' }, links: [{ rel: 'collection', href: '../collection.json' }],
-      assets: { data: { href: 'https://example.org/data.xlsx', roles: ['data'] } } },
+      assets: { data: { href: 'https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1', roles: ['data'] } } },
   };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(documents[input]))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
@@ -99,6 +99,14 @@ it('shows PREBAS emergency rewrite warnings and diffs outside tabs for Collectio
     expect(wrapper.get('.netcdf-notice').isVisible()).toBe(true);
     expect(wrapper.get('.netcdf-notice').element.closest('.tab-panel')).toBeNull();
     expect(wrapper.get('.netcdf-notice .rewrite-diff').text()).toMatch(/^\+.*"collection": "uh-prebas-data"/m);
+    expect(wrapper.find('.tree-node .rewrite-addition').exists()).toBe(false);
+    expect(wrapper.get('.tree-node[aria-current="true"] .tree-asset-count').text()).toBe('2');
+    expect(wrapper.findAll('.asset-entry')).toHaveLength(2);
+    const area = wrapper.findAll('.asset-entry').find(entry => entry.find('h3').text() === 'Forest areas')!;
+    expect(area.get('.rewrite-addition').text()).toBe('Added by rewrite');
+    expect(area.get('a.utility-button').attributes('href')).toBe('https://zenodo.org/records/7850309/files/areas.xlsx?download=1');
+    expect(wrapper.findAll('.asset-entry .rewrite-addition')).toHaveLength(1);
+    expect(wrapper.findAll('.netcdf-notice .rewrite-diff').some(diff => /^\+.*"areas": \{/m.test(diff.text()))).toBe(true);
   } finally { wrapper.unmount(); }
 });
 

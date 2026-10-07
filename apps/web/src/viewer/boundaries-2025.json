@@ -10,6 +10,7 @@
   "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
   "licenseInformation": "https://www.maanmittauslaitos.fi/en/opendata-licence-cc40",
   "specification": "tietotuoteseloste_kuntajako_2025_10k.pdf",
+  "englishNamesSource": "Mainland region names from PREBAS NBEave.xlsx (region column), https://zenodo.org/records/7850309. Finland and Åland supplied by the app. Original NLS attributes are unchanged.",
   "sources": [
     {
       "name": "SuomenMaakuntajako_2025_10k",
@@ -35,6 +36,7 @@
       "id": "country-FI",
       "kind": "country",
       "code": "FI",
+      "nameEn": "Finland",
       "nameFi": "Suomi",
       "nameSv": "Finland",
       "properties": {
@@ -59,6 +61,7 @@
       "id": "region-01",
       "kind": "region",
       "code": "01",
+      "nameEn": "Uusimaa",
       "nameFi": "Uusimaa",
       "nameSv": "Nyland",
       "properties": {
@@ -83,6 +86,7 @@
       "id": "region-02",
       "kind": "region",
       "code": "02",
+      "nameEn": "Southwest Finland",
       "nameFi": "Varsinais-Suomi",
       "nameSv": "Egentliga Finland",
       "properties": {
@@ -107,6 +111,7 @@
       "id": "region-04",
       "kind": "region",
       "code": "04",
+      "nameEn": "Satakunta",
       "nameFi": "Satakunta",
       "nameSv": "Satakunta",
       "properties": {
@@ -131,6 +136,7 @@
       "id": "region-05",
       "kind": "region",
       "code": "05",
+      "nameEn": "Kanta-Häme",
       "nameFi": "Kanta-Häme",
       "nameSv": "Egentliga Tavastland",
       "properties": {
@@ -155,6 +161,7 @@
       "id": "region-06",
       "kind": "region",
       "code": "06",
+      "nameEn": "Pirkanmaa",
       "nameFi": "Pirkanmaa",
       "nameSv": "Birkaland",
       "properties": {
@@ -179,6 +186,7 @@
       "id": "region-07",
       "kind": "region",
       "code": "07",
+      "nameEn": "Päijät-Häme",
       "nameFi": "Päijät-Häme",
       "nameSv": "Päijät-Häme",
       "properties": {
@@ -203,6 +211,7 @@
       "id": "region-08",
       "kind": "region",
       "code": "08",
+      "nameEn": "Kymenlaakso",
       "nameFi": "Kymenlaakso",
       "nameSv": "Kymmenedalen",
       "properties": {
@@ -227,6 +236,7 @@
       "id": "region-09",
       "kind": "region",
       "code": "09",
+      "nameEn": "South Karelia",
       "nameFi": "Etelä-Karjala",
       "nameSv": "Södra Karelen",
       "properties": {
@@ -251,6 +261,7 @@
       "id": "region-10",
       "kind": "region",
       "code": "10",
+      "nameEn": "South Savo",
       "nameFi": "Etelä-Savo",
       "nameSv": "Södra Savolax",
       "properties": {
@@ -275,6 +286,7 @@
       "id": "region-11",
       "kind": "region",
       "code": "11",
+      "nameEn": "North Savo",
       "nameFi": "Pohjois-Savo",
       "nameSv": "Norra Savolax",
       "properties": {
@@ -299,6 +311,7 @@
       "id": "region-12",
       "kind": "region",
       "code": "12",
+      "nameEn": "North Karelia",
       "nameFi": "Pohjois-Karjala",
       "nameSv": "Norra Karelen",
       "properties": {
@@ -323,6 +336,7 @@
       "id": "region-13",
       "kind": "region",
       "code": "13",
+      "nameEn": "Central Finland",
       "nameFi": "Keski-Suomi",
       "nameSv": "Mellersta Finland",
       "properties": {
@@ -347,6 +361,7 @@
       "id": "region-14",
       "kind": "region",
       "code": "14",
+      "nameEn": "South Ostrobothnia",
       "nameFi": "Etelä-Pohjanmaa",
       "nameSv": "Södra Österbotten",
       "properties": {
@@ -371,6 +386,7 @@
       "id": "region-15",
       "kind": "region",
       "code": "15",
+      "nameEn": "Ostrobothnia",
       "nameFi": "Pohjanmaa",
       "nameSv": "Österbotten",
       "properties": {
@@ -395,6 +411,7 @@
       "id": "region-16",
       "kind": "region",
       "code": "16",
+      "nameEn": "Central Ostrobothnia",
       "nameFi": "Keski-Pohjanmaa",
       "nameSv": "Mellersta Österbotten",
       "properties": {
@@ -419,6 +436,7 @@
       "id": "region-17",
       "kind": "region",
       "code": "17",
+      "nameEn": "North Ostrobothnia",
       "nameFi": "Pohjois-Pohjanmaa",
       "nameSv": "Norra Österbotten",
       "properties": {
@@ -443,6 +461,7 @@
       "id": "region-18",
       "kind": "region",
       "code": "18",
+      "nameEn": "Kainuu",
       "nameFi": "Kainuu",
       "nameSv": "Kajanaland",
       "properties": {
@@ -467,6 +486,7 @@
       "id": "region-19",
       "kind": "region",
       "code": "19",
+      "nameEn": "Lapland",
       "nameFi": "Lappi",
       "nameSv": "Lappland",
       "properties": {
@@ -491,6 +511,7 @@
       "id": "region-21",
       "kind": "region",
       "code": "21",
+      "nameEn": "Åland",
       "nameFi": "Ahvenanmaa",
       "nameSv": "Åland",
       "properties": {

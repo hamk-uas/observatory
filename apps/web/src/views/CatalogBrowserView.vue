@@ -7,7 +7,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo, STAC_LINT_RULES, type STACLintSeverity } from '@observatory/data/metadata';
-import { DataFeature } from '@observatory/data';
+import { DataFeature, type DataComponent } from '@observatory/data';
 import { resolveViewerHref } from '../viewer/asset-href';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
@@ -307,6 +307,12 @@ function toDisplayLinks(node: BrowserNode | null): DisplayLink[] {
 function getAssetCount(node: BrowserNode): number {
   const assets = node.component ? getComponentRecord(node.component).assets : undefined;
   return isRecord(assets) ? Object.keys(assets).length : 0;
+}
+
+function getRewriteAddedAssets(component?: DataComponent | null): string[] {
+  const assets = component ? getComponentRecord(component).assets : undefined;
+  return [...new Set(component?.metadataRewrites.flatMap(rewrite => rewrite.addedAssets ?? []) ?? [])]
+    .filter(key => isRecord(assets) && Object.hasOwn(assets, key));
 }
 
 function matchesCatalogSearch(node: BrowserNode, query: string) {
@@ -787,7 +793,11 @@ watch(() => query.value.node, value => {
               <article v-for="asset of selectedAssets" :key="asset.key" class="asset-entry">
                 <div class="asset-head">
                   <span class="entry-icon entry-item"><FileJson :size="21" aria-hidden="true" /></span>
-                  <div class="asset-title"><h3>{{ asset.title ?? asset.key }}</h3><p>{{ asset.key }}</p></div>
+                  <div class="asset-title"><h3>{{ asset.title ?? asset.key }}</h3><p>{{ asset.key }}</p>
+                    <span v-if="getRewriteAddedAssets(selectedComponent).includes(asset.key)" class="rewrite-addition">
+                      <TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.rewriteAddition }}
+                    </span>
+                  </div>
                   <a v-if="asset.href" class="utility-button" :href="asset.href" rel="noreferrer" target="_blank"><ArrowDownToLine :size="16" aria-hidden="true" />{{ messages.browser.download }}</a>
                 </div>
                 <p v-if="asset.roles.length > 0" class="asset-roles">{{ asset.roles.join(', ') }}</p>
@@ -1123,6 +1133,14 @@ watch(() => query.value.node, value => {
   display: inline-flex;
   align-items: center;
   gap: 0.2rem;
+}
+
+.rewrite-addition {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--warning);
+  font-size: var(--font-size-label);
 }
 
 .browser-details {

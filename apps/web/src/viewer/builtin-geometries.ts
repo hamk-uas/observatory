@@ -1,22 +1,26 @@
 import { registerBuiltinGeometry } from '@observatory/map-viewer/viewer/geometry';
 import '@observatory/map-viewer/catalog/spatial';
-import { locale } from '../i18n';
+import { locale, type Locale } from '../i18n';
 import { assetHref } from '../site-links';
 import boundaries from './boundaries-2025.json';
 
 const finlandAdministrativeTitle = { en: 'Finland (administrative area, 2025)', fi: 'Suomi (hallinnollinen alue, 2025)', sv: 'Finland (administrativt område, 2025)' };
 const regionsTitle = { en: 'Finland regions (2025)', fi: 'Suomen maakunnat (2025)', sv: 'Finlands landskap (2025)' };
 const regionLabel = { en: 'Region', fi: 'Maakunta', sv: 'Landskap' };
+export function boundaryName(boundary: typeof boundaries.boundaries[number], language: Locale): string {
+  return { en: boundary.nameEn, fi: boundary.nameFi, sv: boundary.nameSv }[language];
+}
 export const finlandRegionOptions = [
   { value: 'FI', key: 'finland', title: { en: 'Finland', fi: 'Suomi', sv: 'Finland' }[locale], definition: 'builtin(finland_administrative)' },
   ...boundaries.boundaries.filter(boundary => boundary.kind === 'region')
-    .map(boundary => ({ value: boundary.code, key: `region-${boundary.code}`, title: locale === 'sv' ? boundary.nameSv : boundary.nameFi,
+    .map(boundary => ({ value: boundary.code, key: `region-${boundary.code}`, title: boundaryName(boundary, locale),
       definition: `builtin(finland_regions,${boundary.code})` }))
     .sort((a, b) => a.title.localeCompare(b.title, locale)),
 ];
 const metadata = {
   title: boundaries.title, date: boundaries.date, license: boundaries.license, attribution: boundaries.attribution,
   use_constraints: boundaries.description,
+  english_names_source: boundaries.englishNamesSource,
   providers: [{ name: 'National Land Survey of Finland', roles: ['producer', 'licensor'], url: boundaries.source }],
   links: [{ rel: 'license', href: boundaries.licenseUrl, title: 'Creative Commons Attribution 4.0 International' },
     { rel: 'cite-as', href: boundaries.source, title: boundaries.title }],
@@ -39,7 +43,9 @@ async function loadBoundary(boundary: typeof boundaries.boundaries[number]) {
   if (!['Polygon', 'MultiPolygon'].includes(geometry.getType()) || !geometry.getExtent().every(Number.isFinite)) {
     throw new Error(`Invalid boundary geometry: ${boundary.id}`);
   }
-  return { type: 'Feature', properties: boundary.properties, geometry: new GeoJSON().writeGeometryObject(geometry) };
+  return { type: 'Feature', properties: { ...boundary.properties,
+    'name:en': boundary.nameEn, 'name:fi': boundary.nameFi, 'name:sv': boundary.nameSv },
+    geometry: new GeoJSON().writeGeometryObject(geometry) };
 }
 
 /** Registers the demo's builtin geometries, referenced in viewer layers as `builtin(<name>)`. */

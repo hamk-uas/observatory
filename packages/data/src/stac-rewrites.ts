@@ -46,6 +46,22 @@ export function rewriteSTACDocument(input: unknown, href: string): { data: unkno
         matches: data => item === 'prebas-nbe' && JSON.stringify(data.bbox) === JSON.stringify(oldBounds)
             && JSON.stringify(data.geometry) === JSON.stringify(publishedNbeGeometry),
         transform: data => { data.bbox = [20.6456, 59.8464, 32, 70.1642]; return data; },
+    }, {
+        asset: '/assets/areas',
+        reason: 'Add the companion areas.xlsx from the same PREBAS Zenodo record (7850309); the published STAC omits this forest-area workbook.',
+        matches: data => item === 'prebas-nbe' && isRecord(data.assets) && !Object.hasOwn(data.assets, 'areas')
+            && isRecord(data.assets.data) && data.assets.data.href === 'https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1',
+        transform: data => {
+            if (!isRecord(data.assets)) throw new Error('PREBAS forest-area rewrite lost its matched assets');
+            data.assets.areas = {
+                href: 'https://zenodo.org/records/7850309/files/areas.xlsx?download=1',
+                type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                title: 'Forest areas',
+                description: 'Published forest areas for mainland Finland and its regions, excluding undrained peatlands. Sheet Area_1000ha gives total, mineral-soil and drained-organic-soil areas in thousands of hectares.',
+                roles: ['data'],
+            };
+            return data;
+        },
     });
     const data = session.run(input, rules);
     return { data, warnings: session.rewrites.map(rewrite => ({ path: rewrite.asset, message: `${rewrite.message}\n${rewrite.diff}` })), rewrites: session.rewrites };

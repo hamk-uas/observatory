@@ -15,6 +15,12 @@ const wkb = new WKB({ hex: false, ewkb: true, srid: 3067 });
 const sources = [];
 const boundaries = [];
 const assets = [];
+const englishNames = {
+  FI: 'Finland', '01': 'Uusimaa', '02': 'Southwest Finland', '04': 'Satakunta', '05': 'Kanta-Häme', '06': 'Pirkanmaa',
+  '07': 'Päijät-Häme', '08': 'Kymenlaakso', '09': 'South Karelia', '10': 'South Savo', '11': 'North Savo',
+  '12': 'North Karelia', '13': 'Central Finland', '14': 'South Ostrobothnia', '15': 'Ostrobothnia',
+  '16': 'Central Ostrobothnia', '17': 'North Ostrobothnia', '18': 'Kainuu', '19': 'Lapland', '21': 'Åland',
+};
 for (const [stem, kind, expected] of [
   ['SuomenMaakuntajako_2025_10k', 'region', 19],
   ['SuomenValtakunta_2025_10k', 'country', 1],
@@ -34,6 +40,8 @@ for (const [stem, kind, expected] of [
     if (typeof properties.NATCODE !== 'string' || !/^(?:\d{2}|FI)$/.test(properties.NATCODE)
       || !properties.NAMEFIN || !properties.NAMESWE) throw new Error(`${stem}: missing or invalid region code/names`);
     const id = `${kind}-${properties.NATCODE}`;
+    const nameEn = englishNames[properties.NATCODE];
+    if (!nameEn) throw new Error(`${id}: missing English name`);
     if (boundaries.some(boundary => boundary.id === id)) throw new Error(`Duplicate boundary: ${id}`);
     const shape = geojson.readGeometry(geometry);
     const binary = wkb.writeGeometry(shape);
@@ -45,7 +53,7 @@ for (const [stem, kind, expected] of [
     const positions = shape.getFlatCoordinates();
     if (!positions.every(Number.isFinite)) throw new Error(`${id}: invalid coordinates`);
     boundaries.push({
-      id, kind, code: properties.NATCODE, nameFi: properties.NAMEFIN, nameSv: properties.NAMESWE, properties,
+      id, kind, code: properties.NATCODE, nameEn, nameFi: properties.NAMEFIN, nameSv: properties.NAMESWE, properties,
       file: `data/boundaries-2025/${file}`, extent: shape.getExtent(), vertices: positions.length / 2,
       bytes: bytes.length, wkbBytes: binary.byteLength, sha256: createHash('sha256').update(bytes).digest('hex'),
     });
@@ -67,6 +75,7 @@ const manifest = {
   licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
   licenseInformation: 'https://www.maanmittauslaitos.fi/en/opendata-licence-cc40',
   specification: 'tietotuoteseloste_kuntajako_2025_10k.pdf',
+  englishNamesSource: 'Mainland region names from PREBAS NBEave.xlsx (region column), https://zenodo.org/records/7850309. Finland and Åland supplied by the app. Original NLS attributes are unchanged.',
   sources,
   boundaries,
 };
