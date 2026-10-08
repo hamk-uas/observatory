@@ -236,7 +236,7 @@ it('opens an asset first seen through a pool chunk request with the open options
   const id = ++nextId;
   send({ id, type: 'chunk', href, variable: 'value', indices: [3], configure: { options: { format: 'geotiff' } } });
   expect(values(await reply(id))[0]).toBe(1);
-  expect(openCOGRaster).toHaveBeenCalledWith(href);
+  expect(openCOGRaster).toHaveBeenCalledWith(href, undefined);
   expect(openZarrRaster).not.toHaveBeenCalled();
   expect(raster.readChunk).toHaveBeenCalledWith('value', [3], undefined);
 });

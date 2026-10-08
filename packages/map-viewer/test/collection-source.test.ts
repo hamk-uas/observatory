@@ -27,7 +27,8 @@ function fixture() {
     projection: 'EPSG:3067', coords: [
       { name: 'x', dim: 'x', values: new Float64Array([500008, 500024]), attrs: { axis: 'X', units: 'm' } },
       { name: 'y', dim: 'y', values: new Float64Array(south ? [6999960, 6999944] : [6999992, 6999976]), attrs: { axis: 'Y', units: 'm' } },
-    ], variables: [{ name: 'band_1', dims: ['y', 'x'], shape: [2, 2], chunks: [2, 2], nativeChunks: true, attrs: { units: 'kg' } }],
+    // Like the published Paituli COGs, the bands declare no units of their own.
+    ], variables: [{ name: 'band_1', dims: ['y', 'x'], shape: [2, 2], chunks: [2, 2], nativeChunks: true, attrs: {} }],
   });
   const client = { open: vi.fn(async (href: string) => info(href.includes('south'))), dispose: vi.fn(),
     chunk: vi.fn(async (href: string, _variable: string, _indices: number[], _level?: number) => ({ values: new Float64Array(href.includes('south') ? [5, 6, 7, 8] : [1, 2, 3, 4]), shape: [2, 2], origin: [0, 0] })) };
@@ -45,6 +46,9 @@ it('discovers one collection variable, follows pages, preserves STAC, and reads 
   expect(pages).toHaveBeenCalledTimes(2);
   expect(source.variables.map(variable => variable.name)).toEqual([selection]);
   expect(source.variables[0]?.metadata?.title).toBe('Tree carbon stock');
+  // Luke's documented units, display range and extra missing value are declared by the session rewrite.
+  expect(source.variables[0]?.metadata).toMatchObject({ unit: '10 kg C ha-1', 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 15000] });
+  expect(client.open).toHaveBeenCalledWith(expect.any(String), { format: 'geotiff', missing: [32766] });
   expect(source.groups[0]?.assets).toHaveLength(2);
   expect(source.sourceFeatures?.map(feature => [feature.id, feature.href])).toEqual([
     ['north', 'https://example.org/north.json'], ['south', 'https://example.org/south.json'],
@@ -93,12 +97,12 @@ it.each(['overlap', 'units', 'paging', 'incomplete'])('rejects %s rather than pu
   if (kind === 'overlap') client.open.mockImplementation(async () => info(false));
   if (kind === 'units') client.open.mockImplementation(async href => {
     const result = info(href.includes('south'));
-    result.variables = result.variables.map(variable => ({ ...variable, attrs: { units: href.includes('south') ? 'g' : 'kg' } }));
+    result.variables = result.variables.map(variable => ({ ...variable, attrs: href.includes('south') ? { units: 'g' } : {} }));
     return result;
   });
   if (kind === 'paging') pages.mockResolvedValue({ nodes: [], next: 'https://example.org/items' });
   if (kind === 'incomplete') pages.mockResolvedValue({ nodes: [], matched: 3 });
-  await expect(inspectCollectionRasters(feature, href => href, client, vi.fn(), new AbortController().signal)).rejects.toThrow(/Overlapping|Incompatible|Repeated|Incomplete/);
+  await expect(inspectCollectionRasters(feature, href => href, client, vi.fn(), new AbortController().signal)).rejects.toThrow(/Overlapping|Incompatible|Conflicting|Repeated|Incomplete/);
 });
 
 it('supports explicitly described COG Collections without applying the Paituli rewrite', async () => {
@@ -239,6 +243,8 @@ it('uses stored TROPOMI ranges without sampling and preserves manual limits', as
     () => names.map((name, index) => ({ id: String(index), featureId: 'a', variable: `data::${name}` })), href => href, source, () => hidden.value))!;
   try {
     await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(2));
+    expect(viewer.rasters.value.map(raster => raster.frame.asset.key)).toEqual(['co-2021/data', 'co-2021/data']);
+    expect(viewer.mapTime.value).toBe(Date.UTC(2021, 11, 31));
     expect(viewer.globalFeatures.value).toEqual(['a']);
     expect(viewer.rasters.value.map(({ minimum, maximum }) => [minimum, maximum])).toEqual([[-2, 10], [0.1, 0.3]]);
     expect(viewer.rasterErrors.value).toEqual({});
@@ -247,8 +253,8 @@ it('uses stored TROPOMI ranges without sampling and preserves manual limits', as
     hidden.value = ['0'];
     await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(1));
     hidden.value = [];
-    viewer.mapTime.value = Date.UTC(2021, 0, 1);
-    await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.asset.key).toBe('co-2021/data'));
+    viewer.mapTime.value = Date.UTC(2020, 0, 1);
+    await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.asset.key).toBe('co-2020/data'));
     expect(viewer.rasters.value[0]).toMatchObject({ minimum: -5, maximum: 20 });
     expect(viewer.rasters.value[1]).toMatchObject({ minimum: 0.1, maximum: 0.3 });
     expect(client.chunk).not.toHaveBeenCalled();

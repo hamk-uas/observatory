@@ -17,6 +17,10 @@ export const finlandRegionOptions = [
       definition: `builtin(finland_regions,${boundary.code})` }))
     .sort((a, b) => a.title.localeCompare(b.title, locale)),
 ];
+/** Finland without Åland, for data whose national totals cover mainland Finland only (PREBAS NBE, Random Forest OCO-2 MIP). */
+export const finlandMainland = { definition: 'builtin(finland_mainland)', title: { en: 'Mainland Finland', fi: 'Manner-Suomi', sv: 'Fastlandsfinland' }[locale] };
+const alandCode = '21';
+const mainlandTitle = { en: 'Mainland Finland (administrative area without Åland, 2025)', fi: 'Manner-Suomi (hallinnollinen alue ilman Ahvenanmaata, 2025)', sv: 'Fastlandsfinland (administrativt område utan Åland, 2025)' };
 const metadata = {
   title: boundaries.title, date: boundaries.date, license: boundaries.license, attribution: boundaries.attribution,
   use_constraints: boundaries.description,
@@ -70,6 +74,23 @@ export function registerBuiltinGeometries() {
       const region = boundaries.boundaries.find(boundary => boundary.kind === 'region' && boundary.code === code);
       if (!region) throw new Error(`Unknown Finland region: ${code}`);
       return loadBoundary(region);
+    },
+  });
+  registerBuiltinGeometry('finland_mainland', {
+    title: mainlandTitle[locale],
+    href: boundaries.source, metadata,
+    async load() {
+      const country = boundaries.boundaries.find(boundary => boundary.kind === 'country');
+      const aland = boundaries.boundaries.find(boundary => boundary.kind === 'region' && boundary.code === alandCode);
+      if (!country || !aland) throw new Error('Missing Finland or Åland boundary in the 2025 manifest');
+      // Both boundaries include water and Finland is a single polygon, so Åland is removed by polygon difference.
+      const [countryFeature, alandFeature, { default: clipping }] = await Promise.all([loadBoundary(country), loadBoundary(aland), import('polygon-clipping')]);
+      type Rings = Parameters<typeof clipping.difference>[0];
+      const mainland = clipping.difference(countryFeature.geometry.coordinates as Rings, alandFeature.geometry.coordinates as Rings);
+      if (!mainland.length) throw new Error('Could not separate Åland from the Finland boundary');
+      return { ...countryFeature, properties: { ...countryFeature.properties,
+        'name:en': 'Mainland Finland', 'name:fi': 'Manner-Suomi', 'name:sv': 'Fastlandsfinland' },
+        geometry: { type: 'MultiPolygon', coordinates: mainland } };
     },
   });
 }

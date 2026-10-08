@@ -101,7 +101,7 @@ export const defaultViewerLabels: ViewerLabels = {
   layers: 'Layers', removeLayer: 'Remove layer',
   addLayer: {
     open: 'Add layer', title: 'Add layer', close: 'Close', catalog: 'Open STAC Catalog',
-    catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Builtin layers',
+    catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Built-in layers',
     compute: 'Compute from layers', computeInputs: 'Input layers', computePending: 'Native matching grids only. Masks sample polygon cell centres; spatial sums remove x/y, skip missing cells and retain time. No area weighting.',
     operation: 'Operation', mask: 'Binary geometry mask', multiply: 'Elementwise multiplication', sum: 'Spatial reduction (sum)',
     area: 'Raster cell area (m²)', areaHint: 'WGS84 ellipsoidal surface area, without terrain correction. Geometry masks are retained; source missing values are ignored. Non-spatial dimensions have length 1 and broadcast when multiplied by the source.',

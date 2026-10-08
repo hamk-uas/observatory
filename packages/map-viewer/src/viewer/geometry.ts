@@ -13,11 +13,11 @@ const namePattern = /^[A-Za-z0-9_-]+$/;
 
 /** Registers a named geometry, referenced in layers as `builtin(<name>)`. Re-registering replaces it. */
 export function registerBuiltinGeometry(name: string, geometry: BuiltinGeometry): void {
-  if (!namePattern.test(name)) throw new Error(`Invalid builtin geometry name: ${name}`);
+  if (!namePattern.test(name)) throw new Error(`Invalid built-in geometry name: ${name}`);
   if (geometry.selector) {
     const values = geometry.selector.options.map(option => option.value);
     if (!geometry.selector.label.trim() || !values.length || new Set(values).size !== values.length
-      || geometry.selector.options.some(option => !namePattern.test(option.value) || !option.title.trim())) throw new Error(`Invalid builtin geometry selector: ${name}`);
+      || geometry.selector.options.some(option => !namePattern.test(option.value) || !option.title.trim())) throw new Error(`Invalid built-in geometry selector: ${name}`);
   }
   builtins.set(name, geometry);
   revisions.set(name, (revisions.get(name) ?? 0) + 1);
@@ -72,15 +72,15 @@ export async function loadGeometry(definition: string): Promise<LoadedGeometry> 
   const parsed = parseGeometryDefinition(definition);
   if (!parsed) throw new Error(`Invalid geometry definition: ${definition}`);
   const builtin = builtins.get(parsed.name);
-  if (!builtin) throw new Error(`Unknown builtin geometry: ${parsed.name}`);
+  if (!builtin) throw new Error(`Unknown built-in geometry: ${parsed.name}`);
   if (builtin.selector ? !builtin.selector.options.some(option => option.value === parsed.selection) : parsed.selection !== undefined) {
-    throw new Error(`Invalid selection for builtin geometry ${parsed.name}: ${parsed.selection ?? '(missing)'}`);
+    throw new Error(`Invalid selection for built-in geometry ${parsed.name}: ${parsed.selection ?? '(missing)'}`);
   }
   let pending = loaded.get(definition);
   if (!pending) {
     pending = Promise.resolve().then(() => builtin.load(parsed.selection)).then(value => {
       const features = toFeatures(value);
-      if (!features.length) throw new Error(`Builtin geometry ${parsed.name} has no GeoJSON geometries.`);
+      if (!features.length) throw new Error(`Built-in geometry ${parsed.name} has no GeoJSON geometries.`);
       return features;
     });
     const entry = pending;

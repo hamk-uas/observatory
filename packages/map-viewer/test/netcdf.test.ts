@@ -200,12 +200,14 @@ describe('NetCDF metadata compatibility', () => {
       global: { stubs: { CatalogMap: true } } });
     try {
       const display = () => wrapper.getComponent({ name: 'RasterLegend' }).props('raster') as RasterDisplay;
+      // The latest year's nominal dot is selected at once, so its raster, legend and compatibility notice appear without any interaction.
       await vi.waitFor(() => expect(wrapper.text()).toContain('Emergency STAC metadata fix applied'));
       await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
-      expect(display().frame.asset.key).toBe('2020-yearly');
+      expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(Date.UTC(2021, 0, 1)));
+      expect(display().frame.asset.key).toBe('2021-yearly');
       expect(display().maximum).toBe(15);
       expect(Array.from(await rasterTilePixels(display().frame, 0, 0, 15)).filter((value, index) => index % 4 === 3 && value === 255)).toHaveLength(3);
-      expect(display().frame.timeAxis!.bounds!.start[0]).toBe(Date.UTC(2020, 0, 1, 0, 40));
+      expect(display().frame.timeAxis!.bounds!.start[0]).toBe(Date.UTC(2021, 0, 1, 0, 40));
       await wrapper.setProps({ layers: [
         { id: 'b', featureId: 'a', variable: 'yearly::flux' },
         { id: 'c', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' },
@@ -213,17 +215,18 @@ describe('NetCDF metadata compatibility', () => {
       ] });
       await vi.waitFor(() => expect(wrapper.findAll('.raster-legend')).toHaveLength(3));
       const timeLayers = () => wrapper.getComponent({ name: 'TimeRangeTimeline' }).props('mapTimeLayers') as { id: string; times: number[]; selected?: number }[];
-      expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2020, 0, 1)));
+      expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2021, 0, 1)));
       expect(timeLayers().every(layer => layer.times.includes(layer.selected!))).toBe(true);
       const availability = timeLayers().map(layer => layer.times);
-      await wrapper.get('[aria-label="Next map frame"]').trigger('click');
-      await vi.waitFor(() => expect(display().frame.asset.key).toBe('2021-yearly'));
-      expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2021, 0, 1)));
+      await wrapper.get('[aria-label="Previous map frame"]').trigger('click');
+      await vi.waitFor(() => expect(display().frame.asset.key).toBe('2020-yearly'));
+      expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2020, 0, 1)));
+      expect(display().frame.timeAxis!.bounds!.start[0]).toBe(Date.UTC(2020, 0, 1, 0, 40));
       // Availability is reused across map-time steps (only the selection moves), so the timeline does not regroup it.
       timeLayers().forEach((layer, index) => expect(layer.times).toBe(availability[index]));
       expect(wrapper.find('.raster-legend').exists()).toBe(true);
-      await wrapper.get('[aria-label="Previous map frame"]').trigger('click');
-      await vi.waitFor(() => expect(display().frame.asset.key).toBe('2020-yearly'));
+      await wrapper.get('[aria-label="Next map frame"]').trigger('click');
+      await vi.waitFor(() => expect(display().frame.asset.key).toBe('2021-yearly'));
       const raster = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
       expect(await raster.frame('yearly::flux', Date.UTC(2020, 0, 1, 0, 20))).toBeUndefined();
       expect(await raster.frame('yearly::flux', Date.UTC(2022, 0, 1))).toBeUndefined();
@@ -303,9 +306,16 @@ describe('NetCDF metadata compatibility', () => {
     const expectTime = async (time: number) => vi.waitFor(() => expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(time)));
     try {
       await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
-      await expectTime(Date.UTC(2020, 0, 1));
+      await expectTime(Date.UTC(2022, 0, 1, 1));
       expect(wrapper.find('.range-timeline.raster-only').exists()).toBe(true);
       expect(wrapper.findAll('.handle-date, .range-fill, .chart-handle-icon, .year-timeline, .map-instant, .frame-slider')).toHaveLength(0);
+      expect(wrapper.get('[aria-label="Next map frame"]').attributes('disabled')).toBeDefined();
+      const handle = wrapper.get('.map-time-handle');
+      (handle.element as HTMLInputElement).value = String(Date.UTC(2020, 0, 1));
+      await handle.trigger('input');
+      await expectTime(Date.UTC(2020, 0, 1));
+      // Wait until the 2020 frame is loaded so its native hourly availability is known before stepping.
+      await vi.waitFor(() => expect(wrapper.getComponent({ name: 'TimeRangeTimeline' }).props('mapTimeLayers')[0].selected).toBe(Date.UTC(2020, 0, 1)));
       await wrapper.get('[aria-label="Next map frame"]').trigger('click');
       await expectTime(Date.UTC(2020, 0, 1, 1));
       expect(wrapper.get('.map-time-label').text()).toContain('01:00:00 UTC');
@@ -328,7 +338,7 @@ describe('NetCDF metadata compatibility', () => {
     } }));
     let release = () => {};
     const slow = new Promise<void>(resolve => { release = resolve; });
-    const client = { open: vi.fn(async (href: string) => { if (!href.endsWith('2022.nc')) return info; await slow; return laterInfo; }),
+    const client = { open: vi.fn(async (href: string) => { if (href.endsWith('2022.nc')) return laterInfo; await slow; return info; }),
       chunk: vi.fn(async () => ({ values: new Float64Array([1, 2, 3, 4]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() };
     const source = createFeatureSource();
     vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
@@ -337,18 +347,18 @@ describe('NetCDF metadata compatibility', () => {
     const handle = () => wrapper.get('.map-time-handle').element as HTMLInputElement;
     try {
       await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
-      await vi.waitFor(() => expect(handle().value).toBe(String(Date.UTC(2020, 0, 1))));
-      const next = wrapper.get('[aria-label="Next map frame"]');
-      await next.trigger('click');
-      await next.trigger('click');
-      // The 2022 file is still opening, yet both steps show at once.
-      expect(handle().value).toBe(String(Date.UTC(2022, 0, 1)));
-      expect(wrapper.get('.map-time-label').text()).toContain('2022');
-      handle().value = String(Date.UTC(2020, 0, 1, 0, 40));
+      await vi.waitFor(() => expect(handle().value).toBe(String(Date.UTC(2022, 0, 1, 1))));
+      const previous = wrapper.get('[aria-label="Previous map frame"]');
+      await previous.trigger('click');
+      await previous.trigger('click');
+      // The 2020 file is still opening, yet both steps show at once; before it opens, its known availability is its start.
+      expect(handle().value).toBe(String(Date.UTC(2020, 0, 1)));
+      expect(wrapper.get('.map-time-label').text()).toContain('2020');
+      handle().value = String(Date.UTC(2022, 0, 1, 0, 20));
       await wrapper.get('.map-time-handle').trigger('input');
-      expect(handle().value).toBe(String(Date.UTC(2020, 0, 1, 1)));
-      expect(wrapper.get('.map-time-label').text()).toContain('01:00:00 UTC');
-      expect(client.open.mock.calls.filter(([href]) => String(href).endsWith('2022.nc')).length).toBeLessThanOrEqual(1);
+      expect(handle().value).toBe(String(Date.UTC(2022, 0, 1)));
+      expect(wrapper.get('.map-time-label').text()).toContain('00:00:00 UTC');
+      expect(client.open.mock.calls.filter(([href]) => String(href).endsWith('2020.nc')).length).toBeLessThanOrEqual(1);
     } finally { release(); wrapper.unmount(); vi.unstubAllGlobals(); }
   });
   it('includes all CIF-FLEXPART yearly partitions in one monthly variable without inspecting NetCDF until rendering', async () => {
@@ -395,11 +405,13 @@ describe('NetCDF metadata compatibility', () => {
       const viewer = scope.run(() => useLayerViewer(() => [{ id: 'a', href: feature.href }], () => [{ id: 'b', featureId: 'a', variable: '2020::Optimized_CO2_flux' }], href => href, api))!;
       await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(1));
       expect(viewer.rasterBounds.value).toEqual([Date.UTC(2019, 0, 1), Date.UTC(2025, 0, 1)]);
-      expect(viewer.mapTime.value).toBe(Date.UTC(2019, 0, 1));
+      expect(viewer.mapTime.value).toBe(Date.UTC(2024, 11, 1));
+      expect(viewer.rasters.value[0]!.frame.asset.key).toBe('2024');
+      expect(viewer.rasters.value[0]!.frame.timeIndex).toBe(11);
       expect(viewer.rasterLayers.value[0]!.variable).toBe('monthly::Optimized_CO2_flux');
       expect(viewer.sessions.value[0]!.state.selected).toEqual(['monthly::Optimized_CO2_flux']);
-      viewer.stepMapTime(1);
-      await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(1));
+      viewer.stepMapTime(-1);
+      await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(10));
       for (const year of [...years].sort()) {
         const frame = await source.frame('monthly::Optimized_CO2_flux', Date.UTC(year, 11, 31));
         expect(frame?.asset.key).toBe(String(year));

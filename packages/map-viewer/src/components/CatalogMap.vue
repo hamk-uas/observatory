@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import 'ol/ol.css';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Map from 'ol/Map';
 import View, { type ViewOptions } from 'ol/View';
 import Feature from 'ol/Feature';
@@ -15,6 +15,7 @@ import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style, Text } from 'ol/style';
+import { Map as MapIcon } from '@lucide/vue';
 import { geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
 import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
@@ -27,6 +28,9 @@ import { createNumberFormatter } from '../number-format';
 
 const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
+// The pointer cursor promises a click action, so it is shown only when the host handles selection.
+const instance = getCurrentInstance();
+const selectsOnClick = () => !!instance?.vnode.props?.onSelect;
 function isCollection(record: unknown): boolean {
   return typeof record === 'object' && record !== null && 'type' in record && record.type === 'Collection';
 }
@@ -38,11 +42,9 @@ const shapes = computed(() => [
   ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, selectable: true })),
   ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, selectable: entry.selectable !== false }))),
 ].map(shape => ({ ...shape, geometryKey: mapGeometryKey(shape.geometry) })));
-const highlightGlobal = computed(() => props.interactive && props.records?.some(entry =>
-  props.highlightedKeys?.includes(entry.key) && isGlobalSpatialRecord(entry.record)));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
-const { tooltip, sample, position: tooltipPosition, hide: hideTooltip } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
+const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
 const number = computed(() => createNumberFormatter(props.locale ?? 'en', { maximumSignificantDigits: 6 }));
 let observer: IntersectionObserver | undefined;
 const theme = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -292,14 +294,17 @@ function geometryAtPixel(pixel: number[]): string | undefined {
   return map?.forEachFeatureAtPixel(pixel, feature => feature.get('selectable') !== false && feature.get('nodeKey') !== undefined
     ? feature.get('geometryKey') as string : undefined, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
 }
+function cycleKeysAtPixel(pixel: number[]): string[] {
+  const hits = new Set<string>();
+  map?.forEachFeatureAtPixel(pixel, feature => {
+    const key: unknown = feature.get('nodeKey');
+    if (feature.get('selectable') !== false && typeof key === 'string') hits.add(key);
+  }, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
+  return [...new Set(shapes.value.flatMap(shape => shape.selectable && shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
+}
 function selectionAtPixel(pixel: number[]): string[] {
   if (props.selectionMode === 'cycle') {
-    const hits = new Set<string>();
-    map?.forEachFeatureAtPixel(pixel, feature => {
-      const key: unknown = feature.get('nodeKey');
-      if (feature.get('selectable') !== false && typeof key === 'string') hits.add(key);
-    }, { hitTolerance: 5, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
-    const keys = [...new Set(shapes.value.flatMap(shape => shape.selectable && shape.key !== undefined && hits.has(shape.key) ? [shape.key] : []))];
+    const keys = cycleKeysAtPixel(pixel);
     const current = keys.findIndex(key => props.selectedKeys?.includes(key));
     return keys.length ? [keys[(current + 1) % keys.length]!] : [];
   }
@@ -310,7 +315,8 @@ function selectionAtPixel(pixel: number[]): string[] {
 }
 function updateHighlight() {
   if (!map) return;
-  const keys = new Set([...(props.highlightedKeys ?? []), ...(hoverPixel && props.selectionMode === 'cycle' ? selectionAtPixel(hoverPixel) : [])]);
+  // Hovering in cycle mode fills every region a click there cycles through, not only the next one.
+  const keys = new Set([...(props.highlightedKeys ?? []), ...(hoverPixel && props.selectionMode === 'cycle' ? cycleKeysAtPixel(hoverPixel) : [])]);
   const features = vectorSources.flatMap(source => source.getFeatures()).filter(feature => keys.has(feature.get('nodeKey')));
   // Hidden outlines are projected only while highlighted; ordinary features share their refinement cache.
   const code = map.getView().getProjection().getCode();
@@ -359,6 +365,7 @@ function update() {
   let frame: ReturnType<typeof spatialFrame>;
   try { frame = spatialFrame(shapes.value.map(shape => shape.geometry), props.projection ?? (props.interactive ? map?.getView().getProjection().getCode() : undefined)); }
   catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); return; }
+  const created = !map;
   if (!map) {
     setBasemap(frame.projection);
     attribution = new Attribution({ collapsible: true, collapsed: true, label: 'i', collapseLabel: 'i' });
@@ -385,12 +392,13 @@ function update() {
     placeAttribution();
     updateRasters();
     map.on('singleclick', event => {
+      if (consumeDismissal(event.originalEvent as PointerEvent)) return;
       const keys = selectionAtPixel(event.pixel);
       if (keys.length) emit('select', keys);
     });
     map.on('pointermove', event => {
       hoverPixel = event.dragging ? undefined : event.pixel;
-      if (target.value) target.value.style.cursor = !event.dragging && geometryAtPixel(event.pixel) !== undefined ? 'pointer' : '';
+      if (target.value) target.value.style.cursor = !event.dragging && selectsOnClick() && geometryAtPixel(event.pixel) !== undefined ? 'pointer' : '';
       updateHighlight();
     });
   }
@@ -433,12 +441,20 @@ function update() {
     updateLabels(frame.projection);
     updateHighlight();
   }
+  const fitView = (requireSize = false) => {
+    const extent = transformExtent(props.fitExtent ?? frame.extent, 'EPSG:4326', frame.projection, 16);
+    const size = map?.getSize();
+    if (requireSize && !(size?.[0] && size[1])) return;
+    if (map && extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
+  };
   const fit = () => {
     if (!map || !visible || props.fitReady === false) return;
     fitPending = false;
-    const extent = transformExtent(props.fitExtent ?? frame.extent, 'EPSG:4326', frame.projection, 16);
-    if (extent.every(Number.isFinite)) map.getView().fit(extent, { padding: props.padding ?? [18, 24, 18, 24], maxZoom: 8, nearest: false });
+    fitView();
   };
+  // Start from the best extent known now (Finland by default) rather than the view's placeholder center/zoom;
+  // the debounced fit below still refines it once the data and layout are ready.
+  if (created && props.interactive) fitView(true);
   if (!props.interactive) fit();
   else if (fitPending) {
     clearTimeout(fitTimer);
@@ -507,13 +523,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive, 'highlight-global': highlightGlobal }" role="group" :aria-label="label" @pointerleave="clearHover" @pointercancel="clearHover" />
+  <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" @pointerleave="clearHover" @pointercancel="clearHover" />
   <Teleport to="body">
-    <div v-if="sample" ref="tooltip" class="raster-tooltip" role="tooltip" :style="tooltipPosition">
-      <strong v-if="sample.raster.sourceTitle" class="raster-tooltip-source">{{ sample.raster.sourceTitle }}</strong>
-      <strong class="raster-tooltip-variable">{{ rasterVariableLabel(sample.raster.frame) }}</strong>
-      <span class="raster-tooltip-asset">{{ sample.raster.frame.asset.key }}</span>
-      <span class="raster-tooltip-value">{{ number.format(sample.value) }} <span>{{ formatUnit(sample.raster.frame.variable.attrs.units) }}</span></span>
+    <div v-if="samples.length" ref="tooltip" class="viewer-tooltip raster-tooltip" :class="tooltipCaret && `caret-${tooltipCaret.side}`" role="tooltip"
+      :style="{ ...tooltipPosition, '--caret-x': tooltipCaret ? `${tooltipCaret.x}px` : undefined }">
+      <div v-for="(entry, index) in samples" :key="`${entry.raster.id}:${index}`" class="raster-tooltip-entry">
+        <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
+        <strong v-if="entry.raster.sourceTitle" class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</strong>
+        <span class="raster-tooltip-asset">{{ entry.raster.frame.asset.key }}</span>
+        <span class="raster-tooltip-value">{{ number.format(entry.value) }} <span>{{ formatUnit(entry.raster.frame.variable.attrs.units) }}</span></span>
+      </div>
     </div>
   </Teleport>
 </template>
@@ -521,9 +540,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .catalog-map { position: relative; width: 100%; max-width: 24rem; height: 16rem; min-width: 0; overflow: hidden; border-radius: var(--radius-sm, 4px); background: #020615; }
 .interactive-map { max-width: none; height: 100%; border-radius: 0; }
-.catalog-map::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: rgb(255 243 106 / 18%); opacity: 0; transition: opacity 140ms ease-out; }
-.highlight-global::after { opacity: 1; }
-.raster-tooltip { position: fixed; z-index: 30; pointer-events: none; display: grid; gap: 0.2rem; box-sizing: border-box; width: max-content; max-width: min(17rem, calc(100vw - 16px)); padding: 0.55rem 0.7rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 4px; background: rgb(20 24 28 / 94%); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+/* Dims the basemap and data layers slightly (not the controls, which live outside the map), so controls stand out. */
+.interactive-map::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #00000017; }
+.raster-tooltip { gap: 0.55rem; max-width: min(17rem, calc(100vw - 16px)); }
+.raster-tooltip-entry { display: grid; gap: 0.2rem; }
+.raster-tooltip-entry + .raster-tooltip-entry { padding-top: 0.55rem; border-top: 1px solid rgb(255 255 255 / 18%); }
+.raster-tooltip-icon { flex: none; margin-right: 0.35rem; vertical-align: -0.15em; }
+/* The pinned (touch) tooltip points at the inspected pixel with a caret whose tip stops short of it. */
+.raster-tooltip:is(.caret-top, .caret-bottom)::before { content: ''; position: absolute; left: calc(var(--caret-x) - 6px); border: 6px solid transparent; }
+.raster-tooltip.caret-bottom::before { top: 100%; border-top-color: rgb(255 255 255 / 60%); }
+.raster-tooltip.caret-top::before { bottom: 100%; border-bottom-color: rgb(255 255 255 / 60%); }
 .raster-tooltip-asset { font-size: 0.7rem; color: #cbd0d5; }
 .raster-tooltip-value { font-variant-numeric: tabular-nums; }
 .catalog-map :deep(.catalog-footprints) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 65%)); }

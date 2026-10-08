@@ -36,6 +36,7 @@ const peek = computed(() => hasBelowCharts.value ? 48 : 0);
 const viewerTop = ref(0);
 const mapHeight = ref<number>();
 const mapMinimum = ref(352);
+const mapResizeMinimum = ref(352);
 const moving = ref<string>();
 const movingItem = computed(() => props.items.find(item => item.id === moving.value));
 const dropRegions = computed(() => movingItem.value ? allowedOverlayRegions(movingItem.value) : []);
@@ -76,10 +77,25 @@ function bindTarget(key: string, element: unknown) {
   if (element instanceof HTMLElement) targets[key] = element;
   else delete targets[key];
 }
+// Charts must fit only through their [data-overlay-fit-end] element (title, plot and legend), so expanding a
+// description below it cannot move the chart under the map. The 1rem stands for the chart's bottom padding.
+function chartFitHeight(element: HTMLElement, rootSize: number) {
+  const rect = element.getBoundingClientRect();
+  const end = element.querySelector('[data-overlay-fit-end]');
+  if (!end || !end.getClientRects().length) return rect.height;
+  return Math.min(rect.height, end.getBoundingClientRect().bottom - rect.top + rootSize);
+}
 function groupMinWidth(region: OverlayRegion, alignment: OverlayPlacement['alignment']) {
   const widths = props.items.filter(item => item.minWidth && placement(item).region === region && placement(item).alignment === alignment)
     .map(item => item.minWidth);
   return widths.length ? `min(100%, max(${widths.join(', ')}))` : undefined;
+}
+// A wrapping center group would otherwise claim the full row and push the side groups (e.g. the attribution)
+// onto their own line; reserving their minimum width on both sides keeps the center group centered.
+function centerMaxWidth(region: 'top' | 'bottom') {
+  const widths = props.items.filter(item => item.minWidth && placement(item).region === region && placement(item).alignment !== 'center')
+    .map(item => item.minWidth);
+  return widths.length ? `var(--overlay-center-max, max(50%, calc(100% - 2 * (min(100%, max(${widths.join(', ')})) + var(--overlay-gap)))))` : undefined;
 }
 function measure() {
   if (disposed) return;
@@ -103,8 +119,10 @@ function measure() {
     column.style.removeProperty('--center-trailing');
   }
   const explicitBelow = props.items.some(item => item.kind === 'chart' && placement(item).region === 'below');
-  const availableHeight = Math.min(mapHeight.value ?? Infinity, window.innerHeight - viewerTop.value)
-    - rowHeight - 2 * gap - rootSize - (explicitBelow ? 48 : 0);
+  const reserved = rowHeight + 2 * gap + rootSize + (explicitBelow ? 48 : 0);
+  // A user-resized (smaller) map keeps its charts: their lanes scroll instead, so only the unresized height decides the fit.
+  const fitHeight = window.innerHeight - viewerTop.value - reserved;
+  const availableHeight = Math.min(mapHeight.value ?? Infinity, window.innerHeight - viewerTop.value) - reserved;
   let fits = true;
   for (const chartRegion of ['charts', 'charts-right'] as const) {
     const requirements: { alignment: typeof overlayAlignments[number]; minimum: number; firstHeight: number; count: number }[] = [];
@@ -113,7 +131,7 @@ function measure() {
         .sort((first, second) => (first.order ?? orderedIds.value.indexOf(first.id)) - (second.order ?? orderedIds.value.indexOf(second.id)));
       for (const item of items) {
         const element = itemElements[item.id];
-        const height = element?.getBoundingClientRect().height ?? 0;
+        const height = element ? chartFitHeight(element, rootSize) : 0;
         if (height > 0 && (element?.closest('.overlay-middle') || !chartHeights.has(item.id))) chartHeights.set(item.id, height);
       }
       const firstHeight = items[0] ? chartHeights.get(items[0].id) ?? 0 : 0;
@@ -127,7 +145,7 @@ function measure() {
     for (const group of requirements) targets[`${chartRegion}-${group.alignment}`]?.style.setProperty('--chart-group-min', `${group.minimum * scale}px`);
     const firstHeight = Math.max(0, ...requirements.map(group => group.firstHeight));
     const count = requirements.reduce((sum, group) => sum + group.count, 0);
-    if (firstHeight > 0 && firstHeight + (count > 1 ? gap + 48 : 0) > availableHeight) fits = false;
+    if (firstHeight > 0 && firstHeight + (count > 1 ? gap + 48 : 0) > fitHeight) fits = false;
   }
   chartsFit.value = fits;
   for (const column of columns) {
@@ -170,6 +188,10 @@ function measure() {
   }
   const middleHeight = Math.max(8 * rootSize, ...sideColumns.map(column => columnMinimum(column, column.hasAttribute('data-wide'))));
   mapMinimum.value = Math.max(baseline, rowHeight + middleHeight + 2 * gap + rootSize + peek.value);
+  // Resizing may shrink the map until the whole footer is in view, though never below what the controls need.
+  const footer = document.querySelector('.site-footer')?.getBoundingClientRect().height ?? 0;
+  mapResizeMinimum.value = Math.min(mapMinimum.value, Math.max(rowHeight + middleHeight + 2 * gap + rootSize + peek.value,
+    window.innerHeight - viewerTop.value - footer));
   const panelGap = rootSize / 2;
   const panelTop = Math.max(0, document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0) + panelGap;
   for (const panel of board.value?.querySelectorAll<HTMLElement>('.has-floating-content .map-floating-panel') ?? []) {
@@ -409,13 +431,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="viewer-layout overlay-layout" :class="{ 'chart-overlay': chartOverlay, 'is-moving': moving }"
-    :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${peek}px`, '--map-height': mapHeight === undefined ? '100svh' : `${mapHeight}px`, '--map-min': `${mapMinimum}px` }">
+    :style="{ '--viewer-top': `${viewerTop}px`, '--section-peek': `${peek}px`, '--map-height': mapHeight === undefined ? '100svh' : `${mapHeight}px`, '--map-min': `${mapMinimum}px`, '--map-resize-min': `${mapResizeMinimum}px` }">
     <section ref="viewport" class="viewer viewer-workspace" :class="{ 'has-chart': hasCharts }" tabindex="-1">
       <div class="overlay-map"><slot name="map" /></div>
       <div v-if="hasBelowCharts" class="map-fade" aria-hidden="true"></div>
       <div ref="board" class="overlay-board">
         <div class="overlay-region overlay-top" data-region="top">
-          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`top-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('top', alignment) }"></div>
+          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`top-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('top', alignment), maxWidth: alignment === 'center' ? centerMaxWidth('top') : undefined }"></div>
         </div>
         <div class="overlay-middle">
           <template v-for="region in ['left', 'charts', 'charts-right', 'right']" :key="region">
@@ -429,7 +451,7 @@ onBeforeUnmount(() => {
           </template>
         </div>
         <div class="overlay-region overlay-bottom" data-region="bottom">
-          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`bottom-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('bottom', alignment) }"></div>
+          <div v-for="alignment in overlayAlignments" :key="alignment" :ref="element => bindTarget(`bottom-${alignment}`, element)" class="overlay-group" :class="`align-${alignment}`" :style="{ minWidth: groupMinWidth('bottom', alignment), maxWidth: alignment === 'center' ? centerMaxWidth('bottom') : undefined }"></div>
         </div>
       </div>
       <slot name="map-overlay" />
@@ -475,7 +497,7 @@ onBeforeUnmount(() => {
 .overlay-layout { --overlay-gap: 0.75rem; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .viewer-workspace { position: relative; flex: 1; min-width: 0; min-height: var(--map-min, 22rem); overflow: clip; background: #020615; }
 .viewer-workspace:has(.has-floating-content) { overflow-y: visible; }
-.viewer-workspace.has-chart { flex: none; height: clamp(min(var(--map-min), calc(100svh - var(--viewer-top))), var(--map-height), calc(100svh - var(--viewer-top))); }
+.viewer-workspace.has-chart { flex: none; min-height: var(--map-resize-min, var(--map-min, 22rem)); height: clamp(min(var(--map-resize-min, var(--map-min)), calc(100svh - var(--viewer-top))), var(--map-height), calc(100svh - var(--viewer-top))); }
 .overlay-map { position: absolute; inset: 0; }
 .overlay-board { position: absolute; inset: 0 0 var(--section-peek); display: flex; flex-direction: column; gap: var(--overlay-gap); padding: 0.5rem; pointer-events: none; z-index: 2; }
 .overlay-board:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)) { z-index: 8; }
@@ -515,6 +537,8 @@ onBeforeUnmount(() => {
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group > .overlay-item { flex: none; }
 .overlay-roi { position: relative; flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
 .overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
+/* Transparent map controls let the map receive touches in their voids; map-controls.css re-enables content boxes. */
+.overlay-item[data-kind="control"] { pointer-events: none; }
 .overlay-item.item-grow { flex: 1 1 20rem; }
 .overlay-item:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)) { z-index: 10; }
 .overlay-item:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)):focus-within { z-index: 11; }

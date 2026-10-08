@@ -54,31 +54,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('waits for a hold, samples while held, and restores only originally active interactions', async () => {
+it('waits for a hold, samples while held, pins after release and dismisses on the next press anywhere', async () => {
   const { pointer, inspection, active, inactive } = setup();
   pointer('pointerdown', 24, { touch: true });
   await vi.advanceTimersByTimeAsync(549);
   const beforeHold = new Event('touchmove', { cancelable: true });
   window.dispatchEvent(beforeHold);
   expect(beforeHold.defaultPrevented).toBe(false);
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
   expect(active.getActive()).toBe(true);
   await vi.advanceTimersByTimeAsync(3);
-  expect(inspection.sample.value?.value).toBe(24);
+  expect(inspection.samples.value[0]?.value).toBe(24);
   expect(active.getActive()).toBe(false);
   pointer('pointermove', 25, { touch: true });
   const duringHold = new Event('touchmove', { cancelable: true });
   window.dispatchEvent(duringHold);
   expect(duringHold.defaultPrevented).toBe(true);
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value?.value).toBe(25);
+  expect(inspection.samples.value[0]?.value).toBe(25);
   pointer('pointerup', 25, { touch: true });
-  expect(inspection.sample.value).toBeUndefined();
+  pointer('pointerleave', 25, { touch: true });
+  expect(inspection.samples.value[0]?.value).toBe(25);
   expect(active.getActive()).toBe(true);
   expect(inactive.getActive()).toBe(false);
   const afterHold = new Event('touchmove', { cancelable: true });
   window.dispatchEvent(afterHold);
   expect(afterHold.defaultPrevented).toBe(false);
+  const press = new MouseEvent('pointerdown', { bubbles: true, clientX: 300, clientY: 400 });
+  Object.defineProperties(press, { pointerType: { value: 'touch' }, pointerId: { value: 3 }, isPrimary: { value: true } });
+  document.body.dispatchEvent(press);
+  expect(inspection.samples.value).toEqual([]);
+  expect(inspection.consumeDismissal({ clientX: 302, clientY: 401 })).toBe(true);
+  expect(inspection.consumeDismissal({ clientX: 302, clientY: 401 })).toBe(false);
 });
 
 it('does not inspect quick taps or normal pan gestures and cancels on a second touch', async () => {
@@ -95,7 +102,7 @@ it('does not inspect quick taps or normal pan gestures and cancels on a second t
   pointer('pointerdown', 24, { touch: true });
   await vi.advanceTimersByTimeAsync(552);
   pointer('pointerdown', 26, { touch: true, id: 2, primary: false });
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
   expect(active.getActive()).toBe(true);
 });
 
@@ -109,31 +116,31 @@ it('discards stale reads after moving, leaving or replacing the raster frame', a
   pointer('pointermove', 25);
   pending.resolve(1);
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value?.value).toBe(2);
+  expect(inspection.samples.value[0]?.value).toBe(2);
   expect(read).toHaveBeenCalledTimes(2);
   const next = Promise.withResolvers<number | undefined>();
   read.mockReturnValueOnce(next.promise);
   rasters.value = [display('next-year')];
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
   pointer('pointerleave');
   next.resolve(3);
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
 });
 
-it('uses the topmost finite raster and hides outside the map or during mouse dragging', async () => {
+it('lists every finite raster in display order and hides outside the map or during mouse dragging', async () => {
   vi.mocked(createRasterProbe).mockImplementation(frame => async () => frame === rasters.value[1]?.frame ? undefined : 7);
   const { pointer, inspection, rasters } = setup();
-  rasters.value = [display('bottom'), display('top')];
+  rasters.value = [display('bottom'), display('middle'), display('top')];
   pointer('pointermove');
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value?.raster.id).toBe('bottom');
+  expect(inspection.samples.value.map(sample => sample.raster.id)).toEqual(['bottom', 'top']);
   pointer('pointermove', 24, { buttons: 1 });
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
   pointer('pointermove', 900);
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
 });
 
 it('cleans up held gestures and ignores late results on unmount', async () => {
@@ -147,6 +154,6 @@ it('cleans up held gestures and ignores late results on unmount', async () => {
   expect(active.getActive()).toBe(true);
   pending.reject(new Error('Disposed worker'));
   await vi.advanceTimersByTimeAsync(2);
-  expect(inspection.sample.value).toBeUndefined();
+  expect(inspection.samples.value).toEqual([]);
   expect(error).not.toHaveBeenCalled();
 });

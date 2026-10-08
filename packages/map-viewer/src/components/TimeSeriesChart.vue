@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
-import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Map as MapIcon } from '@lucide/vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
+import { CalendarCheck, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
@@ -17,6 +17,7 @@ import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../vi
 import { defaultChartAggregationLabels, type ChartAggregationLabels } from '../labels';
 import { useBoundaryFeedback } from '../boundary-feedback';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
+import './map-controls.css';
 
 const HEIGHT = 260;
 const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
@@ -39,6 +40,11 @@ const chart = props.client.chart();
 let resize: ResizeObserver | undefined;
 let pointerFrame = 0;
 let pointerX = 0;
+let pointerY = 0;
+// The floating readout follows the pointer (or a focused column) in this chart only; the cursor time is shared.
+const readout = ref<HTMLElement>();
+const readoutAnchor = shallowRef<{ x: number; y: number }>();
+const readoutPosition = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'visible' | 'hidden' });
 let dragged = false;
 let pressedColumn: number | undefined;
 let probeRevision = 0;
@@ -171,6 +177,11 @@ const mapTimeX = computed(() => {
   return xOf(Math.max(frame.value.range[0], Math.min(frame.value.range[1], instant)));
 });
 const mapTimeOutside = computed(() => !frame.value || props.mapTime === undefined ? 0 : props.mapTime < frame.value.range[0] ? -1 : props.mapTime >= frame.value.range[1] ? 1 : 0);
+// Charts may include projections, so the current date is marked; refreshed hourly for long-open pages.
+const now = ref(Date.now());
+const nowTimer = setInterval(() => { now.value = Date.now(); }, 3_600_000);
+const todayX = computed(() => !frame.value || now.value < frame.value.range[0] || now.value >= frame.value.range[1] ? undefined : xOf(now.value));
+const todayLabel = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium' }).format(now.value));
 const mapDate = computed(() => props.mapTime === undefined ? '' : new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(props.mapTime));
 const loadingPosition = computed(() => {
   const plot = frame.value?.plot;
@@ -196,6 +207,30 @@ function setViewport(start: number, span: number) {
 function clearCursor() {
   cancelAnimationFrame(pointerFrame); pointerFrame = 0;
   cursorTime.value = undefined;
+  readoutAnchor.value = undefined;
+}
+async function placeReadout() {
+  await nextTick();
+  const anchor = readoutAnchor.value;
+  const element = readout.value;
+  if (!anchor || !element) return;
+  const width = element.offsetWidth;
+  const height = element.offsetHeight;
+  let x = anchor.x + 14;
+  let y = anchor.y + 18;
+  if (x + width > window.innerWidth - 8) x = anchor.x - width - 14;
+  if (y + height > window.innerHeight - 8) y = anchor.y - height - 18;
+  readoutPosition.value = {
+    left: `${Math.max(8, Math.min(window.innerWidth - width - 8, x))}px`,
+    top: `${Math.max(8, Math.min(window.innerHeight - height - 8, y))}px`,
+    visibility: 'visible',
+  };
+}
+watch([() => active.value, readoutAnchor], placeReadout);
+function focusColumn(time: number, event: FocusEvent) {
+  cursorTime.value = time;
+  const bounds = (event.target as Element).getBoundingClientRect();
+  readoutAnchor.value = { x: bounds.left + bounds.width / 2, y: bounds.top };
 }
 function pointerGeometry() {
   const [first, second] = [...pointers.values()];
@@ -240,7 +275,8 @@ function pointerMove(event: PointerEvent) {
   }
   if (pointers.size) return;
   pointerX = event.clientX;
-  pointerFrame ||= requestAnimationFrame(() => { pointerFrame = 0; cursorTime.value = timeOf(pointerX); });
+  pointerY = event.clientY;
+  pointerFrame ||= requestAnimationFrame(() => { pointerFrame = 0; cursorTime.value = timeOf(pointerX); readoutAnchor.value = { x: pointerX, y: pointerY }; });
 }
 function pointerLeave() {
   if (!pointers.size) clearCursor();
@@ -302,7 +338,7 @@ watch(host, element => {
   resize.observe(element);
 }, { flush: 'post' });
 theme.addEventListener('change', onTheme);
-onBeforeUnmount(() => { disposed = true; theme.removeEventListener('change', onTheme); resize?.disconnect(); cancelAnimationFrame(pointerFrame); chart.dispose(); });
+onBeforeUnmount(() => { disposed = true; clearInterval(nowTimer); theme.removeEventListener('change', onTheme); resize?.disconnect(); cancelAnimationFrame(pointerFrame); chart.dispose(); });
 
 async function download() {
   const url = URL.createObjectURL(new Blob([await chart.exportCSV()], { type: 'text/csv;charset=utf-8' }));
@@ -313,7 +349,7 @@ async function download() {
 
 <template>
   <section class="series-chart" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
-    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" />{{ heading }}<ChevronRight :size="18" :class="{ expanded }" aria-hidden="true" /></button></h2><span v-show="expanded">{{ unit }}</span></div>
+    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading">{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions">
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
           <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
@@ -360,6 +396,11 @@ async function download() {
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
           <rect v-if="columnSelected(column)" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
         </template>
+        <g v-if="todayX !== undefined" class="today-marker">
+          <title>Today: {{ todayLabel }}</title>
+          <line :x1="todayX" :x2="todayX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height - 22" />
+          <CalendarCheck :x="Math.max(frame.plot.left, Math.min(frame.plot.left + frame.plot.width - 18, todayX - 9))" :y="frame.plot.top + frame.plot.height - 20" :size="18" />
+        </g>
         <g v-if="mapTimeX !== undefined" class="map-time-marker">
           <title>Map time: {{ date.format(mapTime!) }} UTC{{ mapTimeOutside ? ' (outside chart range)' : '' }}</title>
           <line v-if="!mapTimeOutside" :x1="mapTimeX" :x2="mapTimeX" :y1="frame.plot.top + 22" :y2="frame.plot.top + frame.plot.height" stroke-dasharray="5 4" />
@@ -375,12 +416,21 @@ async function download() {
         <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined"
           :aria-pressed="target.selected" :tabindex="target.disabled ? -1 : 0"
           :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
-          @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="cursorTime = target.time" />
+          @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="focusColumn(target.time, $event)" @blur="readoutAnchor = undefined" />
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
-    <ul class="series-legend"><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && hasColumns(track.id)"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
-    <output><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template><span v-else>UTC · {{ formatNumber(samples, locale) }} samples</span></output>
+    <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && hasColumns(track.id)"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
+    <Teleport to="body">
+      <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
+        <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
+        <template v-for="(series, index) in active.series" :key="series.id">
+          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` : '' }}<strong>{{ series.value == null ? 'NaN' : number.format(series.value) }}</strong> {{ trackUnit(tracks[index]!) }}</span>
+          <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span>
+        </template>
+      </div>
+    </Teleport>
     <DescriptionText :sources="descriptions" :more="more" :less="less" />
     </div>
   </section>
@@ -405,13 +455,17 @@ button, .aggregation-control { display: grid; place-items: center; width: 2.25re
 button:disabled { opacity: 0.5; cursor: default; }
 .chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .chart-toggle svg { flex: none; }
+/* The chevron stays in the text flow (joined by U+2060) so a wrapped title keeps it after its last word. */
+header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
+.chart-chevron { margin-left: 0.35rem; vertical-align: -0.2em; }
 .chart-toggle .expanded { transform: rotate(90deg); }
 .plot { position: relative; height: 260px; min-width: 0; margin-top: 0.75rem; overflow: hidden; }
 .plot > .range-boundary-feedback { opacity: 0.5; }
 .plot-grid, .plot-svg, .plot-overlay { position: absolute; inset: 0; }
 .plot-grid { width: 100%; height: 100%; pointer-events: none; }
 .plot-svg :deep(.grid) { display: none; }
-.plot-overlay { width: 100%; height: 100%; touch-action: none; user-select: none; }
+/* Vertical swipes scroll the page (the browser then cancels the pointer); horizontal drags and pinches pan/zoom time. */
+.plot-overlay { width: 100%; height: 100%; touch-action: pan-y; user-select: none; }
 .plot :deep(.grid) { stroke: var(--border); stroke-width: 1; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
 .hit { fill: transparent; cursor: grab; }
@@ -425,8 +479,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 .map-time-marker { color: var(--heading); pointer-events: none; }
 .map-time-marker, .map-time-marker :deep(*) { transition-property: none; }
 .map-time-marker > line { stroke: currentColor; stroke-width: 1.5; }
+.today-marker { color: var(--text-muted); pointer-events: none; }
+.today-marker, .today-marker :deep(*) { transition-property: none; }
+.today-marker > line { stroke: currentColor; stroke-width: 1.5; }
 .map-time-outside { fill: currentColor; stroke: var(--surface-raised); stroke-width: 3px; paint-order: stroke; font-size: 11px; }
 .loading { position: absolute; display: flex; transform: translate(-50%, -50%); pointer-events: none; }
-output { min-height: 2.5rem; display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; padding: 0.5rem 0.25rem 0; font-size: 0.75rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-output span { color: var(--text-muted); }
+/* The readout is announced from here and shown in the floating .chart-tooltip. */
+.readout-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.chart-tooltip-time { color: #cbd0d5; font-size: 0.7rem; }
+.chart-tooltip-quality { color: #cbd0d5; font-size: 0.7rem; }
+.chart-tooltip-swatch { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.35rem; border-radius: 2px; }
 </style>

@@ -150,6 +150,12 @@ it('marks global sources after the title in the row color without replacing the 
     expect(wrapper.find('[data-layer-id="regional"] .layer-global').exists()).toBe(false);
     await wrapper.setProps({ hidden: ['global'] });
     expect(wrapper.find('[data-layer-id="global"] .layer-global').exists()).toBe(true);
+    // Hovering a global layer marks its globe in the control green instead of tinting the whole map.
+    const row = wrapper.get('[data-layer-id="global"]');
+    await row.trigger('pointerenter');
+    expect((wrapper.get('[data-layer-id="global"] .layer-global').element as SVGElement).style.color).toBe('var(--control-active)');
+    await row.trigger('pointerleave');
+    expect((wrapper.get('[data-layer-id="global"] .layer-global').element as SVGElement).style.color).not.toBe('var(--control-active)');
   } finally { wrapper.unmount(); }
 });
 

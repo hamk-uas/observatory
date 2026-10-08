@@ -52,7 +52,10 @@ function escape(event: KeyboardEvent) {
 .selector-value { grid-column: 1; font-size: 0.875rem; font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }
 .selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; }
 .selector-chevron.expanded { transform: rotate(-90deg); }
-.is-expanded:not(.is-floating) .selector-toggle { align-items: center; }
+.is-expanded:not(.is-floating) .selector-toggle { align-items: center; grid-template-columns: minmax(0, max-content) 20px; justify-content: start; }
+/* Fit the expanded toggle to its caption so the empty heading row does not capture map touches. */
+.is-expanded:not(.is-floating) .selector-heading { justify-content: space-between; }
+.is-expanded:not(.is-floating) .selector-heading .selector-toggle { flex: 0 1 auto; }
 .is-expanded:not(.is-floating) .selector-caption { grid-column: 1; grid-row: 1; }
 .is-expanded:not(.is-floating) .selector-chevron { grid-row: 1; }
 .selector-content { margin-top: 0.75rem; }

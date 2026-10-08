@@ -132,7 +132,8 @@ function remove(row: LayerRow) {
       <li v-for="row in rows" :key="row.id" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
         :class="{ 'is-highlighted': hovered === row.id, 'is-dragging': moving === row.id, 'is-target': moving && target === row.id && moving !== row.id, 'is-target-after': target === row.id && targetAfter }"
         @pointerenter="hovered = row.id" @pointerleave="hovered = undefined"
-        @pointerdown.stop="start(row, $event)" @pointermove.stop="track" @pointerup.stop="finish()" @pointercancel.stop="hovered = undefined; finish(true)" @keydown.stop="key(row, $event)">
+        @pointerdown.stop="start(row, $event)" @pointermove.stop="track" @pointerup.stop="finish()" @pointercancel.stop="hovered = undefined; finish(true)" @keydown.stop="key(row, $event)"
+        @touchmove="origin && $event.cancelable && $event.preventDefault()">
         <span class="layer-highlight" aria-hidden="true" data-blur-halo="ignore" />
         <input class="layer-visibility" type="checkbox" :checked="shown(row).length === row.layers.length" :indeterminate="shown(row).length > 0 && shown(row).length < row.layers.length" :aria-label="rowLabel(row)" :title="`${shown(row).length ? 'Hide' : 'Show'} ${names(row)}`" @change="toggle(row, ($event.target as HTMLInputElement).checked)" />
         <span class="layer-name">
@@ -140,7 +141,7 @@ function remove(row: LayerRow) {
             <span v-if="row.layers.every(layer => pending.includes(layer.id))" class="layer-icon" aria-hidden="true" />
             <component :is="icon(row)" v-else class="layer-icon" :class="iconClass(row)" :size="16" :style="{ color: rowColor(row) }" aria-hidden="true" />
             <strong>{{ sourceTitle(row) }}<template v-if="row.layers.some(isComputeLayer)">{{ ' ' }}<Calculator class="layer-computed" :size="14" :aria-label="addLabels?.compute ?? defaultViewerLabels.addLayer.compute" /></template></strong>
-            <Globe v-if="!row.geometry && sources.find(source => source.id === row.featureId)?.global" class="layer-global" :size="16" :style="{ color: rowColor(row), flexShrink: 0 }" aria-hidden="true" />
+            <Globe v-if="!row.geometry && sources.find(source => source.id === row.featureId)?.global" class="layer-global" :size="16" :style="{ color: hovered === row.id ? 'var(--control-active)' : rowColor(row), flexShrink: 0 }" aria-hidden="true" />
           </span>
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
@@ -164,8 +165,9 @@ function remove(row: LayerRow) {
 .layer-computed { display: inline; vertical-align: -0.15em; color: var(--text-muted); }
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }
 ol { margin: 0; padding: 0; list-style: none; max-height: min(24rem, 50svh); overflow: auto; }
-li { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; user-select: none; }
-.is-readonly li { cursor: auto; touch-action: auto; user-select: text; }
+/* Rows drag immediately on touch: no page scroll, and (WebKit needs the prefixes) no long-press text selection or callout. */
+li { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.is-readonly li { cursor: auto; touch-action: auto; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 li:focus-visible { outline-offset: -2px; }
 .layer-highlight { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: rgb(255 243 106 / 18%); opacity: 0; transition: opacity 140ms ease-out; }
 .is-highlighted > .layer-highlight { opacity: 1; }

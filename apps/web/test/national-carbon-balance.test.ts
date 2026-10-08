@@ -44,6 +44,13 @@ it('keeps PREBAS regional geometries but disables unavailable Aland, restoring i
     expect(viewer.region.value).toBe('FI');
     viewer.selectRegion(['region-01']);
     expect(viewer.region.value).toBe('01');
+    // PREBAS NBE national totals cover mainland Finland: its Finland layer excludes Åland.
+    const prebasLayers = vi.mocked(useLayerViewer).mock.calls.at(-1)![1]();
+    expect(prebasLayers.find(layer => layer.id === 'finland')).toEqual({ id: 'finland', geometry: 'builtin(finland_mainland)' });
+    expect(prebasLayers.find(layer => layer.id === 'region-21')).toBeDefined();
+    viewer.region.value = 'FI';
+    expect(viewer.chartTitle.value).toBe('PREBAS NBE: Mainland Finland');
+    viewer.region.value = '01';
     const result = vi.mocked(useLayerViewer).mock.results.at(-1)!;
     result.value.mapRecords.value = [{ key: 'region-21', record: {} }];
     expect(viewer.mapRecords.value[0]).toMatchObject({ selectable: false, label: 'Åland' });
@@ -206,8 +213,10 @@ it('uses the Random Forest national series without a raster, locks the region to
     viewer.selectRegion(['region-19']);
     expect(viewer.region.value).toBe('FI');
     expect(features()).toEqual([rfMipFeature]);
-    expect(layers()).toEqual([{ id: 'finland', geometry: 'builtin(finland_administrative)' },
+    // The Random Forest totals exclude Åland, so Finland is the mainland boundary.
+    expect(layers()).toEqual([{ id: 'finland', geometry: 'builtin(finland_mainland)' },
       { id: 'rf', featureId: 'rfmip', variable: 'predicted_flux', hideFootprint: true }]);
+    expect(viewer.regionOptions.value[0]).toMatchObject({ value: 'FI', title: 'Mainland Finland', definition: 'builtin(finland_mainland)' });
     expect(viewer.chartTitle.value).toBe('Random forest balance');
 
     const sessions = vi.mocked(useLayerViewer).mock.results.at(-1)!.value;

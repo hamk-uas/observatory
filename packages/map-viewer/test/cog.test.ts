@@ -37,6 +37,10 @@ it('reads only a requested overview tile, applies native packing and nodata, and
   await expect(file.readChunk('band_1', [1, 0], 1)).rejects.toThrow('outside raster');
   file.dispose();
   expect(vi.mocked(fromUrl).mock.calls.at(-1)?.[2]?.aborted).toBe(true);
+  // Declared missing values (such as Paituli's 32766 "missing data") are masked like the native nodata, before scaling.
+  const declared = await openCOGRaster('https://example.org/data.tif', [10]);
+  expect((await declared.readChunk('band_1', [0, 0], 1)).values).toEqual(new Float64Array([1, NaN, NaN, 41]));
+  declared.dispose();
 });
 
 it.each(['crs', 'rotation', 'mask', 'bands', 'strips'])('rejects unsupported %s instead of misrepresenting data', async kind => {
