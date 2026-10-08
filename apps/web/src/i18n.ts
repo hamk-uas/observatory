@@ -83,7 +83,7 @@ export interface UiMessages {
   caseLabel: string;
   thematicsLabel: string;
   dataViewerPlaceholder: string;
-  viewerExamples: { label: string; inar: string; tropomi: string; treeCarbon: string };
+  viewerExamples: { label: string; inar: string; tropomi: string; treeCarbon: string; jsbachAland: string };
   intro: {
     body: string;
   };
@@ -126,7 +126,7 @@ export interface UiMessages {
   methods: Record<'inverse-modeling' | 'ai' | 'upscaling' | 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2' | 'prebas-nbe', string>;
   prebas: { climate: string; harvest: string; description: string; harvests: Record<'BaseHarv' | 'LowHarv' | 'MaxHarv' | 'NoHarv', string> };
   partnerNames: Record<'helsinki' | 'luke' | 'fmi' | 'hamk', string>;
-  chart: { title: string; description: string; rfMipTitle: string; rfMipDescription: string; loading: string; error: string; missing: string };
+  chart: { title: string; description: string; rfMipTitle: string; rfMipDescription: string; loading: string; error: string; missing: string; computedNotice: string };
   grid: {
     legendVariable: string;
   };
@@ -208,7 +208,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     thematicsLabel: 'Thematic views',
     dataViewerPlaceholder:
       'The interactive data viewer for this thematic view is under construction.',
-    viewerExamples: { label: 'View sample data:', inar: 'INAR CO2 flux', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Tree carbon stock' },
+    viewerExamples: { label: 'View sample data:', inar: 'INAR CO2 flux', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Tree carbon stock', jsbachAland: 'JSBACH-HIMMELI CO2 Åland' },
     intro: {
       body: 'HIKET (Holistic infrastructure for knowledge on land-use sector carbon sinks and emissions tracking) is a joint project of the University of Helsinki, the Finnish Meteorological Institute and the Natural Resources Institute Finland (Luke). It brings together measurements, models and open data to improve understanding of carbon flows and stocks in the land-use sector, reduce the uncertainties in carbon balance estimates, and build a more robust knowledge base for climate policy and decision-making.',
     },
@@ -258,7 +258,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Finnish Meteorological Institute',
       hamk: 'Website: HAMK',
     },
-    chart: { title: 'Annual net CO₂ flux · {region} (calculated from JSBACH-HIMMELI CO2)', description: 'The yearly totals show the modelled balance between carbon dioxide (CO₂) released and taken up within the selected administrative area. Positive values mean a net release; negative values mean a net uptake, or carbon sink. Values are in million tonnes of CO₂ per year (Mt CO₂/a). Administrative boundaries include water. These placeholder data are for demonstration, not official national or regional estimates.', rfMipTitle: 'Annual net CO₂ flux · Finland (Random Forest estimate from OCO-2 MIP)', rfMipDescription: 'Annual national totals of the net CO₂ land flux over Finland, estimated with a random forest model fitted on OCO-2 Model Intercomparison Project (MIP) data. The estimate is a ready-made national time series: there is no map layer and no regional breakdown. Values are in million tonnes of CO₂ per year (Mt CO₂/a). These placeholder data are for demonstration, not official national estimates.', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data' },
+    chart: { title: 'Annual net CO₂ flux · {region} (calculated from JSBACH-HIMMELI CO2)', description: 'The yearly totals show the modelled balance between carbon dioxide (CO₂) released and taken up within the selected administrative area. Positive values mean a net release; negative values mean a net uptake, or carbon sink. Values are in million tonnes of CO₂ per year (Mt CO₂/a). Administrative boundaries include water. These placeholder data are for demonstration, not official national or regional estimates.', rfMipTitle: 'Annual net CO₂ flux · Finland (Random Forest estimate from OCO-2 MIP)', rfMipDescription: 'Annual national totals of the net CO₂ land flux over Finland, estimated with a random forest model fitted on OCO-2 Model Intercomparison Project (MIP) data. The estimate is a ready-made national time series: there is no map layer and no regional breakdown. Values are in million tonnes of CO₂ per year (Mt CO₂/a). These placeholder data are for demonstration, not official national estimates.', loading: 'Loading annual flux…', error: 'Annual flux could not be loaded.', missing: 'No data', computedNotice: 'Computed on the fly: these values are calculated in your browser from the source data. They are not official statistics or published data products.' },
     grid: {
       legendVariable: 'Net CO₂ flux',
     },
@@ -338,7 +338,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     thematicsLabel: 'Teemanäkymät',
     dataViewerPlaceholder:
       'Tämän teeman interaktiivinen katselin on rakenteilla.',
-    viewerExamples: { label: 'Katso esimerkkiaineistoja:', inar: 'INAR CO2-vuo', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Puuston hiilivarasto' },
+    viewerExamples: { label: 'Katso esimerkkiaineistoja:', inar: 'INAR CO2-vuo', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Puuston hiilivarasto', jsbachAland: 'JSBACH-HIMMELI CO2 Ahvenanmaa' },
     intro: {
       body: 'HIKET on Helsingin yliopiston, Ilmatieteen laitoksen ja Luonnonvarakeskuksen (Luke) yhteinen hiilinielujen havainnointijärjestelmän kehittämishanke. Se kokoaa yhteen mittaukset, mallit ja avoimen datan vähentääkseen maankäyttösektorin kasvihuonekaasutaseiden epävarmuutta ja vahvistaakseen tietopohjaa ilmastopolitiikan ja päätöksenteon tueksi.',
     },
@@ -388,7 +388,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Ilmatieteen laitos',
       hamk: 'Sivuston toteutus: HAMK',
     },
-    chart: { title: 'Vuotuinen CO₂-nettovuo · {region} (laskettu JSBACH-HIMMELI CO2 -aineistosta)', description: 'Vuosisummat kuvaavat mallinnettua tasetta valitulla hallinnollisella alueella vapautuvan ja sitoutuvan hiilidioksidin (CO₂) välillä. Positiivinen arvo tarkoittaa nettopäästöä, negatiivinen arvo nettosidontaa eli hiilinielua. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Hallinnolliset rajat sisältävät vesialueita. Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia tai alueellisia arvioita.', rfMipTitle: 'Vuotuinen CO₂-nettovuo · Suomi (Random Forest -arvio OCO-2 MIP -aineistosta)', rfMipDescription: 'Suomen maa-alueiden nettohiilidioksidivuon (CO₂) vuotuiset kansalliset kokonaisarvot, jotka on arvioitu OCO-2 Model Intercomparison Project (MIP) -aineistoon sovitetulla satunnaismetsämallilla. Arvio on valmis kansallinen aikasarja: kartta-aineistoa tai maakuntajakoa ei ole. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia arvioita.', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja' },
+    chart: { title: 'Vuotuinen CO₂-nettovuo · {region} (laskettu JSBACH-HIMMELI CO2 -aineistosta)', description: 'Vuosisummat kuvaavat mallinnettua tasetta valitulla hallinnollisella alueella vapautuvan ja sitoutuvan hiilidioksidin (CO₂) välillä. Positiivinen arvo tarkoittaa nettopäästöä, negatiivinen arvo nettosidontaa eli hiilinielua. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Hallinnolliset rajat sisältävät vesialueita. Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia tai alueellisia arvioita.', rfMipTitle: 'Vuotuinen CO₂-nettovuo · Suomi (Random Forest -arvio OCO-2 MIP -aineistosta)', rfMipDescription: 'Suomen maa-alueiden nettohiilidioksidivuon (CO₂) vuotuiset kansalliset kokonaisarvot, jotka on arvioitu OCO-2 Model Intercomparison Project (MIP) -aineistoon sovitetulla satunnaismetsämallilla. Arvio on valmis kansallinen aikasarja: kartta-aineistoa tai maakuntajakoa ei ole. Yksikkö on miljoonaa tonnia CO₂:ta vuodessa (Mt CO₂/a). Nämä alustavat esimerkkitiedot havainnollistavat näkymää eivätkä ole virallisia kansallisia arvioita.', loading: 'Ladataan vuotuista vuota…', error: 'Vuotuista vuota ei voitu ladata.', missing: 'Ei tietoja', computedNotice: 'Laskettu lennossa: arvot lasketaan selaimessasi lähdeaineistosta. Ne eivät ole virallisia tilastoja eivätkä julkaistuja datatuotteita.' },
     grid: {
       legendVariable: 'CO₂-nettovuo',
     },
@@ -468,7 +468,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     thematicsLabel: 'Tematiska vyer',
     dataViewerPlaceholder:
       'Den interaktiva datavisaren för denna tematiska vy är under uppbyggnad.',
-    viewerExamples: { label: 'Visa exempeldata:', inar: 'INAR CO2-flöde', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Trädbeståndets kolförråd' },
+    viewerExamples: { label: 'Visa exempeldata:', inar: 'INAR CO2-flöde', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Trädbeståndets kolförråd', jsbachAland: 'JSBACH-HIMMELI CO2 Åland' },
     intro: {
       body: 'HIKET är ett gemensamt projekt mellan Helsingfors universitet, Meteorologiska institutet och Naturresursinstitutet (Luke) för att utveckla ett observationssystem för kolsänkor. Det förenar mätningar, modeller och öppna data för att minska osäkerheten i markanvändningssektorns växthusgasbalanser och stärka kunskapsbasen för klimatpolitik och beslutsfattande.',
     },
@@ -518,7 +518,7 @@ const uiMessages: Record<Locale, UiMessages> = {
       fmi: 'Meteorologiska institutet',
       hamk: 'Webbplats: HAMK',
     },
-    chart: { title: 'Årligt nettoflöde av CO₂ · {region} (beräknat från JSBACH-HIMMELI CO2)', description: 'Årssummorna visar den modellerade balansen mellan koldioxid (CO₂) som släpps ut och tas upp inom det valda administrativa området. Positiva värden betyder nettoutsläpp; negativa värden betyder nettoupptag, eller en kolsänka. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Administrativa gränser omfattar vattenområden. Dessa exempeldata är avsedda för demonstration, inte som officiella nationella eller regionala uppskattningar.', rfMipTitle: 'Årligt nettoflöde av CO₂ · Finland (Random Forest-uppskattning från OCO-2 MIP)', rfMipDescription: 'Årliga nationella totalsummor av nettoflödet av koldioxid (CO₂) från Finlands landområden, uppskattade med en random forest-modell anpassad till data från OCO-2 Model Intercomparison Project (MIP). Uppskattningen är en färdig nationell tidsserie: det finns inget kartskikt och ingen regional uppdelning. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Dessa exempeldata är avsedda för demonstration, inte som officiella nationella uppskattningar.', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data' },
+    chart: { title: 'Årligt nettoflöde av CO₂ · {region} (beräknat från JSBACH-HIMMELI CO2)', description: 'Årssummorna visar den modellerade balansen mellan koldioxid (CO₂) som släpps ut och tas upp inom det valda administrativa området. Positiva värden betyder nettoutsläpp; negativa värden betyder nettoupptag, eller en kolsänka. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Administrativa gränser omfattar vattenområden. Dessa exempeldata är avsedda för demonstration, inte som officiella nationella eller regionala uppskattningar.', rfMipTitle: 'Årligt nettoflöde av CO₂ · Finland (Random Forest-uppskattning från OCO-2 MIP)', rfMipDescription: 'Årliga nationella totalsummor av nettoflödet av koldioxid (CO₂) från Finlands landområden, uppskattade med en random forest-modell anpassad till data från OCO-2 Model Intercomparison Project (MIP). Uppskattningen är en färdig nationell tidsserie: det finns inget kartskikt och ingen regional uppdelning. Enheten är miljoner ton CO₂ per år (Mt CO₂/a). Dessa exempeldata är avsedda för demonstration, inte som officiella nationella uppskattningar.', loading: 'Laddar årligt flöde…', error: 'Årligt flöde kunde inte laddas.', missing: 'Inga data', computedNotice: 'Beräknat direkt: värdena beräknas i din webbläsare från källdata. De är inte officiell statistik eller publicerade dataprodukter.' },
     grid: {
       legendVariable: 'Netto-CO₂-flöde',
     },

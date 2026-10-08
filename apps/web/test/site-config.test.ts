@@ -86,13 +86,21 @@ describe('deployment configuration', () => {
       expect(wrapper.get('.viewer-examples p').text()).toBe('View sample data:');
       expect(wrapper.find('.viewer-examples h2').exists()).toBe(false);
       expect(wrapper.get('.grid-wrap').element.lastElementChild).toBe(wrapper.get('.viewer-examples').element);
-      expect(links.map(link => link.text())).toEqual(['INAR CO2 flux', 'TROPOMI L3 NO2', 'Tree carbon stock']);
-      expect(links.map(link => link.attributes('href'))).toEqual([
+      expect(links.map(link => link.text())).toEqual(['INAR CO2 flux', 'TROPOMI L3 NO2', 'Tree carbon stock', 'JSBACH-HIMMELI CO2 Åland']);
+      const params = (href: string) => [...new URL(href, 'https://deployment.example').searchParams.entries()];
+      // The Åland link must carry exactly the shared link's (decoded) query, in its layer order.
+      expect(params(links[3]!.attributes('href')!)).toEqual(params('/viewer/?a=ecosystem-modelling.jsbach-himmeli-co2.jsbach-himmeli-co2-flux&c=builtin%28finland_regions%2C21%29&h=sum%28g%29.JSBACH%2520HIMMELI%2520CO2%2520%25C3%2585land%2520annual%2520totals&g=convert%28f%2Cmol%2520%252F%2520year%2C4%252E40095e-11%2CMt%2520%252F%2520year%29.Mol%2520-%253E%2520Mt&f=multiply%28e%2Cd%29.CO2%2520per%2520raster%2520cell&e=area%28d%29.Raster%2520cell%2520area&d=mask%28b%2Cc%29.JSBACH%2520HIMMELI%2520%25C3%2585land&b=a.yearly%253A%253ACO2_flux_net&hidden=g%2Cf%2Ce%2Cb&noOutline=h%2Cd'));
+      expect(links[3]!.attributes('href')!.startsWith(`${base}viewer/?`)).toBe(true);
+      const aland = parseLayerQuery(Object.fromEntries(params(links[3]!.attributes('href')!))).layers;
+      expect(aland.find(layer => layer.id === 'c')).toMatchObject({ geometry: 'builtin(finland_regions,21)' });
+      expect(aland.find(layer => layer.id === 'h')).toMatchObject({ name: 'JSBACH HIMMELI CO2 Åland annual totals', compute: { kind: 'sum', input: 'g' }, hideFootprint: true });
+      expect(aland.filter(layer => layer.hidden).map(layer => layer.id).sort()).toEqual(['b', 'e', 'f', 'g']);
+      expect(links.slice(0, 3).map(link => link.attributes('href'))).toEqual([
         `${base}viewer/?a=in-situ-observations.uh-inar-data.smear-data.Hyytiala_2_flux&c=in-situ-observations.uh-inar-data.smear-data.Varrio_1_flux&d=c.NEE&b=a.NEE`,
         `${base}viewer/?a=remote-sensing-data.tropomi-catalog.tropomi-l3-no2&b=a.data%253A%253Atropospheric_NO2_column_number_density`,
         `${base}viewer/?c=large-scale-inventories.hiket-luke-paituli-stac.luke_carbon_stock_at_paituli&d=c.luke_carbon_stock_at_paituli_tiff%253A%253Aband_1`,
       ]);
-      expect(links.map(link => parseLayerQuery(Object.fromEntries(new URL(link.attributes('href')!, 'https://deployment.example').searchParams)).layers)).toEqual([
+      expect(links.slice(0, 3).map(link => parseLayerQuery(Object.fromEntries(new URL(link.attributes('href')!, 'https://deployment.example').searchParams)).layers)).toEqual([
         [{ id: 'd', featureId: 'c', variable: 'NEE' }, { id: 'b', featureId: 'a', variable: 'NEE' }],
         [{ id: 'b', featureId: 'a', variable: 'data::tropospheric_NO2_column_number_density' }],
         [{ id: 'd', featureId: 'c', variable: 'luke_carbon_stock_at_paituli_tiff::band_1' }],

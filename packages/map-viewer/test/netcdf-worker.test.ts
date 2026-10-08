@@ -173,10 +173,10 @@ it('reports shared open and read failures to every caller and allows retries wit
   expect(raster.readChunk).toHaveBeenCalledTimes(2);
 });
 
-it('counts shared chunks once in the 32 MiB cache and separates overview levels', async () => {
+it('counts shared chunks once in the 16 MiB cache and separates overview levels', async () => {
   const raster = file();
   vi.mocked(openCOGRaster).mockResolvedValue(raster);
-  const large = () => ({ values: new Float64Array(2 * 1024 * 1024), shape: [2 * 1024 * 1024], origin: [0] });
+  const large = () => ({ values: new Float64Array(1024 * 1024), shape: [1024 * 1024], origin: [0] });
   raster.readChunk.mockImplementation(async () => large());
   await reply(open(href, 'geotiff'));
   await Promise.all([reply(read(0)), reply(read(0))]);
@@ -199,12 +199,12 @@ it('serves cached chunks without reopening an evicted file and never retains an 
   expect(rasters[0]!.dispose).toHaveBeenCalledOnce();
   expect(values(await reply(read(0, 'https://example.org/0')))[0]).toBe(1);
   expect(openZarrRaster).toHaveBeenCalledTimes(4);
-  const oversized: Chunk = { values: new Float64Array(4 * 1024 * 1024 + 1), shape: [4 * 1024 * 1024 + 1], origin: [0] };
+  const oversized: Chunk = { values: new Float64Array(2 * 1024 * 1024 + 1), shape: [2 * 1024 * 1024 + 1], origin: [0] };
   rasters[3]!.readChunk.mockResolvedValue(oversized);
   await reply(read(0, 'https://example.org/3'));
   await reply(read(0, 'https://example.org/3'));
   expect(rasters[3]!.readChunk).toHaveBeenCalledTimes(2);
-  expect(oversized.values.byteLength).toBeGreaterThan(32 * 1024 * 1024);
+  expect(oversized.values.byteLength).toBeGreaterThan(16 * 1024 * 1024);
 });
 
 it('retains validated Zarr metadata independently of the three active file sessions', async () => {

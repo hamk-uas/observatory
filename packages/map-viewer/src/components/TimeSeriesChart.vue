@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { CalendarCheck, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Map as MapIcon } from '@lucide/vue';
+import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
@@ -20,7 +20,7 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; notice?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -349,7 +349,7 @@ async function download() {
 
 <template>
   <section class="series-chart" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
-    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading">{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
+    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading" data-overlay-title>{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions">
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
           <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
@@ -383,6 +383,7 @@ async function download() {
       </div>
     </header>
     <div v-show="expanded" :id="contentId" class="chart-content">
+    <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
     <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
     <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
       <svg v-if="frame" class="plot-grid" aria-hidden="true"><path class="grid" fill="none" :d="frame.gridPath" /></svg>
@@ -455,6 +456,9 @@ button, .aggregation-control { display: grid; place-items: center; width: 2.25re
 button:disabled { opacity: 0.5; cursor: default; }
 .chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .chart-toggle svg { flex: none; }
+/* A host-supplied disclaimer (e.g. for values computed on the fly), always shown above the plot. */
+.chart-notice { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0.5rem 0.25rem 0.25rem; padding: 0.5rem 0.65rem; border-left: 3px solid var(--warning-border, currentColor); border-radius: 4px; background: var(--warning-bg, transparent); color: var(--text); font-size: 0.8125rem; font-weight: 600; line-height: 1.4; }
+.chart-notice-icon { flex: none; margin-top: 0.1rem; color: var(--warning, currentColor); }
 /* The chevron stays in the text flow (joined by U+2060) so a wrapped title keeps it after its last word. */
 header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 .chart-chevron { margin-left: 0.35rem; vertical-align: -0.2em; }

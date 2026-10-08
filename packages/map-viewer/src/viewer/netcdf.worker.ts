@@ -13,7 +13,7 @@ const pendingChunks = new Map<string, Promise<RasterChunk>>();
 const zarrInfos = new Map<string, NetCDFInfo>();
 const maximumRequests = 4;
 const maximumFiles = 3;
-const maximumBytes = 32 * 1024 * 1024;
+const maximumBytes = 16 * 1024 * 1024;
 let bytes = 0;
 async function openFile(href: string, configuration?: RasterOpenOptions): Promise<RasterFile> {
   if (configuration?.format === 'geotiff') return openCOGRaster(href, configuration.missing);

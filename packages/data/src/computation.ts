@@ -228,7 +228,7 @@ export class ComputationRuntime {
     #yielding?: Promise<void>;
 
     constructor(options: { maxCacheBytes?: number; maxCacheEntries?: number } = {}) {
-        this.#maxBytes = options.maxCacheBytes ?? 64 * 1024 * 1024;
+        this.#maxBytes = options.maxCacheBytes ?? 32 * 1024 * 1024;
         this.#maxEntries = options.maxCacheEntries ?? 4096;
         if (!Number.isSafeInteger(this.#maxBytes) || this.#maxBytes < 0 || !Number.isSafeInteger(this.#maxEntries) || this.#maxEntries < 0) throw new Error('Invalid computation cache limits');
     }

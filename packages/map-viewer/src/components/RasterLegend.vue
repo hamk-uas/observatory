@@ -5,9 +5,9 @@ import { BlurHalo } from '@observatory/blur-halo/vue';
 import { rasterColor, rasterColors, sequentialRasterColor, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
-const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDisplay; locale: string; layerColors?: readonly string[] }>(), { editable: true });
+const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDisplay; locale: string; layerColors?: readonly string[]; scaleChanged?: boolean }>(), { editable: true });
 const legend = ref<HTMLElement | null>(null);
-const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number] }>();
+const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number]; reset: [] }>();
 const sequential = computed(() => props.raster.minimum !== undefined);
 const minimum = computed(() => props.raster.minimum ?? -props.raster.maximum);
 const gradient = computed(() => `linear-gradient(to top, ${Array.from({ length: 17 }, (_, index) => `rgb(${(sequential.value ? sequentialRasterColor(index / 16) : rasterColor(index / 8 - 1)).join(' ')})`).join(', ')})`);
@@ -30,7 +30,7 @@ function change(event: Event, lower = false) {
 </script>
 <template>
   <div ref="legend" class="raster-legend map-control"><BlurHalo :source="legend" />
-    <div class="legend-caption map-control-hit"><span class="legend-variable"><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></div>
+    <div class="legend-caption map-control-hit"><span class="legend-variable" data-overlay-title><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" title="Reset color scale" aria-label="Reset color scale" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
     <div class="legend-scale"><div class="legend-bar map-control-hit" :style="{ background: gradient }" /><div class="legend-cap above map-control-hit" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(1) : rasterColors.clipAbove).join(' ')})` }" /><div class="legend-cap below map-control-hit" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(0) : rasterColors.clipBelow).join(' ')})` }" />
       <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? 'Maximum value' : 'Maximum absolute value'" :title="sequential ? 'Maximum value' : 'Maximum absolute value'" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" aria-label="Minimum value" title="Minimum value" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
     </div>
@@ -39,6 +39,11 @@ function change(event: Event, lower = false) {
 <style scoped>
 .raster-legend { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; width: max-content; max-width: min(100%, 19rem); align-self: flex-end; font-size: 0.75rem; }
 .legend-caption { flex: none; display: grid; gap: 0.2rem; text-align: right; overflow-wrap: anywhere; margin-bottom: 1rem; }
+/* The reset icon is the chart's reset-zoom magnifier with vertical arrows, matching the vertical scale. */
+.legend-unit-row { display: flex; align-items: center; justify-content: flex-end; gap: 0.35rem; }
+.legend-reset { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; margin: -0.35rem 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.legend-reset:hover:not(:disabled) { color: var(--control-active); }
+.legend-reset:disabled { opacity: 0.4; cursor: default; }
 .legend-layers { display: inline-flex; gap: 0.25rem; margin-right: 0.35rem; vertical-align: text-bottom; }
 .legend-scale { flex: 1 1 11rem; min-height: 4rem; position: relative; margin-bottom: 0.6rem; }
 .legend-bar { position: absolute; right: 0; height: 100%; width: 1rem; }
@@ -57,6 +62,7 @@ function change(event: Event, lower = false) {
 :global(.overlay-item:has(> .raster-legend)) { display: flex; flex-direction: column; min-height: 0; }
 :global(.overlay-left .raster-legend), :global(.overlay-align-start .raster-legend) { align-self: flex-start; }
 :global(.overlay-left .raster-legend .legend-caption), :global(.overlay-align-start .raster-legend .legend-caption) { text-align: left; }
+:global(.overlay-left .raster-legend .legend-unit-row), :global(.overlay-align-start .raster-legend .legend-unit-row) { flex-direction: row-reverse; justify-content: flex-end; }
 :global(.overlay-left .raster-legend .legend-bar), :global(.overlay-left .raster-legend .legend-cap), :global(.overlay-align-start .raster-legend .legend-bar), :global(.overlay-align-start .raster-legend .legend-cap) { left: 0; right: auto; }
 :global(.overlay-left .raster-legend .legend-scale span), :global(.overlay-align-start .raster-legend .legend-scale span) { left: 1.6rem; right: auto; }
 :global(.overlay-left .raster-legend .legend-maximum), :global(.overlay-align-start .raster-legend .legend-maximum) { text-align: left; }

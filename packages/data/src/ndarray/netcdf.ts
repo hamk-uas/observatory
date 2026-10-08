@@ -430,7 +430,7 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
                 cached = new Uint8Array(request.response);
             }
             blocks.delete(blockIndex); blocks.set(blockIndex, cached);
-            if (blocks.size > 64) blocks.delete(blocks.keys().next().value!);
+            if (blocks.size > 32) blocks.delete(blocks.keys().next().value!);
             recentIndex = blockIndex; recentBlock = cached;
             return cached;
         };

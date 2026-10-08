@@ -11,21 +11,21 @@ Status tracker for improving computational-graph ordering, caching, data loading
 
 ## Assumptions
 
-Users are policy makers and research or technical staff with modern devices, so memory budgets can be generous. Budgets are still explicit, because WebAssembly memory never shrinks after growth and mobile browsers terminate tabs instead of failing allocations.
+Users are policy makers and research or technical staff with modern devices, so memory budgets can be generous, though some users ran out of memory with the first budgets, which were then halved (2026-10-08). Budgets are still explicit, because WebAssembly memory never shrinks after growth and mobile browsers terminate tabs instead of failing allocations.
 
 | Budget (total across workers) | Desktop / laptop (default) | Modern phone / tablet |
 |---|---:|---:|
-| Decoded raster chunks | 512 MiB | 192 MiB |
-| HTTP range blocks | 256 MiB | 96 MiB |
-| Static grid products (masks, cell areas, weights) | 128 MiB | 48 MiB |
-| Reduction results (tiny, expensive) | 64 MiB | 32 MiB |
-| Computed display tiles | 256 MiB | 64 MiB |
-| Chart-worker graph results | 256 MiB | 64 MiB |
+| Decoded raster chunks | 256 MiB | 96 MiB |
+| HTTP range blocks | 128 MiB | 48 MiB |
+| Static grid products (masks, cell areas, weights) | 64 MiB | 24 MiB |
+| Reduction results (tiny, expensive) | 32 MiB | 16 MiB |
+| Computed display tiles | 128 MiB | 32 MiB |
+| Chart-worker graph results | 128 MiB | 32 MiB |
 | OpenLayers raster layers × tiles | 16 × 256 | 6 × 128 |
 | Concurrent chunk requests | 8 | 4 |
 | Prefetching (adjacent times, pan margins, other zones) | On | On, nearest neighbours only |
 
-Profile selection: `navigator.deviceMemory` where available (Chromium caps it at 8), coarse pointer and user-agent mobile hints, conservative mobile profile on iOS (no `deviceMemory`). A per-operation transient limit applies independently of cache budgets: a single chunk whose decoded and expanded working set exceeds 256 MiB (desktop) or 96 MiB (mobile) is read in windows or rejected with an explicit error rather than risking a tab crash. Caches trim to a floor when the page is hidden.
+Profile selection: `navigator.deviceMemory` where available (Chromium caps it at 8), coarse pointer and user-agent mobile hints, conservative mobile profile on iOS (no `deviceMemory`). A per-operation transient limit applies independently of cache budgets: a single chunk whose decoded and expanded working set exceeds 128 MiB (desktop) or 48 MiB (mobile) is read in windows or rejected with an explicit error rather than risking a tab crash. Caches trim to a floor when the page is hidden.
 
 ## Baseline measurements
 
@@ -180,6 +180,7 @@ Status legend: `[ ]` not started, `[~]` in progress, `[x]` done.
 | 2026-10-08 | 2e, 4d (overlay), 3a (deferred) | Jitted `weightedSumSpatial` used by `#fusedReduction`; `MapOverlayLayout` mutation path re-observes only changed element sets. | Tests: bit-identity of fused vs two-step sums (broadcast, multi-step, all-missing), float32 fallback and validation; overlay content mutations neither re-observe nor re-measure, new layout elements are observed. 186 data, 364 map-viewer, 236 web tests pass. Live hourly stream (10 s profiles): kernel time 2048 → 693 ms for ≈ 1.8k blocks, main thread idle 55 % → 71 %, overlay measurement no longer in the profile, ≈ 174–186 reads/s. National totals unchanged; new regions ≈ 110 ms with 12 kernels in 4–6 ms. |
 | 2026-10-08 | 4b, 0 (map scenarios) | `mapTimeSteps`/`mapTimeScrub` scenarios; stable availability times (`MapDataViewer`, `TimeRangeTimeline`); binary-searched pending map time; 512 px reprojection target grids (`RasterTileSource.getTileGridForProjection`); OpenLayers program cache (`patches/ol@10.10.0.patch`). | Tests: availability arrays keep identity across map steps; dots are not regrouped when only the selection or equal bounds change; 512 px target grids for EPSG:3067 (unbounded zoom) and other CRSs (OpenLayers' zoom limit), native grid for the source CRS. 186 data, 366 map-viewer, 236 web tests pass. Live (second dev server with its own dependency cache for the patch): shader compiles/links per 10 hourly steps 180/90 → 0; reprojection CPU per newly shown frame 205–521 → 76–85 ms; cached steps ≈ 81 ms without long tasks; patched and unpatched renders pixel-identical, 512 vs 256 px differ in 0.13 % of pixels (one-pixel cell-edge shifts within OpenLayers' tolerance). |
 | 2026-10-08 | 4a (complete periods), 4d (closed) | `loaded` spans in the `computed` series message; engine hides aggregated bins of computed sources until their period is covered; progressive coverage from each request span's start; `aggregationPeriodRange` and per-layer steps (`TimeSeriesChart` `aggregationStep` event → `MapDataViewer` → `useLayerViewer`); fused reductions in the shared tier keyed by `AbortSignal.any([request, graph])`. | Tests: incomplete monthly bins hidden until loaded spans cover them; aggregation extends requests to whole periods computing only the missing edges, with final spans reported; fused reductions abandoned by an aborted request are retried by the next request (fails without the fix). 369 map-viewer, 236 web tests pass. Live hourly Finland total with monthly aggregation: no bars from preview hours; all 2015 months shown after ≈ 8.4k reads, fill continuing at ≈ 180 reads/s after the restart (previously the restart failed with "signal is aborted without reason"). Region revisits at 4×: 150–210 ms, worst task 107–117 ms. |
+| 2026-10-08 | Memory limits halved | Users ran out of memory. Implemented limits: graph display LRU 256 → 128 MiB, page-wide grid products 128 → 64 MiB, reductions 64 → 32 MiB, raster-worker decoded chunks 32 → 16 MiB, NetCDF range blocks 64 → 32 × 256 KiB per file, chart-worker results 64 → 32 MiB, Zarr and Blue Marble byte caches 96/24 MiB → 48/12 MiB. Planned Phase 5 budgets above halved too. Per-operation input limits (CSV size, raster windows) unchanged. | Worker cache test scaled to the new limit. |
 
 ## Next steps
 
