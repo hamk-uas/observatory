@@ -385,3 +385,14 @@ One-time setup you need to do in GitHub:
 4. Push to `main` (or run the workflow manually from the **Actions** tab via **Run workflow**).
 
 After the workflow finishes, the site URL appears in the workflow run's **deploy** job and under **Settings → Pages**.
+
+## Deploying the demo to Azure Static Web Apps
+
+The [`Deploy demo to Azure Static Web Apps`](.github/workflows/deploy-azure.yml) workflow builds the web demo once on every push to `main` (with `VITE_DEPLOYMENT=azure`, which hides the debug catalog entry), runs the typechecks and tests, and uploads `apps/web/dist` to each Static Web App whose deployment token is set as a repository secret:
+
+| Secret | Target |
+|---|---|
+| `AZURE_STATIC_WEB_APPS_API_TOKEN` | Original Static Web App (to be retired) |
+| `AZURE_STATIC_WEB_APPS_API_TOKEN_POST_DEMO` | Secondary (post-demo) Static Web App |
+
+A deploy step is skipped while its secret is missing, so retiring a target only requires deleting its secret (and the Static Web App); the other deployment continues unaffected.

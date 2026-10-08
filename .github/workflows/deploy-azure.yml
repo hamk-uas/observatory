@@ -15,6 +15,11 @@ concurrency:
 jobs:
   build_and_deploy:
     runs-on: ubuntu-latest
+    env:
+      # Each Static Web App deploys only while its token secret exists, so deleting a secret retires that target
+      # without failing the workflow.
+      HAS_PRIMARY_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN != '' }}
+      HAS_POST_DEMO_TOKEN: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_POST_DEMO != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,10 +51,23 @@ jobs:
           pnpm typecheck
           pnpm test
 
+      # Original Static Web App (to be retired by deleting AZURE_STATIC_WEB_APPS_API_TOKEN).
       - name: Deploy to Azure Static Web Apps
+        if: env.HAS_PRIMARY_TOKEN == 'true'
         uses: Azure/static-web-apps-deploy@v1
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: upload
+          app_location: apps/web/dist
+          skip_app_build: true
+          skip_api_build: true
+
+      # Secondary (post-demo) Static Web App receiving the same build.
+      - name: Deploy to secondary Azure Static Web Apps (post-demo)
+        if: env.HAS_POST_DEMO_TOKEN == 'true'
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_POST_DEMO }}
           action: upload
           app_location: apps/web/dist
           skip_app_build: true
