@@ -634,6 +634,30 @@ it('selects raster years from annual columns without zooming, rejects unavailabl
   } finally { wrapper.unmount(); }
 });
 
+it('offers an information button only with an info slot, opening the host panel below the header and closing back to the button', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client } = fakeClient();
+  const series = [layer('first')];
+  const props = { client, variable: series[0]!.definition, series, bounds: [0, 10] as const, range: [0, 10] as const, infoLabel: 'Layer information' };
+  const plain = mount(TimeSeriesChart, { props });
+  try { await flushPromises(); expect(plain.find('.chart-info-button').exists()).toBe(false); } finally { plain.unmount(); }
+  const wrapper = mount(TimeSeriesChart, { props, slots: { info: '<template #info="{ close }"><section class="host-panel"><button class="host-close" @click="close">x</button></section></template>' }, attachTo: document.body });
+  try {
+    await flushPromises();
+    const button = wrapper.get('.chart-info-button');
+    expect(button.attributes('aria-label')).toBe('Layer information');
+    expect(button.attributes('aria-expanded')).toBe('false');
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    // Floats freely (teleported to the page), not inside the chart.
+    expect(wrapper.find('.host-panel').exists()).toBe(false);
+    expect(document.body.querySelector('.chart-info .host-panel')).not.toBeNull();
+    (document.body.querySelector('.host-close') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(document.body.querySelector('.host-panel')).toBeNull();
+    expect(document.activeElement).toBe(button.element);
+  } finally { wrapper.unmount(); }
+});
 it('shows a host disclaimer above the plot as a note', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client } = fakeClient();

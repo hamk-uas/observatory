@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { ArrowUpRight, Calculator, FolderTree, Pentagon, Plus, X } from '@lucide/vue';
+// Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
+import '../theme.css';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 import { validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';

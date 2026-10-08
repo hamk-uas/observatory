@@ -203,3 +203,17 @@ it('shows hidden source rights in read-only computed information without edit co
     expect(panel.find('.save-computation').exists()).toBe(false);
   } finally { wrapper.unmount(); }
 });
+
+it('lets an expanded Layers control shrink (its list scrolls) instead of growing the map, but not a collapsed one', async () => {
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true }, global });
+  try {
+    await flushPromises();
+    const item = () => wrapper.get('[data-overlay-id="layers"]');
+    expect(wrapper.get('.viewer-layers .selector-toggle').attributes('aria-expanded')).toBe('true');
+    expect(item().attributes('data-shrink')).toBeDefined();
+    expect((item().element as HTMLElement).style.minHeight).toBe('10rem');
+    await wrapper.get('.viewer-layers .selector-toggle').trigger('click');
+    expect(item().attributes('data-shrink')).toBeUndefined();
+    expect((item().element as HTMLElement).style.minHeight).toBe('');
+  } finally { wrapper.unmount(); }
+});

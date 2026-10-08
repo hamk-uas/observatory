@@ -60,6 +60,8 @@ function change(event: Event, lower = false) {
   .legend-scale { flex-basis: 8rem; }
 }
 :global(.overlay-item:has(> .raster-legend)) { display: flex; flex-direction: column; min-height: 0; }
+/* The scale stretches, so in a shared side column the legend shrinks to its minimum before other controls (lists) do. */
+:global(.overlay-group:has(> .overlay-item > .raster-legend)) { --overlay-group-shrink: 100000; }
 :global(.overlay-left .raster-legend), :global(.overlay-align-start .raster-legend) { align-self: flex-start; }
 :global(.overlay-left .raster-legend .legend-caption), :global(.overlay-align-start .raster-legend .legend-caption) { text-align: left; }
 :global(.overlay-left .raster-legend .legend-unit-row), :global(.overlay-align-start .raster-legend .legend-unit-row) { flex-direction: row-reverse; justify-content: flex-end; }

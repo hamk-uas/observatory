@@ -91,8 +91,9 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
   const layers = computed(() => restarting.value ? []
     : method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2' ? nationalCarbonBalanceLayers(chartTitle.value, region.value, method.value)
       : mainlandLayers(method.value === 'rf-mip-oco2' ? [finland, rfMipLayer] : regionsEnabled.value ? regionLayers : [finland]));
-  const viewer = useLayerViewer(() => restarting.value ? [] : method.value === 'jsbach-himmeli-co2' ? [carbonBalanceFeature]
-    : method.value === 'rf-mip-oco2' ? [rfMipFeature] : method.value === 'cif-flexpart-co2' ? [cifFlexpartFeature] : [], () => layers.value, resolveViewerHref,
+  const features = computed(() => restarting.value ? [] : method.value === 'jsbach-himmeli-co2' ? [carbonBalanceFeature]
+    : method.value === 'rf-mip-oco2' ? [rfMipFeature] : method.value === 'cif-flexpart-co2' ? [cifFlexpartFeature] : []);
+  const viewer = useLayerViewer(() => features.value, () => layers.value, resolveViewerHref,
     undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id),
     () => method.value === 'cif-flexpart-co2' ? { mass: monthlyCarbonIntegral } : {});
   const prebas = usePrebasSeries(prebasEnabled, region, chartTitle, viewer.series);
@@ -186,6 +187,6 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     await nextTick();
     restarting.value = false;
   }
-  return { ...viewer, charts, timeBounds, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, mapTimes, errors, warnings, loading, extent, retry,
+  return { ...viewer, layers, features, prebasFeature: prebas.feature, charts, timeBounds, mapRecords, region, selectedRegion, regionOptions, nationalOnly, chartTitle, selectRegion, years, mapTimes, errors, warnings, loading, extent, retry,
     prebasClimate: prebas.climate, prebasHarvest: prebas.harvest };
 }

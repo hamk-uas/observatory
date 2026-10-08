@@ -16,7 +16,11 @@ import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 import { useNationalCarbonBalance, type NationalMethod } from '../viewer/useNationalCarbonBalance';
-import { prebasClimates, prebasHarvests } from '../viewer/prebas';
+import { prebasClimates, prebasHarvests, prebasItemHref } from '../viewer/prebas';
+import LayerInfoPanel from '@observatory/map-viewer/components/LayerInfoPanel.vue';
+import { buildLayerDetails, layerInfoTitles } from '@observatory/map-viewer/viewer/layer-details';
+import type { LayerRow, ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { addLayerLabels, layerInfoLabels } from '../viewer/viewer-labels';
 import { chartAggregationLevels } from '../site-config';
 import { viewerTimeLabels } from '../viewer/time-labels';
 import MapOverlayLayout from '../viewer/MapOverlayLayout';
@@ -122,6 +126,16 @@ const warningsLabel = { en: 'Data and metadata warnings', fi: 'Datan ja metatiet
 const calculationText = (text: unknown, name: string) => typeof text === 'string' && (/^\w+\([\w\s,]*\)$/.test(text.trim()) || text.trim() === name.trim());
 // Every national method except the ready-made Random Forest series is aggregated in the browser.
 const computedNotice = computed(() => nationalDataMethod.value && nationalDataMethod.value !== 'rf-mip-oco2' ? messages.chart.computedNotice : undefined);
+// Chart information (ⓘ) lists the chart's computation and original sources, as in the generic Data Viewer. PREBAS series are
+// not graph layers, so they are described through their STAC Item.
+const infoLayers = computed<ViewerLayer[]>(() => [...balance.layers.value, ...charts.value.flatMap(chart => chart.layers)
+  .filter(layer => !balance.layers.value.some(value => value.id === layer.id)).map(layer => ({ id: layer.id, featureId: 'prebas', variable: 'NBE' }))]);
+const infoSources = computed<ViewerFeature[]>(() => [...balance.features.value,
+  ...(balance.prebasFeature.value ? [{ id: 'prebas', href: prebasItemHref, feature: balance.prebasFeature.value }] : [])]);
+const infoDetails = computed(() => buildLayerDetails(infoLayers.value, infoSources.value, balance.sessions.value, balance.geometries.value));
+const infoTitles = computed(() => layerInfoTitles(infoLayers.value, balance.geometries.value));
+const chartInfoRow = (chart: { id: string; layers: readonly { id: string }[] }): LayerRow => ({ id: chart.id, raster: false, geometry: false,
+  layers: chart.layers.flatMap(series => infoLayers.value.filter(layer => layer.id === series.id)) });
 const annualCharts = computed(() => charts.value.map(chart => ({ ...chart, layers: chart.layers.map(layer => ({
   ...layer,
   definition: calculationText(layer.definition.metadata?.description, layer.definition.name)
@@ -347,7 +361,9 @@ onBeforeUnmount(() => {
           :client="series" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :column-colors="columnColors"
           :map-time="showGrid ? mapTime : undefined" :raster-years="nationalDataMethod === 'jsbach-himmeli-co2' ? years : undefined" :loading="loading" :loading-label="loadingLabel"
           :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="aggregationLabels" :more="messages.browser.showMore" :less="messages.browser.showLess" :notice="computedNotice" :full-description="annualCharts.length === 1"
-          @select-year="selectYear" @select-time="selectChartTime" @minimum-span="chartMinimumSpan = $event" />
+          @select-year="selectYear" @select-time="selectChartTime" @minimum-span="chartMinimumSpan = $event" :info-label="layerInfoLabels[locale].open">
+          <template #info="{ close }"><LayerInfoPanel :editable="false" :row="chartInfoRow(chart)" :title="chartTitle" :layers="infoLayers" :inputs="infoTitles" :details="infoDetails" :labels="layerInfoLabels[locale]" :compute-labels="addLayerLabels[locale]" @close="close" /></template>
+        </TimeSeriesChart>
         <p v-if="!annualCharts.length && loading" role="status">{{ loadingLabel }}</p>
       </section>
     </template>

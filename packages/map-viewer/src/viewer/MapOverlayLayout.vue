@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
 import { GripVertical } from '@lucide/vue';
 import { HALO_ATTRIBUTE } from '@observatory/blur-halo';
-import { allowedOverlayRegions, centeredGroupSpacing, chartColumnExtension, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
+import { allowedOverlayRegions, centeredGroupSpacing, chartColumnExtension, columnExtension, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
 import '../components/map-controls.css';
 
 const props = defineProps<{ items: OverlayItem[]; resizable?: boolean; resizeLabel?: string; labels?: OverlayLabels }>();
@@ -49,6 +49,7 @@ const visibleGrip = ref<string>();
 let gripElement: HTMLElement | undefined;
 let gripAnchor: HTMLElement | undefined;
 let hideGripTimer: ReturnType<typeof setTimeout> | undefined;
+let hideGripPending = false;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
 let touchOrigin: { id: number; x: number; y: number; element: HTMLElement; item: OverlayItem } | undefined;
 let touchDragging = false;
@@ -121,7 +122,8 @@ function measure() {
   const explicitBelow = props.items.some(item => item.kind === 'chart' && placement(item).region === 'below');
   const reserved = rowHeight + 2 * gap + rootSize + (explicitBelow ? 48 : 0);
   const availableHeight = Math.min(mapHeight.value ?? Infinity, window.innerHeight - viewerTop.value) - reserved;
-  // Chart columns extend into the top and bottom rows where no control there is above or below them.
+  // Middle columns (charts and side controls) extend into the top and bottom rows where no control there is above or
+  // below them. Chart columns do so only while charts are over the map.
   const extensions = new Map<string, number>();
   const middle = board.value?.querySelector<HTMLElement>('.overlay-middle')?.getBoundingClientRect();
   const boardBox = board.value?.getBoundingClientRect();
@@ -129,13 +131,19 @@ function measure() {
   const controls = (region: string) => Array.from(board.value?.querySelectorAll<HTMLElement>(`.overlay-${region} .overlay-item`) ?? [])
     .map(item => item.getBoundingClientRect());
   const topControls = controls('top'), bottomControls = controls('bottom');
-  for (const column of columns.filter(column => column.classList.contains('overlay-charts') || column.classList.contains('overlay-charts-right'))) {
-    const [up, down] = chartOverlay.value && middle && boardBox && column.querySelector('.overlay-item')
-      ? chartColumnExtension(column.getBoundingClientRect(), middle,
-        { top: boardBox.top + (parseFloat(boardStyle!.paddingTop) || 0), bottom: boardBox.bottom - (parseFloat(boardStyle!.paddingBottom) || 0) }, topControls, bottomControls, gap)
-      : [0, 0];
-    column.style.setProperty('--chart-extend-top', `${up}px`);
-    column.style.setProperty('--chart-extend-bottom', `${down}px`);
+  const isChartColumn = (column: HTMLElement) => column.classList.contains('overlay-charts') || column.classList.contains('overlay-charts-right');
+  for (const column of columns) {
+    const board = boardBox && { top: boardBox.top + (parseFloat(boardStyle!.paddingTop) || 0), bottom: boardBox.bottom - (parseFloat(boardStyle!.paddingBottom) || 0) };
+    const groups = Array.from(column.children).filter((group): group is HTMLElement => !!group.querySelector(':scope > .overlay-item')).map(group => ({
+      extents: Array.from(group.querySelectorAll<HTMLElement>(':scope > .overlay-item')).map(item => item.getBoundingClientRect()),
+      height: group.getBoundingClientRect().height,
+      align: group.classList.contains('align-start') ? 'start' as const : group.classList.contains('align-end') ? 'end' as const : 'center' as const,
+    }));
+    const [up, down] = !middle || !board || !groups.length ? [0, 0]
+      : isChartColumn(column) ? (chartOverlay.value ? chartColumnExtension(column.getBoundingClientRect(), middle, board, topControls, bottomControls, gap) : [0, 0])
+      : columnExtension(groups, middle, board, topControls, bottomControls, gap);
+    column.style.setProperty('--region-extend-top', `${up}px`);
+    column.style.setProperty('--region-extend-bottom', `${down}px`);
     extensions.set(column.dataset.region!, up + down);
   }
   for (const chartRegion of ['charts', 'charts-right'] as const) {
@@ -176,21 +184,23 @@ function measure() {
   const baseline = Math.max(22 * rootSize, window.innerHeight - viewerTop.value - 32);
   const baselineMiddle = baseline - rowHeight - 2 * gap - rootSize - peek.value;
   // Shrinkable items count at their minimum height; a column that still cannot fit in the unextended map puts them side by side.
+  const groupMinimum = (group: Element, wide: boolean) => {
+    const items = Array.from(group.querySelectorAll(':scope > .overlay-item'));
+    if (!items.some(item => item.hasAttribute('data-shrink'))) return group.getBoundingClientRect().height;
+    const minimums = items.map(item => item.hasAttribute('data-shrink') ? parseFloat(getComputedStyle(item).minHeight) || 0 : item.getBoundingClientRect().height);
+    return wide ? Math.max(...minimums) : minimums.reduce((sum, height) => sum + height, 0) + (items.length - 1) * gap;
+  };
   const columnMinimum = (column: HTMLElement, wide: boolean) => {
     const groups = Array.from(column.children).filter(group => group.querySelector('.overlay-item'));
-    const heights = groups.map(group => {
-      const items = Array.from(group.querySelectorAll(':scope > .overlay-item'));
-      if (!items.some(item => item.hasAttribute('data-shrink'))) return group.getBoundingClientRect().height;
-      const minimums = items.map(item => item.hasAttribute('data-shrink') ? parseFloat(getComputedStyle(item).minHeight) || 0 : item.getBoundingClientRect().height);
-      return wide ? Math.max(...minimums) : minimums.reduce((sum, height) => sum + height, 0) + (items.length - 1) * gap;
-    });
-    return heights.reduce((sum, height) => sum + height, 0) + Math.max(0, groups.length - 1) * gap;
+    return groups.reduce((sum, group) => sum + groupMinimum(group, wide), 0) + Math.max(0, groups.length - 1) * gap;
   };
   for (const column of sideColumns) {
     const wide = !!column.querySelector('[data-shrink]') && columnMinimum(column, false) > baselineMiddle;
     if (wide) column.setAttribute('data-wide', ''); else column.removeAttribute('data-wide');
     // Blur halos overflow their controls, so a group scrolls only once its items are at their minimum and still do not fit.
     for (const group of Array.from(column.children).filter(child => child.querySelector(':scope > [data-shrink]'))) {
+      // A shrinking group stops at its items' minimums (e.g. a legend never shrinks below its readable minimum).
+      (group as HTMLElement).style.setProperty('--group-min', `${groupMinimum(group, wide)}px`);
       const heights = Array.from(group.children).filter(child => child.classList.contains('overlay-item')).map(item => item.getBoundingClientRect().height);
       const content = wide ? Math.max(0, ...heights) : heights.reduce((sum, height) => sum + height, 0) + Math.max(0, heights.length - 1) * gap;
       if (content > group.clientHeight + 1) group.setAttribute('data-scroll', ''); else group.removeAttribute('data-scroll');
@@ -207,7 +217,11 @@ function measure() {
   for (const panel of board.value?.querySelectorAll<HTMLElement>('.has-floating-content .map-floating-panel') ?? []) {
     const bounds = panel.getBoundingClientRect();
     const opensUp = panel.closest('.overlay-bottom, :is(.overlay-left, .overlay-right) > .align-end');
-    const available = opensUp ? bounds.bottom - panelTop : window.innerHeight - panelGap - bounds.top;
+    // A panel inside a scrolling lane (e.g. a chart's information panel) is clipped by it, so it ends at the lane's visible bottom.
+    let scroller = panel.parentElement;
+    while (scroller && scroller !== board.value && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const visibleBottom = scroller && scroller !== board.value ? Math.min(window.innerHeight, scroller.getBoundingClientRect().bottom) : window.innerHeight;
+    const available = opensUp ? bounds.bottom - panelTop : visibleBottom - panelGap - bounds.top;
     panel.style.setProperty('--map-floating-max-height', `${Math.max(0, Math.min(window.innerHeight - panelTop - panelGap, available))}px`);
     const previousShift = parseFloat(panel.style.getPropertyValue('--map-floating-shift')) || 0;
     const naturalLeft = bounds.left - previousShift;
@@ -270,9 +284,33 @@ function showGrip(item: OverlayItem, element: HTMLElement) {
     grip.setAttribute('popover', 'manual');
     grip.showPopover();
   }
+  document.addEventListener('pointermove', trackGripZone, { capture: true, passive: true });
+}
+/**
+ * An invisible keep-alive zone: the grip and the title (or the untitled item), joined and padded. It only reads the
+ * pointer position, so clicks and hovers still reach whatever is underneath, while the grip stays while the pointer
+ * moves around or between them.
+ */
+const gripZonePadding = 16;
+function inGripZone(x: number, y: number) {
+  if (!gripElement || !gripAnchor) return false;
+  const grip = gripElement.getBoundingClientRect();
+  // The whole title element (it can be wider than its text), or the untitled item.
+  const title = Array.from(gripAnchor.querySelectorAll<HTMLElement>('[data-overlay-title]')).find(element => element.getClientRects().length);
+  const target = (title ?? gripAnchor).getBoundingClientRect();
+  const left = Math.min(grip.left, target.left) - gripZonePadding, right = Math.max(grip.right, target.right) + gripZonePadding;
+  const top = Math.min(grip.top, target.top) - gripZonePadding, bottom = Math.max(grip.bottom, target.bottom) + gripZonePadding;
+  return x >= left && x <= right && y >= top && y <= bottom;
+}
+function trackGripZone(event: PointerEvent) {
+  if (event.pointerType !== 'mouse' || !gripElement || moving.value) return;
+  if (inGripZone(event.clientX, event.clientY)) keepGripVisible();
+  else if (!hideGripPending) deferHideGrip();
 }
 function hideGrip() {
   clearTimeout(hideGripTimer);
+  hideGripPending = false;
+  document.removeEventListener('pointermove', trackGripZone, true);
   if (gripElement?.hasAttribute('popover')) {
     gripElement.hidePopover?.();
     gripElement.removeAttribute('popover');
@@ -282,21 +320,27 @@ function hideGrip() {
   gripAnchor = undefined;
 }
 // The grip sits above the title, so a titled item (data-overlay-title) shows it while the title, not the whole item,
-// is hovered; items without a title show it for the whole item.
+// is hovered; items without a title show it for the whole item. Events from the grip itself (which bubble to its item)
+// are ignored, so moving over its icon does not hide it.
 function hoverItem(item: OverlayItem, event: PointerEvent) {
   if (event.pointerType !== 'mouse' || moving.value) return;
+  if ((event.target as Element).closest('.overlay-grip')) return;
   const element = event.currentTarget as HTMLElement;
   const onTitle = (event.target as Element).closest('[data-overlay-title]');
   if (onTitle ? element.contains(onTitle) : !titleBounds(element)) showGrip(item, element);
-  else if (visibleGrip.value === item.id) deferHideGrip();
+  else if (visibleGrip.value === item.id && !inGripZone(event.clientX, event.clientY)) deferHideGrip();
 }
-function deferHideGrip() {
+function deferHideGrip(event?: Event) {
+  const pointer = event as PointerEvent | undefined;
+  if (pointer && 'pointerType' in pointer && pointer.pointerType === 'mouse' && inGripZone(pointer.clientX, pointer.clientY)) return;
   clearTimeout(hideGripTimer);
+  hideGripPending = true;
   hideGripTimer = setTimeout(() => {
+    hideGripPending = false;
     if (!moving.value && document.activeElement !== gripElement) hideGrip();
   }, 180);
 }
-function keepGripVisible() { clearTimeout(hideGripTimer); }
+function keepGripVisible() { clearTimeout(hideGripTimer); hideGripPending = false; }
 function cancelHold() {
   clearTimeout(holdTimer);
   touchOrigin = undefined;
@@ -550,24 +594,29 @@ onBeforeUnmount(() => {
 .overlay-middle { display: flex; flex: 1 1 0; min-height: 8rem; min-width: 0; gap: var(--overlay-gap); }
 .overlay-middle > .overlay-region { position: relative; flex-direction: column; max-width: 28%; }
 .overlay-middle > .overlay-charts, .overlay-middle > .overlay-charts-right { flex: 0 1 42%; max-width: 40rem; }
-/* Negative margins stretch a chart column into free parts of the top and bottom rows (measured in measure()). */
-.overlay-middle > :is(.overlay-charts, .overlay-charts-right) { margin-block: calc(-1 * var(--chart-extend-top, 0px)) calc(-1 * var(--chart-extend-bottom, 0px)); }
+/* Negative margins stretch middle columns into free parts of the top and bottom rows (measured in measure()). */
+.overlay-middle > .overlay-region { margin-block: calc(-1 * var(--region-extend-top, 0px)) calc(-1 * var(--region-extend-bottom, 0px)); }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right):has(.overlay-chart-drop):not(:has(.overlay-item)) { display: flex; flex: 0 0 16%; }
 .overlay-middle .overlay-group { flex-direction: column; flex-wrap: nowrap; align-items: stretch; flex-shrink: 0; }
 .overlay-middle .align-center { margin-block: var(--center-leading, auto) var(--center-trailing, auto); }
 .overlay-middle .align-end { margin-top: auto; }
 .overlay-middle > .overlay-region:has(> .align-center > .overlay-item) > .align-end { margin-top: 0; }
-.overlay-middle > :is(.overlay-left, .overlay-right) > .overlay-group:has(> [data-shrink]) { flex-shrink: 1; min-height: 0; }
-.overlay-middle > :is(.overlay-left, .overlay-right) > .overlay-group[data-scroll] { overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; scrollbar-width: thin; pointer-events: auto; }
+/* Groups whose content stretches (e.g. a raster legend sets --overlay-group-shrink) give up space before fixed lists do. */
+.overlay-middle > :is(.overlay-left, .overlay-right) > .overlay-group:has(> [data-shrink]) { flex-shrink: var(--overlay-group-shrink, 1); min-height: var(--group-min, 0px); }
+.overlay-middle > :is(.overlay-left, .overlay-right) > .overlay-group[data-scroll] { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; pointer-events: auto; }
 .overlay-middle > :is(.overlay-left, .overlay-right)[data-wide] { max-width: 60%; }
 .overlay-middle > :is(.overlay-left, .overlay-right)[data-wide] > .overlay-group:has(> [data-shrink]) { flex-direction: row; align-items: flex-end; }
 .overlay-middle > .overlay-right[data-wide] > .overlay-group:has(> [data-shrink]) { flex-direction: row-reverse; }
 .overlay-middle > :is(.overlay-left, .overlay-right)[data-wide] > .overlay-group > [data-shrink] { flex: none; max-height: 100%; }
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) { min-height: 0; }
-.overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group { flex-shrink: 1; min-height: var(--chart-group-min, 0px); overflow-y: auto; overflow-x: hidden; pointer-events: auto; overscroll-behavior: contain; scrollbar-width: var(--chart-scrollbar, none); }
+.overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group { flex-shrink: 1; min-height: var(--chart-group-min, 0px); overflow-y: auto; overflow-x: hidden; pointer-events: auto; overscroll-behavior-x: contain; scrollbar-width: var(--chart-scrollbar, none); }
+/* Scrolling chains to the page (no overscroll containment): a lane that fits, or has reached its end, lets wheel and
+   two-finger scrolling over a chart scroll the page; the browser keeps one gesture on the lane while it can scroll. */
 .overlay-middle > :is(.overlay-charts, .overlay-charts-right) > .overlay-group > .overlay-item { flex: none; }
 .overlay-roi { position: relative; flex: 1 1 0; min-width: 20%; min-height: 1px; margin: 0.5rem; }
 .overlay-item { position: relative; flex: 0 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; pointer-events: auto; }
+/* An item's minHeight is how far it may shrink in a side column; rows do not limit height, so it must not enlarge items there. */
+:is(.overlay-top, .overlay-bottom) .overlay-item[data-shrink] { min-height: 0 !important; }
 /* Transparent map controls let the map receive touches in their voids; map-controls.css re-enables content boxes. */
 .overlay-item[data-kind="control"] { pointer-events: none; }
 .overlay-item.item-grow { flex: 1 1 20rem; }

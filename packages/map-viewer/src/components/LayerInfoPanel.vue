@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { X } from '@lucide/vue';
+// Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
+import '../theme.css';
 import { parseUnit } from '@observatory/data/units';
 import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
@@ -108,7 +110,11 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
 .layer-info-panel { --control-active: var(--accent); left: auto; right: 0; box-sizing: border-box; width: min(27rem, calc(100vw - 1rem)); max-height: min(36rem, var(--map-floating-max-height, calc(100svh - 1rem))); overflow: auto; padding: 0.75rem; color: var(--text); font-size: 0.8125rem; line-height: 1.4; background: color-mix(in srgb, var(--accent) 14%, var(--surface-glass)); cursor: auto; user-select: text; touch-action: auto; }
 :global(.overlay-left) .layer-info-panel { left: 0; right: auto; }
 .layer-info-panel:focus { outline: none; }
-header { display: flex; align-items: center; gap: 0.5rem; }
+header { display: flex; align-items: flex-start; gap: 0.5rem; }
+/* The same plain close X as other floating text boxes (thematic description, custom-view disclaimer), wherever the panel is placed. */
+.panel-close { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; margin: -0.375rem -0.375rem 0 0; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer; }
+.panel-close:hover { color: var(--text); }
+.panel-close:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
 h3 { font-size: 0.85rem; margin: 0.75rem 0 0.4rem; }
 p { margin: 0.4rem 0; }

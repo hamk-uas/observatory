@@ -13,9 +13,11 @@ import type { BuiltinLayerOption } from '../viewer/geometry';
 
 const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string;
   /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]] }>();
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
+// Hosts let an expanded Layers control shrink (its list then scrolls) instead of growing the map.
+watch(expanded, value => emit('expanded', value), { immediate: true });
 watch(() => props.layers.length === 0, empty => { if (empty) expanded.value = true; });
 const adding = ref(false);
 const addButton = ref<HTMLButtonElement>();
@@ -157,6 +159,10 @@ function remove(row: LayerRow) {
 </template>
 <style scoped>
 .viewer-layers { box-sizing: border-box; max-width: 100%; }
+/* A flex column chain down to the list, so a height-limited overlay item shrinks the scrolling list, not the heading. */
+.viewer-layers, .viewer-layers :deep(.selector-body), .viewer-layers :deep(.selector-content) { display: flex; flex-direction: column; min-height: 0; }
+.viewer-layers :deep(.selector-body), .viewer-layers :deep(.selector-content) { flex: 0 1 auto; }
+.viewer-layers :deep(.selector-heading) { flex: none; }
 .viewer-layers.is-expanded { width: max-content; min-width: 12rem; }
 .viewer-layers :deep(.selector-toggle) { flex: none; grid-template-columns: auto 20px; }
 .viewer-layers :deep(.selector-heading) { justify-content: space-between; }
@@ -164,7 +170,9 @@ function remove(row: LayerRow) {
 .add-layer { display: flex; align-items: center; gap: 0.4rem; flex: none; min-height: 2.25rem; padding: 0.35rem 0.5rem; border: 1px dashed color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .layer-computed { display: inline; vertical-align: -0.15em; color: var(--text-muted); }
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }
-ol { margin: 0; padding: 0; list-style: none; max-height: min(24rem, 50svh); overflow: auto; }
+ol { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0; list-style: none; max-height: min(24rem, 50svh); overflow: auto; }
+/* In a side column the overlay layout bounds the list (it shrinks with the item), so it may use all the room there. */
+.overlay-middle ol { max-height: none; }
 /* Rows drag immediately on touch: no page scroll, and (WebKit needs the prefixes) no long-press text selection or callout. */
 li { position: relative; isolation: isolate; display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.25rem; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .is-readonly li { cursor: auto; touch-action: auto; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }

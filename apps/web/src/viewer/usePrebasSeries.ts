@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue';
+import type { DataFeature } from '@observatory/data';
 import { readXlsxDocument } from '@observatory/data/xlsx';
 import { createFeatureSource } from '@observatory/map-viewer/viewer/feature-source';
 import type { SeriesClient } from '@observatory/map-viewer/viewer/series-client.ts';
@@ -11,6 +12,8 @@ export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, titl
   const harvest = ref<PrebasHarvest>('BaseHarv');
   const data = shallowRef<PrebasData>();
   const description = ref('');
+  // The STAC Item, for the chart's information panel (sources and rights).
+  const feature = shallowRef<DataFeature>();
   const error = ref('');
   const loading = ref(false);
   const warnings = ref<string[]>([]);
@@ -21,11 +24,12 @@ export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, titl
     loading.value = true; error.value = ''; warnings.value = [];
     const warn = (message: string) => { if (!controller.signal.aborted && !warnings.value.includes(message)) warnings.value.push(message); };
     try {
-      const feature = await createFeatureSource().loadViewerFeature(prebasItemHref, undefined, controller.signal);
-      feature.metadataRewrites.forEach(rewrite => warn(rewrite.message));
-      const asset = feature.dataAssets.find(asset => asset.key === 'data');
+      const item = await createFeatureSource().loadViewerFeature(prebasItemHref, undefined, controller.signal);
+      feature.value = item;
+      item.metadataRewrites.forEach(rewrite => warn(rewrite.message));
+      const asset = item.dataAssets.find(asset => asset.key === 'data');
       if (!asset) throw new Error('PREBAS NBE has no published data asset');
-      const areaAsset = feature.dataAssets.find(asset => asset.key === 'areas');
+      const areaAsset = item.dataAssets.find(asset => asset.key === 'areas');
       if (!areaAsset) throw new Error('PREBAS NBE has no forest-area asset in its STAC metadata');
       const [nbe, areas] = await Promise.all([
         readXlsxDocument(resolveViewerHref(asset.href, warn), { signal: controller.signal }),
@@ -33,7 +37,7 @@ export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, titl
       ]);
       controller.signal.throwIfAborted();
       const parsed = parsePrebas(nbe, areas);
-      description.value = String(feature.effectiveProperties.description ?? '');
+      description.value = String(item.effectiveProperties.description ?? '');
       data.value = parsed;
     } catch (cause) {
       if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : String(cause);
@@ -62,5 +66,5 @@ export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, titl
       ],
     }],
   }] : []);
-  return { climate, harvest, bounds, charts, error, loading, warnings };
+  return { climate, harvest, bounds, charts, error, loading, warnings, feature };
 }

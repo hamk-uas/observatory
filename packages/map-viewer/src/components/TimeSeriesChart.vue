@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Map as MapIcon } from '@lucide/vue';
+import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Info, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
@@ -20,7 +20,7 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; notice?: string; fullDescription?: boolean }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; notice?: string; fullDescription?: boolean; infoLabel?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -202,6 +202,32 @@ function resetZoom() {
 // Zooming in stops at two of the finest displayed sample intervals seen (1/1000 of the full range before data arrives),
 // so the range cannot collapse towards zero, from which zooming back out takes many gestures.
 // Hosts receive it (minimumSpan event) so other range controls, such as the Time control's handles, stop there too.
+// The ⓘ button opens the host's information panel (info slot) about the chart's layers. It floats freely above the page
+// (not clipped by the chart or its lane), anchored right-aligned below the button, or above it when there is more room.
+const infoOpen = ref(false);
+const infoButton = ref<HTMLButtonElement>();
+const infoPosition = shallowRef<{ up: boolean; style: Record<string, string> }>({ up: false, style: {} });
+let infoFrame = 0;
+function placeInfo() {
+  const button = infoButton.value?.getBoundingClientRect();
+  if (!button) return;
+  const margin = 8;
+  const panelWidth = Math.min(27 * 16, window.innerWidth - 2 * margin);
+  const below = window.innerHeight - button.bottom - margin, above = button.top - margin;
+  const up = below < 240 && above > below;
+  infoPosition.value = { up, style: {
+    left: `${Math.min(window.innerWidth - margin, Math.max(button.right, panelWidth + margin))}px`,
+    top: `${up ? button.top : button.bottom}px`,
+    '--map-floating-max-height': `${Math.max(160, (up ? above : below) - 4)}px`,
+  } };
+}
+function scheduleInfo() { if (!infoFrame) infoFrame = requestAnimationFrame(() => { infoFrame = 0; placeInfo(); }); }
+watch(infoOpen, open => {
+  if (open) { placeInfo(); window.addEventListener('scroll', scheduleInfo, true); window.addEventListener('resize', scheduleInfo); }
+  else { window.removeEventListener('scroll', scheduleInfo, true); window.removeEventListener('resize', scheduleInfo); }
+});
+onBeforeUnmount(() => { cancelAnimationFrame(infoFrame); window.removeEventListener('scroll', scheduleInfo, true); window.removeEventListener('resize', scheduleInfo); });
+function closeInfo() { infoOpen.value = false; infoButton.value?.focus(); }
 const finestSpacing = ref(Infinity);
 function noteSampleSpacing(value: ChartFrame) {
   if (value.samples >= 2) finestSpacing.value = Math.min(finestSpacing.value, (value.range[1] - value.range[0]) / value.samples);
@@ -419,6 +445,7 @@ async function download() {
             <option v-for="level in availableLevels" :key="level.step" :value="level.step">{{ aggregationMethodLabel(level) }}: {{ level.label }}</option>
           </select>
         </div>
+        <button v-if="$slots.info" ref="infoButton" type="button" class="chart-info-button" aria-haspopup="dialog" :aria-expanded="infoOpen" :title="infoLabel" :aria-label="infoLabel" @click="infoOpen = !infoOpen"><Info :size="18" aria-hidden="true" /></button>
         <button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom">
           <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="10" cy="10" r="7" />
@@ -428,6 +455,9 @@ async function download() {
         <button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples || renderPending" @click="download"><Download :size="18" /></button>
       </div>
     </header>
+    <Teleport to="body">
+      <div v-if="infoOpen" class="chart-info" :class="{ 'opens-up': infoPosition.up }" :style="infoPosition.style"><slot name="info" :close="closeInfo" /></div>
+    </Teleport>
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
     <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
@@ -485,7 +515,8 @@ async function download() {
 
 <style scoped>
 .series-chart { container-type: inline-size; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%); padding: 1rem 0.75rem; box-sizing: border-box; }
-header { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0 0.25rem; }
+header { position: relative; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0 0.25rem; }
+
 header > div:first-child { min-width: 0; }
 h2 { margin: 0; font-size: 1rem; color: var(--heading); overflow-wrap: anywhere; }
 header span { color: var(--text-muted); font-size: 0.75rem; }
@@ -502,6 +533,12 @@ button, .aggregation-control { display: grid; place-items: center; width: 2.25re
 button:disabled { opacity: 0.5; cursor: default; }
 .chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .chart-toggle svg { flex: none; }
+/* Free-floating information panel (teleported): a zero-size anchor at the ⓘ button's corner; the panel hangs from it. */
+.chart-info { position: fixed; z-index: 25; width: 0; height: 0; }
+.chart-info :deep(.map-floating-panel) { left: auto; right: 0; top: 0.25rem; bottom: auto; translate: none; }
+.chart-info.opens-up :deep(.map-floating-panel) { top: auto; bottom: 0.25rem; }
+/* Tinted and nearly opaque, so the chart or map behind it does not show through. */
+.chart-info :deep(.map-control-surface) { background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised)); }
 /* A host-supplied disclaimer (e.g. for values computed on the fly), always shown above the plot. */
 .chart-notice { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0.5rem 0.25rem 0.25rem; padding: 0.5rem 0.65rem; border-left: 3px solid var(--warning-border, currentColor); border-radius: 4px; background: var(--warning-bg, transparent); color: var(--text); font-size: 0.8125rem; font-weight: 600; line-height: 1.4; }
 .chart-notice-icon { flex: none; margin-top: 0.1rem; color: var(--warning, currentColor); }

@@ -47,11 +47,33 @@ export function centeredGroupSpacing(column: LayoutRect, centerHeight: number, s
  */
 export function chartColumnExtension(column: Pick<LayoutRect, 'left' | 'width'>, middle: Pick<LayoutRect, 'top' | 'height'>,
   board: { top: number; bottom: number }, topControls: readonly LayoutRect[], bottomControls: readonly LayoutRect[], gap: number): [number, number] {
-  const overlaps = (control: LayoutRect) => control.width > 0 && control.height > 0
-    && control.left < column.left + column.width && control.left + control.width > column.left;
-  const upper = Math.max(board.top, ...topControls.filter(overlaps).map(control => control.top + control.height + gap));
-  const lower = Math.min(board.bottom, ...bottomControls.filter(overlaps).map(control => control.top - gap));
-  return [Math.max(0, middle.top - upper), Math.max(0, lower - (middle.top + middle.height))];
+  return columnExtension([{ extents: [column], height: middle.height, align: 'center' }], middle, board, topControls, bottomControls, gap);
+}
+export interface ColumnGroup { extents: readonly Pick<LayoutRect, 'left' | 'width'>[]; height: number; align: 'start' | 'center' | 'end' }
+/**
+ * Like `chartColumnExtension` for a column of stacked groups (top to bottom). Only a top-aligned first group moves into
+ * the top row and a bottom-aligned last group into the bottom row, so those are checked by their own items' extents;
+ * the other groups must stay clear of the same rows given the outer group's height. Otherwise all items count.
+ */
+export function columnExtension(groups: readonly ColumnGroup[], middle: Pick<LayoutRect, 'top' | 'height'>,
+  board: { top: number; bottom: number }, topControls: readonly LayoutRect[], bottomControls: readonly LayoutRect[], gap: number): [number, number] {
+  const overlaps = (control: LayoutRect, extents: readonly Pick<LayoutRect, 'left' | 'width'>[]) => control.width > 0 && control.height > 0
+    && extents.some(extent => control.left < extent.left + extent.width && control.left + control.width > extent.left);
+  const upper = (extents: readonly Pick<LayoutRect, 'left' | 'width'>[]) => Math.max(board.top, ...topControls.filter(control => overlaps(control, extents)).map(control => control.top + control.height + gap));
+  const lower = (extents: readonly Pick<LayoutRect, 'left' | 'width'>[]) => Math.min(board.bottom, ...bottomControls.filter(control => overlaps(control, extents)).map(control => control.top - gap));
+  const bottom = middle.top + middle.height;
+  const all = groups.flatMap(group => group.extents);
+  const first = groups[0], last = groups.at(-1);
+  let up = middle.top - upper(all), down = lower(all) - bottom;
+  if (first && first.align === 'start') {
+    const rest = groups.slice(1).flatMap(group => group.extents);
+    up = Math.min(middle.top - upper(first.extents), rest.length ? middle.top - upper(rest) + first.height + gap : Infinity);
+  }
+  if (last && last.align === 'end') {
+    const rest = groups.slice(0, -1).flatMap(group => group.extents);
+    down = Math.min(lower(last.extents) - bottom, rest.length ? lower(rest) + last.height + gap - bottom : Infinity);
+  }
+  return [Math.max(0, up), Math.max(0, down)];
 }
 export interface OverlayNeighbor extends OverlayPlacement {
   id: string;

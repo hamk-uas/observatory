@@ -4,7 +4,7 @@ import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
 import MapSelector from '../../../packages/map-viewer/src/components/MapSelector.vue';
 import { observeAttributionLayout } from '../src/components/attribution-layout';
 import { observeHalo } from '../../../packages/blur-halo/src/halo';
-import { allowedOverlayRegions, centeredGroupSpacing, chartColumnExtension, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
+import { allowedOverlayRegions, centeredGroupSpacing, chartColumnExtension, columnExtension, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
 
 describe('overlay geometry', () => {
   it('centers side groups on the map rather than the remaining middle row', () => {
@@ -32,6 +32,22 @@ describe('overlay geometry', () => {
     expect(chartColumnExtension(column, middle, board, [{ ...theme, width: 592 }], [{ ...method, left: 1100 }, { left: 700, top: 720, width: 0, height: 0 }], 12)).toEqual([130, 140]);
     // An overlapping control above limits the extension; one reaching into the middle row prevents it.
     expect(chartColumnExtension(column, middle, board, [{ ...theme, width: 600 }], [{ ...method, top: 690 }], 12)).toEqual([28, 0]);
+  });
+  it('extends a side column by the outer groups that actually enter the top and bottom rows, keeping the other groups clear', () => {
+    // A wide Layers group on top and a narrow legend at the bottom; Time overlaps only the Layers' width, the attribution only the legend's.
+    const middle = { top: 124, height: 576 };
+    const board = { top: 69, bottom: 842 };
+    const layers = { extents: [{ left: 993, width: 384 }], height: 367, align: 'start' as const };
+    const legend = { extents: [{ left: 1167, width: 210 }], height: 200, align: 'end' as const };
+    const pen = { left: 1337, top: 69, width: 40, height: 40 };
+    const time = { left: 260, top: 712, width: 768, height: 130 };
+    const attribution = { left: 1341, top: 806, width: 36, height: 36 };
+    expect(columnExtension([layers, legend], middle, board, [pen], [time, attribution], 12)).toEqual([3, 94]);
+    // A short bottom group would let the Layers group itself reach into the bottom row, beside Time.
+    expect(columnExtension([layers, { ...legend, height: 40 }], middle, board, [pen], [time, attribution], 12)).toEqual([3, 52]);
+    // Without a bottom-aligned group, all items count (the column's width meets Time).
+    expect(columnExtension([layers, { ...legend, align: 'center' }], middle, board, [pen], [time, attribution], 12)).toEqual([3, 0]);
+    expect(chartColumnExtension({ left: 993, width: 384 }, middle, board, [pen], [time, attribution], 12)).toEqual([3, 0]);
   });
   it('inserts beside neighbors along row and column axes, including wrapped rows', () => {
     const neighbor: OverlayNeighbor = { id: 'method', region: 'bottom', alignment: 'center', bounds: { left: 100, top: 200, width: 80, height: 40 } };
@@ -951,14 +967,16 @@ it('shows the grip of a titled control only while its title is hovered, and of a
     { id: 'plain', label: 'Plain', region: 'bottom', alignment: 'center' },
   ] }, slots: { titled: '<section><span class="title" data-overlay-title>Title</span><div class="body">Body</div></section>', plain: '<div class="plain">Plain</div>' } });
   const grip = (id: string) => wrapper.get(`[data-overlay-id="${id}"] .overlay-grip`);
+  // Far from the (jsdom-zero) boxes, so the pointer is outside the grip's keep-alive zone unless a test moves it in.
   const over = (selector: string) => {
-    const event = new MouseEvent('pointerover', { bubbles: true });
+    const event = new MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 500 });
     Object.defineProperty(event, 'pointerType', { value: 'mouse' });
     wrapper.get(selector).element.dispatchEvent(event);
   };
   try {
     await flushPromises();
     (wrapper.get('.title').element as HTMLElement).getClientRects = () => [new DOMRect(10, 20, 60, 16)] as unknown as DOMRectList;
+    (wrapper.get('.title').element as HTMLElement).getBoundingClientRect = () => new DOMRect(10, 20, 60, 16);
     over('.body');
     await flushPromises();
     expect(grip('titled').attributes('data-visible')).toBe('false');
@@ -968,6 +986,27 @@ it('shows the grip of a titled control only while its title is hovered, and of a
     // Positioned just above the end of the title text.
     expect((grip('titled').element as HTMLElement).style.left).toBe('52px');
     over('.body');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await flushPromises();
+    expect(grip('titled').attributes('data-visible')).toBe('false');
+    // Moving over the grip's own icon (its events bubble to the item) keeps it; so does the padded zone around it.
+    over('.title');
+    await flushPromises();
+    const icon = grip('titled').element.querySelector('svg')!;
+    const iconOver = new MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 500 });
+    Object.defineProperty(iconOver, 'pointerType', { value: 'mouse' });
+    icon.dispatchEvent(iconOver);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(grip('titled').attributes('data-visible')).toBe('true');
+    const move = (x: number, y: number) => {
+      const event = new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y });
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+      document.dispatchEvent(event);
+    };
+    move(80, 10);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(grip('titled').attributes('data-visible')).toBe('true');
+    move(400, 300);
     await new Promise(resolve => setTimeout(resolve, 200));
     await flushPromises();
     expect(grip('titled').attributes('data-visible')).toBe('false');
