@@ -24,6 +24,35 @@ it('ignores altitude in polygon and collection selection keys too', () => {
   expect(mapGeometryKey(makeGeometry(567))).toBe(mapGeometryKey(makeGeometry(577)));
 });
 
+it('reuses parsed record footprints and keys, distinguishing structure and invalidating on mutation', () => {
+  const feature = { type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: [
+    [[[24, 60], [25, 60], [25, 61], [24, 60]]], [[[26, 62], [27, 62], [27, 63], [26, 62]]],
+  ] } };
+  const first = spatialGeometries(feature);
+  expect(spatialGeometries(feature)).toBe(first);
+  const edited = structuredClone(feature);
+  const original = spatialGeometries(edited);
+  edited.geometry = { ...edited.geometry, coordinates: [[[[24, 60], [25.5, 60], [25, 61], [24, 60]]]] };
+  expect(spatialGeometries(edited)).not.toBe(original);
+  expect(mapGeometryKey(spatialGeometries(edited)[0]!)).not.toBe(mapGeometryKey(original[0]!));
+  const replaced = spatialGeometries(edited);
+  edited.geometry.coordinates = [[[[24, 60], [26, 60], [25, 61], [24, 60]]]];
+  expect(spatialGeometries(edited)).not.toBe(replaced);
+  const copy = spatialGeometries(structuredClone(feature))[0]!;
+  expect(copy).not.toBe(first[0]);
+  expect(mapGeometryKey(copy)).toBe(mapGeometryKey(first[0]!));
+  const regrouped = spatialGeometries({ geometry: { type: 'MultiPolygon', coordinates: [
+    [[[24, 60], [25, 60], [25, 61], [24, 60]], [[26, 62], [27, 62], [27, 63], [26, 62]]],
+  ] } })[0]!;
+  expect(mapGeometryKey(regrouped)).not.toBe(mapGeometryKey(first[0]!));
+  expect(mapGeometryKey(spatialGeometries({ geometry: { type: 'Point', coordinates: [-0, 0] } })[0]!))
+    .toBe(mapGeometryKey(spatialGeometries({ geometry: { type: 'Point', coordinates: [0, 0] } })[0]!));
+  const moved = copy.clone();
+  const before = mapGeometryKey(moved);
+  moved.translate(1, 0);
+  expect(mapGeometryKey(moved)).not.toBe(before);
+});
+
 it('keeps Finnish locations at the same Finland-wide frame', () => {
   for (const geometry of [{ type: 'Point', coordinates: [25, 61] }, { type: 'MultiPoint', coordinates: [[20, 60], [30, 69]] }]) {
     const shapes = spatialGeometries({ geometry });

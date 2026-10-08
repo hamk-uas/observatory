@@ -5,21 +5,45 @@ import { createSeriesClient } from './series-client';
 import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { SpatialComputation } from './spatial-computation';
 import { layerDependsOn } from './layer-info';
-import { clampRange, type TimeRange } from '../time-range';
+import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
 import type { MarkdownSource } from '../markdown';
 import type { TemporalSeries } from '@observatory/data/computation';
+import { floorSampleIndex, sampleTime } from '@observatory/data/temporal';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 export type ComputedSeriesTransform = (range: TimeRange, read: (range: TimeRange) => AsyncIterable<TemporalSeries>) => AsyncIterable<TemporalSeries>;
 const annualMolarFluxMaximum = 15;
 const hourlyCarbonFluxMaximum = 0.25;
+/** Computed series with more native samples than `threshold` in view first load `points` spread-out samples, `concurrency` at a time. */
+export const computedSeriesPreview = { threshold: 2048, points: 64, concurrency: 8 };
+
+/** Time span represented by an emitted series part: its cell bounds, or its first to last sample. */
+function seriesSupport(part: TemporalSeries): TimeRange {
+  const { values, bounds } = part.axis;
+  if (!values.length) return [0, 0];
+  if (bounds) {
+    let start = Infinity, end = -Infinity;
+    for (let index = 0; index < bounds.start.length; index++) { start = Math.min(start, bounds.start[index]!); end = Math.max(end, bounds.end[index]!); }
+    return [start, end];
+  }
+  return [values[0]!, values.at(-1)! + 1];
+}
+
+/** Extends a range to whole UTC aggregation periods (the chart's calendar bins for computed series), so edge bins can complete. */
+export function aggregationPeriodRange(range: TimeRange, step: string | undefined): TimeRange {
+  if (!step || !(range[1] > range[0])) return range;
+  const sampling = { origin: 0, step, timezoneOffsetMinutes: 0 };
+  return [sampleTime(sampling, floorSampleIndex(sampling, range[0])), sampleTime(sampling, floorSampleIndex(sampling, range[1] - 1) + 1)];
+}
 
 export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: HrefResolver, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => [],
-  seriesTransforms: () => Readonly<Record<string, ComputedSeriesTransform | undefined>> = () => ({})) {
+  seriesTransforms: () => Readonly<Record<string, ComputedSeriesTransform | undefined>> = () => ({}),
+  /** Chart aggregation step per computed layer id; requests then extend to whole aggregation periods. */
+  aggregationSteps: () => Readonly<Record<string, string | undefined>> = () => ({})) {
   const series = createSeriesClient();
   const visibleLayers = computed(() => layers().filter(layer => !hidden().includes(layer.id)));
   const dataLayers = computed(() => layers().filter(isDataLayer));
@@ -268,37 +292,97 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       return state && !['idle', 'preparing'].includes(state.status) ? [`Computation input ${layer.id} is not an available raster.`] : [];
     });
   });
-  watch([computation, timeRange, reductions, seriesTransforms], ([runtime, range, selected, transforms], _previous, onCleanup) => {
-    const controller = new AbortController();
+  // Graph, layer or transform changes restart reductions. Range-only changes keep computed samples
+  // and, after the range settles, compute only spans that are not yet covered.
+  watch([computation, reductions, seriesTransforms], ([runtime, selected, transforms], _previous, onCleanup) => {
     const ids = selected.map(layer => `compute:${layer.id}`);
-    onCleanup(() => { controller.abort(); ids.forEach(id => series.close(id)); });
+    let controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopRange: (() => void) | undefined;
+    onCleanup(() => { stopRange?.(); clearTimeout(timer); controller.abort(); ids.forEach(id => series.close(id)); });
     computationLoading.value = [];
-    if (!runtime || range[1] <= 1) return;
-    for (const layer of selected) {
-      if (!runtime.dependenciesReady(layer.id)) continue;
-      const id = `compute:${layer.id}`, name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
-      computationLoading.value.push(id);
+    if (!runtime) return;
+    const active = selected.filter(layer => runtime.dependenciesReady(layer.id)).map(layer => ({ layer, id: `compute:${layer.id}`,
+      name: layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`, coverage: [] as TimeRange[] }));
+    for (const { layer, id, name } of active) {
       delete computationErrors.value[layer.id];
-      series.computed(id, name, undefined, true, true);
-      void (async () => {
-        try {
-          const read = (range: TimeRange) => runtime.series(layer.id, range, controller.signal);
-          for await (const result of transforms[layer.id]?.(range, read) ?? read(range)) {
-            if (controller.signal.aborted) return;
-            computedMetadata.value = { ...computedMetadata.value, [layer.id]: result.attrs };
-            series.computed(id, name, result, true);
-          }
-          if (!controller.signal.aborted) series.computed(id, name, undefined, false);
-        } catch (error) {
-          if (!controller.signal.aborted) {
-            computationErrors.value[layer.id] = `${name}: ${error instanceof Error ? error.message : String(error)}`;
-            series.computed(id, name, undefined, false, true);
-          }
-        } finally {
-          if (!controller.signal.aborted) computationLoading.value = computationLoading.value.filter(source => source !== id);
-        }
-      })();
+      series.computed(id, name, undefined, true, true, []);
     }
+    const settle = (id: string) => { computationLoading.value = computationLoading.value.filter(source => source !== id); };
+    const requested = (entry: typeof active[number], range: TimeRange) => aggregationPeriodRange(range, aggregationSteps()[entry.layer.id]);
+    const start = (visible: TimeRange) => {
+      controller.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      for (const entry of active) {
+        const { layer, id, name } = entry;
+        const range = requested(entry, visible);
+        const gaps = uncoveredRanges(range, entry.coverage);
+        if (!gaps.length) { settle(id); series.computed(id, name, undefined, false, undefined, entry.coverage); continue; }
+        if (!computationLoading.value.includes(id)) computationLoading.value = [...computationLoading.value, id];
+        series.computed(id, name, undefined, true, undefined, entry.coverage);
+        void (async () => {
+          try {
+            let metadata = '';
+            const read = (span: TimeRange) => runtime.series(layer.id, span, signal);
+            const fill = async (span: TimeRange) => {
+              let reached = span[0];
+              for await (const result of transforms[layer.id]?.(span, read) ?? read(span)) {
+                if (signal.aborted) return;
+                // Parts usually share attributes; republishing them per part would re-render the viewer for every chunk.
+                const attrs = JSON.stringify(result.attrs);
+                if (attrs !== metadata) { metadata = attrs; computedMetadata.value = { ...computedMetadata.value, [layer.id]: result.attrs }; }
+                // Parts arrive in time order, so everything from the span start to this part is final, including
+                // the empty time between point samples; aggregated bins are shown once their period is covered.
+                const support = seriesSupport(result);
+                reached = Math.max(reached, Math.min(support[1], span[1]));
+                entry.coverage = addCoverage(addCoverage(entry.coverage, support), [span[0], reached]);
+                series.computed(id, name, result, true, undefined, entry.coverage);
+              }
+              if (!signal.aborted) entry.coverage = addCoverage(entry.coverage, span);
+            };
+            // Long native series first get exact samples spread over the visible range, so their overall shape
+            // appears within seconds; the remaining gaps are then filled in time order.
+            const estimate = runtime.estimateSamples(layer.id, range) ?? 0;
+            if (estimate > computedSeriesPreview.threshold) {
+              // About two average sample spacings, so instantaneous samples without cell bounds are still hit.
+              const width = Math.max(1, Math.ceil(2 * (range[1] - range[0]) / estimate));
+              const instants = spreadInstants([range[0], Math.max(range[0] + 1, range[1] - width)], computedSeriesPreview.points);
+              let next = 0;
+              await Promise.all(Array.from({ length: computedSeriesPreview.concurrency }, async () => {
+                while (next < instants.length && !signal.aborted) {
+                  const instant = instants[next++]!;
+                  if (uncoveredRanges([instant, instant + width], entry.coverage).length) await fill([instant, instant + width]);
+                }
+              }));
+            }
+            for (const gap of uncoveredRanges(range, entry.coverage)) {
+              if (signal.aborted) return;
+              await fill(gap);
+            }
+            if (signal.aborted) return;
+            series.computed(id, name, undefined, false, undefined, entry.coverage);
+            settle(id);
+          } catch (error) {
+            if (signal.aborted) return;
+            entry.coverage = [];
+            computationErrors.value[layer.id] = `${name}: ${error instanceof Error ? error.message : String(error)}`;
+            series.computed(id, name, undefined, false, true, []);
+            settle(id);
+          }
+        })();
+      }
+    };
+    let started = false;
+    if (timeRange.value[1] > 1) { started = true; start(timeRange.value); }
+    // Range or aggregation changes compute only what their (period-extended) ranges still lack.
+    stopRange = watch([timeRange, () => active.map(entry => aggregationSteps()[entry.layer.id] ?? '').join('\n')], ([range]) => {
+      clearTimeout(timer);
+      if (range[1] <= 1 || active.every(entry => !uncoveredRanges(requested(entry, range), entry.coverage).length)) return;
+      if (!started) { started = true; start(range); return; }
+      // Pointer and wheel gestures emit many ranges; compute once the range has settled.
+      timer = setTimeout(() => start(timeRange.value), 150);
+    });
   }, { immediate: true });
   const globalFeatures = computed(() => features().filter(entry => {
     const feature = sessions.value.find(session => session.href === entry.href)?.state.feature;

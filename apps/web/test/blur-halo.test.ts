@@ -83,3 +83,33 @@ it('only moves the layers when the shapes move unchanged, and rebuilds the masks
     expect(layers.blur!.group.firstElementChild!.getAttribute('width')).toBe('12');
   } finally { offsetParent.mockRestore(); vi.restoreAllMocks(); }
 });
+
+it('measures every halo refreshed in one task before any of them writes, so layout is not forced per halo', async () => {
+  stubObservers();
+  document.body.innerHTML = '<div id="surface"><div id="first"><span style="display: block">A</span></div><div id="second"><span style="display: block">B</span></div></div>';
+  const surface = document.getElementById('surface')!;
+  const log: string[] = [];
+  const box = (element: Element) => {
+    const width = 8 * (element.textContent?.length ?? 1);
+    return { left: 10, top: 20, width, height: 8, x: 10, y: 20, right: 10 + width, bottom: 28, toJSON() {} } as DOMRect;
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { log.push('read'); return box(this); });
+  vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) { log.push('read'); return [box(this)] as unknown as DOMRectList; });
+  vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockReturnValue(surface);
+  const halos = ['first', 'second'].map(id => mountBlurHalo(document.getElementById(id), { host: surface }));
+  try {
+    await flushPromises();
+    const setAttribute = Element.prototype.setAttribute;
+    const writes = vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (this: Element, name: string, value: string) {
+      if (name === 'width') log.push('write');
+      return setAttribute.call(this, name, value);
+    });
+    log.length = 0;
+    document.getElementById('first')!.querySelector('span')!.textContent = 'AA';
+    document.getElementById('second')!.querySelector('span')!.textContent = 'BB';
+    halos.forEach(halo => halo.refresh());
+    await flushPromises();
+    expect(writes).toHaveBeenCalled();
+    expect(log.lastIndexOf('read')).toBeLessThan(log.indexOf('write'));
+  } finally { halos.forEach(halo => halo.destroy()); vi.restoreAllMocks(); }
+});

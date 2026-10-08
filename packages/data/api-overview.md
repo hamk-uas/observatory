@@ -92,7 +92,8 @@ Different epochs may occupy the same cells; gaps remain missing, not zero.
 
 `rasterWindowParts(plan, instant, { origin, shape })` routes a half-open global
 window to intersecting Item-local windows. `readRasterMosaicWindow` uses an injected
-native chunk reader and returns a row-major `Float64Array`; it handles seams and
+native chunk reader (returning `Float32Array` or `Float64Array` chunk values) and
+returns a row-major `Float64Array`; it handles seams and
 partial edge chunks, preserves `NaN`, validates chunk shapes, and checks cancellation
 between chunk reads. Output is limited to 32 MiB per request; larger computations
 must request smaller windows. No overview resampling or full-raster allocation is
@@ -398,11 +399,21 @@ to finest. A lazy `openZarr` session returning labelled jax arrays, like `openNe
 `variables` exposes names, dimensions, shapes, attributes and native `chunks`; `coords` contains
 coordinate vectors. `readChunk(name, chunkIndices, signal?)` reads an aligned hyperslab, returns
 `{ origin, data }`, maps CF fill values to NaN, and applies packing. `data` is a labelled jax-backed
-array owned by the caller: dispose it after use. Partial edge chunks retain their actual shape.
+array owned by the caller: dispose it after use. `readChunkValues(name, chunkIndices, signal?)`
+reads the same hyperslab as `{ origin, shape, values }` with a caller-owned typed array,
+without copying through the jax-js backend; use it when the values are rendered, transferred or
+passed to another worker rather than computed on directly. Unpacked float32 and 8/16-bit integer
+variables (without `scale_factor`/`add_offset`) are returned as `Float32Array`, which represents
+them exactly and halves memory and transfer size; packed and other variables are returned as
+`Float64Array`, with scaling computed in float64. `readChunk` keeps float64 backend arrays.
+`cfValueType(raw, attrs)` and `decodeCFValues(raw, attrs, owned?)` expose the same rule for other
+readers (Zarr and COG tiles in the map viewer use it). Partial edge chunks retain their actual shape.
 Native HDF5 chunk dimensions are preserved; contiguous files use one time cell and up to 256
 cells on other axes. Ambiguous dimension identities are rejected by the lazy reader.
 
 With `rangeRequests: true`, URL access runs in a browser worker using a bounded HTTP byte cache.
+The virtual file's reads copy whole cached block segments into the HDF5 library's memory instead
+of Emscripten's default per-byte callback.
 It cancels an initial GET after reading Content-Length, then requires exact HTTP 206 block reads.
 There is no silent whole-file fallback. Disposing closes the HDF5 handle and unlinks its file;
 the viewer terminates the worker to cancel synchronous range reads. Without this option, a URL

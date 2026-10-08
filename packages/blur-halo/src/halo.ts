@@ -174,16 +174,16 @@ export function clearHalo(layers: HaloLayers) {
 
 const rendered = new WeakMap<HaloLayers, { key: string; left: string; top: string }>();
 
-/** Positions the halo layers over the shapes inside `source` and rebuilds their masks when the shapes changed. */
-export function renderHalo(source: Element, layers: HaloLayers, bleed: number): boolean {
+/**
+ * Reads everything one halo update needs and returns the writes as `commit`, so several halos can measure
+ * before any of them writes (avoiding a forced layout per halo). `null` when the layers have no offset parent.
+ */
+function prepareHalo(source: Element, layers: HaloLayers, bleed: number): { commit?: () => void } | null {
   // Positioned relative to the offsetParent, so layers are never display:none.
   const surface = layers.layers[0]?.element.offsetParent?.getBoundingClientRect();
-  if (!surface) return false;
+  if (!surface) return null;
   const measured = measureHalo(source, bleed);
-  if (!measured) {
-    clearHalo(layers);
-    return true;
-  }
+  if (!measured) return { commit: () => clearHalo(layers) };
   const { box, fragments } = measured;
   const width = box.right - box.left;
   const height = box.bottom - box.top;
@@ -193,19 +193,39 @@ export function renderHalo(source: Element, layers: HaloLayers, bleed: number): 
   const previous = rendered.get(layers);
   // Moving unchanged shapes, such as a dragged marker, only moves the layers.
   if (previous?.key === key) {
-    if (previous.left === left && previous.top === top) return true;
-    for (const layer of layers.layers) Object.assign(layer.element.style, { left, top });
+    if (previous.left === left && previous.top === top) return {};
+    return { commit: () => {
+      for (const layer of layers.layers) Object.assign(layer.element.style, { left, top });
+      rendered.set(layers, { key, left, top });
+    } };
+  }
+  return { commit: () => {
+    for (const layer of layers.layers) {
+      Object.assign(layer.element.style, { mask: `url(#${layer.maskId})`, left, top, width: `${width}px`, height: `${height}px` });
+      layer.filter.setAttribute('width', String(width));
+      layer.filter.setAttribute('height', String(height));
+      renderHaloMask(fragments, box, layer.group, layer.maskId);
+    }
     rendered.set(layers, { key, left, top });
-    return true;
-  }
-  for (const layer of layers.layers) {
-    Object.assign(layer.element.style, { mask: `url(#${layer.maskId})`, left, top, width: `${width}px`, height: `${height}px` });
-    layer.filter.setAttribute('width', String(width));
-    layer.filter.setAttribute('height', String(height));
-    renderHaloMask(fragments, box, layer.group, layer.maskId);
-  }
-  rendered.set(layers, { key, left, top });
-  return true;
+  } };
+}
+
+/** Positions the halo layers over the shapes inside `source` and rebuilds their masks when the shapes changed. */
+export function renderHalo(source: Element, layers: HaloLayers, bleed: number): boolean {
+  const prepared = prepareHalo(source, layers, bleed);
+  prepared?.commit?.();
+  return !!prepared;
+}
+
+// Halo refreshes queued in the same task are measured together, then written together.
+const queuedHalos = new Set<() => (() => void) | undefined>();
+function scheduleHalo(prepare: () => (() => void) | undefined) {
+  if (!queuedHalos.size) queueMicrotask(() => {
+    const prepares = [...queuedHalos];
+    queuedHalos.clear();
+    for (const commit of prepares.map(next => next())) commit?.();
+  });
+  queuedHalos.add(prepare);
 }
 
 /** Wrappers holding only a nested halo move it without changing this halo's shapes. */
@@ -306,16 +326,11 @@ export function mountBlurHalo(source: Element | null, options: MountBlurHaloOpti
 
   let current: Element | null = null;
   let disconnect: (() => void) | undefined;
-  let refreshPending = false;
   let destroyed = false;
 
+  const prepare = () => current && !destroyed ? prepareHalo(current, layers, resolved.bleed)?.commit : undefined;
   const refresh = () => {
-    if (refreshPending || destroyed) return;
-    refreshPending = true;
-    queueMicrotask(() => {
-      refreshPending = false;
-      if (current && !destroyed) renderHalo(current, layers, resolved.bleed);
-    });
+    if (!destroyed) scheduleHalo(prepare);
   };
 
   const setSource = (next: Element | null) => {

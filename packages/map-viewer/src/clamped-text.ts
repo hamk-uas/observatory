@@ -27,7 +27,8 @@ export function useClampedText(text: Ref<string | undefined>, lines = 3) {
       if (!alreadyClamped) node.classList.remove(clampClass);
       clamps.value = hidden > (toggle.value?.offsetHeight || 2 * (clampedHeight / lines)) + 1;
     };
-    measure();
+    // A new observer reports the element's size after the next layout, so measuring then avoids forcing a
+    // synchronous layout during Vue's update (for example on every region switch).
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     onCleanup(() => observer.disconnect());

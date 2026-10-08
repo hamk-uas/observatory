@@ -96,6 +96,38 @@ describe('overlay geometry', () => {
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it('re-observes layout elements after content mutations only when the observed set changes', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const observed: Element[] = [];
+  vi.stubGlobal('ResizeObserver', class {
+    observe(element: Element) { observed.push(element); }
+    disconnect() {}
+  });
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  const wrapper = mount(MapOverlayLayout, { props: { items: [{ id: 'chart', label: 'Chart', kind: 'chart', region: 'charts-right', alignment: 'center' }] },
+    slots: { chart: '<div class="chart-content"><span>12 samples</span></div>' } });
+  try {
+    await flushPromises();
+    const initial = observed.length;
+    const scheduled = frames.length;
+    expect(initial).toBeGreaterThan(0);
+    // A streaming chart replaces its own content: no re-observation and no extra measurement.
+    const content = wrapper.get('.chart-content').element;
+    content.replaceChildren(Object.assign(document.createElement('span'), { textContent: '13 samples' }));
+    await flushPromises();
+    expect(observed.length).toBe(initial);
+    expect(frames.length).toBe(scheduled);
+    // A new layout element is observed.
+    const panel = Object.assign(document.createElement('div'), { className: 'map-floating-panel' });
+    content.append(panel);
+    await flushPromises();
+    expect(observed.length).toBeGreaterThan(initial);
+    expect(observed.slice(initial)).toContain(panel);
+  } finally { wrapper.unmount(); }
+});
+
 it('shows chart scrollbars only for meaningful overflow and removes them when charts fit again', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   let notifyResize = () => {};

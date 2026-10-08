@@ -99,11 +99,32 @@ it('repairs Paituli metadata without mutation, excludes Roihu, and builds a nati
   expect(tiles.getProjection()?.getCode()).toBe('EPSG:3067');
   expect(tiles.getTileGrid()?.getResolutions()).toEqual([32, 16]);
   expect(tiles.getTileGrid()?.getExtent()).toEqual([500000, 6999936, 500064, 7000000]);
+  const { get } = await import('ol/proj');
+  // Native views use the source grid; reprojected views use cached 512 px target grids limited to the source detail.
+  expect(tiles.getTileGridForProjection(get('EPSG:3067')!)).toBe(tiles.getTileGrid());
+  const mercator = tiles.getTileGridForProjection(get('EPSG:3857')!);
+  expect(mercator.getTileSize(0)).toBe(512);
+  expect(mercator.getMaxZoom()).toBe(Math.ceil(Math.log2(2 * 20037508.342789244 / 512 / 16)) + 1);
+  expect(tiles.getTileGridForProjection(get('EPSG:3857')!)).toBe(mercator);
   await rasterOverviewFrame(frame, 1).client.chunk(frame.asset.href, 'band_1', [0, 0]);
   expect(client.chunk).toHaveBeenLastCalledWith(frame.asset.href, 'band_1', [0, 0], 1);
   const { transform } = await import('ol/proj');
   const point = transform([500008, 6999992], 'EPSG:3067', 'EPSG:4326');
   expect(await createRasterProbe(frame)(point)).toBe(1);
   expect(client.chunk).toHaveBeenLastCalledWith(frame.asset.href, 'band_1', [0, 0]);
+  tiles.dispose();
+});
+
+it('reprojects geographic rasters onto 512 px ETRS-TM35FIN target tiles at every zoom', async () => {
+  const { get } = await import('ol/proj');
+  const coord = (name: string, values: number[]) => ({ name, dim: name, values: Float64Array.from(values), attrs: {} });
+  const frame = { info: { coords: [coord('lat', [60, 61]), coord('lon', [20, 21, 22])], variables: [] },
+    variable: { name: 'flux', dims: ['lat', 'lon'], shape: [2, 3], chunks: [2, 3], attrs: {} }, axes: { x: 1, y: 0, time: -1 },
+    timeIndex: 0, times: [], asset: { href: 'flux.nc' }, client: { chunk: vi.fn() } } as unknown as Parameters<typeof createRasterTileSource>[0]['frame'];
+  const tiles = createRasterTileSource({ id: 'flux', frame, maximum: 1 }, vi.fn());
+  const grid = tiles.getTileGridForProjection(get('EPSG:3067')!);
+  expect(grid.getTileSize(0)).toBe(512);
+  expect(grid.getMaxZoom()).toBe(42);
+  expect(tiles.getTileGridForProjection(get('EPSG:4326')!)).toBe(tiles.getTileGrid());
   tiles.dispose();
 });

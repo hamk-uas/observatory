@@ -9,6 +9,14 @@ import './style.css';
 registerBuiltinGeometries();
 registerUnitConversionPresets();
 
+// Development-only performance counters and scenarios (see docs/performance-plan.md); excluded from production builds.
+if (import.meta.env.DEV) {
+  void import('./dev/perf-scenarios').then(({ observatoryPerf }) => {
+    Object.assign(window, { __observatoryPerf: observatoryPerf, __observatoryComputationStats: observatoryPerf.stats,
+      __observatoryResetComputationStats: observatoryPerf.resetStats });
+  });
+}
+
 // A tab opened before a deployment may request hashed chunks that no longer exist.
 window.addEventListener('vite:preloadError', (event) => {
   const key = 'observatory:preload-reload';

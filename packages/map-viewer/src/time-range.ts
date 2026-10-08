@@ -15,13 +15,25 @@ export function timelinePointGroups(points: readonly number[], bounds: TimeRange
   return groups;
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+/** Constructing a formatter costs far more than formatting, and dates are formatted on every timeline render. */
+function dateFormat(locale: string): Intl.DateTimeFormat {
+  let format = dateFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' });
+    if (dateFormats.size >= 16) dateFormats.delete(dateFormats.keys().next().value!);
+    dateFormats.set(locale, format);
+  }
+  return format;
+}
+
 export function formatDate(value: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(value);
+  return dateFormat(locale).format(value);
 }
 
 export function parseDate(value: string, locale: string): number | undefined {
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  const parts = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).formatToParts(Date.UTC(2006, 10, 22));
+  const parts = dateFormat(locale).formatToParts(Date.UTC(2006, 10, 22));
   const fields = parts.filter(part => ['year', 'month', 'day'].includes(part.type)).map(part => part.type);
   if (!iso && value.match(/\d+/g)?.[fields.indexOf('year')]?.length !== 4) return;
   const numbers = value.trim().match(/^\d{1,4}[^\d]+\d{1,2}[^\d]+\d{1,4}$/) ? value.match(/\d+/g)?.map(Number) : undefined;
@@ -36,7 +48,7 @@ export function parseDate(value: string, locale: string): number | undefined {
 
 /** Completes a date typed character by character at the end of the input with the locale's numeric separators. */
 export function autoDateSeparators(value: string, inserted: string, locale: string): string {
-  const parts = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).formatToParts(Date.UTC(2006, 10, 22));
+  const parts = dateFormat(locale).formatToParts(Date.UTC(2006, 10, 22));
   const fields = parts.filter(part => part.type === 'year' || part.type === 'month' || part.type === 'day');
   const separators = parts.filter(part => part.type === 'literal').map(part => part.value);
   if (fields.length !== 3 || separators.length !== 2 || separators.some(separator => /\d/.test(separator))) return value;
@@ -60,4 +72,49 @@ export function clampRange(range: TimeRange, bounds: TimeRange): TimeRange {
   // Interactive ranges are fractional; downstream time handling requires integer Unix milliseconds.
   const minimum = Math.max(bounds[0], Math.min(bounds[1] - 1, Math.floor(range[0])));
   return [minimum, Math.max(minimum + 1, Math.min(bounds[1], Math.ceil(range[1])))];
+}
+
+/** Adds a half-open interval to sorted, disjoint coverage, merging touching or overlapping intervals. */
+export function addCoverage(coverage: readonly TimeRange[], interval: TimeRange): TimeRange[] {
+  if (!(interval[1] > interval[0])) return [...coverage];
+  const merged: [number, number][] = [];
+  let [start, end] = interval;
+  for (const [left, right] of coverage) {
+    if (right < start) merged.push([left, right]);
+    else if (left > end) {
+      if (start !== Infinity) { merged.push([start, end]); start = Infinity; }
+      merged.push([left, right]);
+    } else { start = Math.min(start, left); end = Math.max(end, right); }
+  }
+  if (start !== Infinity) merged.push([start, end]);
+  return merged;
+}
+
+/** Parts of `range` not yet in sorted, disjoint coverage. */
+export function uncoveredRanges(range: TimeRange, coverage: readonly TimeRange[]): TimeRange[] {
+  const gaps: TimeRange[] = [];
+  let cursor = range[0];
+  for (const [left, right] of coverage) {
+    if (right <= cursor) continue;
+    if (left >= range[1]) break;
+    if (left > cursor) gaps.push([cursor, left]);
+    cursor = Math.max(cursor, right);
+    if (cursor >= range[1]) break;
+  }
+  if (cursor < range[1]) gaps.push([cursor, range[1]]);
+  return gaps;
+}
+
+/**
+ * Integer instants spread over `range` in base-2 van der Corput order (?, ?, ?, ?, ?), so any prefix covers
+ * the range roughly evenly; duplicates from rounding are dropped.
+ */
+export function spreadInstants(range: TimeRange, count: number): number[] {
+  const instants = new Set<number>();
+  for (let index = 1; instants.size < count && index < 4 * count + 4; index++) {
+    let fraction = 0, base = 0.5;
+    for (let bits = index; bits; bits >>= 1, base /= 2) if (bits & 1) fraction += base;
+    instants.add(Math.min(range[1] - 1, Math.max(range[0], Math.floor(range[0] + fraction * (range[1] - range[0])))));
+  }
+  return [...instants];
 }

@@ -153,8 +153,16 @@ export function linePath(layer: RenderLayer, range: TimeRange, area: PlotArea, s
     if (points === 1) parts.push('h0');
     points = 0;
   };
+  // One-sample segments (such as one-step chunks) use the layer's finest spacing, so sparse samples stay unconnected.
+  let cadence = Infinity;
+  let before = NaN;
+  for (const { time } of layer.segments) for (let index = 0; index < time.length; index++) {
+    const spacing = time[index]! - before;
+    if (spacing > 0 && spacing < cadence) cadence = spacing;
+    before = time[index]!;
+  }
   for (const { time, values } of layer.segments) {
-    const gap = time.length > 1 ? 1.5 * (time[1]! - time[0]!) : Infinity;
+    const gap = 1.5 * (time.length > 1 ? time[1]! - time[0]! : cadence);
     const to = lowerBound(time, range[1]);
     for (let index = lowerBound(time, range[0]); index < to; index++, counter++) {
       const instant = time[index]!;

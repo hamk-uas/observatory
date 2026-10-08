@@ -1,5 +1,5 @@
 import { openZarrStore, type ZarrStore } from '@observatory/data/zarr';
-import { applyCFPacking, type NdAttributes, type NdCoordinate, type NetCDFVariable } from '@observatory/data/ndarray';
+import { applyCFPacking, cfValueType, type NdAttributes, type NdCoordinate, type NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime } from '@observatory/data/temporal';
 import { MetadataRewriteSession } from '@observatory/data/metadata';
 import type { NetCDFInfo, RasterOpenOptions } from './netcdf-client';
@@ -20,18 +20,21 @@ async function chunk(array: ZarrArray, indices: readonly number[]) {
   const origin = indices.map((index, axis) => index * array.chunks[axis]!);
   const shape = origin.map((start, axis) => Math.min(array.chunks[axis]!, array.shape[axis]! - start));
   const decoded = await array.getChunk([...indices]);
-  const values = Float64Array.from({ length: shape.reduce((size, length) => size * length, 1) }, (_, index) => {
+  const attrs = attributes(array.attrs);
+  const length = shape.reduce((size, length) => size * length, 1);
+  const values = cfValueType(decoded.data as ArrayLike<number>, attrs) === 'float32' ? new Float32Array(length) : new Float64Array(length);
+  for (let element = 0; element < length; element++) {
     let offset = 0;
-    for (let axis = shape.length - 1; axis >= 0; axis--) {
+    for (let axis = shape.length - 1, index = element; axis >= 0; axis--) {
       offset += index % shape[axis]! * decoded.stride[axis]!;
       index = Math.floor(index / shape[axis]!);
     }
     const value = decoded.data[offset];
     if (typeof value !== 'number' && typeof value !== 'bigint' && typeof value !== 'boolean') throw new Error('Only numeric Zarr rasters are supported');
     if (typeof value === 'bigint' && (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER))) throw new Error('Zarr integer exceeds exact numeric precision');
-    return Number(value);
-  });
-  applyCFPacking(values, attributes(array.attrs));
+    values[element] = Number(value);
+  }
+  applyCFPacking(values, attrs);
   return { values, origin, shape };
 }
 

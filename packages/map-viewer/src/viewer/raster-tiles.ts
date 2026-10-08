@@ -4,9 +4,10 @@ import type { FrameState } from 'ol/Map';
 import TileQueue, { getTilePriority } from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import { getUid } from 'ol/util';
-import { transform } from 'ol/proj';
+import { equivalent, transform, type Projection } from 'ol/proj';
+import { getHeight, getWidth } from 'ol/extent';
 import TileGrid from 'ol/tilegrid/TileGrid';
-import { createForProjection } from 'ol/tilegrid';
+import { createForProjection, extentFromProjection } from 'ol/tilegrid';
 import type { NetCDFFrame } from './netcdf-source';
 
 export const rasterColors = { below: [0, 0, 200], centre: [220, 220, 220], above: [200, 0, 0], clipBelow: [0, 224, 224], clipAbove: [255, 214, 0] } as const;
@@ -49,8 +50,34 @@ export function sequentialRasterColor(value: number): number[] {
 }
 const sequentialPalette = Array.from({ length: 1025 }, (_, index) => sequentialRasterColor(index / 1024));
 
+/**
+ * Reprojected views use 512 px target tiles. OpenLayers reprojects each target tile with its own GPU upload, render and
+ * read-back plus a read of the source canvas, so larger target tiles cut that fixed per-tile cost (about four times fewer
+ * tiles; reprojection CPU per newly shown hourly frame 205–521 → 76–85 ms with the program cache in
+ * patches/ol@10.10.0.patch). Values are unchanged; source-cell edges may land one pixel differently (0.13 % of pixels in
+ * an hourly Finland view), as both grids triangulate within OpenLayers' half-pixel reprojection tolerance.
+ */
+const reprojectedTileSize = 512;
+
 class RasterTileSource extends DataTileSource {
+  readonly #targetGrids = new Map<string, TileGrid>();
   configureTileSizes(sizes: [number, number][]) { this.setTileSizes(sizes); }
+  override getTileGridForProjection(projection: Projection): TileGrid {
+    const own = this.getProjection();
+    if (!own || equivalent(own, projection)) return super.getTileGridForProjection(projection);
+    const code = projection.getCode();
+    let grid = this.#targetGrids.get(code);
+    if (!grid) {
+      // Like OpenLayers' default, other projections stop at the zoom where target cells match the finest source cells.
+      const extent = extentFromProjection(projection);
+      const finest = this.getTileGrid()!.getResolutions().at(-1)! * (own.getMetersPerUnit() || 1) / (projection.getMetersPerUnit() || 1);
+      const maxZoom = code === 'EPSG:3067' ? undefined
+        : Math.max(0, Math.ceil(Math.log2(Math.max(getWidth(extent), getHeight(extent)) / reprojectedTileSize / finest)) + 1);
+      grid = createForProjection(projection, maxZoom, reprojectedTileSize);
+      this.#targetGrids.set(code, grid);
+    }
+    return grid;
+  }
 }
 
 export interface RasterDisplay { id: string; frame: NetCDFFrame; maximum: number; minimum?: number; sourceTitle?: string }
@@ -219,6 +246,5 @@ export function createRasterTileSource(display: RasterDisplay, onError: (message
     },
   });
   source.configureTileSizes(levels.map(level => level.tileSize));
-  if (projection !== 'EPSG:3067') source.setTileGridForProjection('EPSG:3067', createForProjection('EPSG:3067'));
   return source;
 }

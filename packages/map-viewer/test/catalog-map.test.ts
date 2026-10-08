@@ -238,7 +238,7 @@ it('retains boundary projection cache entries across twelve metadata updates, in
     expect(source.getFeatures()).toEqual(original);
     expect(changed).not.toHaveBeenCalled();
 
-    boundaries[0]!.record.geometry.coordinates[0]![1]![0] = 25.5;
+    boundaries[0]!.record.geometry = { ...boundaries[0]!.record.geometry, coordinates: [[[24, 60], [25.5, 60], [25, 61], [24, 60]]] };
     await wrapper.setProps({ records: [...boundaries] });
     draw();
     expect(project).toHaveBeenCalledTimes(21);
@@ -507,6 +507,26 @@ it('fits the viewer only after initial readiness and browser resize, not data or
   } finally { wrapper.unmount(); }
   await vi.advanceTimersByTimeAsync(200);
   expect(fit).toHaveBeenCalledTimes(2);
+});
+
+it('measures the map only after element, window or visibility changes, not on data or padding updates', async () => {
+  vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});
+  const { default: OLMap } = await import('ol/Map');
+  const updateSize = vi.spyOn(OLMap.prototype, 'updateSize');
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, records: [{ key: 'first', record }] } });
+  try {
+    intersect(true);
+    updateSize.mockClear();
+    await wrapper.setProps({ records: [{ key: 'second', record: { ...record, geometry: { type: 'Point', coordinates: [10, 50] } } }], padding: [10, 10, 10, 10] });
+    await wrapper.setProps({ fitReady: false });
+    expect(updateSize).not.toHaveBeenCalled();
+    resizeElement();
+    expect(updateSize).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event('resize'));
+    expect(updateSize).toHaveBeenCalledTimes(2);
+    await wrapper.setProps({ padding: [20, 20, 20, 20] });
+    expect(updateSize).toHaveBeenCalledTimes(2);
+  } finally { wrapper.unmount(); }
 });
 
 it('keeps the top edge of the interactive map fixed when layout changes its height', async () => {

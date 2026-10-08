@@ -1,5 +1,16 @@
 # Patches
 
+## `ol@10.10.0.patch`
+
+Caches linked WebGL programs per context and shader sources in `createProgram` (`ol/webgl/Canvas.js`). OpenLayers
+reprojects data tiles with WebGL on canvases taken from a pool, and 10.10.0 (like 10.11.0) compiled and linked the
+same two programs again for every reprojected target tile (four shader compiles and two links per tile, never deleted).
+Only `ol/reproj/glreproj.js` uses this function, and it sets every uniform and attribute before drawing, so reusing a
+program on the context that linked it renders the same pixels (verified pixel-identical on the hourly JSBACH map).
+Measured on a desktop GPU with an hourly map step: 180 compiles and 90 links per 10 steps → 0, about 40 ms less main
+thread per newly shown frame; shader compilation is typically far slower on mobile GPUs. Remove the patch once
+OpenLayers caches reprojection programs itself (the patch applies only to the matching version).
+
 ## `zarrita@0.7.5.patch`
 
 Adds support for the `index_location` option of the Zarr v3 `sharding_indexed` codec

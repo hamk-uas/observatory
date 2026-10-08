@@ -1,5 +1,5 @@
 import { openNetCDF } from '@observatory/data/ndarray';
-import type { NetCDFInfo, NetCDFRequest, NetCDFResponse, RasterOpenOptions } from './netcdf-client';
+import type { NetCDFInfo, NetCDFRequest, NetCDFResponse, RasterOpenOptions, RasterValues } from './netcdf-client';
 import { openZarrRaster } from './zarr-source';
 import { openCOGRaster } from './cog-source';
 
@@ -29,10 +29,11 @@ async function openFile(href: string, configuration?: RasterOpenOptions): Promis
   }
   const native = await openNetCDF(href, { rangeRequests: true });
   return { info: { variables: [...native.variables.values()], coords: [...native.coords.values()] }, dispose: () => native.dispose(),
-    async readChunk(name, indices) {
-      const chunk = await native.readChunk(name, indices);
-      try { return { values: Float64Array.from(await chunk.data.toTypedArray()), shape: [...chunk.data.shape], origin: [...chunk.origin] }; }
-      finally { chunk.data.dispose(); }
+    // Typed values only: rendering and graph inputs need no backend array here, so jax-js is never initialised in this worker.
+    readChunk: async (name, indices) => {
+      const { values, shape, origin } = await native.readChunkValues(name, indices);
+      // Fresh arrays decoded in this worker, never backed by a SharedArrayBuffer; the published d.ts loses that generic.
+      return { values: values as RasterValues, shape: [...shape], origin: [...origin] };
     } };
 }
 function trimFiles() {
@@ -90,6 +91,7 @@ async function handle(message: NetCDFRequest) {
     options.set(message.href, message.options);
     return withFile(message.href, file => file.info);
   }
+  if (message.configure && !options.has(message.href)) options.set(message.href, message.configure.options);
   const chunk = await readChunk(message);
   // Each reply transfers its own buffer, never the cached or shared in-flight buffer.
   return { values: chunk.values.slice(), origin: chunk.origin, shape: chunk.shape };

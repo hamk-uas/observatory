@@ -1,5 +1,5 @@
 import './runtime-globals.js';
-import { numpy as np, type Array as JaxArray } from '@hamk-uas/jax-js-nonconsuming';
+import { jit, numpy as np, type Array as JaxArray } from '@hamk-uas/jax-js-nonconsuming';
 import type { NdAttributes, NdAttributeValue, NdBackendArray, NdCoordinate, NdDataArray } from './types.js';
 import { ensureArrayBackend } from './backend.js';
 import { wrapBackendArray, createDataArray } from './data-array.js';
@@ -194,7 +194,7 @@ export async function maskArray(array: NdDataArray, mask: NdDataArray): Promise<
 
 /** Removes the selected dimensions; missing cells are skipped, all-missing slices stay missing. */
 export async function sumSpatial(array: NdDataArray, axes: readonly number[]): Promise<NdDataArray> {
-    if (!axes.length || new Set(axes).size !== axes.length || axes.some(axis => !Number.isInteger(axis) || axis < 0 || axis >= array.dims.length)) throw new Error('Invalid spatial reduction axes');
+    validateAxes(array, axes);
     await ensureArrayBackend();
     const temporaries: JaxArray[] = [];
     const keep = (value: JaxArray) => { temporaries.push(value); return value; };
@@ -208,4 +208,48 @@ export async function sumSpatial(array: NdDataArray, axes: readonly number[]): P
         return wrapBackendArray({ name: array.name, values: owned(result), dtype: 'float64',
             dims: array.dims.filter((_, axis) => !axes.includes(axis)), attrs: derivedAttributes(array.attrs, {}), coords: array.coords.values() });
     } finally { temporaries.forEach(value => value.dispose()); }
+}
+
+function validateAxes(array: NdDataArray, axes: readonly number[]): void {
+    if (!axes.length || new Set(axes).size !== axes.length || axes.some(axis => !Number.isInteger(axis) || axis < 0 || axis >= array.dims.length)) throw new Error('Invalid spatial reduction axes');
+}
+
+// One traced program per reduction-axes set; jax-js caches compiled kernels per input shape inside it.
+const weightedSums = new Map<string, (values: JaxArray, weights: JaxArray) => JaxArray>();
+function weightedSum(axes: readonly number[]) {
+    const key = axes.join(',');
+    let program = weightedSums.get(key);
+    if (!program) {
+        program = jit((values: JaxArray, weights: JaxArray) => {
+            const product = np.multiply(values, weights);
+            const missing = np.isnan(product);
+            const counts = np.sum(np.where(missing, 0, 1), [...axes]);
+            const sums = np.sum(np.where(missing, 0, product), [...axes]);
+            return np.where(np.greater(counts, 0), sums, NaN);
+        }) as unknown as (values: JaxArray, weights: JaxArray) => JaxArray;
+        weightedSums.set(key, program);
+    }
+    return program;
+}
+
+/**
+ * `sumSpatial(multiplyArrays(array, weights, true), axes)` as one fused, compiled program: identical results
+ * (the same float64 products and missing-value rules) without dispatching and hashing each operation separately.
+ * `weights` may broadcast along length-1 axes. Non-float64 inputs use the two-step path.
+ */
+export async function weightedSumSpatial(array: NdDataArray, weights: NdDataArray, axes: readonly number[]): Promise<NdDataArray> {
+    validateAxes(array, axes);
+    if (array.dtype !== 'float64' || weights.dtype !== 'float64') {
+        const product = await multiplyArrays(array, weights, true);
+        try { return await sumSpatial(product, axes); } finally { product.dispose(); }
+    }
+    if (array.dims.length !== weights.dims.length || array.dims.some((dim, i) => dim !== weights.dims[i] || (array.shape[i] !== weights.shape[i] && weights.shape[i] !== 1))) {
+        throw new Error('Weighted reduction requires matching dimensions and broadcastable weight shapes');
+    }
+    await ensureArrayBackend();
+    const attrs = { ...derivedAttributes(array.attrs, {}) };
+    const units = multiplyUnitExpressions(array.attrs.units, weights.attrs.units);
+    if (units === undefined) delete attrs.units; else attrs.units = units;
+    return wrapBackendArray({ name: array.name, values: owned(weightedSum(axes)(backend(array), backend(weights))), dtype: 'float64',
+        dims: array.dims.filter((_, axis) => !axes.includes(axis)), attrs, coords: array.coords.values() });
 }

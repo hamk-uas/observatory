@@ -7,6 +7,7 @@ export interface BuiltinGeometry { title?: string; load: (selection?: string) =>
 export type GeometryDefinition = { type: 'builtin'; name: string; selection?: string };
 
 const builtins = new Map<string, BuiltinGeometry>();
+const revisions = new Map<string, number>();
 const loaded = new Map<string, Promise<GeometryFeature[]>>();
 const namePattern = /^[A-Za-z0-9_-]+$/;
 
@@ -19,7 +20,14 @@ export function registerBuiltinGeometry(name: string, geometry: BuiltinGeometry)
       || geometry.selector.options.some(option => !namePattern.test(option.value) || !option.title.trim())) throw new Error(`Invalid builtin geometry selector: ${name}`);
   }
   builtins.set(name, geometry);
+  revisions.set(name, (revisions.get(name) ?? 0) + 1);
   for (const key of loaded.keys()) if (parseGeometryDefinition(key)?.name === name) loaded.delete(key);
+}
+
+/** Changes whenever the builtin behind a definition is (re-)registered; part of derived-result cache keys. */
+export function geometryRevision(definition: string): number {
+  const parsed = parseGeometryDefinition(definition);
+  return parsed ? revisions.get(parsed.name) ?? 0 : 0;
 }
 
 /** A registered builtin layer offered for adding. Only geometries exist so far; rasters may follow. */

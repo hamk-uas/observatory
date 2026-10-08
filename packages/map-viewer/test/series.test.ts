@@ -24,6 +24,9 @@ it('breaks lines at missing values and sampling gaps, drawing isolated samples a
   expect(commands(linePath(layer(segment(0, [1, NaN, 2, 3])), [0, 4], area, { min: 0, max: 4 })).join('')).toBe('MhML');
   expect(commands(linePath(layer(segment(0, [1, 2]), segment(5, [3, 4])), [0, 7], { ...area, width: 100 }, { min: 0, max: 4 })).join('')).toBe('MLML');
   expect(linePath(layer(segment(0, [1, 2])), [5, 9], area, { min: 0, max: 4 })).toBe('');
+  // One-sample segments (one step per chunk) join only at the layer's finest spacing; sparse preview samples stay dots.
+  const single = (time: number) => segment(time, [1]);
+  expect(commands(linePath(layer(single(0), single(1), single(2), single(10), single(20)), [0, 30], { ...area, width: 100 }, { min: 0, max: 4 })).join('')).toBe('MLLMhMh');
 });
 
 it('chooses nice value domains and calendar-aligned UTC ticks', () => {
@@ -325,6 +328,31 @@ it('sums monthly computed totals for yearly rendering, probing and export, then 
     expect((await update(3, 'P1Y', 'mean')).columns![0]!.value).toBeLessThan(12);
     expect((await update(4, 'P1Y')).columns?.map(column => column.value)).toEqual([78]);
     expect((await update(5)).columns?.map(column => column.value)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+  } finally { engine.dispose(); }
+});
+
+it('shows aggregated bins of computed sources only once their whole period has loaded', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const start = Date.UTC(2024, 0, 1), end = Date.UTC(2024, 3, 1);
+  // Six-hourly instantaneous samples: a spread preview and a chronological fill emit such samples.
+  const times = Array.from({ length: (end - start) / 21_600_000 }, (_, index) => start + index * 21_600_000);
+  const spec: ChartSpec = { width: 500, height: 260, range: [start, end], locale: 'en',
+    layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 'mol', title: '' }],
+    scales: [{ key: 'mol', label: 'mol' }], aggregationSteps: ['P1M'], aggregationStep: 'P1M' };
+  const frame = async (revision: number) => {
+    engine.handle({ type: 'chart', chart: 'c', revision, spec });
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'frame' && message.revision === revision)).toBe(true));
+    const message = messages.findLast(message => message.type === 'frame' && message.revision === revision);
+    if (message?.type !== 'frame') throw new Error('Missing frame');
+    return message.frame;
+  };
+  try {
+    engine.handle({ type: 'computed', source: 's', variable: 'flux', pending: true, loaded: [[start, Date.UTC(2024, 1, 15)]],
+      series: { width: 1, axis: createTimeAxis(times), values: Float64Array.from(times, (_, index) => index % 2), attrs: {} } });
+    expect((await frame(1)).columns?.map(column => [column.time, column.value])).toEqual([[start, 0.5]]);
+    engine.handle({ type: 'computed', source: 's', variable: 'flux', pending: false, loaded: [[start, end]] });
+    expect((await frame(2)).columns?.map(column => column.time)).toEqual([start, Date.UTC(2024, 1, 1), Date.UTC(2024, 2, 1)]);
   } finally { engine.dispose(); }
 });
 

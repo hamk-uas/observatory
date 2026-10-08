@@ -20,7 +20,7 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
 const HEIGHT = 260;
 const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels }>(), { locale: 'en', loadingLabel: 'Loading...' });
-const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number] }>();
+const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const expanded = ref(true);
@@ -89,6 +89,8 @@ const aggregationSymbol = computed(() => {
 watch(aggregationLevels, levels => {
   if (!levels.some(level => level.step === aggregationStep.value)) aggregationStep.value = undefined;
 });
+// Hosts extend computed requests to whole periods of the selected aggregation.
+watch(aggregationStep, step => emit('aggregationStep', step));
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
   columnColors: props.columnColors,
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
