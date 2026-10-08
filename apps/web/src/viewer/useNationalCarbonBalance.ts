@@ -107,6 +107,7 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     resetRange = true;
     for (const key of Object.keys(viewer.colorMaximum)) delete viewer.colorMaximum[key];
     for (const key of Object.keys(viewer.colorMinimum)) delete viewer.colorMinimum[key];
+    for (const key of Object.keys(viewer.colorDefaults)) delete viewer.colorDefaults[key];
   }, { flush: 'sync' });
   watch([() => viewer.timeBounds.value, () => viewer.sessions.value], ([bounds]) => {
     if (!resetRange || bounds[1] <= 1) return;

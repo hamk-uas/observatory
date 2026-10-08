@@ -212,9 +212,22 @@ it('ignores stale worker frames while a newer aggregation revision is being comp
     expect(receive).toHaveBeenCalledTimes(1);
     deliver(second.revision);
     expect(receive).toHaveBeenCalledTimes(2);
-    chart.dispose();
+    // Zooming (a view-only change) keeps showing frames of the previous revision until the new one arrives, but never
+    // goes back to an older frame once a newer one was shown.
+    chart.update({ ...spec, aggregationStep: 'P1M', range: [0, 43200000] });
+    const third = requests.at(-1);
+    if (third?.type !== 'chart') throw new Error('Missing chart request');
+    events.dispatchEvent(new MessageEvent('message', { data: { type: 'working', chart: first.chart, revision: third.revision } }));
+    expect(working).toHaveBeenCalledTimes(1);
     deliver(second.revision);
-    expect(receive).toHaveBeenCalledTimes(2);
+    expect(receive).toHaveBeenCalledTimes(3);
+    deliver(third.revision);
+    expect(receive).toHaveBeenCalledTimes(4);
+    deliver(second.revision);
+    expect(receive).toHaveBeenCalledTimes(4);
+    chart.dispose();
+    deliver(third.revision);
+    expect(receive).toHaveBeenCalledTimes(4);
   } finally { client.dispose(); }
 });
 

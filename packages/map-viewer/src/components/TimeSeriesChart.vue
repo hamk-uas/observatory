@@ -5,7 +5,7 @@ import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, Ch
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
-import type { SeriesClient } from '../viewer/series-client';
+import { chartContentKey, type SeriesClient } from '../viewer/series-client';
 import type { ChartColumn, ChartFrame, ChartSpec, ColumnColors, ProbeResult } from '../viewer/series-protocol';
 import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
@@ -103,8 +103,14 @@ const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), hei
   aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
   scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
-// Unchanged charts are not re-rendered when sibling layers change.
-watch(() => JSON.stringify(spec.value), () => { renderPending.value = true; probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
+// Unchanged charts are not re-rendered when sibling layers change. Only content changes show the loading dots; zooming
+// and panning keep showing the latest frame until the next one arrives.
+let lastContent = '';
+watch(() => JSON.stringify(spec.value), () => {
+  const content = chartContentKey(spec.value);
+  if (content !== lastContent) { lastContent = content; renderPending.value = true; }
+  probeRevision++; probe.value = undefined; chart.update(spec.value);
+}, { immediate: true });
 // The zoom limit follows the displayed samples, so it is re-estimated when the series or aggregation change.
 watch(() => JSON.stringify([spec.value.layers.map(layer => [layer.source, layer.variable]), spec.value.aggregationStep]), () => { finestSpacing.value = Infinity; });
 
@@ -300,7 +306,10 @@ function wheel(event: WheelEvent) {
   if (event.ctrlKey) {
     event.preventDefault();
     clearCursor();
-    zoomAt(event.clientX, range.value, Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * 0.002))));
+    // Trackpad pinches arrive as small pixel deltas (scale ≈ e^(-deltaY/100) in Chromium), so they get the proportional
+    // rate that matches the fingers, like a touchscreen pinch; Ctrl+mouse wheel notches (about ±100) stay gentler.
+    const pinch = event.deltaMode === 0 && Math.abs(event.deltaY) < 50;
+    zoomAt(event.clientX, range.value, Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * (pinch ? 0.01 : 0.002)))));
   } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
     event.preventDefault();
     clearCursor();

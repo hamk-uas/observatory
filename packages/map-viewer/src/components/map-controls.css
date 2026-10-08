@@ -22,6 +22,10 @@
 .map-control .control-button:hover:not(:disabled) { color: var(--control-active); }
 .map-control .control-button:disabled { opacity: 0.4; cursor: default; }
 .map-control :focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
+/* Close X of floating boxes (the thematic selector's style): muted, full text color on hover, link-colored focus ring. */
+.close-button, .map-control .control-button.close-button { color: var(--text-muted); }
+.close-button:hover:not(:disabled), .map-control .control-button.close-button:hover:not(:disabled) { color: var(--text); }
+.close-button:focus-visible, .map-control .close-button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .map-control legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.8125rem; font-weight: 700; }
 
 /* Floating readouts shared by map inspection and chart hover. */
@@ -68,6 +72,9 @@
 }
 .ol-attribution.map-control button:hover, .ol-attribution.map-control button:focus { outline: none; color: var(--control-active); }
 .ol-attribution.map-control button:focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
+.ol-attribution.map-control:not(.ol-collapsed) button { color: var(--text-muted); }
+.ol-attribution.map-control:not(.ol-collapsed) button:hover { color: var(--text); }
+.ol-attribution.map-control:not(.ol-collapsed) button:focus-visible { outline-color: var(--link); }
 .ol-attribution.map-control ul { position: static; grid-area: 1 / 1; box-sizing: border-box; min-height: 3.25rem; width: 100%; height: 100%; margin: 0; padding: 0.75rem; color: var(--text-muted); font-size: 0.875rem; line-height: 1.5; text-align: left; text-shadow: none; white-space: normal; overflow-wrap: anywhere; }
 .ol-attribution.map-control ul::before { content: ''; float: var(--credit-float); width: var(--credit-exclusion-width); height: 100%; min-height: 2.25rem; shape-outside: circle(var(--credit-shape-radius, 1.125rem) at var(--credit-shape-x) var(--credit-shape-y)); }
 .ol-attribution.map-control li { display: inline; }

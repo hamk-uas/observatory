@@ -234,7 +234,9 @@ const navItems: NavItem[] = [
           </div>
         </div>
       </nav>
-      <template v-if="route.name === 'viewer'">
+      <div v-if="route.name === 'viewer'" class="viewer-header-actions">
+        <!-- The Data Viewer teleports its edit (pen) toggle here. -->
+        <span id="viewer-edit-slot" class="viewer-edit-slot"></span>
         <button class="viewer-share-button" type="button" popovertarget="viewer-share" :title="shareText.share" :aria-label="shareText.share"><Share2 :size="18" aria-hidden="true" /></button>
         <div id="viewer-share" class="share-panel" popover role="dialog" :aria-label="shareText.share">
           <button class="share-close" type="button" popovertarget="viewer-share" popovertargetaction="hide" :title="shareText.close" :aria-label="shareText.close"><X :size="18" aria-hidden="true" /></button>
@@ -245,7 +247,7 @@ const navItems: NavItem[] = [
           </div>
           <p v-if="shareStatus" role="status">{{ shareStatus }}</p>
         </div>
-      </template>
+      </div>
       <nav class="language-nav" aria-label="Languages">
         <a
           v-for="item of localeLinks"
@@ -455,10 +457,13 @@ const navItems: NavItem[] = [
 .viewer-share-button,
 .share-panel button { display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; padding: 0; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .viewer-share-button { border: 0; border-radius: 50%; }
+.viewer-header-actions, .viewer-edit-slot { display: flex; align-items: center; gap: 0.25rem; }
 .viewer-share-button:hover { background: rgb(255 255 255 / 12%); }
 .share-panel { position: fixed; inset: 4.5rem 1rem auto auto; box-sizing: border-box; width: min(26rem, calc(100vw - 2rem)); margin: 0; padding: 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 8px 24px rgb(0 0 0 / 25%); }
 .share-panel label { display: block; padding-right: 2.5rem; margin-bottom: 0.75rem; font-weight: 600; }
-.share-panel .share-close { position: absolute; top: 0.5rem; right: 0.5rem; border: 0; }
+.share-panel .share-close { position: absolute; top: 0.5rem; right: 0.5rem; border: 0; color: var(--text-muted); }
+.share-panel .share-close:hover { color: var(--text); }
+.share-panel .share-close:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .share-link-row { display: flex; gap: 0.5rem; }
 .share-link-row input { flex: 1; min-width: 0; padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem; }
 .share-panel p { margin: 0.75rem 0 0; font-size: 0.85rem; overflow-wrap: anywhere; }
@@ -628,8 +633,8 @@ const navItems: NavItem[] = [
     grid-column: 2;
   }
 
-  .viewer-share-button { grid-row: 2; grid-column: 2; justify-self: end; }
-  .site-header:has(.viewer-share-button) .site-nav { grid-column: 1; }
+  .viewer-header-actions { grid-row: 2; grid-column: 2; justify-self: end; }
+  .site-header:has(.viewer-header-actions) .site-nav { grid-column: 1; }
 
   .language-nav a {
     padding: 0.2rem 0.4rem;

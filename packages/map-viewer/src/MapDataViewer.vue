@@ -28,7 +28,7 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
@@ -340,7 +340,8 @@ const rasterLegends = computed(() => {
   return [...groups.values()];
 });
 const overlays = computed<OverlayItem[]>(() => [
-  ...(props.editControls ? [{ id: 'edit-layers', label: labels.value.editLayers, region: 'top' as const, alignment: 'end' as const, fixed: true }] : []),
+  // With editTarget (for example a page header slot) the edit toggle is teleported there instead of floating over the map.
+  ...(props.editControls && !props.editTarget ? [{ id: 'edit-layers', label: labels.value.editLayers, region: 'top' as const, alignment: 'end' as const, fixed: true }] : []),
   ...(customView.value ? [{ id: 'custom-view', label: labels.value.customView.title, region: 'top' as const, alignment: 'start' as const, fixed: true, maxWidth: '28rem' }] : []),
   // An expanded Layers item may shrink to a few rows (its list scrolls), so a long list does not grow the map.
   { id: 'layers', label: labels.value.layers, region: 'right', alignment: 'start', maxWidth: '24rem', ...(layersExpanded.value ? { minHeight: '10rem' } : {}) },
@@ -366,9 +367,9 @@ function publishLayers(next: ViewerLayer[]) {
     <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @highlight="highlightedKeys = $event" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @expanded="layersExpanded = $event" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
-    <template #map-overlay><div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
+    <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport><div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
       <div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and metadata warnings">
-      <button class="notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
+      <button class="close-button notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
       <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">
         <p><TriangleAlert :size="20" aria-hidden="true" /><span><strong>{{ notice.title }}:</strong> {{ notice.message }}</span></p>
         <a v-if="notice.catalogHref" :href="notice.catalogHref" target="_blank" rel="noopener">View details in STAC Browser</a>
@@ -392,6 +393,10 @@ function publishLayers(next: ViewerLayer[]) {
 .observatory-viewer:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; --overlay-center-max: 100%; }
 .edit-control { position: relative; }
 .edit-layers[aria-pressed="true"] { color: var(--control-active); outline: 2px solid currentColor; outline-offset: -2px; }
+/* In a page header: a round icon button like the header's share button, green and outlined while editing. */
+.header-edit-layers { --control-active: #d1f5a7; display: grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.header-edit-layers:hover { background: rgb(255 255 255 / 12%); }
+.header-edit-layers:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .observatory-viewer :deep(.overlay-middle > .overlay-region:has(.viewer-layers)) { max-width: min(65%, 24rem); }
 .time-control { min-width: 0; width: 100%; }
 .time-control.is-expanded :deep(.selector-toggle) { position: absolute; top: 0; left: 0; min-height: 26px; z-index: 5; }
@@ -405,7 +410,7 @@ function publishLayers(next: ViewerLayer[]) {
 .map-messages > * { pointer-events: auto; }
 .map-messages.with-custom-view { top: 4.5rem; }
 .viewer-notices { position: relative; box-sizing: border-box; width: 100%; max-height: 50svh; overflow: auto; overscroll-behavior-x: contain; border-radius: 0; background: color-mix(in srgb, #bd7400 12%, var(--surface-glass)); }
-.notice-close { position: sticky; float: right; top: 0.25rem; margin: 0.25rem; z-index: 1; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; }
+.notice-close { position: sticky; float: right; top: 0.25rem; margin: 0.25rem; z-index: 1; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .source-notice:first-of-type p { padding-right: 2rem; }
 .source-notice { border-left: 4px solid #bd7400; padding: 0.5rem 0.65rem; color: var(--text); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }
 .source-notice svg { flex: none; color: #bd7400; }

@@ -292,7 +292,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-show="thematicExpanded" :id="thematicContentId" class="thematic-content map-floating-panel map-control-surface" tabindex="0" role="region" :aria-label="activeThematic?.title[locale]">
-          <button class="control-button thematic-close" type="button" :aria-label="messages.closeThematic" :title="messages.closeThematic" @click="closeThematic">
+          <button class="control-button close-button thematic-close" type="button" :aria-label="messages.closeThematic" :title="messages.closeThematic" @click="closeThematic">
             <X :size="20" aria-hidden="true" />
           </button>
           <h2>{{ activeThematic?.title[locale] }}</h2>
@@ -475,9 +475,7 @@ onBeforeUnmount(() => {
 .thematic-toggle .is-expanded { transform: rotate(180deg); }
 .thematic-content { --map-floating-inset: 2.75rem; padding: 0.75rem; color: var(--text-muted); font-size: 0.875rem; line-height: 1.5; }
 .thematic-content h2 { margin: 0 0 0.5rem; padding-right: 2.5rem; color: var(--heading); font-size: 0.95rem; line-height: 1.35; }
-.thematic-content .thematic-close { position: absolute; top: 0.375rem; right: 0.375rem; color: var(--text-muted); }
-.thematic-content .thematic-close:hover { color: var(--text); }
-.thematic-content .thematic-close:focus-visible { outline-color: var(--link); }
+.thematic-content .thematic-close { position: absolute; top: 0.375rem; right: 0.375rem; }
 .thematic-content p { margin: 0 0 0.75rem; }
 .thematic-content p:last-child { margin-bottom: 0; }
 .arrow-prev { grid-column: 1; grid-row: 1; }

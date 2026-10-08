@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { effectScope } from 'vue';
+import { effectScope, ref } from 'vue';
 import { useLayerViewer } from '../src/viewer/useLayerViewer';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import NetCDFNotice from '../src/components/NetCDFNotice.vue';
@@ -288,6 +288,38 @@ describe('NetCDF metadata compatibility', () => {
       await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(0));
       expect(viewer.rasters.value[0]!.maximum).toBe(0.00002);
       expect(client.chunk).not.toHaveBeenCalled();
+    } finally { scope.stop(); }
+  });
+  it('gives a layer id that switches to other data (via an empty view) that data\'s default scale, not the previous one', async () => {
+    const make = (id: string, units: string) => {
+      const native: NetCDFInfo = { ...info, variables: [{ ...info.variables[0]!, name: 'CO2_flux_net', attrs: { units } }] };
+      const feature = new DataFeature(new STACFeature({ id, sourceHref: `https://example.org/${id}.json`, properties: {}, assets: {
+        '2020-yearly': { href: `${id}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z', ...cubeMetadata(native) },
+      } }));
+      return { feature, native };
+    };
+    const first = make('jsbach-himmeli-co2-flux', 'mol m-2 year-1');
+    const second = make('other', 'gC m-2 hr-1');
+    const client = (native: NetCDFInfo) => ({ open: vi.fn(async () => native), chunk: vi.fn(async () => ({ values: new Float64Array([0, 1, 2, 3]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() });
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockImplementation(async href => href === first.feature.href ? first.feature : second.feature);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) =>
+      inspectNetCDFFeature(feature, resolve, client(feature === first.feature ? first.native : second.native), report));
+    const step = ref(0);
+    const scope = effectScope();
+    try {
+      const viewer = scope.run(() => useLayerViewer(
+        () => step.value === 0 ? [{ id: 'a', href: first.feature.href }] : step.value === 2 ? [{ id: 'c', href: second.feature.href }] : [],
+        () => step.value === 0 ? [{ id: 'flux', featureId: 'a', variable: 'yearly::CO2_flux_net' }]
+          : step.value === 2 ? [{ id: 'flux', featureId: 'c', variable: 'yearly::CO2_flux_net' }] : [],
+        href => href, source))!;
+      await vi.waitFor(() => expect(viewer.rasters.value[0]?.maximum).toBe(15));
+      step.value = 1;
+      await vi.waitFor(() => expect(viewer.rasters.value).toEqual([]));
+      step.value = 2;
+      await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.variable.attrs.units).toBe('gC m-2 hr-1'));
+      expect(viewer.rasters.value[0]!.maximum).toBe(1);
+      expect(viewer.colorDefaults.flux).toEqual({ maximum: 1, minimum: undefined });
     } finally { scope.stop(); }
   });
   it('uses the combined raster-only timeline and steps across gaps between subannual assets', async () => {

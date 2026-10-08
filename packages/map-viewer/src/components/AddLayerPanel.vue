@@ -3,6 +3,7 @@ import { computed, onMounted, ref, useId, watch } from 'vue';
 import { ArrowUpRight, Calculator, FolderTree, Pentagon, Plus, X } from '@lucide/vue';
 // Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
 import '../theme.css';
+import './map-controls.css';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 import { validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
@@ -48,7 +49,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
   <section ref="panel" class="add-layer-panel map-floating-panel map-control-surface" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="emit('close')">
     <header>
       <h2 :id="`${id}-title`">{{ labels.title }}</h2>
-      <button class="control-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
+      <button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
     </header>
     <div v-if="catalogHref" class="catalog">
       <a class="catalog-link" :href="catalogHref" target="_blank" @click="emit('open-catalog', $event)"><FolderTree :size="16" aria-hidden="true" /><span>{{ labels.catalog }}</span><ArrowUpRight :size="16" aria-hidden="true" /></a>

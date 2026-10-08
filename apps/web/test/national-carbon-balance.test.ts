@@ -23,7 +23,7 @@ vi.mock('@observatory/map-viewer/viewer/useLayerViewer', async () => {
   return { useLayerViewer: vi.fn(() => ({
     rasterLayers: ref([]), mapTime: ref(), sessions: ref([]), rasterErrors: ref({}), computationErrors: ref({}),
     geometries: ref({}), invalidComputationInputs: ref([]), rasterLoading: ref(false), geometryLoading: ref(false),
-    computationLoading: ref([]), colorMaximum: {}, colorMinimum: {},
+    computationLoading: ref([]), colorMaximum: {}, colorMinimum: {}, colorDefaults: {},
     mapRecords: ref([]), charts: ref([]), timeBounds: ref([0, 1]), timeRange: ref([0, 1]),
   })) };
 });
@@ -260,6 +260,7 @@ it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period afte
     viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)];
     viewer.colorMaximum.flux = 15;
     viewer.colorMinimum.flux = -15;
+    viewer.colorDefaults.flux = { maximum: 15 };
     await nextTick();
     expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
 
@@ -267,6 +268,8 @@ it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period afte
     await nextTick();
     expect(viewer.colorMaximum).toEqual({});
     expect(viewer.colorMinimum).toEqual({});
+    // The next raster method computes its own default scale.
+    expect(viewer.colorDefaults).toEqual({});
     expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
     viewer.sessions.value = [session([0, 1])];
     viewer.timeBounds.value = [0, 1];

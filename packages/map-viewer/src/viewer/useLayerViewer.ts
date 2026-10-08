@@ -90,6 +90,13 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         const old = previous[1]![index]!;
         return layer.id === old.id && layer.source === old.source && layer.variable === old.variable && layer.sourceTitle === old.sourceTitle;
       })) return;
+    // A removed layer, or a data layer whose source or variable changed under the same id (for example a thematic method
+    // switch), no longer owns its scale: forget it, so the next data gets its own default.
+    const dataKey = (layer: ViewerLayer | undefined) => layer && isDataLayer(layer) ? JSON.stringify([layer.featureId, layer.variable]) : undefined;
+    for (const old of previous?.[0] ?? []) {
+      const current = layers().find(layer => layer.id === old.id);
+      if (!current || dataKey(current) !== dataKey(old)) { delete colorMaximum[old.id]; delete colorMinimum[old.id]; delete colorDefaults[old.id]; }
+    }
     const prior = previous?.[0]?.filter(isComputeLayer) ?? [];
     const changed = layers().filter(isComputeLayer).filter(layer => {
       const old = prior.find(old => old.id === layer.id);
@@ -295,10 +302,11 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   function resetColorScale(scaleId: string, toDefault = false) {
     applyColorScale(scaleId, toDefault ? colorDefaults[scaleId] : colorScaleBase(scaleId));
   }
-  // Saved scales that change (for example from the URL) replace the displayed ones.
+  // Saved scales that change (for example from the URL) replace the displayed ones. A layer that just appeared gets its
+  // saved scale once its default is known (in the raster watcher), not from a default left by a previous layer.
   watch(() => JSON.stringify(Object.fromEntries(layers().map(layer => [layer.id, [layer.colorMinimum ?? null, layer.colorMaximum ?? null]]))), (next, previous) => {
     const now: Record<string, unknown> = JSON.parse(next), before: Record<string, unknown> = previous ? JSON.parse(previous) : {};
-    for (const id of Object.keys(now)) if (JSON.stringify(now[id]) !== JSON.stringify(before[id])) applyColorScale(id);
+    for (const id of Object.keys(now)) if (id in before && JSON.stringify(now[id]) !== JSON.stringify(before[id])) applyColorScale(id);
   });
   const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
   function stepMapTime(direction: number) {

@@ -119,6 +119,7 @@ it.each([
     expect(thematicToggle.attributes('aria-expanded')).toBe('true');
     expect((wrapper.find('.thematic-content').element as HTMLElement).style.display).not.toBe('none');
     const closeThematic = wrapper.find('.thematic-close');
+    expect(closeThematic.classes()).toContain('close-button');
     expect(closeThematic.attributes('aria-label')).toBe(messages.closeThematic);
     expect(closeThematic.attributes('title')).toBe(messages.closeThematic);
     const restoreFocus = vi.spyOn(thematicToggle.element as HTMLButtonElement, 'focus');

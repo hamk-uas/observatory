@@ -217,3 +217,21 @@ it('lets an expanded Layers control shrink (its list scrolls) instead of growing
     expect((item().element as HTMLElement).style.minHeight).toBe('');
   } finally { wrapper.unmount(); }
 });
+
+it('teleports the edit toggle to an external target (a page header) instead of floating it over the map', async () => {
+  const header = document.createElement('div');
+  header.id = 'header-edit-slot';
+  document.body.append(header);
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true, editTarget: '#header-edit-slot' }, global, attachTo: document.body });
+  try {
+    await flushPromises();
+    expect(wrapper.find('[data-overlay-id="edit-layers"]').exists()).toBe(false);
+    const pen = header.querySelector<HTMLButtonElement>('.edit-layers')!;
+    expect(pen.getAttribute('aria-pressed')).toBe('false');
+    expect(wrapper.findAll('.add-layer')).toHaveLength(0);
+    pen.click();
+    await flushPromises();
+    expect(pen.getAttribute('aria-pressed')).toBe('true');
+    expect(wrapper.find('.add-layer').exists()).toBe(true);
+  } finally { wrapper.unmount(); header.remove(); }
+});

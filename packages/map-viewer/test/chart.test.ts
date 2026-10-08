@@ -461,6 +461,12 @@ it('pinch-zooms at the pointer (Ctrl+wheel or Safari gestures), pans with horizo
     expect(range.value[1] - range.value[0]).toBe(400);
     await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
     expect(range.value).toEqual([0, 10000]);
+    // A trackpad pinch (small Ctrl+wheel deltas) zooms proportionally: Δy = −100·ln 2 in total halves the span.
+    for (let index = 0; index < 10; index++) await wheel({ deltaY: -10 * Math.log(2), ctrlKey: true });
+    expect(Math.abs(range.value[0] - 1250)).toBeLessThanOrEqual(5);
+    expect(Math.abs(range.value[1] - range.value[0] - 5000)).toBeLessThanOrEqual(5);
+    await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
+    expect(range.value).toEqual([0, 10000]);
     // Plain vertical (two-finger) scrolling is left to the chart lane or page.
     const scroll = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: plot.left + plot.width / 4, deltaY: 300 });
     wrapper.get('.hit').element.dispatchEvent(scroll);

@@ -287,6 +287,7 @@ it('keeps the custom-view title for hidden computations, and restores and emits 
     expect(wrapper.get('.custom-view').classes()).toContain('map-control');
     // The X in the panel's corner closes it and returns focus to the info button.
     const close = wrapper.get('.custom-view-disclaimer .custom-view-close');
+    expect(close.classes()).toContain('close-button');
     expect(close.attributes('aria-label')).toBe('Close');
     await close.trigger('click');
     expect(wrapper.find('.custom-view-disclaimer').exists()).toBe(false);

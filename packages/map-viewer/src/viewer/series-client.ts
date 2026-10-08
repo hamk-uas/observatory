@@ -26,6 +26,12 @@ export interface SeriesClient {
 
 interface Port { post(message: SeriesRequest): void; terminate(): void }
 
+/** Everything in a chart spec except its view (range and size): changing it makes older frames invalid. */
+export function chartContentKey(spec: ChartSpec): string {
+  const { range: _range, width: _width, height: _height, ...content } = spec;
+  return JSON.stringify(content);
+}
+
 function workerPort(receive: (message: SeriesResponse) => void, fail: (message: string) => void): Port {
   const worker = new Worker(new URL('./series.worker.ts', import.meta.url), { type: 'module', name: 'observatory-series' });
   worker.addEventListener('message', (event: MessageEvent<SeriesResponse>) => receive(event.data));
@@ -83,10 +89,25 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
     chart() {
       const chart = `${prefix}-chart-${++charts}`;
       let revision = 0;
+      // Frames for view-only changes (range or size) stay valid, so an older one is shown while newer ones render:
+      // otherwise continuous zooming would discard almost every frame. Frames from before a content change (layers,
+      // aggregation, styling) are still ignored, as are frames older than one already shown.
+      let contentRevision = 0;
+      let contentKey = '';
+      let shown = 0;
       return {
-        update: spec => post({ type: 'chart', chart, revision: ++revision, spec }),
-        onFrame: listener => { frames.set(chart, (frame, receivedRevision) => { if (receivedRevision === revision) listener(frame); }); },
-        onWorking: listener => { working.set(chart, receivedRevision => { if (receivedRevision === revision) listener(); }); },
+        update: spec => {
+          revision++;
+          const key = chartContentKey(spec);
+          if (key !== contentKey) { contentKey = key; contentRevision = revision; }
+          post({ type: 'chart', chart, revision, spec });
+        },
+        onFrame: listener => { frames.set(chart, (frame, receivedRevision) => {
+          if (receivedRevision < contentRevision || receivedRevision < shown) return;
+          shown = receivedRevision;
+          listener(frame);
+        }); },
+        onWorking: listener => { working.set(chart, receivedRevision => { if (receivedRevision === revision && receivedRevision === contentRevision) listener(); }); },
         probe: time => request<ProbeResult>(id => ({ type: 'probe', id, chart, time })),
         exportCSV: () => request<string>(id => ({ type: 'export', id, chart })),
         dispose: () => { frames.delete(chart); working.delete(chart); post({ type: 'drop-chart', chart }); },

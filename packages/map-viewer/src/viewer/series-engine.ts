@@ -41,6 +41,7 @@ interface PreparedChart {
 interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame; prepared?: PreparedChart; controller?: AbortController }
 
 const THROTTLE_MS = 50;
+const VIEW_THROTTLE_MS = 16;
 /** Cadence for redrawing charts that already show data while more chunks arrive. */
 const PROGRESS_MS = 500;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -58,6 +59,7 @@ export class SeriesEngine {
   readonly #dirty = new Set<string>();
   readonly #stale = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #timerDue = 0;
   #progressTimer: ReturnType<typeof setTimeout> | undefined;
   #flushed = -Infinity;
 
@@ -106,11 +108,13 @@ export class SeriesEngine {
       case 'chart': {
         const previous = this.#charts.get(message.chart);
         previous?.controller?.abort();
+        const viewOnly = !!previous && aggregationKey(previous.spec) === aggregationKey(message.spec);
         this.#charts.set(message.chart, {
           spec: message.spec, revision: message.revision, frame: previous?.frame,
-          prepared: previous && aggregationKey(previous.spec) === aggregationKey(message.spec) ? previous.prepared : undefined,
+          prepared: viewOnly ? previous.prepared : undefined,
         });
-        this.#schedule(message.chart);
+        // Zooming and panning reuse the prepared data, so they render at display rate rather than the streaming throttle.
+        this.#schedule(message.chart, viewOnly ? VIEW_THROTTLE_MS : THROTTLE_MS);
         break;
       }
       case 'drop-chart': this.#charts.get(message.chart)?.controller?.abort(); this.#charts.delete(message.chart); this.#dirty.delete(message.chart); this.#stale.delete(message.chart); break;
@@ -241,10 +245,15 @@ export class SeriesEngine {
     }
   }
 
-  #schedule(chart: string): void {
+  #schedule(chart: string, throttle = THROTTLE_MS): void {
     this.#dirty.add(chart);
-    if (this.#timer !== undefined) return;
-    this.#timer = setTimeout(() => this.#flush(), Math.max(0, this.#flushed + THROTTLE_MS - performance.now()));
+    const due = this.#flushed + throttle;
+    if (this.#timer !== undefined) {
+      if (due >= this.#timerDue) return;
+      clearTimeout(this.#timer);
+    }
+    this.#timerDue = due;
+    this.#timer = setTimeout(() => this.#flush(), Math.max(0, due - performance.now()));
   }
 
   #flush(): void {

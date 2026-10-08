@@ -3,6 +3,7 @@ import { computed, onMounted, ref, useId, watch } from 'vue';
 import { X } from '@lucide/vue';
 // Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
 import '../theme.css';
+import './map-controls.css';
 import { parseUnit } from '@observatory/data/units';
 import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
@@ -58,7 +59,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
 
 <template>
   <section ref="panel" class="layer-info-panel map-floating-panel map-control-surface" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="emit('close')">
-    <header><h2 :id="`${id}-title`">{{ labels.title }}: {{ title }}</h2><button class="control-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button></header>
+    <header><h2 :id="`${id}-title`">{{ labels.title }}: {{ title }}</h2><button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button></header>
     <template v-if="layer && !editable">
       <h3>{{ labels.computation }}</h3>
       <code class="expression">{{ expression }}</code>
@@ -112,9 +113,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
 .layer-info-panel:focus { outline: none; }
 header { display: flex; align-items: flex-start; gap: 0.5rem; }
 /* The same plain close X as other floating text boxes (thematic description, custom-view disclaimer), wherever the panel is placed. */
-.panel-close { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; margin: -0.375rem -0.375rem 0 0; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--text-muted); cursor: pointer; }
-.panel-close:hover { color: var(--text); }
-.panel-close:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.panel-close { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; margin: -0.375rem -0.375rem 0 0; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; cursor: pointer; }
 h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
 h3 { font-size: 0.85rem; margin: 0.75rem 0 0.4rem; }
 p { margin: 0.4rem 0; }
