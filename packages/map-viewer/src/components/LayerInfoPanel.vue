@@ -101,8 +101,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <RightsSources :sources="sources" :labels="labels" />
     </template>
     <template v-else>
-      <RightsSources :sources="sources.slice(0, 1)" :labels="labels" compact />
-      <details v-if="sources.length" class="rights-details"><summary>{{ labels.moreRights }}</summary><RightsSources :sources="sources" :labels="labels" /></details>
+      <div class="layer-rights"><RightsSources :sources="sources" :labels="labels" /></div>
     </template>
   </section>
 </template>
@@ -121,7 +120,7 @@ form { display: grid; gap: 0.5rem; }
 .keep-listed, .hide-footprint, .hide-label { display: flex; align-items: start; gap: 0.4rem; margin: 0.5rem 0; }
 .keep-listed input, .hide-footprint input, .hide-label input { flex: none; accent-color: var(--accent); }
 .expression { white-space: pre-wrap; overflow-wrap: anywhere; }
-.rights-details { margin-top: 0.75rem; }
+.layer-rights > :deep(.source-rights:first-child) { border-top: 0; padding-top: 0; margin-top: 0.5rem; }
 summary { cursor: pointer; font-weight: 600; }
 .name { display: grid; gap: 0.3rem; font-weight: 600; }
 .name input, .name select { box-sizing: border-box; width: 100%; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }

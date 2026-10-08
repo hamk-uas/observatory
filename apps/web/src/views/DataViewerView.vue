@@ -16,7 +16,8 @@ import { thematics } from '../thematics';
 import { locale, messages } from '../i18n';
 import { assetHref } from '../site-links';
 import { useNationalCarbonBalance, type NationalMethod } from '../viewer/useNationalCarbonBalance';
-import { prebasClimates, prebasHarvests, prebasItemHref } from '../viewer/prebas';
+import { prebasClimates, prebasHarvests, prebasItemPath } from '../viewer/prebas';
+import { useCatalogLink } from '../viewer/catalog-link';
 import LayerInfoPanel from '@observatory/map-viewer/components/LayerInfoPanel.vue';
 import { buildLayerDetails, layerInfoTitles } from '@observatory/map-viewer/viewer/layer-details';
 import type { LayerRow, ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
@@ -131,8 +132,9 @@ const computedNotice = computed(() => nationalDataMethod.value && nationalDataMe
 const infoLayers = computed<ViewerLayer[]>(() => [...balance.layers.value, ...charts.value.flatMap(chart => chart.layers)
   .filter(layer => !balance.layers.value.some(value => value.id === layer.id)).map(layer => ({ id: layer.id, featureId: 'prebas', variable: 'NBE' }))]);
 const infoSources = computed<ViewerFeature[]>(() => [...balance.features.value,
-  ...(balance.prebasFeature.value ? [{ id: 'prebas', href: prebasItemHref, feature: balance.prebasFeature.value }] : [])]);
-const infoDetails = computed(() => buildLayerDetails(infoLayers.value, infoSources.value, balance.sessions.value, balance.geometries.value));
+  ...(balance.prebasFeature.value ? [{ id: 'prebas', href: balance.prebasFeature.value.href, catalogPath: prebasItemPath, feature: balance.prebasFeature.value }] : [])]);
+const catalogLink = useCatalogLink();
+const infoDetails = computed(() => buildLayerDetails(infoLayers.value, infoSources.value, balance.sessions.value, balance.geometries.value, catalogLink));
 const infoTitles = computed(() => layerInfoTitles(infoLayers.value, balance.geometries.value));
 const chartInfoRow = (chart: { id: string; layers: readonly { id: string }[] }): LayerRow => ({ id: chart.id, raster: false, geometry: false,
   layers: chart.layers.flatMap(series => infoLayers.value.filter(layer => layer.id === series.id)) });

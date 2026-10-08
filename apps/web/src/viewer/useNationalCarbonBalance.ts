@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch, type Ref } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue';
 import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
 import type { ChartLayer, ViewerFeature, ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { spatialGeometries } from '@observatory/map-viewer/catalog/spatial';
@@ -11,27 +11,20 @@ import { finlandMainland, finlandRegionOptions } from './builtin-geometries';
 import { monthlyCarbonIntegral } from './monthly-carbon-integral';
 import { prebasRegions } from './prebas';
 import { usePrebasSeries } from './usePrebasSeries';
+import { resolveCatalogFeature } from './resolve-feature-path';
 
-export const carbonBalanceFeature: ViewerFeature = {
-  id: 'jsbach',
-  href: 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/fmi/jsbach-himmeli/co2-flux/jsbach-himmeli-co2.json',
-};
+/** A fixed source of the national view, identified by its catalog path (resolved like the generic viewer's sources). */
+export interface NationalSource { id: string; path: readonly string[] }
+export const carbonBalanceFeature: NationalSource = { id: 'jsbach', path: ['ecosystem-modelling', 'jsbach-himmeli-co2', 'jsbach-himmeli-co2-flux'] };
 const finland: ViewerLayer = { id: 'finland', geometry: 'builtin(finland_administrative)' };
 const regionLayers: ViewerLayer[] = finlandRegionOptions.map(option => ({ id: option.key, geometry: option.definition }));
 
 export type NationalMethod = 'jsbach-himmeli-co2' | 'rf-mip-oco2' | 'cif-flexpart-co2' | 'prebas-nbe';
 
-export const cifFlexpartFeature: ViewerFeature = {
-  id: 'cif',
-  href: 'https://lake.fmi.fi/hiket-stac/inverse-modelling/fmi/cif-flexpart-co2/collection.json',
-};
+export const cifFlexpartFeature: NationalSource = { id: 'cif', path: ['inverse-modelling', 'cif-flexpart-co2'] };
 
 /** A ready-made national yearly time series: it has no raster and no regional breakdown. */
-export const rfMipFeature: ViewerFeature = {
-  id: 'rfmip',
-  href: 'https://lake.fmi.fi/hiket-stac/data-driven-methods/fmi/ml-fluxes-satellite/rf-mip-yearly-20180501-20251231/rf-mip-yearly-20180501-20251231.json',
-  collectionHref: 'https://lake.fmi.fi/hiket-stac/data-driven-methods/fmi/ml-fluxes-satellite/collection.json',
-};
+export const rfMipFeature: NationalSource = { id: 'rfmip', path: ['data-driven-methods', 'fmi-ml-fluxes-satellite', 'rf-mip-yearly-20180501-20251231'] };
 const rfMipLayer: ViewerLayer = { id: 'rf', featureId: rfMipFeature.id, variable: 'predicted_flux', hideFootprint: true };
 const rfMipDeclaredUnit = 'MtCO2 / day';
 const rfMipUnit = co2MolesToMegatonnes.toUnit;
@@ -91,8 +84,24 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
   const layers = computed(() => restarting.value ? []
     : method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2' ? nationalCarbonBalanceLayers(chartTitle.value, region.value, method.value)
       : mainlandLayers(method.value === 'rf-mip-oco2' ? [finland, rfMipLayer] : regionsEnabled.value ? regionLayers : [finland]));
-  const features = computed(() => restarting.value ? [] : method.value === 'jsbach-himmeli-co2' ? [carbonBalanceFeature]
-    : method.value === 'rf-mip-oco2' ? [rfMipFeature] : method.value === 'cif-flexpart-co2' ? [cifFlexpartFeature] : []);
+  const source = computed(() => restarting.value ? undefined : method.value === 'jsbach-himmeli-co2' ? carbonBalanceFeature
+    : method.value === 'rf-mip-oco2' ? rfMipFeature : method.value === 'cif-flexpart-co2' ? cifFlexpartFeature : undefined);
+  // Sources are resolved by catalog path (each path once per page); the resolved Item is reused, not loaded again.
+  const features = shallowRef<ViewerFeature[]>([]);
+  const resolveError = ref('');
+  watch(source, async (value, _previous, onCleanup) => {
+    let current = true;
+    onCleanup(() => { current = false; });
+    features.value = [];
+    resolveError.value = '';
+    if (!value) return;
+    try {
+      const feature = await resolveCatalogFeature(value.path);
+      if (current) features.value = [{ id: value.id, href: feature.href, catalogPath: value.path, feature }];
+    } catch (cause) {
+      if (current) resolveError.value = cause instanceof Error ? cause.message : String(cause);
+    }
+  }, { immediate: true, flush: 'sync' });
   const viewer = useLayerViewer(() => features.value, () => layers.value, resolveViewerHref,
     undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id),
     () => method.value === 'cif-flexpart-co2' ? { mass: monthlyCarbonIntegral } : {});
@@ -111,8 +120,8 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
   }, { flush: 'sync' });
   watch([() => viewer.timeBounds.value, () => viewer.sessions.value], ([bounds]) => {
     if (!resetRange || bounds[1] <= 1) return;
-    const href = method.value === 'rf-mip-oco2' ? rfMipFeature.href : method.value === 'cif-flexpart-co2' ? cifFlexpartFeature.href : carbonBalanceFeature.href;
-    if (!method.value || !viewer.sessions.value.some(session => session.href === href && session.state.timeBounds[1] > 1)
+    const href = features.value[0]?.href;
+    if (!method.value || !href || !viewer.sessions.value.some(session => session.href === href && session.state.timeBounds[1] > 1)
       || viewer.sessions.value.some(session => session.href !== href)) return;
     resetRange = false;
     viewer.timeRange.value = bounds;
@@ -142,6 +151,7 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     viewer.mapTime.value = Date.parse(selectedDate.value);
   }, { immediate: true });
   const errors = computed(() => [...new Set([
+    resolveError.value,
     ...viewer.sessions.value.flatMap(({ state }) => [state.error, ...state.failures.map(failure => failure.message)]),
     ...Object.values(viewer.rasterErrors.value), ...Object.values(viewer.computationErrors.value),
     ...Object.values(viewer.geometries.value).map(state => state.error), ...viewer.invalidComputationInputs.value,

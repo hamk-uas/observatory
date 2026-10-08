@@ -3,7 +3,18 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
 import type { MarkdownSource } from '../markdown';
 
-export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
+/**
+ * A source document of the viewer. href locates it; catalogPath identifies it in the host's STAC catalog (IDs below the
+ * root), from which the host's CatalogLink builds STAC Browser links for it, its Collection and its member Items.
+ * catalogHref is an explicit catalog link for the document itself and takes precedence.
+ */
+export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; catalogPath?: readonly string[]; feature?: DataFeature }
+/** Host route of a STAC catalog node, by its catalog path; undefined when the host has no catalog view. */
+export type CatalogLink = (path: readonly string[]) => string | undefined;
+/** The STAC Browser link of a viewer source: its explicit catalogHref, else its catalog path's link. */
+export function sourceCatalogHref(source: ViewerFeature | undefined, catalogLink?: CatalogLink): string | undefined {
+  return source?.catalogHref ?? (source?.catalogPath && catalogLink?.(source.catalogPath));
+}
 /** A variable of a feature, shown as a chart series or a raster. */
 /**
  * View state of a layer. `colorMinimum`/`colorMaximum` override the default raster color scale of the layer whose

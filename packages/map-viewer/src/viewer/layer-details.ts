@@ -1,14 +1,31 @@
 import type { GeometryState, useLayerViewer } from './useLayerViewer';
-import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, type ComputeInputOption, type GeometryLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import type { DataFeature } from '@observatory/data';
+import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, sourceCatalogHref, type CatalogLink, type ComputeInputOption, type GeometryLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { geometrySource } from './geometry';
 import { featureRights, rightsFields, type LayerDetails } from './layer-info';
 import { resolveHref as safeHref } from '../markdown';
+import { featureCollection } from './collection-metadata';
 
 type Sessions = ReturnType<typeof useLayerViewer>['sessions']['value'];
 
-/** Original sources and rights of each data and geometry layer, as shown by the layer (and chart) information panels. */
+/** Original sources and rights of each data and geometry layer, as shown by the layer (and chart) information panels.
+ * Rights of each Item's Collection are included once the Collection has loaded (reactively; loading starts here).
+ * STAC Browser links come from each source's catalog path through catalogLink: the source itself, its Collection when that
+ * is the parent node of the path (same ID), and the member Items of a Collection source (the path plus the member's ID). */
 export function buildLayerDetails(layers: readonly ViewerLayer[], sources: readonly ViewerFeature[], sessions: Sessions,
-  geometries: Readonly<Record<string, GeometryState>>): LayerDetails {
+  geometries: Readonly<Record<string, GeometryState>>, catalogLink?: CatalogLink): LayerDetails {
+  const absolute = (href: string | undefined) => href ? safeHref(href, window.location.href, false) : undefined;
+  const link = (path: readonly string[] | undefined) => absolute(path && catalogLink?.(path));
+  /** The feature's Collection rights (unless the Collection is the source itself) with its catalog link when the path places it. */
+  const collectionOf = (feature: DataFeature, path: readonly string[] | undefined, source: DataFeature) => {
+    const collection = featureCollection(feature);
+    if (!collection || collection.href === source.href) return {};
+    return { collection, catalogHref: path && path.length > 1 && path.at(-2) === collection.id ? link(path.slice(0, -1)) : undefined };
+  };
+  const rights = (feature: DataFeature, catalogHref: string | undefined, assets: Parameters<typeof featureRights>[2], path: readonly string[] | undefined, source: DataFeature) => {
+    const { collection, catalogHref: collectionCatalogHref } = collectionOf(feature, path, source);
+    return featureRights(feature, catalogHref, assets, collection, collectionCatalogHref);
+  };
   return Object.fromEntries(layers.flatMap(layer => {
     if (isGeometryLayer(layer)) {
       const source = geometrySource(layer.geometry);
@@ -21,13 +38,17 @@ export function buildLayerDetails(layers: readonly ViewerLayer[], sources: reado
     const feature = state?.feature ?? entry?.feature;
     if (!feature) return [[layer.id, [{ id: entry?.href ?? layer.featureId, title: state?.title ?? layer.featureId,
       fields: [], loading: !state?.error, error: state?.error }]]];
-    const catalogHref = entry?.catalogHref && safeHref(entry.catalogHref, window.location.href, false);
+    const catalogHref = absolute(sourceCatalogHref(entry, catalogLink));
     const selection = state?.raster?.resolveSelection(layer.variable) ?? layer.variable;
     const assets = state?.raster ? state.raster.groups.filter(group => group.variables.some(variable => variable.name === selection)).flatMap(group => group.assets)
       : feature.dataAssets.map(asset => ({ key: asset.key, href: asset.href, metadata: { ...asset.effectiveProperties } }));
     const originals = state?.raster?.sourceFeatures ?? [];
-    return [[layer.id, [...featureRights(feature, catalogHref, assets), ...originals.flatMap(original => featureRights(original, undefined,
-      original.dataAssets.map(asset => ({ key: asset.key, href: asset.href, metadata: { ...asset.effectiveProperties } }))))]]];
+    const path = entry?.catalogPath;
+    return [[layer.id, [...rights(feature, catalogHref, assets, path, feature), ...originals.flatMap(original => {
+      const memberPath = path && original !== feature ? [...path, original.id] : undefined;
+      return rights(original, link(memberPath), original.dataAssets.map(asset => ({ key: asset.key, href: asset.href, metadata: { ...asset.effectiveProperties } })),
+        memberPath, feature);
+    })]]];
   }));
 }
 

@@ -1,5 +1,6 @@
 import { effectScope, nextTick, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { createTimeAxis } from '@observatory/data/temporal';
 import { geographicCellArea } from '@observatory/data';
 import { registerBuiltinGeometry } from '@observatory/map-viewer/viewer/geometry';
@@ -9,8 +10,16 @@ import type { NetCDFFrame, NetCDFSource } from '@observatory/map-viewer/viewer/n
 import { useLayerViewer } from '@observatory/map-viewer/viewer/useLayerViewer';
 import { carbonBalanceFeature, cifFlexpartFeature, nationalCarbonBalanceLayers, rfMipFeature, useNationalCarbonBalance, type NationalMethod } from '../src/viewer/useNationalCarbonBalance';
 import { co2MolesToMegatonnes } from '../src/viewer/unit-conversion-presets';
+import { resolveCatalogFeature } from '../src/viewer/resolve-feature-path';
 
 const titles = { 'jsbach-himmeli-co2': 'National balance', 'rf-mip-oco2': 'Random forest balance', 'cif-flexpart-co2': 'CIF-FLEXPART: {region}', 'prebas-nbe': 'PREBAS NBE: {region}' };
+
+// National sources are named by catalog path and resolved through the shared path resolver.
+vi.mock('../src/viewer/resolve-feature-path', () => ({
+  resolveCatalogFeature: vi.fn(async (path: readonly string[]) => ({ id: path.at(-1), href: `https://data.example/${path.join('/')}.json` })),
+}));
+const hrefOf = (source: { path: readonly string[] }) => `https://data.example/${source.path.join('/')}.json`;
+const resolved = (source: { id: string; path: readonly string[] }) => ({ id: source.id, href: hrefOf(source), catalogPath: source.path, feature: expect.objectContaining({ href: hrefOf(source) }) });
 
 vi.mock('../src/viewer/usePrebasSeries', async () => {
   const { ref } = await import('vue');
@@ -70,8 +79,9 @@ it('gates the graph by the selected method and shares visibility, dates, errors 
     expect(features()).toEqual([]);
     expect(layers()).toEqual([{ id: 'finland', geometry: 'builtin(finland_administrative)' }]);
     method.value = 'jsbach-himmeli-co2';
-    await nextTick();
-    expect(features()).toHaveLength(1);
+    await flushPromises();
+    expect(features()).toEqual([resolved(carbonBalanceFeature)]);
+    expect(vi.mocked(resolveCatalogFeature)).toHaveBeenLastCalledWith(['ecosystem-modelling', 'jsbach-himmeli-co2', 'jsbach-himmeli-co2-flux']);
     expect(layers()).toHaveLength(26);
     expect(viewer.regionOptions.value).toHaveLength(20);
     viewer.region.value = '01';
@@ -109,6 +119,8 @@ it('gates the graph by the selected method and shares visibility, dates, errors 
     expect(features()).toEqual([]);
     expect(layers()).toEqual([]);
     await retry;
+    await flushPromises();
+    expect(features()).toEqual([resolved(carbonBalanceFeature)]);
     expect(layers()).toHaveLength(26);
     method.value = undefined;
     await nextTick();
@@ -214,7 +226,8 @@ it('uses the Random Forest national series without a raster, locks the region to
     viewer.region.value = '19';
     viewer.selectRegion(['region-19']);
     expect(viewer.region.value).toBe('FI');
-    expect(features()).toEqual([rfMipFeature]);
+    await flushPromises();
+    expect(features()).toEqual([resolved(rfMipFeature)]);
     // The Random Forest totals exclude Åland, so Finland is the mainland boundary.
     expect(layers()).toEqual([{ id: 'finland', geometry: 'builtin(finland_mainland)' },
       { id: 'rf', featureId: 'rfmip', variable: 'predicted_flux', hideFootprint: true }]);
@@ -243,8 +256,8 @@ it('uses the Random Forest national series without a raster, locks the region to
     method.value = 'rf-mip-oco2';
     method.value = 'jsbach-himmeli-co2';
     expect(viewer.region.value).toBe('FI');
-    expect(features()).toHaveLength(1);
-    expect(features()[0]).not.toBe(rfMipFeature);
+    await flushPromises();
+    expect(features()).toEqual([resolved(carbonBalanceFeature)]);
   } finally { scope.stop(); }
 });
 
@@ -253,9 +266,9 @@ it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period afte
   scope.run(() => useNationalCarbonBalance(method, ref('2024-01-01'), titles))!;
   const viewer = vi.mocked(useLayerViewer).mock.results.at(-1)!.value;
   const jsbach: [number, number] = [Date.UTC(2015, 0, 1), Date.UTC(2027, 0, 1)], rf: [number, number] = [Date.UTC(2019, 0, 1), Date.UTC(2026, 0, 1)];
-  const session = (bounds: [number, number]) => ({ href: selectedMethod === 'rf-mip-oco2' ? rfMipFeature.href : cifFlexpartFeature.href, state: { timeBounds: bounds } });
+  const session = (bounds: [number, number]) => ({ href: hrefOf(selectedMethod === 'rf-mip-oco2' ? rfMipFeature : cifFlexpartFeature), state: { timeBounds: bounds } });
   try {
-    viewer.sessions.value = [{ href: carbonBalanceFeature.href, state: { timeBounds: jsbach } }];
+    viewer.sessions.value = [{ href: hrefOf(carbonBalanceFeature), state: { timeBounds: jsbach } }];
     viewer.timeBounds.value = jsbach;
     viewer.timeRange.value = [Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)];
     viewer.colorMaximum.flux = 15;
@@ -265,7 +278,7 @@ it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period afte
     expect(viewer.timeRange.value).toEqual([Date.UTC(2020, 0, 1), Date.UTC(2022, 0, 1)]);
 
     method.value = selectedMethod;
-    await nextTick();
+    await flushPromises();
     expect(viewer.colorMaximum).toEqual({});
     expect(viewer.colorMinimum).toEqual({});
     // The next raster method computes its own default scale.
@@ -281,12 +294,12 @@ it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period afte
 
     viewer.timeRange.value = [Date.UTC(2021, 0, 1), Date.UTC(2023, 0, 1)];
     method.value = 'jsbach-himmeli-co2';
-    await nextTick();
+    await flushPromises();
     expect(viewer.timeRange.value).toEqual([Date.UTC(2021, 0, 1), Date.UTC(2023, 0, 1)]);
     viewer.sessions.value = [];
     viewer.timeBounds.value = [0, 1];
     await nextTick();
-    viewer.sessions.value = [{ href: carbonBalanceFeature.href, state: { timeBounds: jsbach } }];
+    viewer.sessions.value = [{ href: hrefOf(carbonBalanceFeature), state: { timeBounds: jsbach } }];
     viewer.timeBounds.value = jsbach;
     await nextTick();
     expect(viewer.timeRange.value).toEqual(jsbach);
@@ -298,12 +311,13 @@ it.each(['rf-mip-oco2', 'cif-flexpart-co2'] as const)('shows %s full period afte
   } finally { scope.stop(); }
 });
 
-it('uses CIF-FLEXPART regional reductions with monthly integration and preserves source descriptions', () => {
+it('uses CIF-FLEXPART regional reductions with monthly integration and preserves source descriptions', async () => {
   const scope = effectScope();
   const viewer = scope.run(() => useNationalCarbonBalance(ref('cif-flexpart-co2'), ref('2024-01-01'), titles))!;
   const [features, layers, , , , transforms] = vi.mocked(useLayerViewer).mock.calls.at(-1)!;
   try {
-    expect(features()).toEqual([cifFlexpartFeature]);
+    await flushPromises();
+    expect(features()).toEqual([resolved(cifFlexpartFeature)]);
     expect(viewer.nationalOnly.value).toBe(false);
     viewer.region.value = '01';
     expect(viewer.chartTitle.value).toBe('CIF-FLEXPART: Uusimaa');
@@ -377,4 +391,20 @@ it('lazily evaluates the national graph with ellipsoidal areas, the geometry mas
     await expect(runtime.series('mass', [asset.start, asset.end], controller.signal).next()).rejects.toMatchObject({ name: 'AbortError' });
     expect(client.chunk).toHaveBeenCalledTimes(8);
   } finally { runtime.dispose(); }
+});
+
+it('reports a catalog path that does not resolve and resolves it again on retry', async () => {
+  vi.mocked(resolveCatalogFeature).mockRejectedValueOnce(new Error('Unknown catalog ID: inverse-modelling.cif-flexpart-co2'));
+  const scope = effectScope();
+  const viewer = scope.run(() => useNationalCarbonBalance(ref('cif-flexpart-co2'), ref('2024-01-01'), titles))!;
+  const [features] = vi.mocked(useLayerViewer).mock.calls.at(-1)!;
+  try {
+    await flushPromises();
+    expect(features()).toEqual([]);
+    expect(viewer.errors.value).toEqual(['Unknown catalog ID: inverse-modelling.cif-flexpart-co2']);
+    await viewer.retry();
+    await flushPromises();
+    expect(viewer.errors.value).toEqual([]);
+    expect(features()).toEqual([resolved(cifFlexpartFeature)]);
+  } finally { scope.stop(); }
 });

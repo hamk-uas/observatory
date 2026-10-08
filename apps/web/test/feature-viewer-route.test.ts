@@ -8,7 +8,7 @@ vi.mock('../src/components/CatalogMap', () => ({ default: { template: '<div />' 
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
-vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls'], template: '<div />' } }));
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls', 'catalogLink'], template: '<div />' } }));
 const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
 beforeEach(() => {
   sessionStorage.clear();
@@ -109,7 +109,10 @@ it('keeps aliases stable through ordering, additions, reload-style navigation an
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
     expect(viewer.props('projection')).toBe('EPSG:3067');
     expect(viewer.props('features')[0].href).toBe('https://example.org/station.json');
-    expect(viewer.props('features')[0].catalogHref).toBe('/catalog/?node=observations.station');
+    // Sources carry their catalog path; the viewer builds STAC Browser links (also for Collections and members) from paths.
+    expect(viewer.props('features')[0].catalogPath).toEqual(['observations', 'station']);
+    expect(viewer.props('catalogLink')(['observations', 'station'])).toBe('/catalog/?node=observations.station');
+    expect(viewer.props('catalogLink')(['observations'])).toBe('/catalog/?node=observations');
     expect(wrapper.find('.viewer-message[role="status"]').exists()).toBe(false);
     const original = viewer.props('layers');
     viewer.vm.$emit('update:layers', [...original].reverse());

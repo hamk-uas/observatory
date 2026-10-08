@@ -43,19 +43,19 @@ export interface ChartAggregationLabels {
 }
 
 export interface LayerInfoLabels {
-  providers?: string; providerRoles?: Readonly<Record<string, string>>;
+  providers?: string; providerRoles?: Readonly<Record<string, string>>; collection?: string;
   open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
   catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
-  moreRights: string; unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
+  unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
 }
 export const defaultLayerInfoLabels: LayerInfoLabels = {
-  providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' },
+  providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' }, collection: 'Collection',
   open: 'Layer information', title: 'Layer information', sources: 'Original sources and rights',
   metadataHint: 'Declarations supplied by each source, not a combined license or permission to reuse.',
   missing: 'No rights metadata was supplied.', noLicense: 'No license was supplied.',
   catalog: 'View in STAC catalog', document: 'Source document', computation: 'Computation',
   save: 'Apply changes', close: 'Close', loading: 'Loading source metadata...', invalid: 'Select valid input layers.',
-  moreRights: 'More rights details', unit: 'Unit override', automaticUnit: 'Automatic',
+  unit: 'Unit override', automaticUnit: 'Automatic',
   keepListed: 'Keep listed in viewing mode even when hidden',
   hideFootprint: 'Hide bounding box / geometry',
   hideLabel: 'Hide map label',

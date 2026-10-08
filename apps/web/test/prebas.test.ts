@@ -8,14 +8,16 @@ import { parsePrebas, prebasClimates, prebasHarvests, prebasRegions, prebasStati
 
 const featureState = vi.hoisted(() => ({ missingAreas: false }));
 vi.mock('@observatory/data/xlsx', async importOriginal => ({ ...await importOriginal<typeof import('@observatory/data/xlsx')>(), readXlsxDocument: vi.fn() }));
-vi.mock('@observatory/map-viewer/viewer/feature-source', () => {
-  const loadViewerFeature = vi.fn(async () => ({
+// PREBAS is named by its catalog path and resolved through the shared path resolver.
+vi.mock('../src/viewer/resolve-feature-path', () => {
+  const resolveCatalogFeature = vi.fn(async () => ({
+    href: 'https://data.example/prebas-nbe.json',
     metadataRewrites: [{ message: 'Visible metadata repair' }],
     dataAssets: [{ key: 'data', href: 'https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1' },
       ...featureState.missingAreas ? [] : [{ key: 'areas', href: 'https://example.org/from-stac/areas.xlsx' }]],
     effectiveProperties: { description: 'Published description' },
   }));
-  return { createFeatureSource: () => ({ loadViewerFeature }) };
+  return { resolveCatalogFeature };
 });
 
 function prebasFixture() {

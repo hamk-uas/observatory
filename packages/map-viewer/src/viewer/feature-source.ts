@@ -5,6 +5,7 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { createNetCDFClient, inspectNetCDFFeature, rasterAssets, type MetadataRewrite, type NetCDFSource } from './netcdf-source';
 import type { NetCDFClient } from './netcdf-client';
 import { asCollectionRasterFeature, CollectionRasterFeature, inspectCollectionRasters } from './collection-source';
+import { loadCollection } from './collection-metadata';
 
 /** Maps an asset href to the URL to request. `report` receives a warning when the mapping is a temporary fix for the published STAC. */
 export type HrefResolver = (href: string, report?: (message: string) => void) => string;
@@ -62,8 +63,8 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
   const parent = collectionHref ?? parentLink?.href;
   if (parent) {
-    const collection = await buildDataFrom(new URL(parent, feature.href).href);
-    if (collection instanceof DataCollection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
+    const collection = await loadCollection(new URL(parent, feature.href).href);
+    if (collection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
   }
   signal?.throwIfAborted();
   rememberFeature(feature);

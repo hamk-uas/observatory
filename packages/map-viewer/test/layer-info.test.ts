@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import { DataFeature, STACFeature } from '@observatory/data';
+import { DataCollection, DataFeature, STACCollection, STACFeature } from '@observatory/data';
 import { featureRights, layerRights, rightsFields, type LayerDetails } from '../src/viewer/layer-info';
 import type { ViewerLayer } from '../src/viewer/layers';
 import { defaultViewerLabels } from '../src/labels';
@@ -10,6 +10,7 @@ import RightsSources from '../src/components/RightsSources.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import { registerBuiltinGeometry } from '../src/viewer/geometry';
+import { buildLayerDetails } from '../src/viewer/layer-details';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const layers: ViewerLayer[] = [
@@ -167,9 +168,10 @@ it('opens source information in a floating panel, shows catalog links and closes
     expect(wrapper.get('.layer-info-panel').text()).toContain('Flux authors (2020).');
     expect(wrapper.get('.layer-info-panel a').attributes('href')).toBe('https://viewer.example/catalog/?node=flux');
     expect(wrapper.emitted('update:layers')).toBeUndefined();
-    expect(wrapper.get('.rights-details').attributes('open')).toBeUndefined();
+    expect(wrapper.find('.rights-details').exists()).toBe(false);
     expect(wrapper.find('.layer-info-panel h3').exists()).toBe(false);
-    expect(wrapper.get('.source-rights.compact').text()).toContain('CC-BY-4.0');
+    expect(wrapper.get('.source-rights h4').text()).toBe('Flux source');
+    expect(wrapper.get('.source-rights').text().match(/CC-BY-4\.0/g)).toHaveLength(1);
     await wrapper.get('.layer-info-panel').trigger('keydown', { key: 'Escape' });
     expect(wrapper.find('.layer-info-panel').exists()).toBe(false);
     expect(wrapper.get('.selector-toggle').attributes('aria-expanded')).toBe('true');
@@ -339,4 +341,75 @@ it('wires feature rights and local catalog navigation into the viewer without as
     expect(panel.text()).toContain('No license was supplied.');
     expect(panel.findAll('a').map(link => link.attributes('href'))).toContain(new URL('/catalog/?node=rights', window.location.href).href);
   } finally { wrapper.unmount(); }
+});
+
+const smearCollection = (href = 'https://data.example/smear/collection.json') => ({ type: 'Collection', stac_version: '1.1.0', id: 'smear-data', title: 'SMEAR eddy covariance data',
+  description: 'Stations', license: 'CC-BY-4.0', providers: [{ name: 'INAR, University of Helsinki', roles: ['producer', 'host'] }],
+  extent: { spatial: { bbox: [[20, 60, 30, 70]] }, temporal: { interval: [[null, null]] } }, links: [{ rel: 'self', href }] });
+const smearItem = (id: string, properties: Record<string, unknown> = {}) => new DataFeature(new STACFeature({ id, sourceHref: `https://data.example/smear/${id}/${id}.json`,
+  links: [{ rel: 'collection', href: '../collection.json' }], properties: { title: `${id} flux`, ...properties }, assets: {} }));
+
+it('cites Collection-level rights an Item does not repeat, under the Collection heading, and counts them for the license notice', async () => {
+  const collection = new DataCollection(new STACCollection({ ...smearCollection(), sourceHref: 'https://data.example/smear/collection.json' }));
+  const [bare] = featureRights(smearItem('Hyytiala'), 'https://viewer.example/catalog/?node=smear.Hyytiala', [], collection, 'https://viewer.example/catalog/?node=smear');
+  expect(bare!.fields).toEqual([]);
+  expect(bare!.collection).toMatchObject({ title: 'SMEAR eddy covariance data', href: 'https://data.example/smear/collection.json', catalogHref: 'https://viewer.example/catalog/?node=smear',
+    fields: [expect.objectContaining({ key: 'license', text: 'CC-BY-4.0' }), expect.objectContaining({ key: 'providers' })] });
+  const [repeating] = featureRights(smearItem('Varrio', { license: 'CC-BY-4.0' }), undefined, [], collection);
+  expect(repeating!.collection!.fields.map(field => field.key)).toEqual(['providers']);
+  expect(featureRights(smearItem('Other', { license: 'CC-BY-4.0', providers: smearCollection().providers }), undefined, [], collection)[0]!.collection).toBeUndefined();
+
+  const full = mount(RightsSources, { props: { sources: [bare!], labels: { ...defaultViewerLabels.layerInfo, collection: 'Kokoelma' } } });
+  try {
+    expect(full.get('h5').text()).toBe('Kokoelma: SMEAR eddy covariance data');
+    // The Item's links end its own block; the Collection block ends with the Collection's STAC Browser and document links.
+    expect(full.findAll('nav').map(nav => nav.findAll('a').map(link => link.attributes('href')))).toEqual([
+      ['https://viewer.example/catalog/?node=smear.Hyytiala', 'https://data.example/smear/Hyytiala/Hyytiala.json'],
+      ['https://viewer.example/catalog/?node=smear', 'https://data.example/smear/collection.json'],
+    ]);
+    expect(full.text()).toContain('INAR, University of Helsinki');
+    expect(full.text()).not.toContain(defaultViewerLabels.layerInfo.noLicense);
+    expect(full.text()).not.toContain(defaultViewerLabels.layerInfo.missing);
+    expect(full.text().match(/CC-BY-4\.0/g)).toHaveLength(1);
+  } finally { full.unmount(); }
+});
+
+it('loads the Collection linked from an Item once and adds its rights to the layer details reactively', async () => {
+  const href = 'https://data.example/reactive/collection.json';
+  const fetch = vi.fn(async () => new Response(JSON.stringify(smearCollection(href)), { headers: { 'content-type': 'application/json' } }));
+  vi.stubGlobal('fetch', fetch);
+  const feature = new DataFeature(new STACFeature({ id: 'site', sourceHref: 'https://data.example/reactive/site/site.json',
+    links: [{ rel: 'collection', href: '../collection.json' }], properties: { title: 'Site' }, assets: {} }));
+  const build = () => buildLayerDetails([{ id: 'a', featureId: 'one', variable: 'NEE' }], [{ id: 'one', href: feature.href, feature }], [], {}).a![0]!;
+  expect(build().collection).toBeUndefined();
+  await vi.waitFor(() => expect(build().collection?.fields[0]).toMatchObject({ key: 'license', text: 'CC-BY-4.0' }));
+  build();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+it('links every STAC source to the catalog by path: the source, its Collection when it is the parent node, and Collection members', async () => {
+  const href = 'https://data.example/paths/collection.json';
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...smearCollection(href), id: 'paths-collection' }), { headers: { 'content-type': 'application/json' } })));
+  const item = new DataFeature(new STACFeature({ id: 'site', sourceHref: 'https://data.example/paths/site/site.json',
+    links: [{ rel: 'collection', href: '../collection.json' }], properties: { title: 'Site' }, assets: {} }));
+  const link = (path: readonly string[]) => `/catalog/?node=${path.join('.')}`;
+  const build = (catalogPath: readonly string[]) => buildLayerDetails([{ id: 'a', featureId: 'one', variable: 'NEE' }],
+    [{ id: 'one', href: item.href, feature: item, catalogPath }], [], {}, link).a![0]!;
+  expect(build(['in-situ', 'paths-collection', 'site']).catalogHref).toBe(`${window.location.origin}/catalog/?node=in-situ.paths-collection.site`);
+  await vi.waitFor(() => expect(build(['in-situ', 'paths-collection', 'site']).collection?.catalogHref)
+    .toBe(`${window.location.origin}/catalog/?node=in-situ.paths-collection`));
+  // Reached through another parent, the Collection's node is unknown: it keeps its document link only.
+  expect(build(['elsewhere', 'site']).collection).toMatchObject({ href, catalogHref: undefined });
+
+  const collection = new DataFeature(new STACFeature({ id: 'stack', sourceHref: 'https://data.example/stack/collection.json', properties: {}, assets: {} }));
+  const member = new DataFeature(new STACFeature({ id: 'member-2020', sourceHref: 'https://data.example/stack/member-2020.json',
+    links: [{ rel: 'collection', href: './collection.json' }], properties: { license: 'CC0-1.0' }, assets: {} }));
+  const sessions = [{ href: collection.href, state: { feature: collection, raster: { groups: [], sourceFeatures: [member], resolveSelection: (value: string) => value } } }];
+  const details = buildLayerDetails([{ id: 'a', featureId: 'stack', variable: 'NEE' }], [{ id: 'stack', href: collection.href, catalogPath: ['models', 'stack'] }],
+    sessions as never, {}, link).a!;
+  expect(details.map(source => [source.id, source.catalogHref])).toEqual([
+    [collection.href, `${window.location.origin}/catalog/?node=models.stack`],
+    [member.href, `${window.location.origin}/catalog/?node=models.stack.member-2020`],
+  ]);
+  // A member's Collection is the source itself, so it is not repeated under the member.
+  expect(details[1]!.collection).toBeUndefined();
 });

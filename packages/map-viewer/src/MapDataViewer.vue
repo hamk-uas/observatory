@@ -6,7 +6,7 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, sourceCatalogHref, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
@@ -28,7 +28,7 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
@@ -246,7 +246,7 @@ onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
 const layerColors = computed(() => assignLayerColors(layers.value.map(layer => !isDataLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id, global: viewer.globalFeatures.value.includes(source.id) })));
 const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({ id: layer.id, title: layer.name ?? geometries.value[layer.geometry]?.title ?? layer.geometry })));
-const layerDetails = computed<LayerDetails>(() => buildLayerDetails(layers.value, sources.value, sessions.value, geometries.value));
+const layerDetails = computed<LayerDetails>(() => buildLayerDetails(layers.value, sources.value, sessions.value, geometries.value, props.catalogLink));
 const infoTitles = computed(() => layerInfoTitles(layers.value, geometries.value));
 // A chart's information panel describes its layers like the Layers control's information panel (read-only).
 const chartInfoRow = (chart: { id: string; layers: readonly { id: string }[] }): LayerRow => ({ id: chart.id, raster: false, geometry: false,
@@ -285,7 +285,7 @@ watch(() => [noticeHrefs.value, noticeSessions.value.map(session => [session.sta
     warnings: [...new Set([session.state.error, ...session.state.warnings, ...session.state.failures.map(failure => `${failure.id}: ${failure.message}`)].filter(Boolean))],
     failed: !!session.state.error || session.state.failures.length > 0,
     rewrites: session.state.rewrites.map(rewrite => ({ ...rewrite })), compatibility: !!session.state.raster?.compatibility,
-    catalogHref: sources.value.find(source => source.href === session.href)?.catalogHref }));
+    catalogHref: sourceCatalogHref(sources.value.find(source => source.href === session.href), props.catalogLink) }));
   if (noticeSessions.value.length === noticeHrefs.value.length && noticeSessions.value.every(session => !['preparing', 'loading'].includes(session.state.status))
     && (!noticeSessions.value.some(session => session.state.raster) || !rasterLoading.value)) capturingNotices.value = false;
 }, { immediate: true, deep: true });

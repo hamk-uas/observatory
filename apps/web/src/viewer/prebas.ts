@@ -8,7 +8,8 @@ export const prebasStatistics = ['q_0.025', 'q_0.05', 'q_0.25', 'mean', 'q_0.75'
 export type PrebasClimate = typeof prebasClimates[number];
 export type PrebasHarvest = typeof prebasHarvests[number];
 export const prebasRegions = ['FI', '01', '02', ...Array.from({ length: 16 }, (_, i) => String(i + 4).padStart(2, '0'))];
-export const prebasItemHref = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/prebas-nbe/prebas-nbe.json';
+/** Catalog path of the PREBAS NBE STAC Item. */
+export const prebasItemPath: readonly string[] = ['ecosystem-modelling', 'uh-prebas-data', 'prebas-nbe'];
 export const prebasUnit = 'Mt / year';
 
 export interface PrebasData {

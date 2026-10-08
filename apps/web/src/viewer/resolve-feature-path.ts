@@ -1,5 +1,6 @@
 import { buildDataFrom, DataCatalogLike, DataCollection, DataFeature, type DataComponent } from '@observatory/data';
 import { asViewerFeature } from './feature-source';
+import { rememberCollection } from '@observatory/map-viewer/viewer/collection-metadata';
 import { hrefNamesId } from '../catalog/node-path';
 import { defaultCatalogHref } from './layer-query';
 
@@ -30,6 +31,7 @@ export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent>
         let offset = 0;
         while (offset < path.length) {
           if (!(current instanceof DataCatalogLike)) throw new Error(`Not a catalog: ${path.slice(0, offset).join('.')}`);
+          if (current instanceof DataCollection) rememberCollection(current);
           const id = path[offset]!;
           const hinted = [...current.childNodes, ...current.itemNodes].find(link => hrefNamesId(link.href, id));
           const hintedComponent = await hinted?.get().catch(() => undefined);
@@ -57,3 +59,6 @@ export function createFeaturePathResolver(loadRoot: () => Promise<DataComponent>
     return feature;
   };
 }
+
+/** Shared resolver for views that name fixed catalog sources by path (the national carbon balance). */
+export const resolveCatalogFeature = createFeaturePathResolver();

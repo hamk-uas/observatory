@@ -1,11 +1,13 @@
-import type { DataFeature } from '@observatory/data';
+import type { DataCollection, DataFeature } from '@observatory/data';
 import { resolveHref } from '../markdown';
 import { computeInputs, isComputeLayer, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
 
 export interface RightsProvider { name: string; roles: string[]; href?: string; description?: string; extra: { key: string; text: string }[] }
 export interface RightsField { key: string; text: string; href?: string; providers?: (RightsProvider | { text: string })[] }
-export interface RightsSource { id: string; title: string; href?: string; catalogHref?: string; fields: RightsField[]; loading?: boolean; error?: string }
+/** Rights declared by the Collection an Item belongs to, beyond those the Item repeats. */
+export interface CollectionRights { title: string; href?: string; catalogHref?: string; fields: RightsField[] }
+export interface RightsSource { id: string; title: string; href?: string; catalogHref?: string; fields: RightsField[]; collection?: CollectionRights; loading?: boolean; error?: string }
 export type LayerDetails = Readonly<Record<string, readonly RightsSource[]>>;
 const fields = ['license', 'sci:citation', 'sci:doi', 'sci:publications', 'providers', 'attribution', 'copyright', 'rights', 'credits', 'terms', 'use_constraints', 'access_constraints', 'other_constraints'];
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -43,12 +45,13 @@ export function rightsFields(metadata: Readonly<Record<string, unknown>>, baseHr
   return result;
 }
 
-export function featureRights(feature: DataFeature, catalogHref?: string, assets: readonly Pick<RasterAsset, 'key' | 'href' | 'metadata'>[] = []): RightsSource[] {
+export function featureRights(feature: DataFeature, catalogHref?: string, assets: readonly Pick<RasterAsset, 'key' | 'href' | 'metadata'>[] = [],
+  collection?: DataCollection, collectionCatalogHref?: string): RightsSource[] {
   const metadata = { ...feature.stac.raw, ...feature.effectiveProperties };
   const own = rightsFields(metadata, feature.href);
   const title = String(metadata.title ?? feature.id);
   const result: RightsSource[] = [{ id: feature.href, title, href: resolveHref(feature.href, undefined, false),
-    catalogHref: catalogHref && resolveHref(catalogHref, feature.href, false), fields: own }];
+    catalogHref: catalogHref && resolveHref(catalogHref, feature.href, false), fields: own, ...collectionRights(collection, own, collectionCatalogHref) }];
   for (const asset of assets) {
     const assetFields = rightsFields(asset.metadata, feature.href);
     if (!assetFields.length || assetFields.every(field => own.some(original => JSON.stringify(original) === JSON.stringify(field)))) continue;
@@ -56,6 +59,15 @@ export function featureRights(feature: DataFeature, catalogHref?: string, assets
       catalogHref: result[0]!.catalogHref, fields: assetFields });
   }
   return result;
+}
+
+/** STAC Collection-level rights (license, providers, citation, ...) that apply to the Item but that it does not repeat. */
+function collectionRights(collection: DataCollection | undefined, own: readonly RightsField[], catalogHref?: string): { collection?: CollectionRights } {
+  if (!collection) return {};
+  const metadata = { ...collection.stac.raw, ...collection.effectiveProperties };
+  const fields = rightsFields(metadata, collection.href).filter(field => !own.some(original => JSON.stringify(original) === JSON.stringify(field)));
+  return fields.length ? { collection: { title: String(metadata.title ?? collection.id), href: resolveHref(collection.href, undefined, false),
+    catalogHref: catalogHref && resolveHref(catalogHref, undefined, false), fields } } : {};
 }
 
 /** Traverses dependencies in input order, deduplicating shared original sources, not merging their licenses. */

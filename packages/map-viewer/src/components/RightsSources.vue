@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { defaultLayerInfoLabels, type LayerInfoLabels } from '../labels';
-import type { RightsSource } from '../viewer/layer-info';
-defineProps<{ sources: readonly RightsSource[]; labels: LayerInfoLabels; compact?: boolean }>();
-const summaryKeys = ['license', 'sci:citation', 'sci:doi', 'cite-as', 'attribution'];
+import type { RightsField, RightsSource } from '../viewer/layer-info';
+defineProps<{ sources: readonly RightsSource[]; labels: LayerInfoLabels }>();
+const allFields = (source: RightsSource): RightsField[] => [...source.fields, ...source.collection?.fields ?? []];
+/** The Item's own declarations and links, then its Collection's under their own heading. */
+function groups(source: RightsSource): { key: string; title?: string; href?: string; catalogHref?: string; fields: RightsField[] }[] {
+  return [{ key: 'item', fields: source.loading || source.error ? [] : source.fields, href: source.href, catalogHref: source.catalogHref },
+    ...source.collection && !source.loading && !source.error ? [{ key: 'collection', ...source.collection }] : []];
+}
 </script>
 
 <template>
-  <section v-for="source in sources" :key="source.id" class="source-rights" :class="{ compact }">
-    <h4 v-if="!compact">{{ source.title }}</h4>
+  <section v-for="source in sources" :key="source.id" class="source-rights">
+    <h4>{{ source.title }}</h4>
     <p v-if="source.loading" role="status">{{ labels.loading }}</p>
     <p v-else-if="source.error" role="alert">{{ source.error }}</p>
-    <template v-else>
-      <p v-if="!source.fields.length">{{ labels.missing }}</p>
-      <p v-else-if="!source.fields.some(field => field.key === 'license')">{{ labels.noLicense }}</p>
-      <dl>
-        <template v-for="(field, index) in source.fields.filter(field => !compact || summaryKeys.includes(field.key))" :key="index">
+    <p v-else-if="!allFields(source).length">{{ labels.missing }}</p>
+    <p v-else-if="!allFields(source).some(field => field.key === 'license')">{{ labels.noLicense }}</p>
+    <template v-for="group in groups(source)" :key="group.key">
+      <h5 v-if="group.title" class="collection-rights">{{ labels.collection ?? defaultLayerInfoLabels.collection }}: {{ group.title }}</h5>
+      <dl v-if="group.fields.length">
+        <template v-for="(field, index) in group.fields" :key="index">
           <dt>{{ field.key === 'providers' ? labels.providers ?? defaultLayerInfoLabels.providers : field.key }}</dt>
           <dd>
             <ul v-if="field.providers" class="providers">
@@ -36,15 +42,15 @@ const summaryKeys = ['license', 'sci:citation', 'sci:doi', 'cite-as', 'attributi
           </dd>
         </template>
       </dl>
+      <nav v-if="group.catalogHref || group.href"><a v-if="group.catalogHref" :href="group.catalogHref" target="_blank" rel="noopener noreferrer">{{ labels.catalog }}</a><a v-if="group.href" :href="group.href" target="_blank" rel="noopener noreferrer">{{ labels.document }}</a></nav>
     </template>
-    <nav><a v-if="source.catalogHref" :href="source.catalogHref" target="_blank" rel="noopener noreferrer">{{ labels.catalog }}</a><a v-if="source.href && (!compact || !source.catalogHref)" :href="source.href" target="_blank" rel="noopener noreferrer">{{ labels.document }}</a></nav>
   </section>
 </template>
 
 <style scoped>
 .source-rights { border-top: 1px solid var(--border); padding-top: 0.65rem; margin-top: 0.65rem; }
-.compact { border: 0; padding-top: 0; }
 h4 { margin: 0 0 0.35rem; }
+h5 { margin: 0.65rem 0 0.25rem; font-size: inherit; }
 p { margin: 0.4rem 0; }
 dl { margin: 0.5rem 0; }
 dt { font-weight: 700; }

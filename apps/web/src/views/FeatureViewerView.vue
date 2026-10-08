@@ -8,11 +8,12 @@ import { isComputeLayer, isDataLayer, type ViewerFeature, type ViewerLayer } fro
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { encodeNodePath } from '../catalog/node-path';
-import { chartAggregationLevels, routePaths } from '../site-config';
+import { chartAggregationLevels } from '../site-config';
 import { formatLocale, locale, messages } from '../i18n';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { viewerTimeLabels } from '../viewer/time-labels';
 import { addLayerLabels, layerInfoLabels } from '../viewer/viewer-labels';
+import { useCatalogLink } from '../viewer/catalog-link';
 
 const router = useRouter();
 const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
@@ -27,6 +28,7 @@ const features = shallowRef<ViewerFeature[]>([]);
 const loading = ref(false);
 const errors = ref<string[]>([]);
 const resolveFeature = createFeaturePathResolver();
+const catalogLink = useCatalogLink(() => query.value.workspace as string | undefined);
 let request: AbortController | undefined;
 watch(() => JSON.stringify(parsed.value.features), async () => {
   request?.abort();
@@ -36,8 +38,7 @@ watch(() => JSON.stringify(parsed.value.features), async () => {
   const requested = parsed.value.features;
   const results = await Promise.allSettled(requested.map(async entry => {
     const feature = await resolveFeature(entry.path, signal);
-    const catalogHref = router.resolve({ path: routePaths.catalog, query: { node: encodeNodePath(entry.path), workspace: query.value.workspace } }).href;
-    return { id: entry.id, href: feature.href, catalogHref, feature };
+    return { id: entry.id, href: feature.href, catalogPath: entry.path, feature };
   }));
   if (signal.aborted) return;
   features.value = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
@@ -101,7 +102,7 @@ function openCatalog(event: MouseEvent) {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" edit-controls edit-target="#viewer-edit-slot" projection="EPSG:3067" roi="builtin(finland_administrative)" :view-options="{ enableRotation: false }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" edit-controls edit-target="#viewer-edit-slot" projection="EPSG:3067" roi="builtin(finland_administrative)" :view-options="{ enableRotation: false }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

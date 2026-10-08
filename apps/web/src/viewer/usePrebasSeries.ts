@@ -1,11 +1,11 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue';
 import type { DataFeature } from '@observatory/data';
 import { readXlsxDocument } from '@observatory/data/xlsx';
-import { createFeatureSource } from '@observatory/map-viewer/viewer/feature-source';
 import type { SeriesClient } from '@observatory/map-viewer/viewer/series-client.ts';
 import type { LayerChart } from '@observatory/map-viewer/viewer/layers';
 import { resolveViewerHref } from './asset-href';
-import { parsePrebas, prebasItemHref, prebasSeriesKey, prebasUnit, type PrebasClimate, type PrebasData, type PrebasHarvest } from './prebas';
+import { resolveCatalogFeature } from './resolve-feature-path';
+import { parsePrebas, prebasItemPath, prebasSeriesKey, prebasUnit, type PrebasClimate, type PrebasData, type PrebasHarvest } from './prebas';
 
 export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, title: Ref<string>, client: Pick<SeriesClient, 'computed' | 'close'>) {
   const climate = ref<PrebasClimate>('RCP4.5');
@@ -24,7 +24,8 @@ export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, titl
     loading.value = true; error.value = ''; warnings.value = [];
     const warn = (message: string) => { if (!controller.signal.aborted && !warnings.value.includes(message)) warnings.value.push(message); };
     try {
-      const item = await createFeatureSource().loadViewerFeature(prebasItemHref, undefined, controller.signal);
+      const item = await resolveCatalogFeature(prebasItemPath);
+      controller.signal.throwIfAborted();
       feature.value = item;
       item.metadataRewrites.forEach(rewrite => warn(rewrite.message));
       const asset = item.dataAssets.find(asset => asset.key === 'data');
@@ -61,7 +62,7 @@ export function usePrebasSeries(enabled: Ref<boolean>, region: Ref<string>, titl
       definition: { name: title.value, metadata: { unit: prebasUnit, description: selected.value.attrs.description } },
       descriptions: [
         { text: `${title.value} · ${climate.value} · ${harvest.value} · mean\n\n${selected.value.attrs.description}` },
-        { text: description.value, baseHref: prebasItemHref },
+        { text: description.value, baseHref: feature.value?.href },
         { text: `[PREBAS data and forest areas](https://zenodo.org/records/7850309) · [Methods](https://doi.org/10.1007/s13280-023-01906-4)` },
       ],
     }],
