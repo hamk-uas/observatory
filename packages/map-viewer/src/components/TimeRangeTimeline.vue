@@ -25,7 +25,12 @@ const mapDateWidth = ref(0);
 const mapDateLabel = computed(() => (props.mapTimeLabel ?? (mapTime.value === undefined ? '' : formatDate(mapTime.value, props.locale))).replace(/\s+/g, ' '));
 let resize: ResizeObserver | undefined;
 const hasMap = computed(() => mapTime.value !== undefined && !!props.mapBounds);
-const axisBounds = computed<TimeRange>(() => hasMap.value ? props.showChartRange ? [Math.min(props.bounds[0], props.mapBounds![0]), Math.max(props.bounds[1], props.mapBounds![1])] : props.mapBounds! : props.bounds);
+// Keeps its previous array for equal bounds (map bounds are recomputed as frames load), so availability dots that depend
+// on the axis are not regrouped on every map-time step.
+const axisBounds = computed<TimeRange>(previous => {
+  const next: TimeRange = hasMap.value ? props.showChartRange ? [Math.min(props.bounds[0], props.mapBounds![0]), Math.max(props.bounds[1], props.mapBounds![1])] : props.mapBounds! : props.bounds;
+  return previous && previous[0] === next[0] && previous[1] === next[1] ? previous : next;
+});
 const id = useId();
 const day = 86400000;
 const text = ref(['', '']);
@@ -46,12 +51,19 @@ watch([mapDateText, mapDateLabel], ([element], _previous, onCleanup) => {
   onCleanup(() => observer.disconnect());
 }, { flush: 'post' });
 const availabilityLayers = computed(() => props.mapTimeLayers ?? [{ id: '', times: props.mapTimes ?? [] }]);
+// The times arrays stay the same objects across map-time steps (only `selected` changes), so dots are recomputed only
+// when the availability, axis or width changes, not for every step through ≈ 100k hourly points.
+const availabilityTimes = computed<readonly (readonly number[])[]>(previous => {
+  const next = availabilityLayers.value.map(layer => layer.times);
+  return previous && previous.length === next.length && next.every((times, index) => times === previous[index]) ? previous : next;
+});
 const inAxis = (times: readonly number[]) => times.filter(value => Number.isFinite(value) && value >= axisBounds.value[0] && value <= axisBounds.value[1]);
-const availableTimes = computed(() => [...new Set(availabilityLayers.value.flatMap(layer => inAxis(layer.times)))]);
+const availableTimes = computed(() => [...new Set(availabilityTimes.value.flatMap(inAxis))]);
 const dotPath = (times: readonly number[], y: number) => timelinePointGroups(inAxis(times), axisBounds.value, trackWidth.value).map(([start, end]) => `M${start.toFixed(3)} ${y}H${end.toFixed(3)}`).join('');
 // Layers keep separate vertical offsets so overlapping dots of different layers all stay visible; like the map, the first layer is painted on top.
 const laneY = (index: number, count: number) => 1 + 10 / count * (index + 0.5);
-const availabilityPaths = computed(() => availabilityLayers.value.map((layer, index, all) => ({ id: layer.id, color: 'color' in layer ? layer.color : undefined, d: dotPath(layer.times, laneY(index, all.length)) })).reverse());
+const availabilityDots = computed(() => availabilityTimes.value.map((times, index, all) => dotPath(times, laneY(index, all.length))));
+const availabilityPaths = computed(() => availabilityLayers.value.map((layer, index) => ({ id: layer.id, color: 'color' in layer ? layer.color : undefined, d: availabilityDots.value[index]! })).reverse());
 // Selected dots are drawn last with a ring, since they need not lie under the map-time cursor.
 const selectedPaths = computed(() => availabilityLayers.value.flatMap((layer, index, all) => 'selected' in layer && layer.selected !== undefined ? [{ id: layer.id, color: layer.color, d: dotPath([layer.selected], laneY(index, all.length)) }] : []).filter(path => path.d).reverse());
 const hasAvailability = computed(() => availabilityPaths.value.some(path => path.d));

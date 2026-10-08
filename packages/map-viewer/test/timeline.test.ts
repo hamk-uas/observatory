@@ -4,6 +4,7 @@ import { BlurHalo } from '@observatory/blur-halo/vue';
 import TimeRangeTimeline from '../src/components/TimeRangeTimeline.vue';
 import RangeBoundaryFeedback from '../src/components/RangeBoundaryFeedback.vue';
 import YearTimeline from '../src/components/YearTimeline.vue';
+import * as timeRange from '../src/time-range';
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
 afterEach(() => vi.unstubAllGlobals());
@@ -279,5 +280,20 @@ it('draws colored availability dots per raster layer and rings the selected ones
     expect(wrapper.findAll('.selected-dot')).toHaveLength(1);
     expect(wrapper.get('.selected-dot').attributes('stroke')).toBe('#2166ac');
     expect(wrapper.findAll('.selected-dot-ring')).toHaveLength(1);
+  } finally { wrapper.unmount(); }
+});
+it('regroups availability dots only when the times change, not when only the selected time moves', async () => {
+  const groups = vi.spyOn(timeRange, 'timelinePointGroups');
+  const times = Array.from({ length: 100 }, (_, index) => index);
+  const layer = (selected: number, values = times) => ({ id: 'a', color: '#2166ac', times: values, selected });
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds: [0, 100], modelValue: [0, 100], mapBounds: [0, 100], mapTime: 0, mapTimeLayers: [layer(1)] } });
+  try {
+    const initial = groups.mock.calls.filter(([points]) => points.length === times.length).length;
+    expect(initial).toBeGreaterThan(0);
+    for (const selected of [2, 3, 4]) await wrapper.setProps({ mapTime: selected, mapBounds: [0, 100], mapTimeLayers: [layer(selected)] });
+    expect(groups.mock.calls.filter(([points]) => points.length === times.length)).toHaveLength(initial);
+    expect(wrapper.get('.selected-dot').attributes('d')).toContain('M');
+    await wrapper.setProps({ mapTimeLayers: [layer(4, times.slice(0, 50))] });
+    expect(groups.mock.calls.some(([points]) => points.length === 50)).toBe(true);
   } finally { wrapper.unmount(); }
 });

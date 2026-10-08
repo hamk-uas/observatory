@@ -86,7 +86,8 @@ export function rasterWindowParts(plan: RasterMosaicPlan, instant: number, windo
 }
 
 export interface RasterChunk {
-    readonly values: Float64Array;
+    /** Copied into the float64 window, so compact float32 chunks are accepted. */
+    readonly values: Float32Array | Float64Array;
     readonly origin: readonly number[];
     readonly shape: readonly number[];
 }

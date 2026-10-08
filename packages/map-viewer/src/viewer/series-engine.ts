@@ -1,7 +1,7 @@
 import type { LazyDataCube, LoadedDataChunk, NdDataArray } from '@observatory/data/ndarray';
 import { timeAxisCoverage, type TimeAxis, type TimeSampling } from '@observatory/data/temporal';
 import { ComputationRuntime, createMemoryComputationSource, type ComputationGraph, type ComputationSource, type TemporalSeries } from '@observatory/data/computation';
-import type { TimeRange } from '../time-range';
+import { uncoveredRanges, type TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
 import { chartAggregationSampling, mergeAggregationSeries } from './chart-aggregation';
 import { lowerBound, renderChart, type RenderLayer } from './series-render';
@@ -19,7 +19,19 @@ interface StoredChunk {
 }
 interface SampleHit { chunk: StoredChunk; axis: TimeAxis; index: number }
 interface GraphVariable { series: TemporalSeries; reader: ComputationSource; sampling: Map<string, TimeSampling | undefined> }
-interface SourceState { cube?: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; graphVariables: Map<string, GraphVariable>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean }
+interface SourceState { cube?: Promise<LazyDataCube>; chunks: Map<string, StoredChunk>; graphVariables: Map<string, GraphVariable>; sorted?: StoredChunk[]; controller?: AbortController; closed: boolean; loading: boolean; annual: boolean;
+  /** Computed sources only: spans whose samples are final. */
+  loaded?: readonly TimeRange[] }
+
+/** Aggregated bins whose period is not yet fully loaded are missing, so a partly loaded month or year never looks complete. */
+function hideIncompleteBins(axis: TimeAxis, values: ArrayLike<number>, loaded: readonly TimeRange[]): ArrayLike<number> {
+  if (!axis.bounds) return values;
+  const shown = Float64Array.from(values);
+  for (let index = 0; index < shown.length; index++) {
+    if (uncoveredRanges([axis.bounds.start[index]!, axis.bounds.end[index]!], loaded).length) shown[index] = NaN;
+  }
+  return shown;
+}
 interface PreparedChart {
   display: Map<string, StoredChunk[]>;
   graphs: Map<string, { graph: ComputationGraph; coverage: TimeRange }>;
@@ -70,6 +82,7 @@ export class SeriesEngine {
           });
         }
         state.loading = message.pending;
+        if (message.loaded) state.loaded = message.loaded;
         if (message.series) {
           const { axis, values } = message.series;
           state.annual = message.series.attrs['viewer:annual'] === true;
@@ -269,9 +282,11 @@ export class SeriesEngine {
               if (!controller.signal.aborted) this.#post({ type: 'working', chart: id, revision: chart.revision, progress });
             },
           });
+          const loaded = this.#sources.get(layer.source)?.loaded;
+          const values = loaded ? hideIncompleteBins(result.axis, result.values, loaded) : result.values;
           display.set(layer.id, [{
             start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
-            values: new Map<string, ArrayLike<number>>([[layer.variable, result.values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
+            values: new Map<string, ArrayLike<number>>([[layer.variable, values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
             arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
           }]);
         }));

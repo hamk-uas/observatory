@@ -31,7 +31,7 @@ interface H5File {
 /** Subset of the h5wasm module surface used here; lets tests inject `h5wasm/node`. */
 export interface H5Module {
     ready: Promise<{ FS: { writeFile(path: string, data: Uint8Array): void; unlink(path: string): void;
-        createLazyFile?(parent: string, name: string, url: string, read: boolean, write: boolean): { contents: unknown } } }>;
+        createLazyFile?(parent: string, name: string, url: string, read: boolean, write: boolean): { contents: unknown; stream_ops?: Record<string, unknown> } } }>;
     File: new (path: string, mode: 'r') => H5File;
     Dataset: abstract new (...args: never[]) => object;
 }
@@ -231,15 +231,43 @@ function variableTimeCoordinate(coordinate: NdCoordinate, attrs: NdAttributes): 
 /** Maps fill/missing values to NaN and applies `scale_factor`/`add_offset` in place. */
 export function applyCFPacking(buffer: NdTypedArray, attrs: NdAttributes): void {
     const fills = [attrs._FillValue, attrs.missing_value].flatMap(value => typeof value === 'number' ? [value] : Array.isArray(value) ? value.filter((entry): entry is number => typeof entry === 'number') : []);
-    const scale = typeof attrs.scale_factor === 'number' ? attrs.scale_factor : 1;
-    const offset = typeof attrs.add_offset === 'number' ? attrs.add_offset : 0;
-    const packed = scale !== 1 || offset !== 0;
+    const { scale, offset, packed } = cfScaling(attrs);
     if (!fills.length && !packed) return;
     for (let index = 0; index < buffer.length; index++) {
         const value = buffer[index]!;
         if (fills.some(fill => isFill(value, fill))) buffer[index] = Number.NaN;
         else if (packed) buffer[index] = value * scale + offset;
     }
+}
+
+function cfScaling(attrs: NdAttributes) {
+    const scale = typeof attrs.scale_factor === 'number' ? attrs.scale_factor : 1;
+    const offset = typeof attrs.add_offset === 'number' ? attrs.add_offset : 0;
+    return { scale, offset, packed: scale !== 1 || offset !== 0 };
+}
+
+/**
+ * Element type for decoded CF values: float32 sources and small integers (exactly representable in float32)
+ * without `scale_factor`/`add_offset` stay float32, halving memory; packed and other data decode as float64.
+ */
+export function cfValueType(raw: ArrayLike<number>, attrs: NdAttributes): 'float32' | 'float64' {
+    const compact = raw instanceof Float32Array || raw instanceof Int8Array || raw instanceof Uint8Array || raw instanceof Uint8ClampedArray
+        || raw instanceof Int16Array || raw instanceof Uint16Array;
+    return compact && !cfScaling(attrs).packed ? 'float32' : 'float64';
+}
+
+/**
+ * Decodes raw values with `applyCFPacking` into the element type chosen by `cfValueType`. With `owned`, a
+ * raw array of that type spanning its whole buffer is decoded in place instead of copied.
+ */
+export function decodeCFValues(raw: ArrayLike<number>, attrs: NdAttributes, owned = false): NdTypedArray {
+    const type = cfValueType(raw, attrs) === 'float32' ? Float32Array : Float64Array;
+    const values: NdTypedArray = owned && raw instanceof type && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
+        // `SharedArrayBuffer` is undefined on pages without cross-origin isolation.
+        && !(typeof SharedArrayBuffer !== 'undefined' && raw.buffer instanceof SharedArrayBuffer)
+        ? raw as NdTypedArray : type.from(raw);
+    applyCFPacking(values, attrs);
+    return values;
 }
 
 function isFill(value: number, fill: number): boolean {
@@ -311,12 +339,24 @@ export interface NetCDFChunk {
     readonly data: NdDataArray;
 }
 
+/**
+ * A decoded hyperslab as a plain typed array (CF fill/scale/offset applied), without a jax-js backend array.
+ * Unpacked float32 and small-integer variables are returned as `Float32Array`, other data as `Float64Array`.
+ */
+export interface NetCDFChunkValues {
+    readonly origin: readonly number[];
+    readonly shape: readonly number[];
+    readonly values: NdTypedArray;
+}
+
 export interface LazyNetCDF {
     readonly variables: ReadonlyMap<string, NetCDFVariable>;
     readonly coords: ReadonlyMap<string, NdCoordinate>;
     readonly attrs: NdAttributes;
     /** Chunk indices, not element offsets. Returned data is owned by the caller. */
     readChunk(name: string, indices: readonly number[], signal?: AbortSignal): Promise<NetCDFChunk>;
+    /** Like `readChunk`, but returns caller-owned values without copying them through the array backend. */
+    readChunkValues(name: string, indices: readonly number[], signal?: AbortSignal): Promise<NetCDFChunkValues>;
     dispose(): void;
 }
 
@@ -378,23 +418,35 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
         const blockSize = 256 * 1024;
         let recentIndex = -1;
         let recentBlock: Uint8Array | undefined;
-        node.contents = { length, get(index: number) {
-            const blockIndex = Math.floor(index / blockSize);
-            if (blockIndex !== recentIndex) {
-                let block = blocks.get(blockIndex);
-                if (!block) {
-                    const start = blockIndex * blockSize;
-                    const end = Math.min(length, start + blockSize) - 1;
-                    const request = readRangeBlock(source, start, end);
-                    if (request.status !== 206 || !(request.response instanceof ArrayBuffer) || request.response.byteLength !== end - start + 1) throw new Error('NetCDF server must return the requested byte range (HTTP 206)');
-                    if (modified && request.getResponseHeader('last-modified') && request.getResponseHeader('last-modified') !== modified) throw new Error('NetCDF asset changed during range loading; reopen the source');
-                    block = new Uint8Array(request.response);
-                }
-                blocks.delete(blockIndex); blocks.set(blockIndex, block);
-                if (blocks.size > 64) blocks.delete(blocks.keys().next().value!);
-                recentIndex = blockIndex; recentBlock = block;
+        const block = (blockIndex: number): Uint8Array => {
+            if (blockIndex === recentIndex) return recentBlock!;
+            let cached = blocks.get(blockIndex);
+            if (!cached) {
+                const start = blockIndex * blockSize;
+                const end = Math.min(length, start + blockSize) - 1;
+                const request = readRangeBlock(source, start, end);
+                if (request.status !== 206 || !(request.response instanceof ArrayBuffer) || request.response.byteLength !== end - start + 1) throw new Error('NetCDF server must return the requested byte range (HTTP 206)');
+                if (modified && request.getResponseHeader('last-modified') && request.getResponseHeader('last-modified') !== modified) throw new Error('NetCDF asset changed during range loading; reopen the source');
+                cached = new Uint8Array(request.response);
             }
-            return recentBlock![index % blockSize];
+            blocks.delete(blockIndex); blocks.set(blockIndex, cached);
+            if (blocks.size > 64) blocks.delete(blocks.keys().next().value!);
+            recentIndex = blockIndex; recentBlock = cached;
+            return cached;
+        };
+        node.contents = { length, get: (index: number) => block(Math.floor(index / blockSize))[index % blockSize] };
+        // Emscripten's lazy file copies one byte per JS callback; copy whole block segments into the wasm heap instead.
+        if (node.stream_ops) node.stream_ops = { ...node.stream_ops, read(_stream: unknown, buffer: Int8Array, offset: number, count: number, position: number) {
+            if (position >= length) return 0;
+            const size = Math.min(length - position, count);
+            const target = new Uint8Array(buffer.buffer, buffer.byteOffset + offset, size);
+            for (let copied = 0; copied < size;) {
+                const at = position + copied, within = at % blockSize;
+                const segment = block(Math.floor(at / blockSize)).subarray(within, within + size - copied);
+                target.set(segment, copied);
+                copied += segment.length;
+            }
+            return size;
         } };
     } else {
         const bytes = typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source);
@@ -438,20 +490,30 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
             const chunks = native ?? dataset.shape.map((length, axis) => coords.get(dims[axis]!)?.attrs.axis === 'T' || /time/i.test(dims[axis]!) ? 1 : Math.min(length, 256));
             variables.set(name, { name, dims, shape: [...dataset.shape], chunks: [...chunks], nativeChunks: !!native, attrs: publicAttributes(attrs) });
         }
+        const hyperslab = (name: string, indices: readonly number[], signal?: AbortSignal) => {
+            signal?.throwIfAborted();
+            if (disposed) throw new Error('NetCDF session disposed');
+            const variable = variables.get(name);
+            if (!variable) throw new Error(`Unknown NetCDF variable: ${name}`);
+            if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isSafeInteger(index) || index < 0 || index * variable.chunks[axis]! >= variable.shape[axis]!)) throw new Error('Invalid NetCDF chunk indices');
+            const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
+            const shape = origin.map((start, axis) => Math.min(variable.chunks[axis]!, variable.shape[axis]! - start));
+            const dataset = datasets.get(name)!;
+            const raw = numericValues({ dtype: dataset.dtype, value: dataset.slice(origin.map((start, axis) => [start, start + shape[axis]!])) });
+            // h5wasm returns a fresh copy of the hyperslab, so it can be decoded in place.
+            const values = decodeCFValues(raw, variable.attrs, true);
+            return { variable, origin, shape, values };
+        };
         return {
             variables, coords, attrs: publicAttributes(decodeAttributes(file.attrs)), dispose,
+            async readChunkValues(name, indices, signal) {
+                const { origin, shape, values } = hyperslab(name, indices, signal);
+                return { origin, shape, values };
+            },
             async readChunk(name, indices, signal) {
-                signal?.throwIfAborted();
-                if (disposed) throw new Error('NetCDF session disposed');
-                const variable = variables.get(name);
-                if (!variable) throw new Error(`Unknown NetCDF variable: ${name}`);
-                if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isSafeInteger(index) || index < 0 || index * variable.chunks[axis]! >= variable.shape[axis]!)) throw new Error('Invalid NetCDF chunk indices');
-                const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
-                const shape = origin.map((start, axis) => Math.min(variable.chunks[axis]!, variable.shape[axis]! - start));
-                const dataset = datasets.get(name)!;
-                const raw = numericValues({ dtype: dataset.dtype, value: dataset.slice(origin.map((start, axis) => [start, start + shape[axis]!])) });
-                const values = Float64Array.from(raw);
-                applyCFPacking(values, variable.attrs);
+                const { variable, origin, shape, values: decoded } = hyperslab(name, indices, signal);
+                // Backend arrays keep their float64 contract; only plain value reads use the compact type.
+                const values = decoded instanceof Float64Array ? decoded : Float64Array.from(decoded);
                 const chunkCoords = variable.dims.flatMap((dim, axis) => {
                     const coordinate = coords.get(dim);
                     const start = origin[axis]!, end = start + shape[axis]!;

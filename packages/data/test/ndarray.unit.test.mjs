@@ -43,6 +43,40 @@ test('JAX multiplication broadcasts singleton labelled axes without repeating in
   } finally { cube.dispose(); area.dispose(); }
 });
 
+test('fused weighted spatial sums are bit-identical to multiply-then-sum, including broadcasting and missing cells', async () => {
+  const { createDataArray, multiplyArrays, sumSpatial, weightedSumSpatial } = await import('../dist/ndarray.js');
+  const dims = ['time', 'y', 'x'];
+  for (const [time, rows, columns, seed] of [[1, 15, 18, 1], [3, 7, 13, 2], [2, 1, 1, 3], [4, 9, 5, 5]]) {
+    let state = seed * 7919;
+    const random = () => (state = (state * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const missingRate = seed === 5 ? 1 : 0.3;
+    const data = await createDataArray({ name: 'flux', dims, shape: [time, rows, columns], attrs: { units: 'mol m-2 s-1' },
+      values: Float64Array.from({ length: time * rows * columns }, () => random() < missingRate ? NaN : (random() - 0.5) * 10 ** Math.floor(random() * 10 - 5)) });
+    const weights = await createDataArray({ name: 'area', dims, shape: [1, rows, columns], attrs: { units: 'm2' },
+      values: Float64Array.from({ length: rows * columns }, () => random() < 0.2 ? NaN : random() * 1e7) });
+    const product = await multiplyArrays(data, weights, true);
+    const expected = await sumSpatial(product, [1, 2]);
+    const actual = await weightedSumSpatial(data, weights, [1, 2]);
+    try {
+      assert.deepEqual(actual.shape, [time]);
+      assert.deepEqual(actual.dims, ['time']);
+      assert.equal(actual.attrs.units, 'mol s^-1');
+      const [left, right] = [await expected.toTypedArray(), await actual.toTypedArray()];
+      assert.ok([...left].every((value, index) => Object.is(value, right[index])), `${[...left]} vs ${[...right]}`);
+      if (seed === 5) assert.ok([...right].every(Number.isNaN), 'all-missing slices stay missing');
+    } finally { [data, weights, product, expected, actual].forEach(array => array.dispose()); }
+  }
+  const narrow = await createDataArray({ name: 'flux', dims: ['y', 'x'], shape: [1, 2], values: Float32Array.of(1.5, NaN), dtype: 'float32' });
+  const wide = await createDataArray({ name: 'area', dims: ['y', 'x'], shape: [1, 2], values: Float64Array.of(2, 3) });
+  try {
+    const result = await weightedSumSpatial(narrow, wide, [0, 1]);
+    try { assert.deepEqual([...await result.toTypedArray()], [3]); } finally { result.dispose(); }
+    await assert.rejects(weightedSumSpatial(wide, narrow, [2]), /Invalid spatial reduction axes/);
+    const other = await createDataArray({ name: 'area', dims: ['x', 'y'], shape: [2, 1], values: Float64Array.of(2, 3) });
+    try { await assert.rejects(weightedSumSpatial(wide, other, [0, 1]), /broadcastable/); } finally { other.dispose(); }
+  } finally { narrow.dispose(); wide.dispose(); }
+});
+
 test('CSV timestamps default to UTC with one warning, while explicit offsets remain authoritative', async () => {
   const { createCSVDecoder } = await import('../dist/ndarray.js');
   for (const [timestampFormat, labels, expectedWarnings] of [
@@ -397,8 +431,47 @@ test('lazy NetCDF reads bounded hyperslabs with CF packing and disposes the file
   assert.deepEqual([...await edge.data.toTypedArray()], [23]);
   edge.data.dispose();
   await assert.rejects(session.readChunk('flux', [1, 0, 0]), /Invalid/);
+  const values = await session.readChunkValues('flux', [0, 1, 1]);
+  assert.deepEqual({ origin: values.origin, shape: values.shape }, { origin: [0, 2, 3], shape: [1, 1, 1] });
+  assert.ok(values.values instanceof Float32Array, 'unpacked float32 data stays float32');
+  assert.deepEqual([...values.values], [23]);
+  assert.deepEqual([...(await session.readChunkValues('flux', [0, 0, 0])).values], [0, 1, 2, 10, NaN, 12]);
+  await assert.rejects(session.readChunkValues('flux', [1, 0, 0]), /Invalid/);
   session.dispose(); session.dispose();
   await assert.rejects(session.readChunk('flux', [0, 0, 0]), /disposed/);
+  await assert.rejects(session.readChunkValues('flux', [0, 0, 0]), /disposed/);
+});
+
+test('CF value decoding keeps unpacked float32 and small integers compact, decoding packed data in float64', async () => {
+  const { decodeCFValues, cfValueType } = await import('../dist/ndarray.js');
+  const fill = -3.4028234663852886e38;
+  const raw = Float32Array.of(1.1, fill, 2.5);
+  const decoded = decodeCFValues(raw, { _FillValue: fill }, true);
+  assert.equal(decoded, raw, 'an owned float32 array is decoded in place');
+  assert.deepEqual([...decoded], [Math.fround(1.1), NaN, 2.5]);
+  const copied = decodeCFValues(Float32Array.of(1.1, fill), { _FillValue: fill });
+  assert.ok(copied instanceof Float32Array);
+  const view = new Float32Array(new Float32Array([0, 1, 2, 3]).buffer, 4, 2);
+  assert.notEqual(decodeCFValues(view, {}, true), view, 'views into larger buffers are copied');
+  assert.deepEqual([...view], [1, 2]);
+  // Packed values are scaled in float64 exactly as before, never rounded to float32.
+  const packed = decodeCFValues(Float32Array.of(3, 7), { scale_factor: 0.1, add_offset: 0.05 }, true);
+  assert.ok(packed instanceof Float64Array);
+  assert.deepEqual([...packed], [3 * 0.1 + 0.05, 7 * 0.1 + 0.05]);
+  assert.equal(cfValueType(Int16Array.of(-32768, 32767), {}), 'float32');
+  assert.equal(cfValueType(Uint8Array.of(255), { _FillValue: 255 }), 'float32');
+  assert.equal(cfValueType(Int32Array.of(1 << 30), {}), 'float64', 'large integers are not exact in float32');
+  assert.equal(cfValueType(Float64Array.of(1), {}), 'float64');
+  assert.equal(cfValueType([1, 2], {}), 'float64');
+  assert.deepEqual([...decodeCFValues(Int16Array.of(-32768, 5), { _FillValue: -32768 })], [NaN, 5]);
+  // Pages without cross-origin isolation have no SharedArrayBuffer global.
+  const shared = Object.getOwnPropertyDescriptor(globalThis, 'SharedArrayBuffer');
+  delete globalThis.SharedArrayBuffer;
+  try {
+    const owned = Float32Array.of(4, fill);
+    assert.equal(decodeCFValues(owned, { _FillValue: fill }, true), owned);
+    assert.deepEqual([...owned], [4, NaN]);
+  } finally { Object.defineProperty(globalThis, 'SharedArrayBuffer', shared); }
 });
 
 function classicFixture(version = 1) {
@@ -441,6 +514,9 @@ test('gzip NetCDF supports classic, 64-bit-offset and HDF5 files without HTTP ra
       const part = await file.readChunk('flux', variable.dims.map(() => 0));
       assert.equal((await part.data.toTypedArray())[0], bytes === fixtureBytes ? 0 : 1);
       part.data.dispose();
+      const values = await file.readChunkValues('flux', variable.dims.map(() => 0));
+      assert.equal(values.values[0], bytes === fixtureBytes ? 0 : 1);
+      assert.deepEqual(values.shape, variable.chunks.map((size, axis) => Math.min(size, variable.shape[axis])));
       assert.deepEqual([...file.coords.get('lat').values], bytes === fixtureBytes ? [58.5, 59.5, 60.5] : [60, 61]);
     } finally { file.dispose(); }
     const eager = await loadNetCDF(compressed, { h5, scratchDir: dir });
@@ -494,7 +570,7 @@ test('NetCDF range reads cancel the initial body, cache blocks and reject full r
   const { openNetCDF } = await import('../dist/ndarray.js');
   const original = globalThis.XMLHttpRequest;
   const calls = [];
-  const node = {};
+  const node = { stream_ops: { write() {} } };
   let cancelled = 0;
   let removed = 0;
   let status = 206;
@@ -505,11 +581,20 @@ test('NetCDF range reads cancel the initial body, cache blocks and reject full r
     getResponseHeader() { return null; }
   };
   const module = { ready: Promise.resolve({ FS: { createLazyFile() { return node; }, unlink() { removed++; } } }), Dataset: class {},
-    File: class { constructor() { assert.equal(node.contents.get(0), 7); assert.equal(node.contents.get(300000), 8); assert.equal(node.contents.get(1), 7); } keys() { return []; } attrs = {}; close() {} } };
+    File: class { constructor() {
+      assert.equal(node.contents.get(0), 7); assert.equal(node.contents.get(300000), 8); assert.equal(node.contents.get(1), 7);
+      // Block-copy reads span cached blocks, clamp at the end of the file and keep other stream operations.
+      const heap = new Int8Array(new ArrayBuffer(24), 4, 16);
+      assert.equal(node.stream_ops.read(null, heap, 2, 8, 262140), 8);
+      assert.deepEqual([...heap.subarray(0, 12)], [0, 0, 7, 7, 7, 7, 8, 8, 8, 8, 0, 0]);
+      assert.equal(node.stream_ops.read(null, heap, 0, 16, 599996), 4);
+      assert.equal(node.stream_ops.read(null, heap, 0, 16, 600000), 0);
+      assert.equal(typeof node.stream_ops.write, 'function');
+    } keys() { return []; } attrs = {}; close() {} } };
   const fetchImpl = async () => new Response(new ReadableStream({ cancel() { cancelled++; } }), { headers: { 'Content-Length': '600000' } });
   try {
     const session = await openNetCDF('https://example.org/range.nc', { h5: module, rangeRequests: true, fetch: fetchImpl });
-    assert.deepEqual(calls, ['bytes=0-262143', 'bytes=262144-524287']);
+    assert.deepEqual(calls, ['bytes=0-262143', 'bytes=262144-524287', 'bytes=524288-599999']);
     assert.equal(cancelled, 1);
     session.dispose();
     status = 200;

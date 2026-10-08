@@ -56,22 +56,30 @@ export function openClassicNetCDF(bytes: Uint8Array, options: LoadNetCDFOptions)
         } else if (!options.variables || options.variables.includes(variable.name)) variables.set(variable.name, variable);
     }
     let disposed = false;
+    const hyperslab = (name: string, indices: readonly number[], signal?: AbortSignal) => {
+        signal?.throwIfAborted();
+        if (disposed) throw new Error('NetCDF session disposed');
+        const variable = variables.get(name);
+        if (!variable) throw new Error(`Unknown NetCDF variable: ${name}`);
+        if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isSafeInteger(index) || index < 0 || index * variable.chunks[axis]! >= variable.shape[axis]!)) throw new Error('Invalid NetCDF chunk indices');
+        const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
+        const shape = origin.map((start, axis) => Math.min(variable.chunks[axis]!, variable.shape[axis]! - start));
+        return { variable, origin, shape, values: read(reader, bytes, variable, origin, shape) };
+    };
     return {
         variables, coords, attrs: Object.fromEntries(reader.globalAttributes.map(attribute => [attribute.name, attribute.value])),
         dispose() { disposed = true; },
+        async readChunkValues(name, indices, signal) {
+            const { origin, shape, values } = hyperslab(name, indices, signal);
+            return { origin, shape, values };
+        },
         async readChunk(name, indices, signal) {
-            signal?.throwIfAborted();
-            if (disposed) throw new Error('NetCDF session disposed');
-            const variable = variables.get(name);
-            if (!variable) throw new Error(`Unknown NetCDF variable: ${name}`);
-            if (indices.length !== variable.shape.length || indices.some((index, axis) => !Number.isSafeInteger(index) || index < 0 || index * variable.chunks[axis]! >= variable.shape[axis]!)) throw new Error('Invalid NetCDF chunk indices');
-            const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
-            const shape = origin.map((start, axis) => Math.min(variable.chunks[axis]!, variable.shape[axis]! - start));
+            const { variable, origin, shape, values } = hyperslab(name, indices, signal);
             const chunkCoords = variable.dims.flatMap((dim, axis) => {
                 const coordinate = coords.get(dim);
                 return coordinate ? [{ ...coordinate, values: coordinate.values.slice(origin[axis], origin[axis]! + shape[axis]!) }] : [];
             });
-            const data = await createDataArray({ name, dims: variable.dims, shape, values: read(reader, bytes, variable, origin, shape), coords: chunkCoords, attrs: variable.attrs });
+            const data = await createDataArray({ name, dims: variable.dims, shape, values, coords: chunkCoords, attrs: variable.attrs });
             if (disposed || signal?.aborted) { data.dispose(); throw signal?.reason ?? new Error('NetCDF session disposed'); }
             return { origin, data };
         },

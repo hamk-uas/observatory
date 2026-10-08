@@ -1,0 +1,43 @@
+diff --git a/webgl/Canvas.js b/webgl/Canvas.js
+index 4c56947c86c58057fcf9a5c41c7a3e8a2c62cf66..41166f9afd737a292b7fd6115ed8f76ccccdaa43 100644
+--- a/webgl/Canvas.js
++++ b/webgl/Canvas.js
+@@ -212,6 +212,14 @@ function createShader(gl, type, source) {
+   return shader;
+ }
+ 
++/**
++ * Linked programs per context and shader sources. Reprojection takes contexts from a canvas pool and previously compiled
++ * and linked the same two programs again for every reprojected tile (observatory patch: a cached program is reused only
++ * on the context that linked it, and callers set all uniforms and attributes before drawing).
++ * @type {WeakMap<WebGLRenderingContext, Map<string, WebGLProgram>>}
++ */
++const programCache = new WeakMap();
++
+ /**
+  * @param {WebGLRenderingContext} gl Rendering Context.
+  * @param {string} fragmentSource Fragment shader source.
+@@ -219,6 +227,16 @@ function createShader(gl, type, source) {
+  * @return {WebGLProgram} [progam] The program.
+  */
+ export function createProgram(gl, fragmentSource, vertexSource) {
++  let programs = programCache.get(gl);
++  if (!programs) {
++    programs = new Map();
++    programCache.set(gl, programs);
++  }
++  const key = fragmentSource + '\u0000' + vertexSource;
++  const cached = programs.get(key);
++  if (cached && !gl.isContextLost()) {
++    return cached;
++  }
+   const program = gl.createProgram();
+ 
+   const vertexShader = createShader(gl, gl.VERTEX_SHADER, vertexSource);
+@@ -238,5 +256,6 @@ export function createProgram(gl, fragmentSource, vertexSource) {
+     }
+     throw new Error();
+   }
++  programs.set(key, program);
+   return program;
+ }

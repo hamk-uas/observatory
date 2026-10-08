@@ -51,6 +51,8 @@ const onTheme = () => { dark = theme?.matches ?? false; vectorSources.forEach(so
 let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
+// Measuring the map forces a synchronous layout, so it happens only after a resize, not on every data update.
+let sizeStale = true;
 let fitPending = true;
 let fitTimer: ReturnType<typeof setTimeout> | undefined;
 let attribution: Attribution | undefined;
@@ -392,8 +394,10 @@ function update() {
       updateHighlight();
     });
   }
+  // Setting the target measures the map itself.
   if (!map.getTarget()) map.setTarget(target.value);
-  map.updateSize();
+  else if (sizeStale) map.updateSize();
+  sizeStale = false;
   if (dirty && map.getView().getProjection().getCode() !== frame.projection) {
     map.setView(createView(frame.projection));
     setBasemap(frame.projection);
@@ -444,6 +448,7 @@ function update() {
 
 function resizeViewport() {
   fitPending = true;
+  sizeStale = true;
   update();
 }
 
@@ -470,11 +475,12 @@ onMounted(() => {
   if (!target.value) return;
   observer = new IntersectionObserver(entries => {
     visible = entries.some(entry => entry.isIntersecting);
+    sizeStale = true;
     if (visible) update();
     else { clearHover(); map?.setTarget(undefined); }
   });
   observer.observe(target.value);
-  resize = new ResizeObserver(update);
+  resize = new ResizeObserver(() => { sizeStale = true; update(); });
   resize.observe(target.value);
   theme?.addEventListener?.('change', onTheme);
   if (props.interactive) window.addEventListener('resize', resizeViewport);

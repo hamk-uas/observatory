@@ -50,9 +50,18 @@ export function createMarkdown() {
 }
 
 const markdown = createMarkdown();
+// Rendering is pure; descriptions are re-rendered on many view updates, so keep recent results.
+const rendered = new Map<string, string>();
 
 export function renderMarkdown(text: string, baseHref?: string): string {
-  return markdown.render(text, { baseHref });
+  const key = `${baseHref ?? ''}\n${text}`;
+  let html = rendered.get(key);
+  if (html === undefined) {
+    html = markdown.render(text, { baseHref });
+    if (rendered.size >= 256) rendered.delete(rendered.keys().next().value!);
+  } else rendered.delete(key);
+  rendered.set(key, html);
+  return html;
 }
 
 export function markdownText(text: string): string {

@@ -1,5 +1,7 @@
 import GeoJSON from 'ol/format/GeoJSON';
 import type Geometry from 'ol/geom/Geometry';
+import GeometryCollection from 'ol/geom/GeometryCollection';
+import SimpleGeometry from 'ol/geom/SimpleGeometry';
 import Point from 'ol/geom/Point';
 import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon, { fromExtent } from 'ol/geom/Polygon';
@@ -74,8 +76,30 @@ function bboxGeometry(value: unknown, source = 'EPSG:4326'): Geometry[] {
   } catch { return []; }
 }
 
+// GeoJSON footprints are memoised per record object and invalidated when its `geometry` object or
+// top-level coordinate array is replaced. Treat coordinates as immutable: replace them to change a footprint.
+const parsedGeometries = new WeakMap<object, { geometry: unknown; coordinates: unknown; plain?: Geometry[]; inherited: WeakMap<object, Geometry[]> }>();
+
+/** Footprint geometries of a STAC record or GeoJSON feature in WGS84. Results are shared: clone before mutating. */
 export function spatialGeometries(value: unknown, inherited?: unknown): Geometry[] {
   if (!record(value)) return [];
+  const geometry = value.geometry;
+  if (!record(geometry)) return parseSpatialGeometries(value, inherited);
+  const coordinates = geometry.coordinates ?? geometry.geometries;
+  let entry = parsedGeometries.get(value);
+  if (entry?.geometry !== geometry || entry.coordinates !== coordinates) {
+    entry = { geometry, coordinates, inherited: new WeakMap() };
+    parsedGeometries.set(value, entry);
+  }
+  if (record(inherited)) {
+    let geometries = entry.inherited.get(inherited);
+    if (!geometries) { geometries = parseSpatialGeometries(value, inherited); entry.inherited.set(inherited, geometries); }
+    return geometries;
+  }
+  return entry.plain ??= parseSpatialGeometries(value);
+}
+
+function parseSpatialGeometries(value: Record<string, unknown>, inherited?: unknown): Geometry[] {
   if (validGeometry(value.geometry)) {
     const geometry = new GeoJSON().readGeometry(value.geometry as object);
     geometry.applyTransform((input, output = input, dimension = 2, stride = dimension) => {
@@ -197,9 +221,40 @@ export function projectGeometry(geometry: Geometry, target: string, resolution: 
   return geometry instanceof Polygon ? new Polygon(projected[0]!) : new MultiPolygon(projected);
 }
 
+const geometryKeys = new WeakMap<Geometry, { revision: number; key: string }>();
+const hashScratch = new Float64Array(1);
+const hashWords = new Uint32Array(hashScratch.buffer);
+
+/** Identity of a geometry's XY coordinates and structure, ignoring Z/M; cached until the geometry changes. */
 export function mapGeometryKey(geometry: Geometry): string {
-  return JSON.stringify(new GeoJSON().writeGeometryObject(geometry), (_key, value: unknown) =>
-    Array.isArray(value) && typeof value[0] === 'number' ? value.slice(0, 2) : value);
+  const cached = geometryKeys.get(geometry);
+  if (cached?.revision === geometry.getRevision()) return cached.key;
+  const key = geometryKey(geometry);
+  geometryKeys.set(geometry, { revision: geometry.getRevision(), key });
+  return key;
+}
+
+function geometryKey(geometry: Geometry): string {
+  if (geometry instanceof GeometryCollection) return `${geometry.getType()}(${geometry.getGeometriesArray().map(geometryKey).join(';')})`;
+  if (!(geometry instanceof SimpleGeometry)) return JSON.stringify(new GeoJSON().writeGeometryObject(geometry));
+  const flat = geometry.getFlatCoordinates();
+  const stride = geometry.getStride();
+  // Two independent 32-bit FNV-1a streams over the XY float64 bits; -0 is normalised like JSON did.
+  let first = 0x811c9dc5, second = 0x01000193 ^ flat.length / stride;
+  for (let index = 0; index < flat.length; index += stride) {
+    for (let axis = 0; axis < 2; axis++) {
+      const coordinate = flat[index + axis]!;
+      hashScratch[0] = coordinate === 0 ? 0 : coordinate;
+      for (let half = 0; half < 2; half++) {
+        const word = hashWords[half]!;
+        first = Math.imul(first ^ word, 0x01000193);
+        second = Math.imul(second ^ (word >>> 16 | word << 16), 0x01000193) ^ (second >>> 13);
+      }
+    }
+  }
+  const ends = 'getEndss' in geometry && typeof geometry.getEndss === 'function' ? JSON.stringify((geometry.getEndss() as number[][]).map(ends => ends.map(end => end / stride)))
+    : 'getEnds' in geometry && typeof geometry.getEnds === 'function' ? JSON.stringify((geometry.getEnds() as number[]).map(end => end / stride)) : '';
+  return `${geometry.getType()}|${flat.length / stride}|${ends}|${(first >>> 0).toString(36)}${(second >>> 0).toString(36)}`;
 }
 
 /** One anchor per geometry, inside the largest part of a multipart area rather than on an island. */

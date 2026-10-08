@@ -214,3 +214,29 @@ it('retains validated Zarr metadata independently of the three active file sessi
   await reply(read(0, 'https://example.org/0'));
   expect(openZarrRaster).toHaveBeenLastCalledWith('https://example.org/0', { format: 'zarr' }, retained);
 });
+
+it('replies with compact float32 NetCDF values unchanged and serves repeats from the cache', async () => {
+  const readChunkValues = vi.fn(async (_name: string, indices: readonly number[]) => ({ values: Float32Array.of(indices[0]! + 0.5, NaN), shape: [2], origin: [0] }));
+  vi.mocked(openNetCDF).mockResolvedValue({ variables: new Map(), coords: new Map(), attrs: {}, readChunk: vi.fn(), readChunkValues, dispose: vi.fn() } as never);
+  const id = ++nextId;
+  send({ id, type: 'open', href: 'https://example.org/data.nc' });
+  await reply(id);
+  const chunkRequest = (index: number) => { const request = ++nextId; send({ id: request, type: 'chunk', href: 'https://example.org/data.nc', variable: 'flux', indices: [index] }); return request; };
+  const first = values(await reply(chunkRequest(0)));
+  // Cloned replies come from another realm under jsdom, so compare the element type rather than the constructor.
+  expect(Object.prototype.toString.call(first)).toBe('[object Float32Array]');
+  expect([...first]).toEqual([0.5, NaN]);
+  expect(Object.prototype.toString.call(values(await reply(chunkRequest(0))))).toBe('[object Float32Array]');
+  expect(readChunkValues).toHaveBeenCalledOnce();
+});
+
+it('opens an asset first seen through a pool chunk request with the open options it carries', async () => {
+  const raster = file();
+  vi.mocked(openCOGRaster).mockResolvedValue(raster);
+  const id = ++nextId;
+  send({ id, type: 'chunk', href, variable: 'value', indices: [3], configure: { options: { format: 'geotiff' } } });
+  expect(values(await reply(id))[0]).toBe(1);
+  expect(openCOGRaster).toHaveBeenCalledWith(href);
+  expect(openZarrRaster).not.toHaveBeenCalled();
+  expect(raster.readChunk).toHaveBeenCalledWith('value', [3], undefined);
+});

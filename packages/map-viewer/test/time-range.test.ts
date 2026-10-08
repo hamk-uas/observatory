@@ -1,5 +1,28 @@
 import { expect, it } from 'vitest';
-import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGroups } from '../src/time-range';
+import { addCoverage, autoDateSeparators, clampRange, formatDate, parseDate, spreadInstants, timelinePointGroups, uncoveredRanges } from '../src/time-range';
+
+it('merges coverage intervals and finds the uncovered parts of a range', () => {
+  let coverage = addCoverage([], [10, 20]);
+  coverage = addCoverage(coverage, [40, 50]);
+  coverage = addCoverage(coverage, [0, 5]);
+  expect(coverage).toEqual([[0, 5], [10, 20], [40, 50]]);
+  expect(addCoverage(coverage, [20, 40])).toEqual([[0, 5], [10, 50]]);
+  expect(addCoverage(coverage, [3, 45])).toEqual([[0, 50]]);
+  expect(addCoverage(coverage, [60, 60])).toEqual(coverage);
+  expect(addCoverage(coverage, [55, 60])).toEqual([[0, 5], [10, 20], [40, 50], [55, 60]]);
+  expect(uncoveredRanges([0, 60], coverage)).toEqual([[5, 10], [20, 40], [50, 60]]);
+  expect(uncoveredRanges([12, 18], coverage)).toEqual([]);
+  expect(uncoveredRanges([-5, 2], coverage)).toEqual([[-5, 0]]);
+  expect(uncoveredRanges([15, 45], coverage)).toEqual([[20, 40]]);
+  expect(uncoveredRanges([0, 10], [])).toEqual([[0, 10]]);
+});
+
+it('spreads preview instants over a range in base-2 order without duplicates', () => {
+  expect(spreadInstants([0, 1600], 7)).toEqual([800, 400, 1200, 200, 1000, 600, 1400]);
+  expect(spreadInstants([5, 8], 10)).toEqual([6, 5, 7]);
+  for (const instant of spreadInstants([1000, 2000], 64)) expect(instant >= 1000 && instant < 2000).toBe(true);
+  expect(new Set(spreadInstants([0, 1e6], 64)).size).toBe(64);
+});
 
 it('groups consecutive sub-two-pixel gaps into pills, preserving gaps of exactly two pixels', () => {
   expect(timelinePointGroups([20, 0, 1, 2.9, 4.8, 6.8, 20, NaN, -1, 101], [0, 100], 100)).toEqual([[0, 4.8], [6.8, 6.8], [20, 20]]);

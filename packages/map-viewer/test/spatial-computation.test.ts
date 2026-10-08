@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createTimeAxis } from '@observatory/data/temporal';
-import { SpatialComputation, assertMatchingGrids } from '../src/viewer/spatial-computation';
+import { SpatialComputation, assertMatchingGrids, clearSharedComputationCaches, computationStats, resetComputationStats } from '../src/viewer/spatial-computation';
 import { registerBuiltinGeometry } from '../src/viewer/geometry';
 import { validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
@@ -16,7 +16,7 @@ import Geometry from 'ol/geom/Geometry';
 import { effectScope, ref } from 'vue';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { createFeatureSource } from '../src/viewer/feature-source';
-import { useLayerViewer, type ComputedSeriesTransform } from '../src/viewer/useLayerViewer';
+import { aggregationPeriodRange, computedSeriesPreview, useLayerViewer, type ComputedSeriesTransform } from '../src/viewer/useLayerViewer';
 import { transform } from 'ol/proj';
 import { createDataArray, multiplyArrays, sumSpatial } from '@observatory/data/ndarray';
 import { mount } from '@vue/test-utils';
@@ -24,6 +24,7 @@ import MapDataViewer from '../src/MapDataViewer.vue';
 import RasterLegend from '../src/components/RasterLegend.vue';
 import { geographicCellArea } from '../src/viewer/raster-cell-area';
 import * as cellArea from '../src/viewer/raster-cell-area';
+import * as maskRaster from '../src/viewer/mask-raster';
 
 function fixture(chunks = [2, 2, 2], values = Array.from({ length: 36 }, (_, i) => i + 1)) {
   const timeAxis = createTimeAxis([10, 20, 30], { bounds: { start: Float64Array.from([5, 15, 25]), end: Float64Array.from([15, 25, 35]) } });
@@ -99,7 +100,7 @@ it('samples the mask and calculates cell areas once across twelve yearly assets 
     { id: 's', compute: { kind: 'sum', input: 'weighted' } },
   ];
   const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
-  const intersects = vi.spyOn(Geometry.prototype, 'intersectsCoordinate');
+  const intersects = vi.spyOn(maskRaster, 'rasterizePolygonMask');
   const areas = vi.fn<(column: number, row: number) => void>();
   const original = cellArea.rasterCellAreas;
   const areaFactory = vi.spyOn(cellArea, 'rasterCellAreas').mockImplementation(frame => {
@@ -110,9 +111,11 @@ it('samples the mask and calculates cell areas once across twelve yearly assets 
     const series = graph.series('s', [frames[0]!.asset.start, frames.at(-1)!.asset.end], new AbortController().signal);
     const first = (await series.next()).value!;
     const maskCalls = intersects.mock.calls.length, areaCalls = areas.mock.calls.length;
-    expect(maskCalls).toBe(9);
+    // One whole-grid block: the selection is rasterised once and reused for masking and cell areas.
+    expect(maskCalls).toBe(1);
     expect(areaCalls).toBe(8);
-    expect(data.client.chunk).toHaveBeenCalledTimes(1);
+    // Reads stay lazy: only the bounded look-ahead window of yearly chunks is requested before the first part.
+    expect(data.client.chunk).toHaveBeenCalledTimes(8);
     const rest = [];
     for await (const part of series) rest.push(part);
     expect(rest).toHaveLength(11);
@@ -381,10 +384,11 @@ it('multiplies identical grids with different chunk layouts and reduces x/y whil
     const result = await collect(graph, [16, 24]);
     expect(result).toHaveLength(1);
     expect(result[0]!.width).toBe(1);
-    expect([...result[0]!.axis.values]).toEqual([20]);
-    expect([...result[0]!.axis.bounds!.start]).toEqual([15]);
+    // The whole native time chunk containing the requested sample is emitted.
+    expect([...result[0]!.axis.values]).toEqual([10, 20]);
+    expect([...result[0]!.axis.bounds!.start]).toEqual([5, 15]);
     const selected = [0, 1, 2, 4, 6, 8, 9, 10];
-    expect([...result[0]!.values]).toEqual([selected.reduce((sum, index) => sum + (13 + index) ** 2, 0)]);
+    expect([...result[0]!.values]).toEqual([1, 13].map(offset => selected.reduce((sum, index) => sum + (offset + index) ** 2, 0)));
     expect(left.client.chunk.mock.calls.every(call => call[2][0] === 0)).toBe(true);
     expect(result[0]!.attrs.cell_methods).toBe('area: sum');
     expect(result[0]!.attrs.bbox).toEqual([23.5, 59.5, 26.5, 62.5]);
@@ -432,6 +436,175 @@ it('bounds its completed cache, retries errors and stops scheduling after cancel
     controller.abort();
     await expect(collect(graph, [5, 35], controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(source.client.chunk).toHaveBeenCalledTimes(3);
+  } finally { graph.dispose(); }
+});
+
+it('skips unselected blocks and shares masks and reductions across equivalent graphs until the geometry changes', async () => {
+  clearSharedComputationCaches();
+  const data = fixture();
+  const corner = () => registerBuiltinGeometry('compute_corner', { load: () => ({ type: 'Polygon',
+    coordinates: [[[23.5, 59.5], [25.5, 59.5], [25.5, 61.5], [23.5, 61.5], [23.5, 59.5]]] }) });
+  corner();
+  // Same structure, different layer ids: results are keyed by structure, not names.
+  const build = ([a, g, m, s]: string[]) => new SpatialComputation([
+    { id: a!, featureId: 'f', variable: 'data::v' }, { id: g!, geometry: 'builtin(compute_corner)' },
+    { id: m!, compute: { kind: 'mask', input: a!, geometry: g! } }, { id: s!, compute: { kind: 'sum', input: m! } },
+  ], new Map([[a!, { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  const read = async (graph: SpatialComputation, id: string) => {
+    const parts = [];
+    for await (const part of graph.series(id, [5, 35], new AbortController().signal)) parts.push(...part.values);
+    return parts;
+  };
+  const intersects = vi.spyOn(maskRaster, 'rasterizePolygonMask');
+  const first = build(['a', 'g', 'm', 's']);
+  try {
+    // Only the fully selected block [rows 0-1, columns 0-1] is read; the other three blocks are empty.
+    expect(await read(first, 's')).toEqual([14, 62, 110]);
+    expect(data.client.chunk.mock.calls.map(call => call[2])).toEqual([[0, 0, 0], [1, 0, 0]]);
+    expect(intersects).toHaveBeenCalled();
+    data.client.chunk.mockClear(); intersects.mockClear();
+    first.dispose();
+    const second = build(['p', 'q', 'r', 't']);
+    expect(await read(second, 't')).toEqual([14, 62, 110]);
+    expect(data.client.chunk).not.toHaveBeenCalled();
+    expect(intersects).not.toHaveBeenCalled();
+    second.dispose();
+    corner();
+    const third = build(['a', 'g', 'm', 's']);
+    expect(await read(third, 's')).toEqual([14, 62, 110]);
+    expect(data.client.chunk).toHaveBeenCalledTimes(2);
+    expect(intersects).toHaveBeenCalled();
+    third.dispose();
+  } finally { first.dispose(); intersects.mockRestore(); }
+});
+
+it('retries shared work for other graphs when the graph that started it is cancelled', async () => {
+  clearSharedComputationCaches();
+  const data = fixture();
+  runtime(data).dispose(); // Register the test geometry.
+  const gate = Promise.withResolvers<void>();
+  const read = data.client.chunk.getMockImplementation()!;
+  data.client.chunk.mockImplementationOnce(async (...args) => { await gate.promise; return read(...args); });
+  const build = () => new SpatialComputation(layers, new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }])));
+  const first = build(), second = build();
+  try {
+    const cancelled = first.series('s', [5, 35], new AbortController().signal).next();
+    await vi.waitFor(() => expect(data.client.chunk).toHaveBeenCalled());
+    const survivor = collect(second);
+    first.dispose();
+    gate.resolve();
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    const expected = await collect(runtime(data));
+    expect((await survivor).flatMap(part => [...part.values])).toEqual(expected.flatMap(part => [...part.values]));
+  } finally { gate.resolve(); first.dispose(); second.dispose(); }
+});
+
+it('retries fused reductions left in flight by an aborted request of the same graph', async () => {
+  clearSharedComputationCaches();
+  const data = fixture();
+  runtime(data).dispose(); // Register the test geometry.
+  const fusedLayers: ViewerLayer[] = [...layers, { id: 'r', compute: { kind: 'sum', input: 'm' } }];
+  const build = () => new SpatialComputation(fusedLayers, new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }])));
+  const expected: number[] = [];
+  const reference = build();
+  // One time chunk: its tile reductions leave free concurrency, so the second request joins the pending shared entries.
+  const range = [5, 15] as const;
+  try { for await (const part of reference.series('r', range, new AbortController().signal)) expected.push(...part.values); } finally { reference.dispose(); }
+  clearSharedComputationCaches();
+  const gate = Promise.withResolvers<void>();
+  const read = data.client.chunk.getMockImplementation()!;
+  data.client.chunk.mockImplementation(async (...args) => { await gate.promise; return read(...args); });
+  const graph = build();
+  try {
+    // A range or aggregation change aborts the running request and starts another over the same chunks.
+    const abandoned = new AbortController();
+    const first = graph.series('r', range, abandoned.signal).next();
+    await vi.waitFor(() => expect(data.client.chunk).toHaveBeenCalled());
+    const values: number[] = [];
+    const second = (async () => { for await (const part of graph.series('r', range, new AbortController().signal)) values.push(...part.values); })();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    abandoned.abort();
+    gate.resolve();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    await second;
+    expect(values).toEqual(expected);
+    expect(expected.length).toBeGreaterThan(0);
+  } finally { gate.resolve(); graph.dispose(); }
+});
+
+it('reads reduction tiles concurrently within a bound and emits time chunks in order with identical totals', async () => {
+  const baseline = fixture([1, 1, 1]);
+  clearSharedComputationCaches();
+  const expected = await collect(runtime(baseline));
+  clearSharedComputationCaches();
+  const delayed = fixture([1, 1, 1]);
+  const read = delayed.client.chunk.getMockImplementation()!;
+  let active = 0, peak = 0, call = 0;
+  delayed.client.chunk.mockImplementation(async (...args) => {
+    active++; peak = Math.max(peak, active);
+    // Later requests finish first, so completion order differs from request order.
+    await new Promise(resolve => setTimeout(resolve, 12 - call++ % 12));
+    try { return await read(...args); } finally { active--; }
+  });
+  const graph = runtime(delayed);
+  try {
+    const parts = await collect(graph);
+    expect(parts.map(part => [...part.axis.values])).toEqual([[10], [20], [30]]);
+    expect(parts.map(part => [...part.values])).toEqual(expected.map(part => [...part.values]));
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+  } finally { graph.dispose(); }
+});
+
+it.each([
+  { areaFirst: false, transposed: false }, { areaFirst: true, transposed: false }, { areaFirst: false, transposed: true },
+])('fuses masked, area-weighted reductions into one kernel per block with elementwise-equal totals (%o)', async ({ areaFirst, transposed }) => {
+  clearSharedComputationCaches();
+  const data = fixture();
+  if (transposed) {
+    // Same grid stored as [time, lon, lat]: the fused weights must follow the frame's axis order.
+    const base = data.client.chunk.getMockImplementation()!;
+    Object.assign(data.frame.variable, { dims: ['time', 'lon', 'lat'], shape: [3, 4, 3], chunks: [2, 2, 2] });
+    data.frame.axes = { x: 1, y: 2, time: 0 };
+    data.client.chunk.mockImplementation(async (href, name, indices) => {
+      const origin = indices.map((index, axis) => index * 2);
+      const shape = [Math.min(2, 3 - origin[0]!), Math.min(2, 4 - origin[1]!), Math.min(2, 3 - origin[2]!)];
+      const rows = await Promise.all([0, 1].map(row => base(href, name, [indices[0]!, row, Math.floor(origin[1]! / 2)])));
+      const values: number[] = [];
+      for (let t = 0; t < shape[0]!; t++) for (let x = 0; x < shape[1]!; x++) for (let y = 0; y < shape[2]!; y++) {
+        const latitude = origin[2]! + y, longitude = origin[1]! + x;
+        const part = rows[Math.floor(latitude / 2)]!;
+        values.push(part.values[t * part.shape[1]! * part.shape[2]! + (latitude - part.origin[1]!) * part.shape[2]! + longitude - part.origin[2]!]!);
+      }
+      return { values: Float64Array.from(values), shape, origin };
+    });
+  }
+  runtime(data).dispose(); // Register the test geometry.
+  const definitions: ViewerLayer[] = [...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 'area', compute: { kind: 'area', input: 'm' } },
+    { id: 'weighted', compute: areaFirst ? { kind: 'multiply', left: 'area', right: 'm' } : { kind: 'multiply', left: 'm', right: 'area' } },
+    { id: 's', compute: { kind: 'sum', input: 'weighted' } },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    resetComputationStats();
+    const parts = await collect(graph);
+    // Two time chunks × four spatial blocks, one weighted-sum kernel each (the elementwise path needs three).
+    expect(computationStats().kernels).toBe(8);
+    const frame = await graph.frame('weighted', 10);
+    const expected: number[] = [];
+    for (const time of [0, 1]) {
+      const totals = new Float64Array(time ? 1 : 2);
+      for (const [a, b] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+        const chunk = await frame.client.chunk(frame.asset.href, 'weighted', [time, a!, b!]);
+        const cells = chunk.values.length / totals.length;
+        chunk.values.forEach((value, index) => { if (!Number.isNaN(value)) totals[Math.floor(index / cells)]! += value; });
+      }
+      expected.push(...totals);
+    }
+    const actual = parts.flatMap(part => [...part.values]);
+    expect(actual).toHaveLength(3);
+    actual.forEach((value, index) => expect(value / expected[index]!).toBeCloseTo(1, 12));
   } finally { graph.dispose(); }
 });
 
@@ -519,8 +692,135 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 
+it.each([true, false])('loads exact samples spread over the range first for long native series, then fills gaps once each (bounded=%s)', async bounded => {
+  const count = 64;
+  const times = Array.from({ length: count }, (_, index) => index * 10 + 5);
+  // Instantaneous samples without cell bounds must still be found by the spread preview requests.
+  const timeAxis = bounded ? createTimeAxis(times, { bounds: { start: Float64Array.from(times, time => time - 5), end: Float64Array.from(times, time => time + 5) } }) : createTimeAxis(times);
+  const variable = { name: 'v', dims: ['time', 'lat', 'lon'], shape: [count, 2, 2], chunks: [1, 2, 2], nativeChunks: true, attrs: { units: 'mol' } };
+  const info = { variables: [variable], coords: [
+    { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+    { name: 'lat', dim: 'lat', values: Float64Array.from([60, 61]), attrs: {} },
+    { name: 'lon', dim: 'lon', values: Float64Array.from([24, 25]), attrs: {} },
+  ] };
+  const client = { open: vi.fn(async () => info), dispose: vi.fn(), chunk: vi.fn(async (_href: string, _name: string, indices: number[]) =>
+    ({ values: new Float64Array(4).fill(indices[0]! + 1), shape: [1, 2, 2], origin: [indices[0]!, 0, 0] })) };
+  const asset = { key: 'data', href: 'https://example.org/long.nc', start: 0, end: count * 10, metadata: {}, timeAxis, times };
+  const frame: NetCDFFrame = { asset, info, variable, axes: { x: 2, y: 1, time: 0 }, times, timeAxis, timeIndex: 0, selection: 'data::v', client };
+  const variables = [{ name: 'data::v', metadata: { 'viewer:time-dependent': true } }];
+  const source: NetCDFSource = { groups: [{ id: 'data', label: 'Data', assets: [asset], variables }], variables, client,
+    open: client.open, rewrittenAssets: {}, rewrites: [], compatibility: false, resolveSelection: value => value,
+    frame: async (_selection, instant) => ({ ...frame, timeIndex: Math.max(0, times.findIndex(time => time + 5 > instant)) }) };
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/long.json',
+    properties: {}, assets: { data: { href: asset.href, type: 'application/netcdf', roles: ['data'] } } }));
+  const features = createFeatureSource();
+  vi.spyOn(features, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(features, 'inspectFeatureNetCDF').mockResolvedValue(source);
+  clearSharedComputationCaches();
+  const defaults = { ...computedSeriesPreview };
+  Object.assign(computedSeriesPreview, { threshold: 16, points: 8, concurrency: 2 });
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }],
+      () => [{ id: 'a', featureId: 'f', variable: 'data::v' }, { id: 's', compute: { kind: 'sum', input: 'a' } }], href => href, features, () => ['a']))!;
+    const computed = vi.spyOn(viewer.series, 'computed');
+    await vi.waitFor(() => expect(computed.mock.calls.some(call => call[2])).toBe(true));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    const parts = computed.mock.calls.flatMap(call => call[2] ? [call[2]] : []);
+    const emitted = parts.flatMap(part => [...part.axis.values]);
+    // The first part comes from the middle of the range; the first eight are spread, not chronological.
+    expect(Math.abs(emitted[0]! - count * 5)).toBeLessThanOrEqual(20);
+    expect(emitted.slice(0, 8)).not.toEqual([...emitted.slice(0, 8)].sort((left, right) => left - right));
+    expect(Math.max(...emitted.slice(0, 8)) - Math.min(...emitted.slice(0, 8))).toBeGreaterThan(count * 10 / 2);
+    expect([...emitted].sort((left, right) => left - right)).toEqual(times);
+    expect(parts.flatMap(part => [...part.values]).sort((left, right) => left - right)).toEqual(times.map((_, index) => 4 * (index + 1)));
+  } finally { Object.assign(computedSeriesPreview, defaults); scope.stop(); vi.restoreAllMocks(); }
+});
+
+it('keeps computed series across chart range changes and computes only uncovered spans once the range settles', async () => {
+  const data = fixture();
+  runtime(data).dispose(); // Register the test geometry.
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const gate = Promise.withResolvers<void>();
+  const original = SpatialComputation.prototype.series;
+  const ranges: number[][] = [];
+  // The first job emits the first native time chunk, then stalls until a range change aborts it.
+  vi.spyOn(SpatialComputation.prototype, 'series').mockImplementation(async function* (this: SpatialComputation, id, range, signal) {
+    ranges.push([...range]);
+    let emitted = 0;
+    for await (const part of original.call(this, id, range, signal)) {
+      if (ranges.length === 1 && emitted++ === 1) await gate.promise;
+      yield part;
+    }
+  });
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => layers, href => href, source, () => ['a', 'b', 'g', 'm', 'p']))!;
+    const computed = vi.spyOn(viewer.series, 'computed');
+    await vi.waitFor(() => expect(computed.mock.calls.some(call => call[2]?.axis.values[0] === 10)).toBe(true));
+    expect(ranges).toEqual([[5, 35]]);
+    expect(viewer.computationLoading.value).toEqual(['compute:s']);
+    viewer.timeRange.value = [5, 20];
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(ranges).toHaveLength(1);
+    viewer.timeRange.value = [8, 30];
+    viewer.timeRange.value = [10, 35];
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(ranges).toHaveLength(1);
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    expect(ranges).toEqual([[5, 35], [25, 35]]);
+    gate.resolve();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const emitted = computed.mock.calls.flatMap(call => call[2] ? [...call[2].axis.values] : []);
+    expect(emitted).toEqual([10, 20, 30]);
+    const firstSample = computed.mock.calls.findIndex(call => call[2]);
+    expect(computed.mock.calls.slice(firstSample).some(call => call[4] === true)).toBe(false);
+    viewer.timeRange.value = [5, 35];
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(ranges).toHaveLength(2);
+  } finally { gate.resolve(); scope.stop(); vi.restoreAllMocks(); }
+});
+
+it('extends computed requests to whole periods of the selected chart aggregation and reports the final spans', async () => {
+  const data = fixture();
+  runtime(data).dispose(); // Register the test geometry.
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/item.json',
+    properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
+  const original = SpatialComputation.prototype.series;
+  const ranges: number[][] = [];
+  vi.spyOn(SpatialComputation.prototype, 'series').mockImplementation(function (this: SpatialComputation, id, range, signal) {
+    ranges.push([...range]);
+    return original.call(this, id, range, signal);
+  });
+  const steps = ref<Record<string, string | undefined>>({});
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => layers, href => href, source,
+      () => ['a', 'b', 'g', 'm', 'p'], undefined, () => steps.value))!;
+    const computed = vi.spyOn(viewer.series, 'computed');
+    await vi.waitFor(() => expect(computed).toHaveBeenLastCalledWith('compute:s', expect.any(String), undefined, false, undefined, [[5, 35]]), { timeout: 5000 });
+    expect(ranges).toEqual([[5, 35]]);
+    // Parts arrive in time order, so the spans before each part are final while the fill continues.
+    const progressive = computed.mock.calls.filter(call => call[2]).map(call => call[5]);
+    expect(progressive.at(-1)).toEqual([[5, 35]]);
+    expect(aggregationPeriodRange([5, 35], 'PT1S')).toEqual([0, 1000]);
+    expect(aggregationPeriodRange([1000, 2000], 'PT1S')).toEqual([1000, 2000]);
+    steps.value = { s: 'PT1S' };
+    await vi.waitFor(() => expect(ranges).toEqual([[5, 35], [0, 5], [35, 1000]]), { timeout: 5000 });
+    await vi.waitFor(() => expect(computed).toHaveBeenLastCalledWith('compute:s', expect.any(String), undefined, false, undefined, [[0, 1000]]), { timeout: 5000 });
+    expect(computed.mock.calls.flatMap(call => call[2] ? [...call[2].axis.values] : [])).toEqual([10, 20, 30]);
+  } finally { scope.stop(); vi.restoreAllMocks(); }
+});
+
 it.each([
-  { id: 'jsbach-himmeli-co2-flux', variable: 'yearly::CO2_flux_net', units: 'mol m-2 year-1', maximum: 15 },
+  { id: 'jsbach-himmeli-co2-flux', variable:  'yearly::CO2_flux_net', units: 'mol m-2 year-1', maximum: 15 },
   { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 0.25 },
   { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m^-2 hr^-1', maximum: 0.25 },
   { id: 'another-model', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 1 },
@@ -623,7 +923,7 @@ it.each([false, true])('renders a hidden reduction with converted units and foot
     if (!transformed) {
       fail.value = true;
       await vi.waitFor(() => expect(viewer.computationErrors.value.c).toContain('Invalid annual input'));
-      expect(publish).toHaveBeenLastCalledWith('compute:c', 'Converted total', undefined, false, true);
+      expect(publish).toHaveBeenLastCalledWith('compute:c', 'Converted total', undefined, false, true, []);
     }
   } finally { scope.stop(); vi.restoreAllMocks(); }
 });

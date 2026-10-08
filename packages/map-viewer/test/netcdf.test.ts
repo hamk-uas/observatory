@@ -215,9 +215,12 @@ describe('NetCDF metadata compatibility', () => {
       const timeLayers = () => wrapper.getComponent({ name: 'TimeRangeTimeline' }).props('mapTimeLayers') as { id: string; times: number[]; selected?: number }[];
       expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2020, 0, 1)));
       expect(timeLayers().every(layer => layer.times.includes(layer.selected!))).toBe(true);
+      const availability = timeLayers().map(layer => layer.times);
       await wrapper.get('[aria-label="Next map frame"]').trigger('click');
       await vi.waitFor(() => expect(display().frame.asset.key).toBe('2021-yearly'));
       expect(timeLayers().map(layer => layer.selected)).toEqual(Array(3).fill(Date.UTC(2021, 0, 1)));
+      // Availability is reused across map-time steps (only the selection moves), so the timeline does not regroup it.
+      timeLayers().forEach((layer, index) => expect(layer.times).toBe(availability[index]));
       expect(wrapper.find('.raster-legend').exists()).toBe(true);
       await wrapper.get('[aria-label="Previous map frame"]').trigger('click');
       await vi.waitFor(() => expect(display().frame.asset.key).toBe('2020-yearly'));

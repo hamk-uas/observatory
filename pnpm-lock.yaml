@@ -5,6 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  ol@10.10.0: 4089d64153e38a2568fc1927db6cd156368cc31aa8f76eec907b3a2395b7cec4
   zarrita@0.7.5: 55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105
 
 importers:
@@ -52,7 +53,7 @@ importers:
         version: 2.45.3(vue@3.5.42(typescript@6.0.3))
       ol:
         specifier: ^10.10.0
-        version: 10.10.0
+        version: 10.10.0(patch_hash=4089d64153e38a2568fc1927db6cd156368cc31aa8f76eec907b3a2395b7cec4)
       proj4:
         specifier: ^2.22.0
         version: 2.22.0(geotiff@3.0.5)
@@ -171,7 +172,7 @@ importers:
         version: 15.0.2
       ol:
         specifier: ^10.10.0
-        version: 10.10.0
+        version: 10.10.0(patch_hash=4089d64153e38a2568fc1927db6cd156368cc31aa8f76eec907b3a2395b7cec4)
       proj4:
         specifier: ^2.22.0
         version: 2.22.0(geotiff@3.0.5)
@@ -3053,7 +3054,7 @@ snapshots:
 
   obug@2.1.4: {}
 
-  ol@10.10.0:
+  ol@10.10.0(patch_hash=4089d64153e38a2568fc1927db6cd156368cc31aa8f76eec907b3a2395b7cec4):
     dependencies:
       '@types/rbush': 4.0.0
       earcut: 3.2.3

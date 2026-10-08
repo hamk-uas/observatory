@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { Pencil, TriangleAlert, X } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
@@ -46,7 +46,12 @@ function updateHidden(ids: string[]) {
   hiddenLayers.value = ids;
   if (editable.value) publishLayers(layers.value.map(({ hidden: _hidden, ...layer }) => ids.includes(layer.id) ? { ...layer, hidden: true } : layer));
 }
-const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value);
+// Selected chart aggregation per computed layer; their requests then extend to whole aggregation periods.
+const computedAggregation = reactive<Record<string, string | undefined>>({});
+function updateChartAggregation(chartLayers: readonly { id: string; source: string }[], step: string | undefined) {
+  for (const layer of chartLayers) if (layer.source.startsWith('compute:')) computedAggregation[layer.id] = step;
+}
+const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value, undefined, () => computedAggregation);
 const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, geometries, geometryLoading } = viewer;
 const tileError = ref('');
 const tilesLoading = ref(false);
@@ -113,31 +118,63 @@ const displayedMapTime = computed(() => {
   const instant = hasMapTime.value ? frame?.times[frame.timeIndex] ?? mapTime.value : undefined;
   return instant !== undefined && displayedFrameAnnual.value ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
 });
-const mapTimeLayers = computed(() => {
-  const loaded = new Map(rasters.value.map(raster => [sourceAssetHref(raster.frame), raster.frame.times]));
-  return rasterLayers.value.map(layer => {
-    const groups = layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable));
-    const points = groups.flatMap(group => group.assets.flatMap(asset => {
-      if (!annualGroups.value.has(group)) return loaded.get(asset.href) ?? asset.times ?? [asset.start];
+const sameTimeKey = (left: unknown, right: unknown) => left === right || (Array.isArray(left) || ArrayBuffer.isView(left)) && (Array.isArray(right) || ArrayBuffer.isView(right))
+  && (left as ArrayLike<number>).length === (right as ArrayLike<number>).length
+  && Array.prototype.every.call(left, (value: number, index: number) => Object.is(value, (right as ArrayLike<number>)[index]));
+// Availability times change only with a layer's assets and loaded time axes, not with the map time. Reusing them keeps
+// each map-time step from re-sorting every hourly point (≈ 100k) and redrawing the timeline's availability dots.
+let mapTimeKeys: unknown[][] = [];
+// Native times of opened assets are remembered, so a frame that is loading does not briefly revert its asset to the
+// inferred availability (and redraw every dot twice).
+const loadedMapTimes = new Map<string, ArrayLike<number>>();
+let loadedMapLayers = '';
+const mapTimeLayerTimes = computed<readonly number[][]>(previous => {
+  const layerKey = rasterLayers.value.map(layer => `${layer.id}\n${layer.variable}`).join('\n');
+  if (layerKey !== loadedMapLayers) { loadedMapTimes.clear(); loadedMapLayers = layerKey; }
+  for (const raster of rasters.value) {
+    const href = sourceAssetHref(raster.frame);
+    loadedMapTimes.delete(href); loadedMapTimes.set(href, raster.frame.times);
+    if (loadedMapTimes.size > 256) loadedMapTimes.delete(loadedMapTimes.keys().next().value!);
+  }
+  const loaded = loadedMapTimes;
+  const keys = rasterLayers.value.map(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))
+    .flatMap(group => group.assets.map(asset => annualGroups.value.has(group) ? `annual:${asset.start}:${asset.end}` : loaded.get(asset.href) ?? asset.times ?? asset.start)));
+  if (previous && keys.length === mapTimeKeys.length && keys.every((key, index) => key.length === mapTimeKeys[index]!.length
+    && key.every((part, at) => sameTimeKey(part, mapTimeKeys[index]![at])))) return previous;
+  mapTimeKeys = keys;
+  return keys.map(key => {
+    const points = key.flatMap(part => {
+      if (typeof part !== 'string') return typeof part === 'number' ? [part] : Array.from(part as ArrayLike<number>);
+      const [, start, end] = part.split(':').map(Number);
       const years: number[] = [];
-      for (let year = new Date(asset.start).getUTCFullYear(); year <= new Date(asset.end - 1).getUTCFullYear(); year++) years.push(Date.UTC(year, 0, 1));
+      for (let year = new Date(start!).getUTCFullYear(); year <= new Date(end! - 1).getUTCFullYear(); year++) years.push(Date.UTC(year, 0, 1));
       return years;
-    }));
-    const frame = rasters.value.find(raster => raster.id === layer.id)?.frame;
-    const instant = frame?.times[frame.timeIndex];
-    const annual = !!frame && groups.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
-    const selected = instant === undefined ? undefined : annual ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
-    return { id: layer.id, color: layerColor(layer.id, dark.value, layerColors.value), times: [...new Set(points.filter(Number.isFinite))].sort((left, right) => left - right), selected };
+    });
+    return [...new Set(points.filter(Number.isFinite))].sort((left, right) => left - right);
   });
 });
-const mapTimePoints = computed(() => [...new Set(mapTimeLayers.value.flatMap(layer => layer.times))].sort((left, right) => left - right));
+const mapTimeLayers = computed(() => rasterLayers.value.map((layer, index) => {
+  const groups = layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable));
+  const frame = rasters.value.find(raster => raster.id === layer.id)?.frame;
+  const instant = frame?.times[frame.timeIndex];
+  const annual = !!frame && groups.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
+  const selected = instant === undefined ? undefined : annual ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
+  return { id: layer.id, color: layerColor(layer.id, dark.value, layerColors.value), times: mapTimeLayerTimes.value[index] ?? [], selected };
+}));
+const mapTimePoints = computed(() => [...new Set(mapTimeLayerTimes.value.flat())].sort((left, right) => left - right));
 const yearlyHrefs = computed(() => new Set([...annualGroups.value].flatMap(group => group.assets.map(asset => asset.href))));
 // While frames load, the selector shows the requested time, snapped to an available point of the covering assets, so it follows dragging at once.
 const pendingMapTime = computed(() => {
   const instant = mapTime.value;
   if (!rasterLoading.value || !hasMapTime.value || instant === undefined) return undefined;
   const covering = mapAssets.value.filter(asset => asset.start <= instant && instant < asset.end);
-  const points = mapTimePoints.value.filter(point => covering.some(asset => point >= asset.start && point < asset.end));
+  // The points are sorted: merged index ranges of the covering assets give the same list as filtering every point.
+  const all = mapTimePoints.value;
+  const lower = (value: number) => { let low = 0, high = all.length; while (low < high) { const middle = (low + high) >> 1; if (all[middle]! < value) low = middle + 1; else high = middle; } return low; };
+  const ranges = covering.map(asset => [lower(asset.start), lower(asset.end)] as [number, number]).filter(([from, to]) => from < to).sort((left, right) => left[0] - right[0]);
+  const points: number[] = [];
+  let reached = 0;
+  for (const [from, to] of ranges) for (let index = Math.max(from, reached); index < to; index++, reached = index) points.push(all[index]!);
   const snapped = points.length ? points[nearestTimeIndex(points, instant)]! : instant;
   const annual = annualMapTime.value || (covering.length > 0 && covering.every(asset => yearlyHrefs.value.has(asset.href)));
   return { instant: annual ? Date.UTC(new Date(snapped).getUTCFullYear(), 0, 1) : snapped, annual };
@@ -323,7 +360,7 @@ function publishLayers(next: ViewerLayer[]) {
     </template>
     <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :editable="editable" :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" @scale="editable && (colorMaximum[legend.id] = $event)" @minimum="editable && (colorMinimum[legend.id] = $event)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" /></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" @aggregation-step="updateChartAggregation(chart.layers, $event)" /></template>
   </MapOverlayLayout>
 </template>
 

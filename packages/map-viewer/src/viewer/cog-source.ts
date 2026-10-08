@@ -1,4 +1,5 @@
 import { fromUrl, type GeoTIFFImage } from 'geotiff';
+import { cfValueType } from '@observatory/data/ndarray';
 import type { NetCDFInfo } from './netcdf-client';
 
 /** Tiled, north-up, single-band GeoTIFFs. Full-file fallback is deliberately disabled. */
@@ -54,7 +55,9 @@ export async function openCOGRaster(href: string) {
         const width = Math.min(image.getTileWidth(), image.getWidth() - column), height = Math.min(image.getTileHeight(), image.getHeight() - row);
         const raw = await image.readRasters({ window: [column, row, column + width, row + height], samples: [0], interleave: true, signal: controller.signal });
         const nodata = image.getGDALNoData() ?? base.getGDALNoData();
-        const values = Float64Array.from(raw, value => value === nodata ? NaN : value * scale + offset);
+        // Unscaled float32 and small-integer tiles stay float32; scaled values are computed in float64.
+        const decode = (value: number) => value === nodata ? NaN : value * scale + offset;
+        const values = scale === 1 && offset === 0 && cfValueType(raw as unknown as ArrayLike<number>, {}) === 'float32' ? Float32Array.from(raw as unknown as ArrayLike<number>, decode) : Float64Array.from(raw as unknown as ArrayLike<number>, decode);
         return { values, shape: [height, width], origin: [row, column] };
       },
     };

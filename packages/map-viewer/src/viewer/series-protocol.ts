@@ -45,7 +45,8 @@ export interface ProbeLayer { id: string; value: number | null; quality: Record<
 export interface ProbeResult { time?: number; layers: ProbeLayer[] }
 
 export type SeriesRequest =
-  | { type: 'computed'; source: string; variable: string; series?: TemporalSeries; reset?: boolean; pending: boolean }
+  /** `loaded`: time spans whose computed samples are final; aggregated bins of computed sources are shown only inside them. */
+  | { type: 'computed'; source: string; variable: string; series?: TemporalSeries; reset?: boolean; pending: boolean; loaded?: readonly TimeRange[] }
   | { type: 'open'; source: string; spec: SeriesSourceSpec }
   | { type: 'close'; source: string }
   | { type: 'load'; source: string; generation: number; variables: string[]; range: TimeRange }

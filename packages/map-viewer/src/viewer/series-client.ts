@@ -14,7 +14,7 @@ export interface ChartHandle {
 
 /** Main-thread proxy of the series engine. Messages must be structured-cloneable plain data. */
 export interface SeriesClient {
-  computed(source: string, variable: string, series: TemporalSeries | undefined, pending: boolean, reset?: boolean): void;
+  computed(source: string, variable: string, series: TemporalSeries | undefined, pending: boolean, reset?: boolean, loaded?: readonly TimeRange[]): void;
   open(source: string, spec: SeriesSourceSpec): void;
   close(source: string): void;
   load(source: string, generation: number, variables: readonly string[], range: TimeRange): void;
@@ -69,7 +69,7 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
     post(message(id));
   });
   return {
-    computed: (source, variable, series, pending, reset) => post({ type: 'computed', source, variable, series, pending, reset }),
+    computed: (source, variable, series, pending, reset, loaded) => post({ type: 'computed', source, variable, series, pending, reset, loaded }),
     open: (source, spec) => post({ type: 'open', source, spec }),
     close: source => { generations.delete(source); post({ type: 'close', source }); },
     load: (source, generation, variables, range) => { generations.set(source, generation); post({ type: 'load', source, generation, variables: [...variables], range: [range[0], range[1]] }); },

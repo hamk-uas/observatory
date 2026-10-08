@@ -187,14 +187,21 @@ function scheduleMeasure() {
   if (frame || disposed) return;
   frame = requestAnimationFrame(() => { frame = 0; measure(); });
 }
-function observeLayout() {
-  observer?.disconnect();
-  for (const element of [viewport.value, board.value, roi.value, below.value,
+let observed: Element[] = [];
+/**
+ * Observes the layout's elements and schedules a measurement. Content mutations (such as chart re-renders while a
+ * series streams) only re-observe when the observed set changed; size changes are reported by the observer itself.
+ */
+function observeLayout(onlyIfChanged = false) {
+  const elements = [viewport.value, board.value, roi.value, below.value,
     document.querySelector('.site-header'), document.querySelector('.site-footer'),
     ...Object.values(itemElements),
-    ...Array.from(board.value?.querySelectorAll('.overlay-group, .overlay-item, .overlay-region, .map-floating-panel') ?? [])]) {
-    if (element) observer?.observe(element);
-  }
+    ...Array.from(board.value?.querySelectorAll('.overlay-group, .overlay-item, .overlay-region, .map-floating-panel') ?? [])]
+    .filter((element): element is Element => !!element);
+  if (onlyIfChanged && elements.length === observed.length && elements.every((element, index) => element === observed[index])) return;
+  observed = elements;
+  observer?.disconnect();
+  for (const element of elements) observer?.observe(element);
   scheduleMeasure();
 }
 function updateWide(event: MediaQueryListEvent) { wide.value = event.matches; }
@@ -373,7 +380,7 @@ function cancelMove(event: KeyboardEvent) { if (event.key === 'Escape') finishMo
 onMounted(() => {
   observer = new ResizeObserver(measure);
   mutationObserver = new MutationObserver(records => {
-    if (records.some(record => !(record.target instanceof Element) || !record.target.closest(`[${HALO_ATTRIBUTE}]`))) observeLayout();
+    if (records.some(record => !(record.target instanceof Element) || !record.target.closest(`[${HALO_ATTRIBUTE}]`))) observeLayout(true);
   });
   if (board.value) mutationObserver.observe(board.value, { childList: true, subtree: true });
   observeLayout();
