@@ -365,7 +365,7 @@ function publishLayers(next: ViewerLayer[]) {
 </template>
 
 <style scoped>
-.observatory-viewer:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; }
+.observatory-viewer:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; --overlay-center-max: 100%; }
 .edit-control { position: relative; }
 .edit-layers[aria-pressed="true"] { color: var(--control-active); outline: 2px solid currentColor; outline-offset: -2px; }
 .observatory-viewer :deep(.overlay-middle > .overlay-region:has(.viewer-layers)) { max-width: min(65%, 24rem); }

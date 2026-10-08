@@ -384,6 +384,15 @@ it('inserts worker frames, synchronizes wheel zoom, drag pan and cursors, and pr
     expect(wrapper.findAll('.cursor-point')).toHaveLength(2);
     expect(sections[0]!.get('output').text()).toContain('1.5 mol');
     expect(sections[0]!.get('output').text()).toContain('QC: 0');
+    // Only the hovered chart floats a readout, although both charts share the cursor.
+    const tooltips = document.body.querySelectorAll('.chart-tooltip');
+    expect(tooltips).toHaveLength(1);
+    expect(tooltips[0]!.textContent).toContain('1.5');
+    expect(tooltips[0]!.textContent).toContain('QC: 0');
+    expect(wrapper.text()).not.toContain('samples');
+    hit.dispatchEvent(new MouseEvent('pointerleave', { bubbles: true }));
+    await flushPromises();
+    expect(document.body.querySelector('.chart-tooltip')).toBeNull();
     hit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await flushPromises();
     expect(charts[1]!.spec!.range).toEqual(initial);
@@ -596,6 +605,29 @@ it('selects raster years from annual columns without zooming, rejects unavailabl
   } finally { wrapper.unmount(); }
 });
 
+it('marks today with a line and calendar-check icon only while it is within the chart range', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, render } = fakeClient();
+  const today = Date.now();
+  const bounds = [today - 1e10, today + 3e10] as const;
+  const series = [layer('first')];
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds } });
+  try {
+    await flushPromises();
+    render();
+    await flushPromises();
+    const marker = wrapper.get('.today-marker');
+    expect(marker.find('.lucide-calendar-check').exists()).toBe(true);
+    expect(marker.find('title').text()).toMatch(/^Today: /);
+    const x = Number(marker.get('line').attributes('x1'));
+    expect(Number.isFinite(x)).toBe(true);
+    await wrapper.setProps({ range: [bounds[0], today - 1e9] });
+    render();
+    await flushPromises();
+    expect(wrapper.find('.today-marker').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
 it('shows a separate map-time line and icon without reloading the chart or moving its hover cursor', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts, render } = fakeClient();
@@ -612,7 +644,8 @@ it('shows a separate map-time line and icon without reloading the chart or movin
     expect(wrapper.find('.map-time-marker .lucide-map').exists()).toBe(true);
     charts[0]!.listener!({ ...renderChart(charts[0]!.spec!, []), samples: 1234567 });
     await flushPromises();
-    expect(wrapper.get('output').text()).toContain('1\u202f234\u202f567 samples');
+    expect(wrapper.get('.plot').attributes('aria-label')).toContain('1\u202f234\u202f567 samples');
+    expect(wrapper.get('output').text()).not.toContain('samples');
     const updates = charts[0]!.updates;
     await wrapper.setProps({ mapTime: 7500, cursorTime: 1000 });
     await flushPromises();

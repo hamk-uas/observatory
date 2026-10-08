@@ -43,7 +43,7 @@ it('validates selections, caches each separately and invalidates all variants on
   await Promise.all([loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,02)')]);
   expect(load).toHaveBeenCalledTimes(4);
   for (const options of [[], [{ value: 'x,y', title: 'Bad' }], [{ value: '01', title: '' }], [selector.options[0]!, selector.options[0]!]]) {
-    expect(() => registerBuiltinGeometry('bad_selector', { load, selector: { label: 'Region', options } })).toThrow('Invalid builtin geometry selector');
+    expect(() => registerBuiltinGeometry('bad_selector', { load, selector: { label: 'Region', options } })).toThrow('Invalid built-in geometry selector');
   }
 });
 
@@ -58,7 +58,7 @@ it('loads registered GeoJSON once, normalizing collections, features and bare ge
   registerBuiltinGeometry('test_geometry', { load: () => square });
   expect((await loadGeometry('builtin(test_geometry)')).features).toEqual([{ type: 'Feature', geometry: square, properties: null }]);
   expect(geometryTitle('builtin(test_geometry)')).toBe('test_geometry');
-  await expect(loadGeometry('builtin(missing)')).rejects.toThrow('Unknown builtin geometry: missing');
+  await expect(loadGeometry('builtin(missing)')).rejects.toThrow('Unknown built-in geometry: missing');
   await expect(loadGeometry('other(x)')).rejects.toThrow('Invalid geometry definition');
 });
 
@@ -116,7 +116,7 @@ it('reports geometry load errors in Layers', async () => {
   const wrapper = mount(MapDataViewer, { props: { features: [], layers: [{ id: 'g', geometry: 'builtin(not_registered)' }] }, global: { stubs: { CatalogMap: true } } });
   try {
     await flushPromises();
-    expect(wrapper.get('.layer-controls [role="alert"]').text()).toBe('not_registered: Unknown builtin geometry: not_registered');
+    expect(wrapper.get('.layer-controls [role="alert"]').text()).toBe('not_registered: Unknown built-in geometry: not_registered');
   } finally { wrapper.unmount(); }
 });
 

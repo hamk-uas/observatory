@@ -2,8 +2,8 @@ import { fromUrl, type GeoTIFFImage } from 'geotiff';
 import { cfValueType } from '@observatory/data/ndarray';
 import type { NetCDFInfo } from './netcdf-client';
 
-/** Tiled, north-up, single-band GeoTIFFs. Full-file fallback is deliberately disabled. */
-export async function openCOGRaster(href: string) {
+/** Tiled, north-up, single-band GeoTIFFs. Full-file fallback is deliberately disabled. `missing` adds declared missing values to the native nodata. */
+export async function openCOGRaster(href: string, missing: readonly number[] = []) {
   const controller = new AbortController();
   const options = { allowFullFile: false, blockSize: 65536, cacheSize: 128 };
   const tiff = await fromUrl(href, options, controller.signal);
@@ -56,7 +56,7 @@ export async function openCOGRaster(href: string) {
         const raw = await image.readRasters({ window: [column, row, column + width, row + height], samples: [0], interleave: true, signal: controller.signal });
         const nodata = image.getGDALNoData() ?? base.getGDALNoData();
         // Unscaled float32 and small-integer tiles stay float32; scaled values are computed in float64.
-        const decode = (value: number) => value === nodata ? NaN : value * scale + offset;
+        const decode = (value: number) => value === nodata || missing.includes(value) ? NaN : value * scale + offset;
         const values = scale === 1 && offset === 0 && cfValueType(raw as unknown as ArrayLike<number>, {}) === 'float32' ? Float32Array.from(raw as unknown as ArrayLike<number>, decode) : Float64Array.from(raw as unknown as ArrayLike<number>, decode);
         return { values, shape: [height, width], origin: [row, column] };
       },

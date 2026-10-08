@@ -37,6 +37,9 @@ jobs:
 
       - name: Build
         run: pnpm build:web
+        env:
+          # Hides the debug catalog entry from the Data menu (GitHub Pages and the dev server keep it).
+          VITE_DEPLOYMENT: azure
 
       - name: Check libraries and demo
         run: |

@@ -103,6 +103,16 @@ describe('deployment configuration', () => {
     } finally { wrapper.unmount(); }
   });
 
+  it('omits the debug catalog entry from the Azure deployment build', async () => {
+    vi.stubEnv('VITE_DEPLOYMENT', 'azure');
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/viewer/', name: 'viewer', component: { template: '<div />' } }, { path: '/data/:thematicId/', name: 'data-viewer', component: { template: '<div />' } }] });
+    await router.push('/');
+    const wrapper = mount(App, { global: { plugins: [router] } });
+    try {
+      expect(wrapper.findAll('.dropdown-link').filter(link => link.text().startsWith('HIKET data catalog')).map(link => link.text())).toEqual(['HIKET data catalog']);
+    } finally { wrapper.unmount(); vi.unstubAllEnvs(); }
+  });
+
   it('renders partner labels and dismisses the filtered header menu after selection', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', name: 'home', component: { template: '<div />' } }, { path: '/data/', name: 'data', component: { template: '<div />' } }, { path: '/catalog/', name: 'catalog', component: { template: '<div />' } }, { path: '/viewer/', name: 'viewer', component: { template: '<div />' } }, { path: '/data/:thematicId/', name: 'data-viewer', component: { template: '<div />' } }] });
     await router.push('/data/');

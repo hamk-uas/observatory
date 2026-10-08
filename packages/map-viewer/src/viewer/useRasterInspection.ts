@@ -4,13 +4,23 @@ import type Interaction from 'ol/interaction/Interaction';
 import { transform } from 'ol/proj';
 import { createRasterProbe, type RasterDisplay } from './raster-tiles';
 
+export interface RasterSample { raster: RasterDisplay; value: number }
+/** Caret size and the gap between its tip and the inspected pixel, which stays visible. */
+const CARET = 6;
+const CARET_GAP = 4;
+
 export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap: () => Map | undefined,
   rasters: () => readonly RasterDisplay[] | undefined, padding: () => number[] | undefined, onError: (message: string) => void) {
   const tooltip = ref<HTMLElement>();
-  const sample = shallowRef<{ raster: RasterDisplay; value: number }>();
+  // Every raster with a value at the point, in display order.
+  const samples = shallowRef<RasterSample[]>([]);
   const position = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'visible' | 'hidden' });
+  // A touch inspection stays pinned after the finger lifts, with a caret on the tooltip edge pointing at the pixel.
+  const caret = ref<{ side: 'top' | 'bottom'; x: number }>();
   const probes = new WeakMap<RasterDisplay['frame'], ReturnType<typeof createRasterProbe>>();
   let point: { x: number; y: number; touch: boolean } | undefined;
+  let pinned = false;
+  let dismissal: { x: number; y: number; time: number } | undefined;
   let origin: { id: number; x: number; y: number } | undefined;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let held = false;
@@ -23,14 +33,16 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
 
   function hide() {
     point = undefined;
-    sample.value = undefined;
+    pinned = false;
+    caret.value = undefined;
+    samples.value = [];
     revision++;
     cancelAnimationFrame(animation);
     animation = 0;
   }
   async function place() {
     await nextTick();
-    if (!point || !tooltip.value || !target.value || !sample.value) return;
+    if (!point || !tooltip.value || !target.value || !samples.value.length) return;
     const bounds = target.value.getBoundingClientRect();
     const [top = 0, right = 0, bottom = 0, left = 0] = padding() ?? [];
     const width = tooltip.value.offsetWidth;
@@ -41,18 +53,27 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     const maxY = Math.min(window.innerHeight - 8, bounds.bottom - bottom - 8);
     let x = point.x + 18;
     let y = point.y + 24;
-    if (point.touch) {
+    let side: 'top' | 'bottom' | undefined;
+    if (pinned) {
+      // Above the point when there is room, else below; the caret tip stops just short of the pixel.
+      x = point.x - width / 2;
+      const offset = CARET + CARET_GAP;
+      side = point.y - offset - height >= minY ? 'bottom' : 'top';
+      y = side === 'bottom' ? point.y - offset - height : point.y + offset;
+    } else if (point.touch) {
       x = (minX + maxX - width) / 2;
       y = point.y > (minY + maxY) / 2 ? minY : maxY - height;
     } else {
       if (x + width > maxX) x = point.x - width - 18;
       if (y + height > maxY) y = point.y - height - 24;
     }
+    const placedLeft = Math.max(8, Math.min(window.innerWidth - width - 8, Math.max(minX, Math.min(maxX - width, x))));
     position.value = {
-      left: `${Math.max(8, Math.min(window.innerWidth - width - 8, Math.max(minX, Math.min(maxX - width, x))))}px`,
-      top: `${Math.max(8, Math.min(window.innerHeight - height - 8, Math.max(minY, Math.min(maxY - height, y))))}px`,
+      left: `${placedLeft}px`,
+      top: `${side ? Math.max(8, Math.min(window.innerHeight - height - 8, y)) : Math.max(8, Math.min(window.innerHeight - height - 8, Math.max(minY, Math.min(maxY - height, y))))}px`,
       visibility: 'visible',
     };
+    caret.value = side ? { side, x: Math.max(CARET + 4, Math.min(width - CARET - 4, point.x - placedLeft)) } : undefined;
   }
   function schedule() {
     if (!running && !animation && !disposed && point) animation = requestAnimationFrame(() => { animation = 0; void probe(); });
@@ -65,20 +86,17 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     running = true;
     try {
       const coordinate = transform(map.getCoordinateFromPixel(map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent)), map.getView().getProjection(), 'EPSG:4326');
-      for (const raster of rasters() ?? []) {
+      const list = rasters() ?? [];
+      const values = await Promise.all(list.map(raster => {
         let read = probes.get(raster.frame);
         if (!read) { read = createRasterProbe(raster.frame); probes.set(raster.frame, read); }
-        const value = await read(coordinate);
-        if (request !== revision || disposed) return;
-        if (value !== undefined) {
-          sample.value = { raster, value };
-          await place();
-          return;
-        }
-      }
-      if (request === revision) sample.value = undefined;
+        return read(coordinate);
+      }));
+      if (request !== revision || disposed) return;
+      samples.value = list.flatMap((raster, index) => values[index] === undefined ? [] : [{ raster, value: values[index]! }]);
+      if (samples.value.length) await place();
     } catch (error) {
-      if (request === revision && !disposed) { sample.value = undefined; onError(error instanceof Error ? error.message : String(error)); }
+      if (request === revision && !disposed) { samples.value = []; onError(error instanceof Error ? error.message : String(error)); }
     } finally {
       running = false;
       if (request !== revision) schedule();
@@ -88,20 +106,41 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     const bounds = target.value?.getBoundingClientRect();
     if (!bounds || !rasters()?.length || x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) { hide(); return; }
     point = { x, y, touch };
+    pinned = false;
+    caret.value = undefined;
     revision++;
-    sample.value = undefined;
+    samples.value = [];
     schedule();
   }
   function cancelHold() { clearTimeout(holdTimer); holdTimer = undefined; }
-  function finish() {
+  /** Ends a touch gesture; a completed hold keeps (pins) its inspection, anything else hides it. */
+  function release(keep: boolean) {
     cancelHold();
     const pointerId = origin?.id;
     origin = undefined;
+    const wasHeld = held;
     held = false;
     if (pointerId !== undefined && target.value?.hasPointerCapture(pointerId)) target.value.releasePointerCapture(pointerId);
     interactions.forEach(interaction => interaction.setActive(true));
     interactions = [];
+    if (keep && wasHeld && point) {
+      pinned = true;
+      void place();
+    } else hide();
+  }
+  function finish() { release(false); }
+  // Any press anywhere dismisses a pinned inspection; a tap there must not also act on the map.
+  function dismiss(event: PointerEvent) {
+    if (!pinned) return;
+    dismissal = { x: event.clientX, y: event.clientY, time: performance.now() };
     hide();
+  }
+  /** True once for the map click produced by the tap that dismissed a pinned inspection. */
+  function consumeDismissal(event: { clientX: number; clientY: number } | undefined) {
+    const recent = !!dismissal && !!event && performance.now() - dismissal.time < 1500
+      && Math.hypot(event.clientX - dismissal.x, event.clientY - dismissal.y) < 12;
+    dismissal = undefined;
+    return recent;
   }
   function down(event: PointerEvent) {
     if (event.pointerType !== 'touch') { hide(); return; }
@@ -131,20 +170,22 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
   }
   function up(event: PointerEvent) {
     touches.delete(event.pointerId);
-    if (event.pointerId === origin?.id) finish();
+    if (event.pointerId === origin?.id) release(event.type === 'pointerup');
   }
-  function leave() { if (!held) hide(); }
+  function lost(event: PointerEvent) { if (event.pointerId === origin?.id) finish(); }
+  function leave() { if (!held && !pinned) hide(); }
   function context(event: Event) { if (origin || held) event.preventDefault(); }
   function preventTouchScroll(event: TouchEvent) { if (held && event.cancelable) event.preventDefault(); }
   function reset() { touches.clear(); finish(); }
   function key(event: KeyboardEvent) { if (event.key === 'Escape') reset(); }
-  watch(rasters, () => { sample.value = undefined; revision++; schedule(); });
+  watch(rasters, () => { samples.value = []; revision++; schedule(); });
   watch(padding, place);
   onMounted(() => {
     target.value?.addEventListener('pointerdown', down, true);
     target.value?.addEventListener('pointerleave', leave);
     target.value?.addEventListener('contextmenu', context);
-    target.value?.addEventListener('lostpointercapture', finish);
+    target.value?.addEventListener('lostpointercapture', lost);
+    document.addEventListener('pointerdown', dismiss, true);
     document.addEventListener('pointermove', move, { capture: true, passive: false });
     document.addEventListener('pointerup', up, true);
     document.addEventListener('pointercancel', up, true);
@@ -160,7 +201,8 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     target.value?.removeEventListener('pointerdown', down, true);
     target.value?.removeEventListener('pointerleave', leave);
     target.value?.removeEventListener('contextmenu', context);
-    target.value?.removeEventListener('lostpointercapture', finish);
+    target.value?.removeEventListener('lostpointercapture', lost);
+    document.removeEventListener('pointerdown', dismiss, true);
     document.removeEventListener('pointermove', move, true);
     document.removeEventListener('pointerup', up, true);
     document.removeEventListener('pointercancel', up, true);
@@ -170,5 +212,5 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     window.removeEventListener('resize', reset);
     window.removeEventListener('scroll', reset, true);
   });
-  return { tooltip, sample, position, hide };
+  return { tooltip, samples, position, caret, hide, consumeDismissal };
 }

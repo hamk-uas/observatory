@@ -6,7 +6,9 @@ export interface RasterMetadataRewrite {
   target?: 'STAC' | 'Zarr';
 }
 export interface NetCDFInfo { variables: NetCDFVariable[]; coords: NdCoordinate[]; projection?: string; overviews?: NetCDFInfo[]; rewrites?: RasterMetadataRewrite[] }
-export interface RasterOpenOptions { format?: 'zarr' | 'geotiff'; variables?: string[]; tropomi?: boolean }
+export interface RasterOpenOptions { format?: 'zarr' | 'geotiff'; variables?: string[]; tropomi?: boolean;
+  /** GeoTIFF values that are missing besides the native nodata (declared as `missing_value` in STAC `cube:variables`). */
+  missing?: number[] }
 export type NetCDFRequest = { id: number; type: 'open'; href: string; options?: RasterOpenOptions }
   /** `configure` carries the asset's open options to pool workers that have not opened it themselves. */
   | { id: number; type: 'chunk'; href: string; variable: string; indices: number[]; level?: number; configure?: { options?: RasterOpenOptions } };

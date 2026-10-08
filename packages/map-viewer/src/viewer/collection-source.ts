@@ -25,6 +25,10 @@ function collectionTemplates(collection: DataCollection) {
   if (collection.id !== 'luke_carbon_stock_at_paituli' || templates[publicCarbonAsset]) return templates;
   return { ...templates, [publicCarbonAsset]: {
     type: 'image/tiff; application=geotiff; profile=cloud-optimized', roles: ['data'], title: 'Tree carbon stock',
+    // Luke's dataset description (luke_open_puustonhiilivarasto_2017_eng.docx): values are carbon in 10 kg C ha-1;
+    // 32766 is missing data (32767, non-forestry land and background, is the GeoTIFF nodata).
+    'cube:variables': { band_1: { type: 'data', unit: '10 kg C ha-1', description: 'Tree carbon stock, above- and below-ground, on forestry land',
+      missing_value: [32766], 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 15000] } },
   } };
 }
 
@@ -195,7 +199,7 @@ export async function inspectCollectionRasters(feature: CollectionRasterFeature,
   const before = feature.collection.stac.raw.item_assets;
   if (JSON.stringify(before) !== JSON.stringify(feature.templates)) {
     const rewrite = { asset: 'collection:item_assets',
-      message: 'Emergency STAC metadata fix for this viewer session: Collection item_assets now describes the shared public Paituli carbon-stock COG. Item URLs, footprints and dates remain on their Items; the Roihu duplicate is not selected. All Items are loaded, including paginated results, and their spatial tiles are displayed as one variable layer without averaging or summing. Native band metadata is verified for every tile. Published STAC is unchanged.',
+      message: 'Emergency STAC metadata fix for this viewer session: Collection item_assets now describes the shared public Paituli carbon-stock COG. Item URLs, footprints and dates remain on their Items; the Roihu duplicate is not selected. All Items are loaded, including paginated results, and their spatial tiles are displayed as one variable layer without averaging or summing. Native band metadata is verified for every tile. From Luke\'s dataset description, band_1 is declared in 10 kg C ha-1 (tree carbon above and below ground on forestry land) with 32766 as missing data in addition to the GeoTIFF nodata 32767, and is shown on a sequential 0–15000 scale (0–150 t C/ha). Published STAC is unchanged.',
       diff: createPatch('collection.json (item_assets excerpt)', JSON.stringify({ item_assets: before }, null, 2) + '\n', JSON.stringify({ item_assets: feature.templates }, null, 2) + '\n') };
     emit(rewrite);
     console.warn(rewrite.message, { source: feature.href, diff: rewrite.diff });

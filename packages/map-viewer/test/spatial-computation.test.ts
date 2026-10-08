@@ -684,7 +684,8 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     expect(viewer.colorMaximum.m).toBe(1);
     expect(viewer.colorMinimum.m).toBeUndefined();
     expect(viewer.chartLayers.value[0]?.definition.metadata?.units).toBe('mol^3');
-    expect(await createRasterProbe(viewer.rasters.value[0]!.frame)([25, 61])).toBe(36);
+    // The map opens at the latest time step, not the first (where the product was 36).
+    expect(await createRasterProbe(viewer.rasters.value[0]!.frame)([25, 61])).toBe(900);
     expect(viewer.computationErrors.value).toEqual({});
     hidden.value = ['a', 'b', 'g', 'm', 'p', 's'];
     await vi.waitFor(() => expect(viewer.charts.value).toEqual([]));

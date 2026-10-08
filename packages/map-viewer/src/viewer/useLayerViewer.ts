@@ -7,6 +7,7 @@ import { SpatialComputation } from './spatial-computation';
 import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
+import { isAnnualRasterGroup } from './netcdf-source';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
@@ -197,8 +198,24 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const assets = [...rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable)).flatMap(group => group.assets)), ...loaded].filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
     return assets.length ? [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))] : [0, 1];
   });
+  // New and out-of-range map times start at the latest data: the last year's nominal date for annual groups, the last
+  // known native time of an asset, or the end of the bounds when an asset's times are not yet known.
+  const latestMapTime = (bounds: TimeRange) => {
+    let latest: { end: number; time: number } | undefined;
+    for (const layer of rasterLayers.value) for (const group of layer.source.groups) {
+      if (!group.variables.some(variable => variable.name === layer.variable)) continue;
+      for (const asset of group.assets) {
+        if (!Number.isFinite(asset.start) || !Number.isFinite(asset.end) || (latest && asset.end <= latest.end)) continue;
+        const time = isAnnualRasterGroup(group) ? Date.UTC(new Date(asset.end - 1).getUTCFullYear(), 0, 1)
+          : asset.times?.length ? asset.times.at(-1)! : asset.end - 1;
+        latest = { end: asset.end, time };
+      }
+    }
+    const time = latest?.time ?? bounds[1] - 1;
+    return time >= bounds[0] && time < bounds[1] ? time : bounds[1] - 1;
+  };
   watch(rasterBounds, bounds => {
-    if (bounds[1] > 1 && (mapTime.value === undefined || mapTime.value < bounds[0] || mapTime.value >= bounds[1])) mapTime.value = bounds[0];
+    if (bounds[1] > 1 && (mapTime.value === undefined || mapTime.value < bounds[0] || mapTime.value >= bounds[1])) mapTime.value = latestMapTime(bounds);
   }, { immediate: true, flush: 'sync' });
   watch([rasterLayers, mapTime], async (_values, _old, onCleanup) => {
     const current = ++rasterGeneration;

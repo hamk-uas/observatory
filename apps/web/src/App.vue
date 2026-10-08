@@ -181,7 +181,10 @@ const navItems: NavItem[] = [
       })),
       { key: 'viewer', label: messages.nav.viewer, to: { name: 'viewer' } },
       { key: 'catalog', label: messages.nav.catalog, to: { name: 'catalog' } },
-      { key: 'catalog-debug', label: `${messages.nav.catalog} (debug)`, to: { name: 'catalog', query: { debug: 'true' } } },
+      // The Azure deployment (built with VITE_DEPLOYMENT=azure) omits the debug catalog entry.
+      ...(import.meta.env.VITE_DEPLOYMENT === 'azure' ? [] : [
+        { key: 'catalog-debug', label: `${messages.nav.catalog} (debug)`, to: { name: 'catalog', query: { debug: 'true' } } },
+      ]),
     ],
     key: 'data',
     label: messages.nav.data,

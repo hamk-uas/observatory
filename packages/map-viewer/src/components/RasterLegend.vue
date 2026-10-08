@@ -30,14 +30,14 @@ function change(event: Event, lower = false) {
 </script>
 <template>
   <div ref="legend" class="raster-legend map-control"><BlurHalo :source="legend" />
-    <div class="legend-caption"><span class="legend-variable"><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></div>
-    <div class="legend-scale"><div class="legend-bar" :style="{ background: gradient }" /><div class="legend-cap above" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(1) : rasterColors.clipAbove).join(' ')})` }" /><div class="legend-cap below" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(0) : rasterColors.clipBelow).join(' ')})` }" />
-      <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? 'Maximum value' : 'Maximum absolute value'" :title="sequential ? 'Maximum value' : 'Maximum absolute value'" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" aria-label="Minimum value" title="Minimum value" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
+    <div class="legend-caption map-control-hit"><span class="legend-variable"><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></div>
+    <div class="legend-scale"><div class="legend-bar map-control-hit" :style="{ background: gradient }" /><div class="legend-cap above map-control-hit" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(1) : rasterColors.clipAbove).join(' ')})` }" /><div class="legend-cap below map-control-hit" :style="{ background: `rgb(${(sequential ? sequentialRasterColor(0) : rasterColors.clipBelow).join(' ')})` }" />
+      <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? 'Maximum value' : 'Maximum absolute value'" :title="sequential ? 'Maximum value' : 'Maximum absolute value'" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" aria-label="Minimum value" title="Minimum value" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
     </div>
   </div>
 </template>
 <style scoped>
-.raster-legend { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; width: max-content; max-width: min(100%, 19rem); font-size: 0.75rem; }
+.raster-legend { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; width: max-content; max-width: min(100%, 19rem); align-self: flex-end; font-size: 0.75rem; }
 .legend-caption { flex: none; display: grid; gap: 0.2rem; text-align: right; overflow-wrap: anywhere; margin-bottom: 1rem; }
 .legend-layers { display: inline-flex; gap: 0.25rem; margin-right: 0.35rem; vertical-align: text-bottom; }
 .legend-scale { flex: 1 1 11rem; min-height: 4rem; position: relative; margin-bottom: 0.6rem; }
@@ -55,6 +55,7 @@ function change(event: Event, lower = false) {
   .legend-scale { flex-basis: 8rem; }
 }
 :global(.overlay-item:has(> .raster-legend)) { display: flex; flex-direction: column; min-height: 0; }
+:global(.overlay-left .raster-legend), :global(.overlay-align-start .raster-legend) { align-self: flex-start; }
 :global(.overlay-left .raster-legend .legend-caption), :global(.overlay-align-start .raster-legend .legend-caption) { text-align: left; }
 :global(.overlay-left .raster-legend .legend-bar), :global(.overlay-left .raster-legend .legend-cap), :global(.overlay-align-start .raster-legend .legend-bar), :global(.overlay-align-start .raster-legend .legend-cap) { left: 0; right: auto; }
 :global(.overlay-left .raster-legend .legend-scale span), :global(.overlay-align-start .raster-legend .legend-scale span) { left: 1.6rem; right: auto; }

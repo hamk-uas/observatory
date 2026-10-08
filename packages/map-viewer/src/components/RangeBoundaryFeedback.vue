@@ -12,7 +12,7 @@ defineProps<{ pulses: readonly [number, number] }>();
 
 <style scoped>
 .range-boundary-feedback { position: absolute; pointer-events: none; color: var(--control-active, var(--text)); }
-.boundary-pulse { position: absolute; top: 0; bottom: 0; width: clamp(16px, 8%, 48px); opacity: 0; animation: range-boundary-pulse 360ms ease-out 2; }
+.boundary-pulse { position: absolute; top: 0; bottom: 0; width: clamp(16px, 8%, 48px); opacity: 0; animation: range-boundary-pulse 360ms ease-out 1; }
 .boundary-start { left: 0; background: linear-gradient(to right, currentColor, transparent); }
 .boundary-end { right: 0; background: linear-gradient(to left, currentColor, transparent); }
 @keyframes range-boundary-pulse { 0%, 100% { opacity: 0; } 25%, 55% { opacity: 0.8; } }

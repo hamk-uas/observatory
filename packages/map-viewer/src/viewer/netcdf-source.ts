@@ -220,7 +220,10 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     if (!pending) {
       const declared = asset.metadata['cube:variables'];
       const names = Array.isArray(declared) ? declared.map(value => record(value)?.name).filter((name): name is string => typeof name === 'string') : Object.keys(record(declared) ?? {});
-      pending = (isCOGAsset(asset) ? client.open(asset.href, { format: 'geotiff' }) : isZarrAsset(asset) ? client.open(asset.href, { format: 'zarr', variables: names, tropomi }) : client.open(asset.href)).then(async info => {
+      // Declared CF-style `missing_value`s of single-band GeoTIFFs are masked by the reader like the native nodata.
+      const missing = Object.values(record(declared) ?? {}).flatMap(value => [record(value)?.missing_value].flat())
+        .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+      pending = (isCOGAsset(asset) ? client.open(asset.href, { format: 'geotiff', ...(missing.length ? { missing } : {}) }) : isZarrAsset(asset) ? client.open(asset.href, { format: 'zarr', variables: names, tropomi }) : client.open(asset.href)).then(async info => {
         for (const native of info.rewrites ?? []) {
           const rewrite = { ...native, asset: `${asset.key}/${native.asset}` };
           rewrites.push(rewrite); report(rewrite);

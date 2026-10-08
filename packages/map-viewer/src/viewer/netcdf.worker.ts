@@ -16,7 +16,7 @@ const maximumFiles = 3;
 const maximumBytes = 32 * 1024 * 1024;
 let bytes = 0;
 async function openFile(href: string, configuration?: RasterOpenOptions): Promise<RasterFile> {
-  if (configuration?.format === 'geotiff') return openCOGRaster(href);
+  if (configuration?.format === 'geotiff') return openCOGRaster(href, configuration.missing);
   if (configuration?.format === 'zarr') {
     const key = JSON.stringify([href, configuration]);
     const file = await openZarrRaster(href, configuration, zarrInfos.get(key));

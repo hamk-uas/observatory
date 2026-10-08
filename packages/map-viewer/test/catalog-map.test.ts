@@ -95,6 +95,22 @@ it('grays unavailable labels and excludes their geometries from click cycles and
   } finally { wrapper.unmount(); }
 });
 
+it('shows the pointer cursor over geometries only when the host handles selection', async () => {
+  const records = [{ key: 'point', record: { ...record, geometry: { type: 'Point', coordinates: [26, 65] } }, label: 'Station' }];
+  for (const handles of [false, true]) {
+    const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, records, ...(handles ? { onSelect: () => {} } : {}) } });
+    try {
+      intersect(true);
+      await vi.runOnlyPendingTimersAsync();
+      hitFeatures = mapLayers.filter(layer => layer.getClassName() === 'catalog-footprints')
+        .flatMap(layer => (layer as VectorLayer<VectorSource>).getSource()!.getFeatures());
+      expect(hitFeatures).not.toHaveLength(0);
+      mapHandlers.pointermove!({ pixel: [10, 10], dragging: false });
+      expect((wrapper.get('.catalog-map').element as HTMLElement).style.cursor).toBe(handles ? 'pointer' : '');
+    } finally { wrapper.unmount(); hitFeatures = []; mapLayers = []; }
+  }
+});
+
 it('uses control green for cycle selection and emphasizes its label without rebuilding label anchors', async () => {
   const anchor = vi.spyOn(spatial, 'geometryLabelPoint');
   const records = [
@@ -288,27 +304,32 @@ it('retains default selection of all records sharing the topmost geometry', () =
     expect(wrapper.emitted('select')).toEqual([[['one', 'duplicate']]]);
   } finally { wrapper.unmount(); }
 });
-it('previews the next overlapping region, refreshing under a stationary pointer and clearing on leave or drag', async () => {
+it('previews all regions in the click cycle, refreshing under a stationary pointer and clearing on leave or drag', async () => {
   const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, selectionMode: 'cycle', selectedKeys: ['country'],
     records: [{ key: 'one', record }, { key: 'two', record }, { key: 'country', record }, { key: 'country', record }] } });
   try {
     intersect(true);
     hitFeatures = (mapLayers[0] as VectorLayer<VectorSource>).getSource()!.getFeatures().reverse();
     const move = (dragging = false) => mapHandlers.pointermove!({ pixel: [10, 10], dragging });
+    const cycle = new Set(['one', 'two', 'country']);
     move();
     await vi.advanceTimersByTimeAsync(160);
-    expect(highlightedKeys()).toEqual(['one']);
+    expect(new Set(highlightedKeys())).toEqual(cycle);
     expect(wrapper.emitted('select')).toBeUndefined();
     mapHandlers.singleclick!({ pixel: [10, 10] });
-    expect(wrapper.emitted('select')!.at(-1)).toEqual([highlightedKeys()]);
+    expect(wrapper.emitted('select')!.at(-1)).toEqual([['one']]);
     await wrapper.setProps({ selectedKeys: ['one'] });
     await vi.advanceTimersByTimeAsync(160);
-    expect(highlightedKeys()).toEqual(['two']);
+    expect(new Set(highlightedKeys())).toEqual(cycle);
     mapHandlers.singleclick!({ pixel: [10, 10] });
-    expect(wrapper.emitted('select')!.at(-1)).toEqual([highlightedKeys()]);
+    expect(wrapper.emitted('select')!.at(-1)).toEqual([['two']]);
     await wrapper.setProps({ selectedKeys: ['two'] });
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')!.at(-1)).toEqual([['country']]);
+    hitFeatures = hitFeatures.filter(feature => feature.get('nodeKey') !== 'one');
+    await wrapper.setProps({ selectedKeys: ['country'] });
     await vi.advanceTimersByTimeAsync(160);
-    expect(new Set(highlightedKeys())).toEqual(new Set(['country']));
+    expect(new Set(highlightedKeys())).toEqual(new Set(['two', 'country']));
     move(true);
     await vi.advanceTimersByTimeAsync(160);
     expect(highlightedKeys()).toEqual([]);
@@ -453,6 +474,20 @@ it('omits hidden outlines from rendering and hit detection, retaining their exte
     add.mockClear();
     await wrapper.setProps({ records: [{ key: 'hidden', record: region, raster: true, hideFootprint: true }] });
     expect(add).not.toHaveBeenCalled();
+    expect(fit).toHaveBeenCalledTimes(2);
+  } finally { wrapper.unmount(); }
+});
+
+it('starts an interactive map fitted to Finland before the data is ready, instead of the placeholder view', async () => {
+  mapSize = [1440, 800];
+  const fit = vi.spyOn(View.prototype, 'fit');
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, projection: 'EPSG:3067', fitReady: false, records: [] } });
+  try {
+    intersect(true);
+    const extent = transformExtent(finlandExtent, 'EPSG:4326', 'EPSG:3067', 16);
+    expect(fit).toHaveBeenCalledExactlyOnceWith(extent, { padding: [18, 24, 18, 24], maxZoom: 8, nearest: false });
+    expect(containsExtent(fit.mock.contexts[0]!.calculateExtent(mapSize), extent)).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
     expect(fit).toHaveBeenCalledTimes(1);
   } finally { wrapper.unmount(); }
 });
@@ -467,13 +502,15 @@ it.each([[390, 600], [1440, 800]])('fits all of Finland in an empty %i by %i vie
     resizeElement();
     await vi.advanceTimersByTimeAsync(200);
     const extent = transformExtent(finlandExtent, 'EPSG:4326', 'EPSG:3067', 16);
-    expect(fit).toHaveBeenCalledExactlyOnceWith(extent, { padding, maxZoom: 8, nearest: false });
-    const view = fit.mock.contexts[0]!;
+    // The initial fit uses the default padding; the debounced fit applies the layout padding.
+    expect(fit).toHaveBeenCalledTimes(2);
+    expect(fit).toHaveBeenLastCalledWith(extent, { padding, maxZoom: 8, nearest: false });
+    const view = fit.mock.contexts[1]!;
     expect(containsExtent(view.calculateExtent(mapSize), extent)).toBe(true);
     await wrapper.setProps({ records: [{ key: 'added', record }] });
     resizeElement();
     await vi.advanceTimersByTimeAsync(200);
-    expect(fit).toHaveBeenCalledTimes(1);
+    expect(fit).toHaveBeenCalledTimes(2);
   } finally { wrapper.unmount(); }
 });
 
@@ -574,27 +611,19 @@ it('suppresses global footprints only in the Data Viewer, retaining regional out
   } finally { wrapper.unmount(); }
 });
 
-it('highlights the whole viewport for global layers without restoring world outlines or changing map selection', async () => {
+it('does not tint the map for highlighted global layers, restore world outlines or change map selection', async () => {
   const global = { type: 'Collection', extent: { spatial: { bbox: [[-180, -90, 180, 90]] } } };
   const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true,
     records: [{ key: 'world', record: global, hideFootprint: true, label: 'Global data' }, { key: 'local', record }] } });
   try {
     intersect(true);
     await wrapper.setProps({ highlightedKeys: ['world'] });
-    expect(wrapper.get('.catalog-map').classes()).toContain('highlight-global');
+    expect(wrapper.get('.catalog-map').classes()).toEqual(['catalog-map', 'interactive-map']);
     expect(labels()).toEqual([]);
     expect(highlightedKeys()).toEqual([]);
     mapHandlers.singleclick!({ pixel: [10, 10] });
     expect(wrapper.emitted('select')).toBeUndefined();
-    await wrapper.setProps({ projection: 'EPSG:3067' });
-    expect(wrapper.get('.catalog-map').classes()).toContain('highlight-global');
     await wrapper.setProps({ highlightedKeys: ['local'] });
-    expect(wrapper.get('.catalog-map').classes()).not.toContain('highlight-global');
     expect(highlightedKeys()).toEqual(['local']);
-    await wrapper.setProps({ highlightedKeys: ['world'] });
-    await wrapper.setProps({ records: [{ key: 'local', record }] });
-    expect(wrapper.get('.catalog-map').classes()).not.toContain('highlight-global');
-    await wrapper.setProps({ highlightedKeys: [] });
-    expect(wrapper.get('.catalog-map').classes()).not.toContain('highlight-global');
   } finally { wrapper.unmount(); }
 });

@@ -102,6 +102,22 @@ it('loads only selected assets, reprojects correctly, retains Unicode names and 
   }
 });
 
+it('derives mainland Finland by removing Åland from the national boundary, keeping Turku and Helsinki', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(Uint8Array.from(await bytes(href.replace(/^\//, ''))))));
+  registerBuiltinGeometries();
+  const [country, mainland] = await Promise.all([loadGeometry('builtin(finland_administrative)'), loadGeometry('builtin(finland_mainland)')]);
+  const read = (value: typeof country) => new GeoJSON().readGeometry(value.features[0]!.geometry);
+  expect(mainland.title).toBe('Mainland Finland (administrative area without Åland, 2025)');
+  expect(mainland.features[0]!.properties).toMatchObject({ 'name:en': 'Mainland Finland', 'name:fi': 'Manner-Suomi', 'name:sv': 'Fastlandsfinland' });
+  for (const place of [[24.938, 60.169], [22.267, 60.452], [25.47, 65.01], [27.73, 68.66]]) expect(read(mainland).intersectsCoordinate(place)).toBe(true);
+  // Mariehamn and Eckerö are in Åland: part of Finland, not of mainland Finland.
+  for (const place of [[19.938, 60.097], [19.6, 60.22]]) {
+    expect(read(country).intersectsCoordinate(place)).toBe(true);
+    expect(read(mainland).intersectsCoordinate(place)).toBe(false);
+  }
+  expect(read(mainland).getExtent()[0]).toBeGreaterThan(20);
+});
+
 it('reports invalid selections and failed or corrupt assets, allowing a failed selection to retry', async () => {
   registerBuiltinGeometries();
   const fetcher = vi.fn().mockResolvedValueOnce(new Response('missing', { status: 404 }))

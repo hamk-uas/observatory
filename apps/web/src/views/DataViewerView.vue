@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
             <article
               v-for="(thematic, index) of thematics"
               :key="thematic.id"
-              class="panel"
+              class="panel map-control-hit"
               :aria-current="index === activeIndex ? 'page' : undefined"
               :aria-hidden="index !== activeIndex"
             >
@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .data-notices { box-sizing: border-box; max-width: 100%; max-height: 15rem; overflow: auto; padding: 0.75rem; font-size: 0.8125rem; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }
-.viewer-layout:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; }
+.viewer-layout:has(.ol-attribution:not(.ol-collapsed)) { --attribution-min-width: 10rem; --overlay-center-max: 100%; }
 
 .theme-controller {
   position: relative;

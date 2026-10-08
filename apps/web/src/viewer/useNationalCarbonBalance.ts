@@ -7,7 +7,7 @@ import { nearestTimeIndex } from '@observatory/map-viewer/viewer/netcdf-source.t
 import { createEmpty, extend } from 'ol/extent';
 import { resolveViewerHref } from './asset-href';
 import { co2MolesToMegatonnes } from './unit-conversion-presets';
-import { finlandRegionOptions } from './builtin-geometries';
+import { finlandMainland, finlandRegionOptions } from './builtin-geometries';
 import { monthlyCarbonIntegral } from './monthly-carbon-integral';
 import { prebasRegions } from './prebas';
 import { usePrebasSeries } from './usePrebasSeries';
@@ -33,7 +33,6 @@ export const rfMipFeature: ViewerFeature = {
   collectionHref: 'https://lake.fmi.fi/hiket-stac/data-driven-methods/fmi/ml-fluxes-satellite/collection.json',
 };
 const rfMipLayer: ViewerLayer = { id: 'rf', featureId: rfMipFeature.id, variable: 'predicted_flux', hideFootprint: true };
-const rfMipLayers: ViewerLayer[] = [finland, rfMipLayer];
 const rfMipDeclaredUnit = 'MtCO2 / day';
 const rfMipUnit = co2MolesToMegatonnes.toUnit;
 const rfMipUnitWarning = `Emergency STAC metadata fix for this viewer session: table:columns declares predicted_flux in "${rfMipDeclaredUnit}", but this yearly file contains annual national totals, so the chart labels them "${rfMipUnit}". The fix applies only while the published unit is exactly "${rfMipDeclaredUnit}". Source STAC and data values have NOT been changed.`;
@@ -77,14 +76,21 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
     get: () => nationalOnly.value ? 'FI' : requestedRegion.value,
     set: (value: string) => { if (!nationalOnly.value && regionAvailable(value) && finlandRegionOptions.some(option => option.value === value)) requestedRegion.value = value; },
   });
-  const selectedRegion = computed(() => finlandRegionOptions.find(option => option.value === region.value)!);
+  const selectedRegion = computed(() => regionOptions.value.find(option => option.value === region.value) ?? finlandRegionOptions[0]!);
+  const mainlandOnly = computed(() => method.value === 'prebas-nbe' || method.value === 'rf-mip-oco2');
+  const finlandDefinition = computed(() => mainlandOnly.value ? finlandMainland.definition : 'builtin(finland_administrative)');
   const regionOptions = computed(() => (nationalOnly.value ? finlandRegionOptions.slice(0, 1) : finlandRegionOptions)
-    .map(option => ({ ...option, disabled: !regionAvailable(option.value) })));
+    .map(option => ({ ...option, disabled: !regionAvailable(option.value),
+      ...(option.value === 'FI' && mainlandOnly.value ? { title: finlandMainland.title, definition: finlandMainland.definition } : {}) })));
   const chartTitle = computed(() => titles[method.value ?? 'jsbach-himmeli-co2'].replace('{region}', selectedRegion.value.title));
   const rasterEnabled = computed(() => (method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2') && !restarting.value);
+  // PREBAS NBE and Random Forest OCO-2 MIP national totals exclude Åland (verified with the data producers), so their
+  // Finland is the mainland boundary.
+  const mainlandLayers = (layers: readonly ViewerLayer[]) => mainlandOnly.value
+    ? layers.map(layer => layer.id === finland.id ? { ...layer, geometry: finlandMainland.definition } : layer) : [...layers];
   const layers = computed(() => restarting.value ? []
     : method.value === 'jsbach-himmeli-co2' || method.value === 'cif-flexpart-co2' ? nationalCarbonBalanceLayers(chartTitle.value, region.value, method.value)
-      : method.value === 'rf-mip-oco2' ? rfMipLayers : regionsEnabled.value ? regionLayers : [finland]);
+      : mainlandLayers(method.value === 'rf-mip-oco2' ? [finland, rfMipLayer] : regionsEnabled.value ? regionLayers : [finland]));
   const viewer = useLayerViewer(() => restarting.value ? [] : method.value === 'jsbach-himmeli-co2' ? [carbonBalanceFeature]
     : method.value === 'rf-mip-oco2' ? [rfMipFeature] : method.value === 'cif-flexpart-co2' ? [cifFlexpartFeature] : [], () => layers.value, resolveViewerHref,
     undefined, () => layers.value.filter(layer => layer.hidden).map(layer => layer.id),
@@ -151,14 +157,14 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
   ])]);
   const extent = computed(() => {
     const bounds = createEmpty();
-    for (const feature of viewer.geometries.value['builtin(finland_administrative)']?.features ?? []) {
+    for (const feature of viewer.geometries.value[finlandDefinition.value]?.features ?? []) {
       for (const geometry of spatialGeometries(feature)) extend(bounds, geometry.getExtent());
     }
     return bounds.every(Number.isFinite) ? bounds : undefined;
   });
   const mapRecords = computed(() => {
     const records = viewer.mapRecords.value.map(record => {
-      const option = finlandRegionOptions.find(option => option.key === record.key);
+      const option = regionOptions.value.find(option => option.key === record.key) ?? finlandRegionOptions.find(option => option.key === record.key);
       if (!option) return { ...record, hideLabel: true };
       const { colorKey: _colorKey, ...area } = record;
       return { ...area, label: option.title, selectable: regionAvailable(option.value),
