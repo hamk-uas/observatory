@@ -77,7 +77,7 @@ export class BlockCache {
  * Results that depend only on graph structure, grid and geometry outlive individual graphs, so revisiting a
  * region or rebuilding an equivalent graph reuses them. Keys include asset URLs and geometry revisions.
  */
-export const sharedComputationCaches = { grid: new BlockCache(128 * MiB), reductions: new BlockCache(64 * MiB) };
+export const sharedComputationCaches = { grid: new BlockCache(64 * MiB), reductions: new BlockCache(32 * MiB) };
 export function clearSharedComputationCaches(): void { sharedComputationCaches.grid.clear(); sharedComputationCaches.reductions.clear(); }
 
 const displayCounters = emptyCounters();
@@ -177,7 +177,7 @@ export class SpatialComputation {
   readonly #footprints = new Map<string, Promise<number[] | null>>();
   #active = 0;
   readonly #waiting: (() => void)[] = [];
-  constructor(layers: readonly ViewerLayer[], rasters: ReadonlyMap<string, ComputationRaster>, maxBytes = 256 * MiB,
+  constructor(layers: readonly ViewerLayer[], rasters: ReadonlyMap<string, ComputationRaster>, maxBytes = 128 * MiB,
     readonly shared = sharedComputationCaches) {
     validateLayerGraph(layers);
     this.#layers = new Map(layers.map(layer => [layer.id, layer]));

@@ -18,6 +18,19 @@ const viewerLinks = [
     c: 'large-scale-inventories.hiket-luke-paituli-stac.luke_carbon_stock_at_paituli',
     d: 'c.luke_carbon_stock_at_paituli_tiff%3A%3Aband_1',
   } },
+  // Annual Åland totals computed from the JSBACH-HIMMELI flux grid; keys keep the shared link's layer order.
+  { label: messages.viewerExamples.jsbachAland, query: {
+    a: 'ecosystem-modelling.jsbach-himmeli-co2.jsbach-himmeli-co2-flux',
+    c: 'builtin(finland_regions,21)',
+    h: 'sum(g).JSBACH%20HIMMELI%20CO2%20%C3%85land%20annual%20totals',
+    g: 'convert(f,mol%20%2F%20year,4%2E40095e-11,Mt%20%2F%20year).Mol%20-%3E%20Mt',
+    f: 'multiply(e,d).CO2%20per%20raster%20cell',
+    e: 'area(d).Raster%20cell%20area',
+    d: 'mask(b,c).JSBACH%20HIMMELI%20%C3%85land',
+    b: 'a.yearly%3A%3ACO2_flux_net',
+    hidden: 'g,f,e,b',
+    noOutline: 'h,d',
+  } },
 ];
 </script>
 

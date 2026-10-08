@@ -60,6 +60,8 @@ const nationalDataMethod = computed<NationalMethod | undefined>(() => isNational
 const showPrebas = computed(() => nationalDataMethod.value === 'prebas-nbe');
 const showGrid = computed(() => nationalDataMethod.value === 'jsbach-himmeli-co2' || nationalDataMethod.value === 'cif-flexpart-co2');
 const showChart = computed(() => !!nationalDataMethod.value);
+// The national view opens with its methods listed.
+watch(isNationalBalance, national => { if (national) methodExpanded.value = true; }, { immediate: true });
 const nationalMethods: CarbonMethod[] = ['jsbach-himmeli-co2', 'rf-mip-oco2', 'cif-flexpart-co2', 'prebas-nbe'];
 const selectedMethod = computed({
   get: () => isNationalBalance.value ? nationalMethod.value : otherMethod.value,
@@ -114,8 +116,16 @@ const aggregationLabels = computed(() => nationalDataMethod.value === 'cif-flexp
 const hexColor = (rgb: readonly number[]) => `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
 const columnColors = { positive: hexColor(rasterColors.above), negative: hexColor(rasterColors.below), zero: hexColor(rasterColors.centre) };
 const warningsLabel = { en: 'Data and metadata warnings', fi: 'Datan ja metatietojen varoitukset', sv: 'Data- och metadatavarningar' }[locale];
+// Graph expressions such as "sum(weighted)" (or a description repeating the title) are not useful chart descriptions.
+const calculationText = (text: unknown, name: string) => typeof text === 'string' && (/^\w+\([\w\s,]*\)$/.test(text.trim()) || text.trim() === name.trim());
+// Every national method except the ready-made Random Forest series is aggregated in the browser.
+const computedNotice = computed(() => nationalDataMethod.value && nationalDataMethod.value !== 'rf-mip-oco2' ? messages.chart.computedNotice : undefined);
 const annualCharts = computed(() => charts.value.map(chart => ({ ...chart, layers: chart.layers.map(layer => ({
-  ...layer, descriptions: [...(layer.descriptions ?? []), ...(nationalDataMethod.value === 'cif-flexpart-co2' ? [] : [{
+  ...layer,
+  definition: calculationText(layer.definition.metadata?.description, layer.definition.name)
+    ? { ...layer.definition, metadata: Object.fromEntries(Object.entries(layer.definition.metadata ?? {}).filter(([key]) => key !== 'description')) }
+    : layer.definition,
+  descriptions: [...(layer.descriptions ?? []).filter(source => !calculationText(source.text, layer.definition.name)), ...(nationalDataMethod.value === 'cif-flexpart-co2' ? [] : [{
     text: showPrebas.value ? messages.prebas.description : nationalDataMethod.value === 'jsbach-himmeli-co2' ? messages.chart.description : messages.chart.rfMipDescription,
   }])],
 })) })));
@@ -132,6 +142,29 @@ function stepYear(direction: number) {
   if (time !== undefined) selectedMapTime.value = time;
 }
 watch(nationalDataMethod, () => { tileError.value = ''; tilesLoading.value = false; });
+// National selectors are shown 1.5× as large, unless that would split the bottom row of them over several lines.
+const largeSelectors = ref(true);
+const selectorIds = ['time', 'method', 'region', 'climate', 'harvest'];
+let selectorFitFrame = 0;
+function selectorsWrap() {
+  const boxes = selectorIds.flatMap(id => {
+    const box = document.querySelector(`[data-overlay-id="${id}"]`)?.getBoundingClientRect();
+    return box?.height ? [box] : [];
+  });
+  return boxes.length > 1 && Math.max(...boxes.map(box => box.top)) >= Math.min(...boxes.map(box => box.bottom));
+}
+async function fitSelectors() {
+  if (!isNationalBalance.value) return;
+  largeSelectors.value = true;
+  await nextTick();
+  if (selectorsWrap()) largeSelectors.value = false;
+}
+function scheduleSelectorFit() {
+  cancelAnimationFrame(selectorFitFrame);
+  selectorFitFrame = requestAnimationFrame(() => { void fitSelectors(); });
+}
+watch(() => [isNationalBalance.value, showPrebas.value, selectedMethod.value, timeValue.value, selectedRegion.value.title,
+  ...selectorExpansion.map(expanded => expanded.value)], scheduleSelectorFit, { immediate: true, flush: 'post' });
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
   ...(errors.value.length || tileError.value || visibleWarnings.value.length
@@ -204,17 +237,20 @@ watch(strip, element => {
 }, { flush: 'post' });
 onMounted(() => {
   desktopQuery.addEventListener('change', updateSelectorLayout);
+  window.addEventListener('resize', scheduleSelectorFit);
 });
 
 onBeforeUnmount(() => {
   desktopQuery.removeEventListener('change', updateSelectorLayout);
+  window.removeEventListener('resize', scheduleSelectorFit);
+  cancelAnimationFrame(selectorFitFrame);
   clearTimeout(scrollTimer);
   resizeObserver?.disconnect();
 });
 </script>
 
 <template>
-  <MapOverlayLayout v-if="activeIndex !== -1" :items="overlays" resizable :resize-label="messages.resizeMap" :labels="messages.overlay" @padding="mapPadding = $event">
+  <MapOverlayLayout v-if="activeIndex !== -1" :class="{ 'large-selectors': isNationalBalance && largeSelectors }" :items="overlays" resizable :resize-label="messages.resizeMap" :labels="messages.overlay" @padding="mapPadding = $event">
     <template #map>
       <CatalogMap :records="mapRecords" :rasters="rasters" :padding="mapPadding" :attribution-target="attributionTarget"
         :selected-keys="isNationalBalance ? [selectedRegion.key] : []" :selection-mode="isNationalBalance ? 'cycle' : 'geometry'" @select="balance.selectRegion"
@@ -257,7 +293,7 @@ onBeforeUnmount(() => {
               <h1 class="panel-title">
                 <span v-if="!thematic.featured" class="case-chip">{{ messages.caseLabel }}</span>
                 <button class="thematic-toggle" type="button" :tabindex="index === activeIndex ? 0 : -1" :aria-expanded="thematicExpanded" :aria-controls="thematicContentId" :title="thematicExpanded ? messages.browser.showLess : messages.browser.showMore" @click="thematicExpanded = !thematicExpanded">
-                  <span>{{ thematic.title[locale] }}</span>
+                  <span :data-overlay-title="index === activeIndex ? '' : undefined">{{ thematic.title[locale] }}</span>
                   <ChevronDown :size="20" :class="{ 'is-expanded': thematicExpanded }" aria-hidden="true" />
                 </button>
               </h1>
@@ -287,7 +323,8 @@ onBeforeUnmount(() => {
     </template>
     <template #legend>
       <RasterLegend v-for="raster in rasters" :key="raster.id" :raster="raster" :locale="locale"
-        @scale="balance.colorMaximum[raster.id] = $event" @minimum="balance.colorMinimum[raster.id] = $event" />
+        :scale-changed="!!balance.colorDefaults[raster.id] && (balance.colorMaximum[raster.id] !== balance.colorDefaults[raster.id]!.maximum || balance.colorMinimum[raster.id] !== balance.colorDefaults[raster.id]!.minimum)"
+        @scale="balance.colorMaximum[raster.id] = $event" @minimum="balance.colorMinimum[raster.id] = $event" @reset="balance.resetColorScale(raster.id)" />
     </template>
     <template #time>
         <MapSelector v-model:expanded="timeExpanded" class="time-disclosure" :label="messages.timelineLabel" :value="timeValue">
@@ -332,7 +369,7 @@ onBeforeUnmount(() => {
         <TimeSeriesChart v-for="chart in annualCharts" :key="`${nationalDataMethod}:${chart.id}`" v-model:range="timeRange" v-model:cursor-time="cursorTime"
           :client="series" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :column-colors="columnColors"
           :map-time="showGrid ? mapTime : undefined" :raster-years="nationalDataMethod === 'jsbach-himmeli-co2' ? years : undefined" :loading="loading" :loading-label="loadingLabel"
-          :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="aggregationLabels" :more="messages.browser.showMore" :less="messages.browser.showLess"
+          :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="aggregationLabels" :more="messages.browser.showMore" :less="messages.browser.showLess" :notice="computedNotice"
           @select-year="selectYear" @select-time="selectChartTime" />
         <p v-if="!annualCharts.length && loading" role="status">{{ loadingLabel }}</p>
       </section>
@@ -347,8 +384,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chart-section { min-width: 0; }
-.region-disclosure, .scenario-disclosure { max-width: 20rem; }
+.region-disclosure, .scenario-disclosure { max-width: calc(20rem * var(--selector-scale, 1)); }
 .region-disclosure select, .scenario-disclosure select { box-sizing: border-box; width: 100%; min-height: 2.5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
+/* Only the selector headings are enlarged; their expanded content (method list, selects, timeline) keeps its size. */
+.large-selectors :is(.time-disclosure, .method-disclosure, .region-disclosure, .scenario-disclosure) { --selector-scale: 1.5; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .data-notices { box-sizing: border-box; max-width: 100%; max-height: 15rem; overflow: auto; padding: 0.75rem; font-size: 0.8125rem; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }

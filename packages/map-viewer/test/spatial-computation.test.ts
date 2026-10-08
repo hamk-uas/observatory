@@ -958,7 +958,16 @@ it('shares mask legends and live limits with their source across visibility, nes
     expect(legends().every(legend => !legend.find('input').exists())).toBe(true);
     await wrapper.get('.edit-layers').trigger('click');
     expect(legends().every(legend => legend.find('input').exists())).toBe(true);
+    const initial = displayed().find(raster => raster.id === 'a')!;
+    expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeDefined();
     await legends()[0]!.get('.legend-maximum').setValue('12');
+    await legends()[0]!.get('.legend-minimum').setValue('-2');
+    await legends()[0]!.get('.legend-reset').trigger('click');
+    expect(displayed().filter(raster => ['a', 'm', 'n'].includes(raster.id)).map(raster => [raster.minimum, raster.maximum]))
+      .toEqual(Array(3).fill([initial.minimum, initial.maximum]));
+    expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeDefined();
+    await legends()[0]!.get('.legend-maximum').setValue('12');
+    expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeUndefined();
     await legends()[0]!.get('.legend-minimum').setValue('-2');
     expect(displayed().filter(raster => ['a', 'm', 'n'].includes(raster.id)).map(raster => [raster.minimum, raster.maximum]))
       .toEqual([[-2, 12], [-2, 12], [-2, 12]]);

@@ -605,6 +605,19 @@ it('selects raster years from annual columns without zooming, rejects unavailabl
   } finally { wrapper.unmount(); }
 });
 
+it('shows a host disclaimer above the plot as a note', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client } = fakeClient();
+  const series = [layer('first')];
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds: [0, 10] as const, range: [0, 10] as const, notice: 'Computed on the fly.' } });
+  try {
+    await flushPromises();
+    expect(wrapper.get('.chart-notice[role="note"]').text()).toBe('Computed on the fly.');
+    await wrapper.setProps({ notice: undefined });
+    expect(wrapper.find('.chart-notice').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
 it('marks today with a line and calendar-check icon only while it is within the chart range', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, render } = fakeClient();

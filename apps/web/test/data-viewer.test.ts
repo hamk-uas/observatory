@@ -10,7 +10,7 @@ import TimeRangeTimeline from '@observatory/map-viewer/components/TimeRangeTimel
 
 vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ __esModule: true, default: { name: 'CatalogMap', props: ['rasters', 'padding', 'selectedKeys', 'selectionMode'], emits: ['select'], template: '<div class="map" />' } }));
 vi.mock('@observatory/map-viewer/components/TimeSeriesChart.vue', () => ({ default: {
-  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels', 'aggregationLabels', 'columnColors'],
+  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels', 'aggregationLabels', 'columnColors', 'notice'],
   emits: ['selectYear', 'selectTime', 'update:range'],
   template: '<div class="series-chart">{{ variable.name }}</div>',
 } }));
@@ -40,7 +40,7 @@ vi.mock('../src/viewer/useNationalCarbonBalance', async () => {
     mapRecords: ref([]), timeRange: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]),
     timeBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), cursorTime: ref(),
     mapTime: computed(() => Date.parse(date.value)), years: ref([2015, 2024]), mapTimes: ref([Date.UTC(2015, 0, 1), Date.UTC(2024, 0, 1)]),
-    errors: ref([]), warnings: computed(() => method.value ? ['Test metadata warning'] : []), loading: ref(false), colorMaximum: {}, colorMinimum: {},
+    errors: ref([]), warnings: computed(() => method.value ? ['Test metadata warning'] : []), loading: ref(false), colorMaximum: {}, colorMinimum: {}, colorDefaults: {}, resetColorScale: vi.fn(),
     rasterBounds: ref([Date.UTC(2015, 0, 1), Date.UTC(2025, 0, 1)]), extent: ref([19, 59, 32, 71]), retry: vi.fn(),
   }; } };
 });
@@ -133,10 +133,11 @@ it.each([
     const timeToggle = wrapper.find('.time-disclosure .selector-toggle');
     const methodToggle = wrapper.find('.method-disclosure .selector-toggle');
     expect(timeToggle.attributes('aria-expanded')).toBe('false');
-    expect(methodToggle.attributes('aria-expanded')).toBe('false');
+    // The national view opens with its methods listed.
+    expect(methodToggle.attributes('aria-expanded')).toBe('true');
     expect(timeToggle.text()).toContain('Time');
     expect(timeToggle.text()).toContain('2024');
-    expect(methodToggle.text()).toContain('JSBACH-HIMMELI CO2');
+    expect(wrapper.find('.method-selector input:checked + span').text()).toBe('JSBACH-HIMMELI CO2');
     expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', 'jsbach-himmeli-co2');
     const regionControl = wrapper.get('.region-disclosure select');
     expect(regionControl.findAll('option')).toHaveLength(20);
@@ -152,6 +153,7 @@ it.each([
     expect(wrapper.get('.region-disclosure .selector-toggle').attributes('aria-expanded')).toBe('true');
     expect(wrapper.find('.series-chart').text()).toContain('calculated from JSBACH-HIMMELI CO2');
     const chart = wrapper.findComponent(TimeSeriesChart);
+    expect(chart.props('notice')).toBe(messages.chart.computedNotice);
     expect(chart.props('columnColors')).toEqual({ positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' });
     expect(chart.props('variable').metadata).toMatchObject({ units: 'Mt / year', description: 'Variable description.' });
     expect(chart.props('series')[0].descriptions).toEqual([
@@ -177,7 +179,8 @@ it.each([
     await flushPromises();
     expect(timeline.props('modelValue')).toEqual([Date.UTC(2016, 0, 1), Date.UTC(2025, 0, 1)]);
     expect(timeToggle.text()).not.toContain('2015');
-    await methodToggle.trigger('click');
+    // On desktop Method is still expanded; on phones opening another selector collapsed it.
+    if (methodToggle.attributes('aria-expanded') !== 'true') await methodToggle.trigger('click');
     expect(timeToggle.attributes('aria-expanded')).toBe(String(desktop));
     expect(methodToggle.attributes('aria-expanded')).toBe('true');
     expect(wrapper.findAll('.method-selector .method-option span').map(option => option.text())).toEqual(['JSBACH-HIMMELI CO2', 'Random Forest OCO-2 MIP', 'CIF-FLEXPART total posterior CO2', 'PREBAS NBE']);
@@ -187,6 +190,7 @@ it.each([
       expect(wrapper.find('.method-selector input:checked').element).toHaveProperty('value', method);
       const hasGrid = method === 'jsbach-himmeli-co2' || method === 'cif-flexpart-co2', hasData = hasGrid || method === 'rf-mip-oco2' || method === 'prebas-nbe';
       expect(wrapper.find('.series-chart').exists()).toBe(hasData);
+      if (hasData) expect(wrapper.findComponent(TimeSeriesChart).props('notice')).toBe(method === 'rf-mip-oco2' ? undefined : messages.chart.computedNotice);
       expect(wrapper.find('.raster-legend').exists()).toBe(hasGrid);
       expect(wrapper.find('.map-fade').exists()).toBe(hasData && !overlay);
       expect(wrapper.findComponent({ name: 'CatalogMap' }).props('rasters')).toHaveLength(hasGrid ? 1 : 0);
@@ -247,7 +251,7 @@ it.each([
     expect(methodToggle.text()).not.toContain('JSBACH-HIMMELI CO2');
     await wrapper.find('.method-selector input:checked').trigger('keydown', { key: 'Escape' });
     expect(methodToggle.attributes('aria-expanded')).toBe('false');
-    expect(methodToggle.text()).toContain('JSBACH-HIMMELI CO2');
+    expect(wrapper.find('.method-selector input:checked + span').text()).toBe('JSBACH-HIMMELI CO2');
     expect(wrapper.find('.method-disclosure .selector-content').isVisible()).toBe(false);
     for (const thematic of thematics) {
       await router.push(`/data/${thematic.id}/`);

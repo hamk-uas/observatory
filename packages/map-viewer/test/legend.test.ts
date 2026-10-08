@@ -19,6 +19,19 @@ it('edits the color scale maximum in place of a separate Scale control', async (
   expect(wrapper.findAll('.legend-scale span')[4]!.text()).toBe('-15');
 });
 
+it('resets the scale with a magnifier button only while editable and changed', async () => {
+  const wrapper = mount(RasterLegend, { props: { raster, locale: 'en' } });
+  const reset = wrapper.get('button.legend-reset');
+  expect(reset.attributes('aria-label')).toBe('Reset color scale');
+  expect(reset.find('circle').exists()).toBe(true);
+  expect(reset.attributes('disabled')).toBeDefined();
+  await wrapper.setProps({ scaleChanged: true });
+  await reset.trigger('click');
+  expect(wrapper.emitted('reset')).toHaveLength(1);
+  await wrapper.setProps({ editable: false });
+  expect(wrapper.find('button.legend-reset').exists()).toBe(false);
+});
+
 it('shows a colored map icon per layer the legend concerns at the start of the title', () => {
   const wrapper = mount(RasterLegend, { props: { raster, locale: 'en', layerColors: ['#2166ac', '#aa5900'] } });
   expect(wrapper.get('.legend-variable').element.firstElementChild!.classList.contains('legend-layers')).toBe(true);

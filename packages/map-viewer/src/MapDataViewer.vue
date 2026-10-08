@@ -42,6 +42,10 @@ const hiddenLayers = ref<string[]>([]);
 const highlightedKeys = ref<string[]>([]);
 watch([layers, editable], ([value]) => { hiddenLayers.value = value.filter(layer => layer.hidden).map(layer => layer.id); }, { immediate: true });
 const customView = computed(() => layers.value.some(isComputeLayer));
+// Someone opening a link to a view with user-defined computations sees the disclaimer expanded at first; once the
+// custom view goes away, a later computation shows it collapsed.
+const noticeOpenInitially = ref(customView.value);
+watch(customView, value => { if (!value) noticeOpenInitially.value = false; });
 function updateHidden(ids: string[]) {
   hiddenLayers.value = ids;
   if (editable.value) publishLayers(layers.value.map(({ hidden: _hidden, ...layer }) => ids.includes(layer.id) ? { ...layer, hidden: true } : layer));
@@ -52,7 +56,7 @@ function updateChartAggregation(chartLayers: readonly { id: string; source: stri
   for (const layer of chartLayers) if (layer.source.startsWith('compute:')) computedAggregation[layer.id] = step;
 }
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value, undefined, () => computedAggregation);
-const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, hasMapTime, geometries, geometryLoading } = viewer;
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, resetColorScale, hasMapTime, geometries, geometryLoading } = viewer;
 const tileError = ref('');
 const tilesLoading = ref(false);
 // The `roi` override fits the map to a builtin geometry's extent (WGS84) instead of the layers' footprints.
@@ -304,6 +308,7 @@ const sourceNotices = computed(() => notices.value.filter(notice => notice.warni
       : 'Data warnings were reported for this viewer session. Published STAC is unchanged.',
 })));
 const showNotices = computed(() => !dismissedNotices.value && sourceNotices.value.length > 0);
+const isScaleChanged = (id: string) => !!colorDefaults[id] && (colorMaximum[id] !== colorDefaults[id]!.maximum || colorMinimum[id] !== colorDefaults[id]!.minimum);
 const rasterLegends = computed(() => {
   const groups = new Map<string, { id: string; raster: typeof rasters.value[number]; layers: string[] }>();
   for (const raster of rasters.value) {
@@ -341,7 +346,7 @@ function publishLayers(next: ViewerLayer[]) {
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
     <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @highlight="highlightedKeys = $event" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
-    <template #custom-view><CustomViewNotice :labels="labels.customView" /></template>
+    <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
     <template #map-overlay><div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
       <div v-if="showNotices" class="viewer-notices map-control-surface" role="region" aria-label="Data and metadata warnings">
       <button class="notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
@@ -358,7 +363,7 @@ function publishLayers(next: ViewerLayer[]) {
         </div>
       </MapSelector>
     </template>
-    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :editable="editable" :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" @scale="editable && (colorMaximum[legend.id] = $event)" @minimum="editable && (colorMinimum[legend.id] = $event)" /></template>
+    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :editable="editable" :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" :scale-changed="isScaleChanged(legend.id)" @scale="editable && (colorMaximum[legend.id] = $event)" @minimum="editable && (colorMinimum[legend.id] = $event)" @reset="editable && resetColorScale(legend.id)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
     <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" @aggregation-step="updateChartAggregation(chart.layers, $event)" /></template>
   </MapOverlayLayout>

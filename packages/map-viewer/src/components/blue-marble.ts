@@ -19,7 +19,7 @@ export const blueMarbleCollection = 'https://cardsmirror.blob.core.windows.net/b
 const fallbackProjection = 'EPSG:4326';
 
 // Downloaded chunks are shared by every map through the memoized pyramid's store.
-const byteCache = { maxEntries: 96, maxBytes: 24 * 1024 * 1024 };
+const byteCache = { maxEntries: 48, maxBytes: 12 * 1024 * 1024 };
 
 interface StacLink { rel?: string; href?: string; title?: string }
 interface StacAsset { href?: string; type?: string; roles?: string[]; bands?: { name?: string; 'eo:common_name'?: string }[] }

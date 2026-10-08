@@ -232,9 +232,19 @@ watch([() => props.items, wide, chartsFit, placements], async () => { await next
 
 function positionGrip() {
   if (!gripElement || !gripAnchor) return;
-  const bounds = gripAnchor.getBoundingClientRect();
+  const bounds = titleBounds(gripAnchor) ?? gripAnchor.getBoundingClientRect();
   gripElement.style.left = `${Math.max(4, Math.min(window.innerWidth - 40, bounds.right - 18))}px`;
   gripElement.style.top = `${Math.max(4, bounds.top - 38)}px`;
+}
+// The grip sits just above the end of the control's title text (marked data-overlay-title), so it stays next to
+// the title rather than at the corner of a wide box; controls without a title fall back to the box corner.
+function titleBounds(anchor: HTMLElement) {
+  const title = Array.from(anchor.querySelectorAll<HTMLElement>('[data-overlay-title]')).find(element => element.getClientRects().length);
+  if (!title) return undefined;
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const text = range.getBoundingClientRect();
+  return text.width || text.height ? text : title.getBoundingClientRect();
 }
 function showGrip(item: OverlayItem, element: HTMLElement) {
   clearTimeout(hideGripTimer);

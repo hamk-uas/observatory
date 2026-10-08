@@ -278,7 +278,8 @@ it('keeps the custom-view title for hidden computations, and restores and emits 
     expect(wrapper.get('.overlay-top [data-overlay-id="custom-view"] .custom-view strong').text()).toBe('Custom view with user-defined computation');
     expect(wrapper.find('[data-overlay-id="custom-view"] .overlay-grip').exists()).toBe(false);
     expect(wrapper.find('.custom-view .remove-layer').exists()).toBe(false);
-    await wrapper.get('.custom-view button').trigger('click');
+    // Opened from a link with computations: the disclaimer starts expanded.
+    expect(wrapper.get('.custom-view button').attributes('aria-expanded')).toBe('true');
     expect(wrapper.get('.custom-view-disclaimer').text()).toContain('not endorsed');
     expect(wrapper.get('.custom-view-disclaimer').classes()).toContain('map-control-surface');
     expect(wrapper.get('.custom-view-disclaimer').element.parentElement?.closest('.map-control-surface')).toBeNull();
@@ -292,6 +293,9 @@ it('keeps the custom-view title for hidden computations, and restores and emits 
     expect(wrapper.emitted('update:layers')?.[0]?.[0]).toEqual(definitions.map(layer => layer.id === 's' ? { id: 's', compute: { kind: 'sum', input: 'a' } } : layer));
     await wrapper.setProps({ layers: definitions.slice(0, 2) });
     expect(wrapper.find('.custom-view').exists()).toBe(false);
+    // A computation added within the session shows the notice collapsed.
+    await wrapper.setProps({ layers: definitions });
+    expect(wrapper.get('.custom-view button').attributes('aria-expanded')).toBe('false');
   } finally { wrapper.unmount(); }
 });
 

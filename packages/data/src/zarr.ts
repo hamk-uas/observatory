@@ -137,7 +137,7 @@ function registerJpegCodec() {
 export interface ZarrByteCacheOptions {
   /** Maximum cached responses (whole objects and byte ranges). Default 96. */
   maxEntries?: number;
-  /** Maximum cached bytes. Default 24 MiB. */
+  /** Maximum cached bytes. Default 12 MiB. */
   maxBytes?: number;
 }
 
@@ -174,7 +174,7 @@ export interface ZarrStore {
   array(path: string): Promise<ZarrArray<DataType, Readable>>;
 }
 
-const defaultCache = { maxEntries: 96, maxBytes: 24 * 1024 * 1024 } satisfies Required<ZarrByteCacheOptions>;
+const defaultCache = { maxEntries: 48, maxBytes: 12 * 1024 * 1024 } satisfies Required<ZarrByteCacheOptions>;
 
 const rangeKey = (range: RangeQuery) => 'suffixLength' in range ? `-${range.suffixLength}` : `${range.offset}+${range.length}`;
 
