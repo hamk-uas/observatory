@@ -359,7 +359,7 @@ it('inserts worker frames, synchronizes wheel zoom, drag pan and cursors, and pr
     const { plot } = renderChart(charts[0]!.spec!, []);
     const hit = wrapper.get('.hit').element;
     const pointer = (type: string, x: number) => hit.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: plot.left + x }));
-    hit.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -Math.log(2) / 0.002, clientX: plot.left + plot.width / 2 }));
+    hit.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -Math.log(2) / 0.002, clientX: plot.left + plot.width / 2 }));
     await flushPromises();
     const span = initial[1] - initial[0];
     for (const chart of charts) expect(chart.spec!.range).toEqual([initial[0] + span / 4, initial[1] - span / 4]);
@@ -400,7 +400,7 @@ it('inserts worker frames, synchronizes wheel zoom, drag pan and cursors, and pr
   expect(charts.every(chart => chart.disposed)).toBe(true);
 });
 
-it('zooms at the pointer, pans with horizontal scrolling, and preserves the span at both bounds', async () => {
+it('pinch-zooms at the pointer (Ctrl+wheel or Safari gestures), pans with horizontal scrolling, leaves vertical scrolling to the page and preserves the span at both bounds', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts, render } = fakeClient();
   const range = ref<readonly [number, number]>([0, 10000]);
@@ -444,14 +444,43 @@ it('zooms at the pointer, pans with horizontal scrolling, and preserves the span
     expect(feedback.props('pulses')).toEqual([1, 1]);
     await wheel({ deltaX: 1, deltaMode: 2 });
     expect(range.value).toEqual([5000, 10000]);
-    await wheel({ deltaY: 10000 });
+    await wheel({ deltaY: 10000, ctrlKey: true });
     expect(range.value).toEqual([0, 10000]);
     expect(feedback.props('pulses')).toEqual([2, 2]);
-    for (let index = 0; index < 8; index++) await wheel({ deltaY: -10000, deltaMode: 1 });
-    expect(range.value[1] - range.value[0]).toBe(1);
+    for (let index = 0; index < 8; index++) await wheel({ deltaY: -10000, deltaMode: 1, ctrlKey: true });
+    // Without displayed samples, zooming in stops at 1/1000 of the full range rather than collapsing towards zero.
+    expect(range.value[1] - range.value[0]).toBe(10);
     expect(range.value.every(Number.isInteger)).toBe(true);
     await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
     expect(range.value).toEqual([0, 10000]);
+    // With samples, it stops at two of the finest displayed sample intervals (here 10000 / 50 = 200 ms), and reports it.
+    charts[0]!.listener!({ ...renderChart(charts[0]!.spec!, []), samples: 50 });
+    await flushPromises();
+    expect(wrapper.emitted('minimumSpan')?.at(-1)).toEqual([400]);
+    for (let index = 0; index < 8; index++) await wheel({ deltaY: -10000, deltaMode: 1, ctrlKey: true });
+    expect(range.value[1] - range.value[0]).toBe(400);
+    await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
+    expect(range.value).toEqual([0, 10000]);
+    // Plain vertical (two-finger) scrolling is left to the chart lane or page.
+    const scroll = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: plot.left + plot.width / 4, deltaY: 300 });
+    wrapper.get('.hit').element.dispatchEvent(scroll);
+    await flushPromises();
+    expect(scroll.defaultPrevented).toBe(false);
+    expect(range.value).toEqual([0, 10000]);
+    // Safari trackpad pinches arrive as gesture events with a cumulative scale.
+    const gesture = (type: string, scale: number) => {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, clientX: plot.left + plot.width / 4 });
+      wrapper.get('.plot-overlay').element.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    gesture('gesturestart', 1);
+    gesture('gesturechange', 2);
+    await flushPromises();
+    expect(range.value).toEqual([1250, 6250]);
+    gesture('gesturechange', 4);
+    await flushPromises();
+    expect(range.value).toEqual([1875, 4375]);
+    gesture('gestureend', 4);
   } finally { wrapper.unmount(); }
 });
 

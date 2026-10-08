@@ -43,17 +43,16 @@ function escape(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-/* Hosts can enlarge the heading (caption, value and chevron) with --selector-scale. */
-.map-selector { --selector-chevron: calc(20px * var(--selector-scale, 1)); position: relative; min-width: 0; }
+.map-selector { position: relative; min-width: 0; }
 .selector-body { position: relative; }
 .selector-heading { display: flex; align-items: center; gap: 0.75rem; }
 .selector-heading .selector-toggle { flex: 1; }
-.selector-toggle { display: grid; grid-template-columns: minmax(0, 1fr) var(--selector-chevron); column-gap: 0.35rem; min-height: calc(3rem * var(--selector-scale, 1)); max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.selector-caption { font-size: calc(0.75rem * var(--selector-scale, 1)); font-weight: 600; }
-.selector-value { grid-column: 1; font-size: calc(0.875rem * var(--selector-scale, 1)); font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }
-.selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; width: var(--selector-chevron); height: var(--selector-chevron); }
+.selector-toggle { display: grid; grid-template-columns: minmax(0, 1fr) 20px; column-gap: 0.35rem; min-height: 3rem; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.selector-caption { font-size: 0.75rem; font-weight: 600; }
+.selector-value { grid-column: 1; font-size: 0.875rem; font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }
+.selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; }
 .selector-chevron.expanded { transform: rotate(-90deg); }
-.is-expanded:not(.is-floating) .selector-toggle { align-items: center; grid-template-columns: minmax(0, max-content) var(--selector-chevron); justify-content: start; }
+.is-expanded:not(.is-floating) .selector-toggle { align-items: center; grid-template-columns: minmax(0, max-content) 20px; justify-content: start; }
 /* Fit the expanded toggle to its caption so the empty heading row does not capture map touches. */
 .is-expanded:not(.is-floating) .selector-heading { justify-content: space-between; }
 .is-expanded:not(.is-floating) .selector-heading .selector-toggle { flex: 0 1 auto; }

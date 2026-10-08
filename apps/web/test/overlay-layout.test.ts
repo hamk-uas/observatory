@@ -4,7 +4,7 @@ import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
 import MapSelector from '../../../packages/map-viewer/src/components/MapSelector.vue';
 import { observeAttributionLayout } from '../src/components/attribution-layout';
 import { observeHalo } from '../../../packages/blur-halo/src/halo';
-import { allowedOverlayRegions, centeredGroupSpacing, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
+import { allowedOverlayRegions, centeredGroupSpacing, chartColumnExtension, dropAlignment, findOverlayInsertion, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayItem, type OverlayNeighbor } from '../src/viewer/overlay-layout';
 
 describe('overlay geometry', () => {
   it('centers side groups on the map rather than the remaining middle row', () => {
@@ -18,6 +18,20 @@ describe('overlay geometry', () => {
     expect(centeredGroupSpacing(column, 100, 200, 20, 12, 400)).toEqual([0, 156]);
     expect(centeredGroupSpacing(column, 100, 20, 200, 12, 680)).toEqual([156, 0]);
     expect(centeredGroupSpacing(column, 400, 100, 100, 12, 400)).toEqual([0, 0]);
+  });
+  it('extends chart columns into the top and bottom rows only where no control overlaps them horizontally', () => {
+    const column = { left: 600, width: 500 };
+    const middle = { top: 200, height: 500 };
+    const board = { top: 70, bottom: 840 };
+    const theme = { left: 8, top: 70, width: 420, height: 90 };
+    const method = { left: 430, top: 730, width: 500, height: 110 };
+    const attribution = { left: 1340, top: 800, width: 36, height: 36 };
+    // Nothing above: up to the board's content top; Method below: stop a gap above it.
+    expect(chartColumnExtension(column, middle, board, [theme], [method, attribution], 12)).toEqual([130, 18]);
+    // Edges that only touch do not collide; empty (hidden) controls are ignored.
+    expect(chartColumnExtension(column, middle, board, [{ ...theme, width: 592 }], [{ ...method, left: 1100 }, { left: 700, top: 720, width: 0, height: 0 }], 12)).toEqual([130, 140]);
+    // An overlapping control above limits the extension; one reaching into the middle row prevents it.
+    expect(chartColumnExtension(column, middle, board, [{ ...theme, width: 600 }], [{ ...method, top: 690 }], 12)).toEqual([28, 0]);
   });
   it('inserts beside neighbors along row and column axes, including wrapped rows', () => {
     const neighbor: OverlayNeighbor = { id: 'method', region: 'bottom', alignment: 'center', bounds: { left: 100, top: 200, width: 80, height: 40 } };
@@ -201,7 +215,7 @@ it('retains chart layout order when incoming items reorder and appends new chart
 it.each([
   ['charts', 'start'], ['charts', 'center'], ['charts', 'end'],
   ['charts-right', 'start'], ['charts-right', 'center'], ['charts-right', 'end'],
-] as const)('keeps %s/%s chart stacks from growing the map and falls back below the first-chart preview threshold', async (region, alignment) => {
+] as const)('keeps %s/%s chart stacks from growing the map and on the map, scrolling, when the window is short', async (region, alignment) => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   let notifyResize = () => {};
   vi.stubGlobal('ResizeObserver', class {
@@ -226,7 +240,11 @@ it.each([
     vi.stubGlobal('innerHeight', 400);
     notifyResize();
     await flushPromises();
-    expect(wrapper.get('.overlay-below [data-overlay-id="first"]').element).toBe(first);
+    // Short windows no longer move charts below the map; the lane shrinks and scrolls instead.
+    expect(wrapper.classes()).toContain('chart-overlay');
+    expect(wrapper.get(`.overlay-${region} [data-overlay-id="first"]`).element).toBe(first);
+    expect(parseFloat((wrapper.get(`.overlay-${region} > .align-${alignment}`).element as HTMLElement).style.getPropertyValue('--chart-group-min'))).toBeLessThan(308);
+    vi.stubGlobal('innerHeight', 800);
     await wrapper.setProps({ items: items.slice(0, 1) });
     notifyResize();
     await flushPromises();
@@ -272,7 +290,8 @@ it.each(['charts', 'charts-right'] as const)('shares height across %s groups wit
     vi.stubGlobal('innerHeight', 500);
     notifyResize();
     await flushPromises();
-    expect(wrapper.findAll('.overlay-below .overlay-item')).toHaveLength(2);
+    expect(wrapper.classes()).toContain('chart-overlay');
+    expect(wrapper.findAll('.overlay-below .overlay-item')).toHaveLength(0);
     vi.stubGlobal('innerHeight', 800);
     notifyResize();
     await flushPromises();
@@ -575,7 +594,7 @@ it.each(['control', 'chart'] as const)('rejects forbidden %s destinations and li
 it('moves charts to either side of the ROI without remounting through responsive stacking', async () => {
   let updateWide: (event: { matches: boolean }) => void = () => {};
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
-    addEventListener: (_name: string, callback: typeof updateWide) => { if (query.includes('72rem')) updateWide = callback; }, removeEventListener() {} }));
+    addEventListener: (_name: string, callback: typeof updateWide) => { if (query.includes('1070px')) updateWide = callback; }, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const wrapper = mount(MapOverlayLayout, { props: { items: [
     { id: 'first', label: 'First', region: 'charts', alignment: 'center', kind: 'chart' },
@@ -619,7 +638,7 @@ it('moves charts to either side of the ROI without remounting through responsive
 it('docks charts below the map explicitly and restores overlays without losing chart state', async () => {
   let updateWide: (event: { matches: boolean }) => void = () => {};
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
-    addEventListener: (_name: string, callback: typeof updateWide) => { if (query.includes('72rem')) updateWide = callback; }, removeEventListener() {} }));
+    addEventListener: (_name: string, callback: typeof updateWide) => { if (query.includes('1070px')) updateWide = callback; }, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const wrapper = mount(MapOverlayLayout, { props: { items: [
     { id: 'chart', label: 'Chart', kind: 'chart', region: 'charts', alignment: 'center', maxWidth: '64rem' },
@@ -736,7 +755,7 @@ it('applies control-owned maximum sizes to flex items and updates them without r
 it('retains independently configured chart widths when moving below the map', async () => {
   let changeWide: (event: { matches: boolean }) => void = () => {};
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
-    addEventListener: (_name: string, callback: typeof changeWide) => { if (query.includes('72rem')) changeWide = callback; }, removeEventListener() {} }));
+    addEventListener: (_name: string, callback: typeof changeWide) => { if (query.includes('1070px')) changeWide = callback; }, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const items: OverlayItem[] = [
     { id: 'compact', label: 'Compact', kind: 'chart', region: 'charts', alignment: 'center', maxWidth: '32rem' },
@@ -823,7 +842,7 @@ it('keeps touch handles hidden until a hold, preserves taps and scrolling, and c
 it('measures resized ROI, docks multiple items without remounting, cancels moves, and stacks charts', async () => {
   let changeWide: (event: { matches: boolean }) => void = () => {};
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true,
-    addEventListener: (_name: string, callback: typeof changeWide) => { if (query.includes('72rem')) changeWide = callback; }, removeEventListener() {} }));
+    addEventListener: (_name: string, callback: typeof changeWide) => { if (query.includes('1070px')) changeWide = callback; }, removeEventListener() {} }));
   const callbacks: Array<() => void> = [];
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { callbacks.push(callback); }
@@ -920,4 +939,40 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
     await resizer.trigger('keydown', { key: 'ArrowDown' });
     expect(wrapper.attributes('style')).toContain('--map-height: 872px');
   } finally { wrapper.unmount(); }
+});
+
+it('shows the grip of a titled control only while its title is hovered, and of an untitled control for the whole item', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const rangeRect = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(10, 20, 60, 16);
+  const wrapper = mount(MapOverlayLayout, { props: { items: [
+    { id: 'titled', label: 'Titled', region: 'top', alignment: 'start' },
+    { id: 'plain', label: 'Plain', region: 'bottom', alignment: 'center' },
+  ] }, slots: { titled: '<section><span class="title" data-overlay-title>Title</span><div class="body">Body</div></section>', plain: '<div class="plain">Plain</div>' } });
+  const grip = (id: string) => wrapper.get(`[data-overlay-id="${id}"] .overlay-grip`);
+  const over = (selector: string) => {
+    const event = new MouseEvent('pointerover', { bubbles: true });
+    Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+    wrapper.get(selector).element.dispatchEvent(event);
+  };
+  try {
+    await flushPromises();
+    (wrapper.get('.title').element as HTMLElement).getClientRects = () => [new DOMRect(10, 20, 60, 16)] as unknown as DOMRectList;
+    over('.body');
+    await flushPromises();
+    expect(grip('titled').attributes('data-visible')).toBe('false');
+    over('.title');
+    await flushPromises();
+    expect(grip('titled').attributes('data-visible')).toBe('true');
+    // Positioned just above the end of the title text.
+    expect((grip('titled').element as HTMLElement).style.left).toBe('52px');
+    over('.body');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await flushPromises();
+    expect(grip('titled').attributes('data-visible')).toBe('false');
+    over('.plain');
+    await flushPromises();
+    expect(grip('plain').attributes('data-visible')).toBe('true');
+  } finally { wrapper.unmount(); Range.prototype.getBoundingClientRect = rangeRect; }
 });

@@ -79,10 +79,11 @@
 
 /*
  * Overlay controls (not charts) capture pointers only on rectangular content boxes, so touches in their voids pan the
- * map while touches on the content still scroll the page. Components mark other content boxes with .map-control-hit.
+ * map while touches on the content still scroll the page. Lists capture as a whole so their scrollbars work; components mark
+ * other content boxes (including other scroll containers) with .map-control-hit.
  * The layer lets any component's own pointer-events rule (e.g. a range input that reacts only on its thumb) win.
  */
 @layer map-control-hit {
-  .overlay-item[data-kind="control"] :is(button, a[href], input, select, textarea, label, legend, summary, li, p, h1, h2, h3, h4, img,
+  .overlay-item[data-kind="control"] :is(button, a[href], input, select, textarea, label, legend, summary, ol, ul, li, p, h1, h2, h3, h4, img,
     [role="listbox"], [role="slider"], .map-control-hit, .map-floating-panel, .ol-attribution:not(.ol-collapsed), .map-control-surface) { pointer-events: auto; }
 }

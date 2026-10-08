@@ -955,14 +955,27 @@ it('shares mask legends and live limits with their source across visibility, nes
     expect(legends()).toHaveLength(2);
     expect(legends().map(legend => legend.props('layerColors')?.length)).toEqual([3, 2]);
     await wrapper.setProps({ editControls: true });
-    expect(legends().every(legend => !legend.find('input').exists())).toBe(true);
-    await wrapper.get('.edit-layers').trigger('click');
-    expect(legends().every(legend => legend.find('input').exists())).toBe(true);
     const initial = displayed().find(raster => raster.id === 'a')!;
+    // Outside edit mode the scale can still be adjusted, for the session only (nothing is saved to the layers).
+    expect(legends().every(legend => legend.find('input').exists())).toBe(true);
     expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeDefined();
+    await legends()[0]!.get('.legend-maximum').setValue('9');
+    expect(displayed().find(raster => raster.id === 'a')!.maximum).toBe(9);
+    expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeUndefined();
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    await wrapper.get('.edit-layers').trigger('click');
+    // Entering edit mode drops the session-only change.
+    expect(displayed().find(raster => raster.id === 'a')!.maximum).toBe(initial.maximum);
+    expect(legends().every(legend => legend.find('input').exists())).toBe(true);
+    expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeDefined();
+    const saved = () => (wrapper.emitted('update:layers')?.at(-1)?.[0] as ViewerLayer[]).find(layer => layer.id === 'a');
     await legends()[0]!.get('.legend-maximum').setValue('12');
+    expect(saved()).toMatchObject({ colorMaximum: 12 });
     await legends()[0]!.get('.legend-minimum').setValue('-2');
+    expect(saved()).toMatchObject({ colorMinimum: -2, colorMaximum: 12 });
     await legends()[0]!.get('.legend-reset').trigger('click');
+    expect(saved()).not.toHaveProperty('colorMaximum');
+    expect(saved()).not.toHaveProperty('colorMinimum');
     expect(displayed().filter(raster => ['a', 'm', 'n'].includes(raster.id)).map(raster => [raster.minimum, raster.maximum]))
       .toEqual(Array(3).fill([initial.minimum, initial.maximum]));
     expect(legends()[0]!.get('.legend-reset').attributes('disabled')).toBeDefined();

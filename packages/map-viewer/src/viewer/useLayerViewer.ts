@@ -83,7 +83,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const computedMetadata = shallowRef<Record<string, Readonly<Record<string, unknown>>>>({});
   const computeLayers = computed(() => layers().filter(isComputeLayer));
   watch([() => layers(), allRasterLayers], (_value, previous) => {
-    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, ...layer }) => layer));
+    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, colorMinimum: _colorMinimum, colorMaximum: _colorMaximum, ...layer }) => layer));
     if (previous?.[0] && layers() !== previous[0] && definition(layers()) === definition(previous[0])
       && allRasterLayers.value.length === previous[1]?.length
       && allRasterLayers.value.every((layer, index) => {
@@ -259,6 +259,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
             colorMaximum[scaleId] = 1;
           }
           colorDefaults[scaleId] = { maximum: colorMaximum[scaleId]!, minimum: sequential ? colorMinimum[scaleId] : undefined };
+          applyColorScale(scaleId);
         }
         return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[scaleId]!, minimum: sequential ? colorMinimum[scaleId] : undefined, sourceTitle: layer.sourceTitle }));
       } catch (error) {
@@ -274,13 +275,31 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const scaleId = rasterScaleId(raster.id, layers());
     return { ...raster, maximum: colorMaximum[scaleId] ?? raster.maximum, minimum: colorMinimum[scaleId] ?? raster.minimum };
   }));
-  function resetColorScale(scaleId: string) {
+  /** The layer's saved scale (its `colorMinimum`/`colorMaximum`), falling back to the default; undefined until known. */
+  function colorScaleBase(scaleId: string): { maximum: number; minimum?: number } | undefined {
     const initial = colorDefaults[scaleId];
-    if (!initial) return;
-    colorMaximum[scaleId] = initial.maximum;
-    if (initial.minimum === undefined) delete colorMinimum[scaleId];
-    else colorMinimum[scaleId] = initial.minimum;
+    if (!initial) return undefined;
+    const layer = layers().find(candidate => candidate.id === scaleId);
+    const maximum = layer?.colorMaximum ?? initial.maximum;
+    const minimum = initial.minimum === undefined ? undefined : layer?.colorMinimum ?? initial.minimum;
+    // Ignore saved values the scale cannot use (reversed bounds, or a non-positive divergent maximum).
+    return (minimum !== undefined ? minimum >= maximum : maximum <= 0) ? initial : { maximum, minimum };
   }
+  function applyColorScale(scaleId: string, scale = colorScaleBase(scaleId)) {
+    if (!scale) return;
+    colorMaximum[scaleId] = scale.maximum;
+    if (scale.minimum === undefined) delete colorMinimum[scaleId];
+    else colorMinimum[scaleId] = scale.minimum;
+  }
+  /** Restores the saved scale, or with `toDefault` the default scale. */
+  function resetColorScale(scaleId: string, toDefault = false) {
+    applyColorScale(scaleId, toDefault ? colorDefaults[scaleId] : colorScaleBase(scaleId));
+  }
+  // Saved scales that change (for example from the URL) replace the displayed ones.
+  watch(() => JSON.stringify(Object.fromEntries(layers().map(layer => [layer.id, [layer.colorMinimum ?? null, layer.colorMaximum ?? null]]))), (next, previous) => {
+    const now: Record<string, unknown> = JSON.parse(next), before: Record<string, unknown> = previous ? JSON.parse(previous) : {};
+    for (const id of Object.keys(now)) if (JSON.stringify(now[id]) !== JSON.stringify(before[id])) applyColorScale(id);
+  });
   const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
   function stepMapTime(direction: number) {
     const frame = [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
@@ -460,5 +479,5 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     return records;
   });
   onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs };
+  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs };
 }

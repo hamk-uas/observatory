@@ -20,8 +20,8 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; notice?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
-const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined] }>();
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; notice?: string; fullDescription?: boolean }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const expanded = ref(true);
@@ -105,6 +105,8 @@ const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), hei
   scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
 // Unchanged charts are not re-rendered when sibling layers change.
 watch(() => JSON.stringify(spec.value), () => { renderPending.value = true; probeRevision++; probe.value = undefined; chart.update(spec.value); }, { immediate: true });
+// The zoom limit follows the displayed samples, so it is re-estimated when the series or aggregation change.
+watch(() => JSON.stringify([spec.value.layers.map(layer => [layer.source, layer.variable]), spec.value.aggregationStep]), () => { finestSpacing.value = Infinity; });
 
 const active = computed(() => {
   const result = probe.value;
@@ -197,9 +199,22 @@ function timeOf(clientX: number): number | undefined {
 function resetZoom() {
   range.value = props.bounds;
 }
+// Zooming in stops at two of the finest displayed sample intervals seen (1/1000 of the full range before data arrives),
+// so the range cannot collapse towards zero, from which zooming back out takes many gestures.
+// Hosts receive it (minimumSpan event) so other range controls, such as the Time control's handles, stop there too.
+const finestSpacing = ref(Infinity);
+function noteSampleSpacing(value: ChartFrame) {
+  if (value.samples >= 2) finestSpacing.value = Math.min(finestSpacing.value, (value.range[1] - value.range[0]) / value.samples);
+}
+const minimumSpan = computed(() => {
+  const full = props.bounds[1] - props.bounds[0];
+  return Math.max(1, Math.min(full, Number.isFinite(finestSpacing.value) ? 2 * finestSpacing.value : full / 1000));
+});
+watch(minimumSpan, span => emit('minimumSpan', span), { immediate: true });
+const clampSpan = (span: number) => Math.max(minimumSpan.value, span);
 function setViewport(start: number, span: number) {
   checkBoundary([start, start + span], props.bounds);
-  const duration = Math.max(1, Math.min(props.bounds[1] - props.bounds[0], Math.round(span)));
+  const duration = Math.max(1, Math.min(props.bounds[1] - props.bounds[0], Math.round(clampSpan(span))));
   const from = Math.max(props.bounds[0], Math.min(props.bounds[1] - duration, Math.round(start)));
   const next = clampRange([from, from + duration], props.bounds);
   if (next[0] !== range.value[0] || next[1] !== range.value[1]) range.value = next;
@@ -242,21 +257,52 @@ function startGesture() {
   gesture = { ...pointerGeometry(), range: [...range.value], width: frame.value.plot.width,
     left: host.value.getBoundingClientRect().left + frame.value.plot.left };
 }
+function zoomAt(clientX: number, base: TimeRange, factor: number) {
+  const { plot } = frame.value!;
+  const span = base[1] - base[0];
+  const anchor = Math.max(0, Math.min(1, (clientX - host.value!.getBoundingClientRect().left - plot.left) / plot.width));
+  const duration = clampSpan(Math.max(1, span * factor));
+  setViewport(base[0] + anchor * (span - duration), duration);
+}
+// Trackpad pinches (reported as Ctrl+wheel; Ctrl+wheel with a mouse) zoom time, and Shift or mostly horizontal scrolling
+// pans. Plain vertical scrolling is not consumed, so two-finger scrolling scrolls the chart lane or the page.
 function wheel(event: WheelEvent) {
-  if (!frame.value || !host.value || pointers.size) return;
-  event.preventDefault();
-  clearCursor();
+  if (!frame.value || !host.value || pointers.size || pinch) return;
   const { plot } = frame.value;
   const span = range.value[1] - range.value[0];
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? plot.width : 1;
-  if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) {
+  if (event.ctrlKey) {
+    event.preventDefault();
+    clearCursor();
+    zoomAt(event.clientX, range.value, Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * 0.002))));
+  } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+    event.preventDefault();
+    clearCursor();
     const delta = event.deltaX || event.deltaY;
     setViewport(range.value[0] + delta * unit / plot.width * span, span);
-  } else {
-    const anchor = Math.max(0, Math.min(1, (event.clientX - host.value.getBoundingClientRect().left - plot.left) / plot.width));
-    const duration = Math.max(1, span * Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * 0.002))));
-    setViewport(range.value[0] + anchor * (span - duration), duration);
   }
+}
+// Safari reports trackpad pinches as gesture events (with a cumulative scale) instead of Ctrl+wheel.
+type PinchEvent = Event & { scale: number; clientX?: number };
+let pinch: { range: TimeRange } | undefined;
+function pinchStart(event: Event) {
+  if (!frame.value || !host.value || pointers.size) return;
+  event.preventDefault();
+  clearCursor();
+  pinch = { range: [...range.value] };
+}
+function pinchChange(event: Event) {
+  if (!pinch || !frame.value || !host.value) return;
+  event.preventDefault();
+  const { scale, clientX } = event as PinchEvent;
+  if (!(scale > 0)) return;
+  const { plot } = frame.value;
+  zoomAt(clientX ?? host.value.getBoundingClientRect().left + plot.left + plot.width / 2, pinch.range, 1 / scale);
+}
+function pinchEnd(event: Event) {
+  if (!pinch) return;
+  event.preventDefault();
+  pinch = undefined;
 }
 function pointerMove(event: PointerEvent) {
   if (pointers.has(event.pointerId) && gesture) {
@@ -268,7 +314,7 @@ function pointerMove(event: PointerEvent) {
     panning.value = true;
     clearCursor();
     const span = gesture.range[1] - gesture.range[0];
-    const duration = Math.max(1, gesture.distance > 0 && current.distance > 0 ? span * gesture.distance / current.distance : span);
+    const duration = clampSpan(Math.max(1, gesture.distance > 0 && current.distance > 0 ? span * gesture.distance / current.distance : span));
     const anchor = (gesture.x - gesture.left) / gesture.width;
     setViewport(gesture.range[0] + anchor * span - (anchor + delta / gesture.width) * duration, duration);
     return;
@@ -326,7 +372,7 @@ async function refreshProbe() {
     if (stale) { stale = false; void refreshProbe(); }
   }
 }
-chart.onFrame(value => { renderPending.value = false; probeRevision++; probe.value = undefined; frame.value = value; void refreshProbe(); });
+chart.onFrame(value => { renderPending.value = false; probeRevision++; probe.value = undefined; frame.value = value; noteSampleSpacing(value); void refreshProbe(); });
 chart.onWorking?.(() => { renderPending.value = true; });
 watch(cursorTime, refreshProbe);
 
@@ -391,7 +437,7 @@ async function download() {
         :style="{ left: `${frame.plot.left}px`, top: `${frame.plot.top}px`, width: `${frame.plot.width}px`, height: `${frame.plot.height}px` }" />
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
       <svg v-if="frame" class="plot-overlay" :class="{ panning }" :aria-hidden="columnTargets.length ? undefined : true"
-        @wheel="wheel" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp"
+        @wheel="wheel" @gesturestart="pinchStart" @gesturechange="pinchChange" @gestureend="pinchEnd" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp"
         @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @dblclick="resetZoom"
         @click.self="pressedColumn !== undefined && clickColumn(pressedColumn)">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
@@ -432,7 +478,7 @@ async function download() {
         </template>
       </div>
     </Teleport>
-    <DescriptionText :sources="descriptions" :more="more" :less="less" />
+    <DescriptionText :sources="descriptions" :more="more" :less="less" :full="fullDescription" />
     </div>
   </section>
 </template>

@@ -32,6 +32,16 @@ it('round-trips visibility and per-computation unit overrides, rejecting stale o
     expect(() => parseLayerQuery({ ...query, ...changes })).toThrow();
   }
 });
+it('round-trips saved color scales as alias:value lists, rejecting unknown aliases and non-finite values', () => {
+  const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_administrative)', d: 'mask(b,c)', colorMin: 'b:-3.5', colorMax: 'b:12000,d:0.00001' };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers.find(layer => layer.id === 'b')).toMatchObject({ colorMinimum: -3.5, colorMaximum: 12000 });
+  expect(parsed.layers.find(layer => layer.id === 'd')).toMatchObject({ colorMaximum: 0.00001 });
+  expect(parsed.layers.find(layer => layer.id === 'd')).not.toHaveProperty('colorMinimum');
+  expect(serializeLayerQuery(parsed)).toEqual({ ...query, colorMax: 'b:12000,d:0.00001' });
+  expect(parseLayerQuery(serializeLayerQuery(parsed)).layers).toEqual(parsed.layers);
+  for (const colorMax of ['z:1', 'b:', ':1', 'b:abc', 'b:Infinity', 'b', '']) expect(() => parseLayerQuery({ ...query, colorMax })).toThrow();
+});
 it('round-trips computation DAGs, names and forward references in URL order', () => {
   const query = { a: 'catalog.item', f: 'sum(e).Finland%20total', e: 'multiply(d,b)', d: 'mask(b,c)', b: 'a.flux', c: 'builtin(finland_administrative)' };
   const parsed = parseLayerQuery(query);

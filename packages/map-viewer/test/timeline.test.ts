@@ -202,6 +202,25 @@ it('uses full data bounds, emits live handle changes and validates keyboard date
   } finally { wrapper.unmount(); }
 });
 
+it('keeps the handles at least the charts\' minimum zoom span apart, pushing the other handle', async () => {
+  const minimum = Date.UTC(2015, 0, 1);
+  const maximum = Date.UTC(2027, 0, 1);
+  const twoYears = Date.UTC(2017, 0, 1) - minimum;
+  const wrapper = mount(TimeRangeTimeline, { props: { bounds: [minimum, maximum], modelValue: [minimum, maximum], minimumSpan: twoYears } });
+  try {
+    const handles = wrapper.findAll('input[type="range"]');
+    await handles[0]!.setValue(String(Date.UTC(2026, 0, 1)));
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([maximum - twoYears, maximum]);
+    await wrapper.setProps({ modelValue: [Date.UTC(2020, 0, 1), Date.UTC(2024, 0, 1)] });
+    await handles[1]!.setValue(String(Date.UTC(2020, 6, 1)));
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([Date.UTC(2020, 6, 1) - twoYears, Date.UTC(2020, 6, 1)]);
+    // A minimum below a day still keeps the handles' one-day step apart.
+    await wrapper.setProps({ minimumSpan: 3600000, modelValue: [Date.UTC(2020, 0, 1), Date.UTC(2024, 0, 1)] });
+    await handles[0]!.setValue(String(Date.UTC(2024, 0, 1)));
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual([Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 2)]);
+  } finally { wrapper.unmount(); }
+});
+
 it('anchors year labels to January 1 on the shared time scale and thins them on narrow tracks', async () => {
   let resized = () => {};
   vi.stubGlobal('ResizeObserver', class {

@@ -5,7 +5,11 @@ import type { MarkdownSource } from '../markdown';
 
 export interface ViewerFeature { id: string; href: string; collectionHref?: string; catalogHref?: string; feature?: DataFeature }
 /** A variable of a feature, shown as a chart series or a raster. */
-export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean }
+/**
+ * View state of a layer. `colorMinimum`/`colorMaximum` override the default raster color scale of the layer whose
+ * scale they set (see `rasterScaleId`); they are saved only when changed from the default in edit mode.
+ */
+export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean; colorMinimum?: number; colorMaximum?: number }
 export interface DataLayer extends LayerState { featureId: string; variable: string }
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
 export interface GeometryLayer extends LayerState { geometry: string; name?: string }

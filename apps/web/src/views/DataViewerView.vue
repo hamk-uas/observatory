@@ -102,6 +102,8 @@ const aggregationLevels = computed<ChartAggregationLevel[]>(() => nationalDataMe
   }))
   : chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] })));
 const timeLabels = viewerTimeLabels[locale];
+// The Time control's range handles stop at the chart's minimum zoom span.
+const chartMinimumSpan = ref(0);
 const loadingLabel = computed(() => nationalDataMethod.value === 'cif-flexpart-co2'
   ? { en: 'Loading CO₂ flux…', fi: 'Ladataan CO₂-vuota…', sv: 'Laddar CO₂-flöde…' }[locale] : messages.chart.loading);
 const aggregationLabels = computed(() => nationalDataMethod.value === 'cif-flexpart-co2' ? {
@@ -142,29 +144,6 @@ function stepYear(direction: number) {
   if (time !== undefined) selectedMapTime.value = time;
 }
 watch(nationalDataMethod, () => { tileError.value = ''; tilesLoading.value = false; });
-// National selectors are shown 1.5× as large, unless that would split the bottom row of them over several lines.
-const largeSelectors = ref(true);
-const selectorIds = ['time', 'method', 'region', 'climate', 'harvest'];
-let selectorFitFrame = 0;
-function selectorsWrap() {
-  const boxes = selectorIds.flatMap(id => {
-    const box = document.querySelector(`[data-overlay-id="${id}"]`)?.getBoundingClientRect();
-    return box?.height ? [box] : [];
-  });
-  return boxes.length > 1 && Math.max(...boxes.map(box => box.top)) >= Math.min(...boxes.map(box => box.bottom));
-}
-async function fitSelectors() {
-  if (!isNationalBalance.value) return;
-  largeSelectors.value = true;
-  await nextTick();
-  if (selectorsWrap()) largeSelectors.value = false;
-}
-function scheduleSelectorFit() {
-  cancelAnimationFrame(selectorFitFrame);
-  selectorFitFrame = requestAnimationFrame(() => { void fitSelectors(); });
-}
-watch(() => [isNationalBalance.value, showPrebas.value, selectedMethod.value, timeValue.value, selectedRegion.value.title,
-  ...selectorExpansion.map(expanded => expanded.value)], scheduleSelectorFit, { immediate: true, flush: 'post' });
 const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
   ...(errors.value.length || tileError.value || visibleWarnings.value.length
@@ -237,22 +216,20 @@ watch(strip, element => {
 }, { flush: 'post' });
 onMounted(() => {
   desktopQuery.addEventListener('change', updateSelectorLayout);
-  window.addEventListener('resize', scheduleSelectorFit);
 });
 
 onBeforeUnmount(() => {
   desktopQuery.removeEventListener('change', updateSelectorLayout);
-  window.removeEventListener('resize', scheduleSelectorFit);
-  cancelAnimationFrame(selectorFitFrame);
   clearTimeout(scrollTimer);
   resizeObserver?.disconnect();
 });
 </script>
 
 <template>
-  <MapOverlayLayout v-if="activeIndex !== -1" :class="{ 'large-selectors': isNationalBalance && largeSelectors }" :items="overlays" resizable :resize-label="messages.resizeMap" :labels="messages.overlay" @padding="mapPadding = $event">
+  <MapOverlayLayout v-if="activeIndex !== -1" :items="overlays" resizable :resize-label="messages.resizeMap" :labels="messages.overlay" @padding="mapPadding = $event">
     <template #map>
       <CatalogMap :records="mapRecords" :rasters="rasters" :padding="mapPadding" :attribution-target="attributionTarget"
+        :view-options="{ enableRotation: false }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }"
         :selected-keys="isNationalBalance ? [selectedRegion.key] : []" :selection-mode="isNationalBalance ? 'cycle' : 'geometry'" @select="balance.selectRegion"
         projection="EPSG:3067" :locale="locale" :label="messages.thematicsLabel" interactive
         :fit-extent="balance.extent.value" :fit-ready="!!balance.extent.value" @loading="tilesLoading = $event" @raster-error="tileError = $event" />
@@ -331,8 +308,8 @@ onBeforeUnmount(() => {
           <TimeRangeTimeline v-if="showGrid && timeBounds[1] > 1" v-model="timeRange" v-model:map-time="selectedMapTime"
             :bounds="timeBounds" :map-bounds="balance.rasterBounds.value" :map-times="mapTimes" :map-time-label="mapDateLabel"
             :map-previous-disabled="selectedMapTime === mapTimes[0]" :map-next-disabled="selectedMapTime === mapTimes.at(-1)"
-            :locale="locale" :from-label="timeLabels.from" :through-label="timeLabels.through" :invalid-date-label="timeLabels.invalidDate" @step-map-time="stepYear" />
-          <TimeRangeTimeline v-else-if="showChart && !showGrid && timeBounds[1] > 1" v-model="timeRange" :bounds="timeBounds"
+            :locale="locale" :from-label="timeLabels.from" :through-label="timeLabels.through" :invalid-date-label="timeLabels.invalidDate" :minimum-span="chartMinimumSpan" @step-map-time="stepYear" />
+          <TimeRangeTimeline v-else-if="showChart && !showGrid && timeBounds[1] > 1" v-model="timeRange" :bounds="timeBounds" :minimum-span="chartMinimumSpan"
             :locale="locale" :from-label="timeLabels.from" :through-label="timeLabels.through" :invalid-date-label="timeLabels.invalidDate" />
           <YearTimeline v-else-if="showGrid || !showChart" v-model="selectedDate" :show-legend="false" />
         </MapSelector>
@@ -369,8 +346,8 @@ onBeforeUnmount(() => {
         <TimeSeriesChart v-for="chart in annualCharts" :key="`${nationalDataMethod}:${chart.id}`" v-model:range="timeRange" v-model:cursor-time="cursorTime"
           :client="series" :variable="chart.layers[0]!.definition" :series="chart.layers" :bounds="timeBounds" :column-colors="columnColors"
           :map-time="showGrid ? mapTime : undefined" :raster-years="nationalDataMethod === 'jsbach-himmeli-co2' ? years : undefined" :loading="loading" :loading-label="loadingLabel"
-          :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="aggregationLabels" :more="messages.browser.showMore" :less="messages.browser.showLess" :notice="computedNotice"
-          @select-year="selectYear" @select-time="selectChartTime" />
+          :locale="locale" :aggregation-levels="aggregationLevels" :aggregation-labels="aggregationLabels" :more="messages.browser.showMore" :less="messages.browser.showLess" :notice="computedNotice" :full-description="annualCharts.length === 1"
+          @select-year="selectYear" @select-time="selectChartTime" @minimum-span="chartMinimumSpan = $event" />
         <p v-if="!annualCharts.length && loading" role="status">{{ loadingLabel }}</p>
       </section>
     </template>
@@ -384,10 +361,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chart-section { min-width: 0; }
-.region-disclosure, .scenario-disclosure { max-width: calc(20rem * var(--selector-scale, 1)); }
+.region-disclosure, .scenario-disclosure { max-width: 20rem; }
+/* The expanded Method and Time captions sit close to their content (Method choices keep their 2.5rem touch rows). */
+:is(.method-disclosure, .time-disclosure).is-expanded:not(.is-floating) :deep(.selector-toggle) { min-height: 2rem; }
+:is(.method-disclosure, .time-disclosure).is-expanded:not(.is-floating) :deep(.selector-content) { margin-top: 0; }
 .region-disclosure select, .scenario-disclosure select { box-sizing: border-box; width: 100%; min-height: 2.5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
-/* Only the selector headings are enlarged; their expanded content (method list, selects, timeline) keeps its size. */
-.large-selectors :is(.time-disclosure, .method-disclosure, .region-disclosure, .scenario-disclosure) { --selector-scale: 1.5; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .data-notices { box-sizing: border-box; max-width: 100%; max-height: 15rem; overflow: auto; padding: 0.75rem; font-size: 0.8125rem; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }
@@ -496,6 +474,17 @@ onBeforeUnmount(() => {
 .dot:hover .dot-mark { background: var(--control-active); }
 
 .not-found { padding: 2rem; }
+
+/* Short displays: a lower thematic card and tighter dots leave more map height. The narrow-screen rules below still win. */
+@media (max-height: 56.25rem) {
+  .panel { height: 4rem; }
+  .ai-watermark { font-size: 2rem; }
+  .panel-title { padding: 0.35rem 0.65rem; font-size: 0.95rem; line-height: 1.25; }
+  .case-chip { margin-bottom: 0.15rem; }
+  .arrow-prev, .arrow-next { margin-top: 0.75rem; }
+  .theme-controller { grid-template-rows: auto 1.75rem; gap: 0.125rem 0.25rem; }
+  .dot { height: 1.75rem; }
+}
 
 @media (max-width: 56.5rem) {
   .theme-controller { width: 23.5rem; }

@@ -62,6 +62,19 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
       layer[property] = true;
     }
   }
+  // Saved color scales: colorMin=d:0,h:-3 and colorMax=d:15000 (layer alias : finite number).
+  for (const [key, property] of [['colorMin', 'colorMinimum'], ['colorMax', 'colorMaximum']] as const) {
+    const value = query[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value) throw new Error(`Invalid ${key} color scale list.`);
+    for (const entry of value.split(',')) {
+      const separator = entry.indexOf(':');
+      const id = entry.slice(0, separator), number = Number(entry.slice(separator + 1));
+      const layer = layers.find(layer => layer.id === id);
+      if (separator < 1 || !layer || entry.slice(separator + 1).trim() === '' || !Number.isFinite(number)) throw new Error(`Invalid ${key} color scale entry: ${entry}`);
+      layer[property] = number;
+    }
+  }
   if (query.units !== undefined) {
     if (typeof query.units !== 'string') throw new Error('Invalid unit overrides.');
     const units: unknown = JSON.parse(query.units);
@@ -96,6 +109,10 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   for (const [key, property] of [['hidden', 'hidden'], ['listed', 'keepListed'], ['noOutline', 'hideFootprint'], ['noLabels', 'hideLabel']] as const) {
     const ids = value.layers.filter(layer => layer[property]).map(layer => layer.id);
     if (ids.length) query[key] = ids.join(',');
+  }
+  for (const [key, property] of [['colorMin', 'colorMinimum'], ['colorMax', 'colorMaximum']] as const) {
+    const entries = value.layers.filter(layer => layer[property] !== undefined).map(layer => `${layer.id}:${layer[property]}`);
+    if (entries.length) query[key] = entries.join(',');
   }
   const units = Object.fromEntries(value.layers.filter(isComputeLayer).filter(layer => layer.unit !== undefined).map(layer => [layer.id, layer.unit]));
   if (Object.keys(units).length) query.units = JSON.stringify(units);

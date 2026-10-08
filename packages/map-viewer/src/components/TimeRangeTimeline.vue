@@ -6,7 +6,7 @@ import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGro
 import { useBoundaryFeedback } from '../boundary-feedback';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
-const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean }>(),
+const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean; minimumSpan?: number }>(),
   { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
 const range = defineModel<TimeRange>({ required: true });
 const mapTime = defineModel<number>('mapTime');
@@ -96,7 +96,8 @@ function display() {
 }
 watch([range, () => props.locale], display, { immediate: true });
 function update(index: number, value: number) {
-  const minimumSpan = Math.min(day, props.bounds[1] - props.bounds[0]);
+  // The handles step in days; charts may require more (minimumSpan), so a squeezed range stays readable.
+  const minimumSpan = Math.min(Math.max(day, props.minimumSpan ?? 0), props.bounds[1] - props.bounds[0]);
   value = index === 0 ? Math.min(value, props.bounds[1] - minimumSpan) : Math.max(value, props.bounds[0] + minimumSpan);
   const next: TimeRange = index === 0 ? [value, Math.max(value + minimumSpan, range.value[1])] : [Math.min(range.value[0], value - minimumSpan), value];
   range.value = clampRange(next, props.bounds);

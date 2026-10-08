@@ -40,6 +40,19 @@ export function centeredGroupSpacing(column: LayoutRect, centerHeight: number, s
   const leading = Math.max(0, Math.min(free, centerY - column.top - before - centerHeight / 2));
   return [leading, free - leading];
 }
+/**
+ * How far a chart column may extend up and down beyond the middle row: into the top and bottom rows wherever no
+ * control there overlaps the column horizontally, keeping a gap from the controls that do and staying within the
+ * board's content box.
+ */
+export function chartColumnExtension(column: Pick<LayoutRect, 'left' | 'width'>, middle: Pick<LayoutRect, 'top' | 'height'>,
+  board: { top: number; bottom: number }, topControls: readonly LayoutRect[], bottomControls: readonly LayoutRect[], gap: number): [number, number] {
+  const overlaps = (control: LayoutRect) => control.width > 0 && control.height > 0
+    && control.left < column.left + column.width && control.left + control.width > column.left;
+  const upper = Math.max(board.top, ...topControls.filter(overlaps).map(control => control.top + control.height + gap));
+  const lower = Math.min(board.bottom, ...bottomControls.filter(overlaps).map(control => control.top - gap));
+  return [Math.max(0, middle.top - upper), Math.max(0, lower - (middle.top + middle.height))];
+}
 export interface OverlayNeighbor extends OverlayPlacement {
   id: string;
   bounds: LayoutRect;

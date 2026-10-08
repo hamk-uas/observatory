@@ -285,6 +285,14 @@ it('keeps the custom-view title for hidden computations, and restores and emits 
     expect(wrapper.get('.custom-view-disclaimer').element.parentElement?.closest('.map-control-surface')).toBeNull();
     expect(wrapper.get('.custom-view-heading').classes()).not.toContain('map-control-surface');
     expect(wrapper.get('.custom-view').classes()).toContain('map-control');
+    // The X in the panel's corner closes it and returns focus to the info button.
+    const close = wrapper.get('.custom-view-disclaimer .custom-view-close');
+    expect(close.attributes('aria-label')).toBe('Close');
+    await close.trigger('click');
+    expect(wrapper.find('.custom-view-disclaimer').exists()).toBe(false);
+    expect(wrapper.get('.custom-view button').attributes('aria-expanded')).toBe('false');
+    await wrapper.get('.custom-view button').trigger('click');
+    expect(wrapper.find('.custom-view-disclaimer').exists()).toBe(true);
     await wrapper.get('.custom-view').trigger('keydown', { key: 'Escape' });
     expect(wrapper.find('.custom-view-disclaimer').exists()).toBe(false);
     expect(wrapper.get('.custom-view strong').text()).toBe('Custom view with user-defined computation');

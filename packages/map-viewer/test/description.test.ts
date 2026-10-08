@@ -39,3 +39,22 @@ it('renders CommonMark descriptions with safe source-relative links and responsi
     ]);
   } finally { wrapper.unmount(); }
 });
+
+it('offers Read more for a long description, but shows a full one whole without the toggle', async () => {
+  const observers: (() => void)[] = [];
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { observers.push(callback); } observe() {} disconnect() {} });
+  const wrapper = mount(DescriptionText, { props: { text: 'A long description. '.repeat(40), more: 'Read more' } });
+  try {
+    const content = wrapper.get('.description-content').element as HTMLElement;
+    Object.defineProperty(content, 'clientHeight', { get: () => 60 });
+    Object.defineProperty(content, 'scrollHeight', { get: () => 200 });
+    await wrapper.vm.$nextTick();
+    for (const callback of observers) callback();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('button').text()).toBe('Read more');
+    expect(content.classList.contains('is-clamped')).toBe(true);
+    await wrapper.setProps({ full: true });
+    expect(wrapper.find('button').exists()).toBe(false);
+    expect(content.classList.contains('is-clamped')).toBe(false);
+  } finally { wrapper.unmount(); }
+});

@@ -8,9 +8,9 @@ import MapOverlayLayout from '../src/viewer/MapOverlayLayout';
 import TimeSeriesChart from '@observatory/map-viewer/components/TimeSeriesChart.vue';
 import TimeRangeTimeline from '@observatory/map-viewer/components/TimeRangeTimeline.vue';
 
-vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ __esModule: true, default: { name: 'CatalogMap', props: ['rasters', 'padding', 'selectedKeys', 'selectionMode'], emits: ['select'], template: '<div class="map" />' } }));
+vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ __esModule: true, default: { name: 'CatalogMap', props: ['rasters', 'padding', 'selectedKeys', 'selectionMode', 'viewOptions', 'interactionOptions'], emits: ['select'], template: '<div class="map" />' } }));
 vi.mock('@observatory/map-viewer/components/TimeSeriesChart.vue', () => ({ default: {
-  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels', 'aggregationLabels', 'columnColors', 'notice'],
+  props: ['variable', 'series', 'mapTime', 'range', 'bounds', 'rasterYears', 'aggregationLevels', 'aggregationLabels', 'columnColors', 'notice', 'fullDescription'],
   emits: ['selectYear', 'selectTime', 'update:range'],
   template: '<div class="series-chart">{{ variable.name }}</div>',
 } }));
@@ -55,8 +55,8 @@ it.each([
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   let changeChartLayout: (event: { matches: boolean }) => void = () => {};
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
-    matches: query.includes('72rem') ? overlay : desktop,
-    addEventListener: vi.fn((_event, callback) => { if (query.includes('72rem')) changeChartLayout = callback; }),
+    matches: query.includes('1070px') ? overlay : desktop,
+    addEventListener: vi.fn((_event, callback) => { if (query.includes('1070px')) changeChartLayout = callback; }),
     removeEventListener: vi.fn(),
   })));
   const resizeCallbacks: Array<() => void> = [];
@@ -149,11 +149,15 @@ it.each([
     await flushPromises();
     expect(regionControl.element).toHaveProperty('value', 'FI');
     expect(wrapper.findComponent({ name: 'CatalogMap' }).props('selectionMode')).toBe('cycle');
+    // The national map does not rotate, like the generic Data Viewer.
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('viewOptions')).toEqual({ enableRotation: false });
+    expect(wrapper.findComponent({ name: 'CatalogMap' }).props('interactionOptions')).toEqual({ altShiftDragRotate: false, pinchRotate: false });
     await wrapper.get('.region-disclosure .selector-toggle').trigger('click');
     expect(wrapper.get('.region-disclosure .selector-toggle').attributes('aria-expanded')).toBe('true');
     expect(wrapper.find('.series-chart').text()).toContain('calculated from JSBACH-HIMMELI CO2');
     const chart = wrapper.findComponent(TimeSeriesChart);
     expect(chart.props('notice')).toBe(messages.chart.computedNotice);
+    expect(chart.props('fullDescription')).toBe(true);
     expect(chart.props('columnColors')).toEqual({ positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' });
     expect(chart.props('variable').metadata).toMatchObject({ units: 'Mt / year', description: 'Variable description.' });
     expect(chart.props('series')[0].descriptions).toEqual([

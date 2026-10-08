@@ -55,7 +55,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
       <button type="button" class="control-button year-prev" :disabled="selectedIndex <= 0" :title="previousLabel" :aria-label="previousLabel" @click="stepYear(-1)">
         <Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" />
       </button>
-      <div ref="timelineScroll" class="timeline-scroll">
+      <div ref="timelineScroll" class="timeline-scroll map-control-hit">
         <div class="timeline-track" :style="{ '--year-count': Math.max(1, dates.length) }">
           <label v-for="(date, index) of dates" :key="date.year" class="year-stop" :title="date.label">
             <input class="map-radio" type="radio" :name="groupName" :value="date.value" :checked="index === selectedIndex" :aria-label="date.label" @change="selectedDate = date.value" />

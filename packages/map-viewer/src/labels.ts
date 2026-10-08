@@ -69,7 +69,7 @@ export const defaultChartAggregationLabels: ChartAggregationLabels = {
 
 export interface ViewerLabels {
   editLayers: string;
-  customView: { title: string; info: string; disclaimer: string };
+  customView: { title: string; info: string; disclaimer: string; close?: string };
   aggregation: ChartAggregationLabels;
   time: string;
   source: string;
@@ -94,7 +94,7 @@ export interface ViewerLabels {
 
 export const defaultViewerLabels: ViewerLabels = {
   editLayers: 'Edit layers',
-  customView: { title: 'Custom view with user-defined computation', info: 'About this custom view', disclaimer: 'The results in this view are not published data products: they result from user-supplied computations. The computations and results are not endorsed or validated by this service. Source licenses and restrictions still apply; this view does not grant permission to publish or redistribute derived data. Check the source data, units, methods and rights before using or sharing results.' },
+  customView: { title: 'Custom view with user-defined computation', info: 'About this custom view', close: 'Close', disclaimer: 'The results in this view are not published data products: they result from user-supplied computations. The computations and results are not endorsed or validated by this service. Source licenses and restrictions still apply; this view does not grant permission to publish or redistribute derived data. Check the source data, units, methods and rights before using or sharing results.' },
   layerInfo: defaultLayerInfoLabels,
   aggregation: defaultChartAggregationLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',

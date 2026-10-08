@@ -167,8 +167,9 @@ export function useNationalCarbonBalance(method: Ref<NationalMethod | undefined>
       const option = regionOptions.value.find(option => option.key === record.key) ?? finlandRegionOptions.find(option => option.key === record.key);
       if (!option) return { ...record, hideLabel: true };
       const { colorKey: _colorKey, ...area } = record;
+      // Only the selected region (or Finland) is labelled on the map.
       return { ...area, label: option.title, selectable: regionAvailable(option.value),
-        hideLabel: (record.key === 'finland' && region.value !== 'FI') || area.hideLabel };
+        hideLabel: option.value !== region.value || area.hideLabel };
     });
     // Regions precede the enclosing country in the stable click cycle.
     return [...records.filter(record => record.key !== 'finland'), ...records.filter(record => record.key === 'finland')];

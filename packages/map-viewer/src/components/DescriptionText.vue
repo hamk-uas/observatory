@@ -4,7 +4,8 @@ import { ChevronDown } from '@lucide/vue';
 import { useClampedText } from '../clamped-text';
 import { renderMarkdown, uniqueDescriptions, type MarkdownSource } from '../markdown';
 
-const props = withDefaults(defineProps<{ text?: string; baseHref?: string; sources?: readonly MarkdownSource[]; more?: string; less?: string }>(), { more: 'Read more', less: 'Read less' });
+// `full` shows the whole description without clamping or a Read more toggle.
+const props = withDefaults(defineProps<{ text?: string; baseHref?: string; sources?: readonly MarkdownSource[]; more?: string; less?: string; full?: boolean }>(), { more: 'Read more', less: 'Read less' });
 const id = useId();
 const sources = computed(() => uniqueDescriptions([{ text: props.text ?? '', baseHref: props.baseHref }, ...(props.sources ?? [])]));
 const html = computed(() => sources.value.map(source => renderMarkdown(source.text, source.baseHref)).join('\n'));
@@ -13,8 +14,8 @@ const { element, toggle, expanded, clamps } = useClampedText(html);
 
 <template>
   <div v-if="sources.length" class="description-text">
-    <div :id="id" ref="element" class="description-content" :class="{ 'is-clamped': clamps && !expanded }" v-html="html" />
-    <button v-if="clamps" ref="toggle" type="button" :aria-expanded="expanded" :aria-controls="id" @click="expanded = !expanded">{{ expanded ? less : more }}<ChevronDown :size="14" :class="{ expanded }" aria-hidden="true" /></button>
+    <div :id="id" ref="element" class="description-content" :class="{ 'is-clamped': !full && clamps && !expanded }" v-html="html" />
+    <button v-if="!full && clamps" ref="toggle" type="button" :aria-expanded="expanded" :aria-controls="id" @click="expanded = !expanded">{{ expanded ? less : more }}<ChevronDown :size="14" :class="{ expanded }" aria-hidden="true" /></button>
   </div>
 </template>
 

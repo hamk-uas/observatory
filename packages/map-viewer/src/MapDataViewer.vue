@@ -52,12 +52,15 @@ function updateHidden(ids: string[]) {
 }
 // Selected chart aggregation per computed layer; their requests then extend to whole aggregation periods.
 const computedAggregation = reactive<Record<string, string | undefined>>({});
+// The Time control's range handles stop at the coarsest chart's minimum zoom span.
+const chartMinimumSpans = reactive<Record<string, number>>({});
 function updateChartAggregation(chartLayers: readonly { id: string; source: string }[], step: string | undefined) {
   for (const layer of chartLayers) if (layer.source.startsWith('compute:')) computedAggregation[layer.id] = step;
 }
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value, undefined, () => computedAggregation);
-const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, resetColorScale, hasMapTime, geometries, geometryLoading } = viewer;
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, geometries, geometryLoading } = viewer;
 const tileError = ref('');
+const chartMinimumSpan = computed(() => Math.max(0, ...charts.value.map(chart => chartMinimumSpans[chart.id] ?? 0)));
 const tilesLoading = ref(false);
 // The `roi` override fits the map to a builtin geometry's extent (WGS84) instead of the layers' footprints.
 const roiExtent = shallowRef<number[]>();
@@ -308,7 +311,35 @@ const sourceNotices = computed(() => notices.value.filter(notice => notice.warni
       : 'Data warnings were reported for this viewer session. Published STAC is unchanged.',
 })));
 const showNotices = computed(() => !dismissedNotices.value && sourceNotices.value.length > 0);
-const isScaleChanged = (id: string) => !!colorDefaults[id] && (colorMaximum[id] !== colorDefaults[id]!.maximum || colorMinimum[id] !== colorDefaults[id]!.minimum);
+// Color scales can always be adjusted. In edit mode a change from the default is saved on the scale's layer (and so the
+// URL) and reset restores the default; otherwise changes last for the session and reset restores the saved scale.
+const colorResetTarget = (id: string) => editable.value ? colorDefaults[id] : colorScaleBase(id);
+const isScaleChanged = (id: string) => {
+  const target = colorResetTarget(id);
+  return !!target && (colorMaximum[id] !== target.maximum || colorMinimum[id] !== target.minimum);
+};
+function setColorScale(id: string, change: { maximum?: number; minimum?: number }) {
+  if (change.maximum !== undefined) colorMaximum[id] = change.maximum;
+  if (change.minimum !== undefined) colorMinimum[id] = change.minimum;
+  if (editable.value) publishColorScale(id);
+}
+function resetColorScaleControl(id: string) {
+  resetColorScale(id, editable.value);
+  if (editable.value) publishColorScale(id);
+}
+function publishColorScale(id: string) {
+  const initial = colorDefaults[id];
+  if (!initial) return;
+  const maximum = colorMaximum[id] !== initial.maximum ? colorMaximum[id] : undefined;
+  const minimum = initial.minimum !== undefined && colorMinimum[id] !== initial.minimum ? colorMinimum[id] : undefined;
+  publishLayers(layers.value.map(layer => {
+    if (layer.id !== id) return layer;
+    const { colorMaximum: _maximum, colorMinimum: _minimum, ...rest } = layer;
+    return { ...rest, ...(minimum !== undefined ? { colorMinimum: minimum } : {}), ...(maximum !== undefined ? { colorMaximum: maximum } : {}) } as ViewerLayer;
+  }));
+}
+// Entering or leaving edit mode drops session-only scale changes, like session-only visibility.
+watch(editable, () => { for (const id of Object.keys(colorDefaults)) resetColorScale(id); });
 const rasterLegends = computed(() => {
   const groups = new Map<string, { id: string; raster: typeof rasters.value[number]; layers: string[] }>();
   for (const raster of rasters.value) {
@@ -358,14 +389,14 @@ function publishLayers(next: ViewerLayer[]) {
     <template #time>
       <MapSelector v-if="(charts.length && timeBounds[1] > 1) || hasMapTime" v-model:expanded="timeExpanded" class="time-control" :label="labels.time" :value="rangeLabel">
         <div class="combined-time">
-          <TimeRangeTimeline v-if="hasChartTime || hasMapTime" v-model="timeRange" v-model:map-time="selectedMapTime" :show-chart-range="hasChartTime" :bounds="hasChartTime ? timeBounds : rasterBounds" :map-bounds="hasMapTime ? rasterBounds : undefined" :map-time-layers="mapTimeLayers" :map-time-label="mapInstantLabel" :map-previous-disabled="mapStepDisabled[0]" :map-next-disabled="mapStepDisabled[1]" :locale="locale" :from-label="labels.from" :through-label="labels.through" :invalid-date-label="labels.invalidDate" @step-map-time="stepSharedMapTime" />
+          <TimeRangeTimeline v-if="hasChartTime || hasMapTime" v-model="timeRange" :minimum-span="chartMinimumSpan" v-model:map-time="selectedMapTime" :show-chart-range="hasChartTime" :bounds="hasChartTime ? timeBounds : rasterBounds" :map-bounds="hasMapTime ? rasterBounds : undefined" :map-time-layers="mapTimeLayers" :map-time-label="mapInstantLabel" :map-previous-disabled="mapStepDisabled[0]" :map-next-disabled="mapStepDisabled[1]" :locale="locale" :from-label="labels.from" :through-label="labels.through" :invalid-date-label="labels.invalidDate" @step-map-time="stepSharedMapTime" />
           <slot name="raster-time" :bounds="timeBounds" :range="timeRange" />
         </div>
       </MapSelector>
     </template>
-    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :editable="editable" :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" :scale-changed="isScaleChanged(legend.id)" @scale="editable && (colorMaximum[legend.id] = $event)" @minimum="editable && (colorMinimum[legend.id] = $event)" @reset="editable && resetColorScale(legend.id)" /></template>
+    <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" :scale-changed="isScaleChanged(legend.id)" @scale="setColorScale(legend.id, { maximum: $event })" @minimum="setColorScale(legend.id, { minimum: $event })" @reset="resetColorScaleControl(legend.id)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" @aggregation-step="updateChartAggregation(chart.layers, $event)" /></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" @aggregation-step="updateChartAggregation(chart.layers, $event)" @minimum-span="chartMinimumSpans[chart.id] = $event" /></template>
   </MapOverlayLayout>
 </template>
 

@@ -172,7 +172,7 @@ it('keeps region controls available without model data, with localized titles an
   } finally { scope.stop(); }
 });
 
-it('labels administrative regions, showing Finland only when selected and hiding model labels', () => {
+it('labels only the selected region (Finland or an administrative region), hiding other region and model labels', () => {
   const scope = effectScope();
   const viewer = scope.run(() => useNationalCarbonBalance(ref('jsbach-himmeli-co2'), ref('2024-01-01'), titles))!;
   try {
@@ -181,13 +181,15 @@ it('labels administrative regions, showing Finland only when selected and hiding
     result.value.mapRecords.value = ['finland', 'region-01', 'flux', 'mass'].map((key, order) => ({
       key, record: {}, order, labelOrder: order, label: 'Source title', raster: false, colorKey: key,
     }));
+    // Only the selected region is labelled.
     expect(viewer.mapRecords.value.find(record => record.key === 'finland')!.hideLabel).toBeFalsy();
+    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')).toMatchObject({ label: 'Uusimaa', hideLabel: true });
     viewer.region.value = '01';
     expect(viewer.mapRecords.value.find(record => record.key === 'finland')).toMatchObject({ label: 'Finland', hideLabel: true });
+    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')!.hideLabel).toBeFalsy();
     viewer.region.value = 'FI';
     expect(viewer.mapRecords.value.find(record => record.key === 'finland')!.hideLabel).toBeFalsy();
-    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')).toMatchObject({ label: 'Uusimaa' });
-    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')!.hideLabel).toBeFalsy();
+    expect(viewer.mapRecords.value.find(record => record.key === 'region-01')).toMatchObject({ label: 'Uusimaa', hideLabel: true });
     expect(viewer.mapRecords.value.find(record => record.key === 'flux')).toMatchObject({ hideLabel: true });
     expect(viewer.mapRecords.value.find(record => record.key === 'mass')).toMatchObject({ hideLabel: true });
     expect(viewer.mapRecords.value.at(-1)!.key).toBe('finland');
