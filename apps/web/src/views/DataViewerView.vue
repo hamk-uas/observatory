@@ -164,8 +164,8 @@ const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
   ...(errors.value.length || tileError.value || visibleWarnings.value.length
     ? [{ id: 'notices', label: warningsLabel, region: 'top', alignment: 'end', maxWidth: '28rem' } as OverlayItem] : []),
-  { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
+  { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   ...(isNationalBalance.value ? [{ id: 'region', label: messages.region.label, region: 'bottom', alignment: 'center' } as OverlayItem] : []),
   ...(showPrebas.value ? [
     { id: 'climate', label: messages.prebas.climate, region: 'bottom', alignment: 'center' } as OverlayItem,
