@@ -36,7 +36,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
   } catch {}
   let peer: Window | undefined;
   try { if (window.opener?.name === name(peerRole)) peer = window.opener; } catch {}
-  const notification = role === 'viewer' ? createTabNotification() : undefined;
+  const notification = createTabNotification();
   const navigate = async (query: LocationQuery) => { await router.replace({ query }); };
   const connect = () => typeof BroadcastChannel === 'undefined' ? undefined : connectWorkspaceChannel({
     channel: new BroadcastChannel(`observatory:${id}`), role,
@@ -58,8 +58,11 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       workspace.viewer.value = previous;
       const failure = await router.replace({ query });
       if (failure && JSON.stringify(router.currentRoute.value.query) !== JSON.stringify(query)) throw new Error('Could not update the Data viewer.');
+      workspace.additions.value++;
     },
-    notify: () => notification?.notify(),
+    notify: () => notification.notify(),
+    // Asked by a peer that cannot reach this tab's window: raise it where the browser allows, and mark its tab icon.
+    focus: () => { window.focus(); notification.notify(); },
   });
   let channel = connect();
   const checkPeer = () => { if (peer?.closed) resetPeer(); };
@@ -86,6 +89,17 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       if (query) channel?.navigate({ ...workspace[target].value, ...query, workspace: id });
       if (focus) peer.focus();
       return;
+    }
+    // The peer answers on the channel, yet the lookup by name created a blank tab: the peer lives in a tab this one cannot
+    // reach (opened without an opener, e.g. from a plain link). Keep the workspace instead of starting an empty one there:
+    // close the blank tab, update the peer over the channel and ask it to come forward.
+    if (target === peerRole && workspace.peerConnected.value && location?.href === 'about:blank') {
+      try { peer.close(); } catch {}
+      peer = undefined;
+      if (query) channel?.navigate({ ...workspace[target].value, ...query, workspace: id });
+      channel?.focus();
+      throw new Error(target === 'viewer' ? 'The Data viewer is already open in another tab; switch to it there (its tab icon is marked).'
+        : 'The HIKET data catalog is already open in another tab and now shows this source; switch to it there (its tab icon is marked).');
     }
     // A named tab now showing another page (e.g. a full reload elsewhere in the demo) keeps that page;
     // its stale name is released and the target opens in a new tab, which the browser brings to the front.
@@ -133,7 +147,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       window.removeEventListener('pagehide', disconnect);
       window.removeEventListener('pageshow', reconnect);
       channel?.close();
-      notification?.dispose();
+      notification.dispose();
       workspace.peerConnected.value = false;
     },
   };

@@ -193,3 +193,29 @@ it('switches from a catalog tab to the viewer that opened it through a user-acti
     expect(router.currentRoute.value.query.workspace).toBe('opener-test');
   } finally { tabs.close(); open.mockRestore(); Reflect.deleteProperty(window, 'opener'); }
 });
+
+it('keeps the workspace when the connected peer is in a tab it cannot reach, closing the blank tab the lookup created', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
+  await router.push('/catalog/?node=station&workspace=unreachable-viewer');
+  const workspace = createDataWorkspace();
+  const blank = { closed: false, name: 'observatory-unreachable-viewer-viewer', location: { href: 'about:blank' }, focus: vi.fn(), close: vi.fn() };
+  const open = vi.spyOn(window, 'open').mockReturnValue(blank as unknown as Window);
+  const tabs = createWorkspaceTabs(workspace, router, 'catalog');
+  const focus = vi.fn();
+  // The viewer answers on the channel (it opened this catalog through a plain link, without an opener).
+  const viewer = connectWorkspaceChannel({
+    channel: new BroadcastChannel('observatory:unreachable-viewer'), role: 'viewer',
+    query: () => ({ a: 'station', b: 'a.NEE' }), peer: () => {}, add: async () => {}, navigate: async () => {}, notify: () => {}, focus,
+  });
+  try {
+    await vi.waitFor(() => expect(workspace.peerConnected.value).toBe(true));
+    expect(() => tabs.open('viewer')).toThrow('already open in another tab');
+    expect(blank.close).toHaveBeenCalledTimes(1);
+    expect(blank.location.href).toBe('about:blank');
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(1));
+    // The workspace and its layers are kept; no new empty viewer workspace is started.
+    expect(sessionStorage.getItem('observatory-workspace')).toBe('unreachable-viewer');
+    expect(workspace.viewer.value).toEqual({ a: 'station', b: 'a.NEE' });
+    expect(window.name).toBe('observatory-unreachable-viewer-catalog');
+  } finally { viewer.close(); tabs.close(); open.mockRestore(); }
+});

@@ -5,7 +5,7 @@ import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { DataCollection, DataFeature, STACCollection, STACFeature } from '@observatory/data';
 import { assignLayerColors, layerColor } from '../src/viewer/series-data';
-import { createFeatureSource } from '../src/viewer/feature-source';
+import { createFeatureSource, unsupportedDataMessage } from '../src/viewer/feature-source';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
 vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '<div />' } }));
@@ -386,4 +386,16 @@ it('shows no kind icon for layers whose kind is still unknown', async () => {
     await wrapper.setProps({ pending: [], rasters: ['r1'] });
     expect(wrapper.find('.lucide-map').exists()).toBe(true);
   } finally { wrapper.unmount(); }
+});
+
+it('names the data assets it cannot open instead of claiming the Item has none', async () => {
+  const feature = new DataFeature(new STACFeature({ id: 'prebas', sourceHref: 'https://example.org/prebas.json', properties: {}, assets: {
+    data: { href: 'NBE.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', roles: ['data'] },
+    report: { href: 'report.pdf', roles: ['data'] },
+  } }));
+  const message = 'The Data viewer cannot open this Item\'s data assets: data (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet), report. It reads CSV tables and GeoTIFF, NetCDF and Zarr rasters.';
+  expect(unsupportedDataMessage(feature)).toBe(message);
+  await expect(createFeatureSource().inspectFeatureCSV(feature)).rejects.toThrow(message);
+  const empty = new DataFeature(new STACFeature({ id: 'empty', sourceHref: 'https://example.org/empty.json', properties: {}, assets: {} }));
+  expect(unsupportedDataMessage(empty)).toBe('This Item has no data assets. The Data viewer reads CSV tables and GeoTIFF, NetCDF and Zarr rasters.');
 });

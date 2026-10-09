@@ -7,7 +7,8 @@ type Message =
   | { type: 'state'; role: WorkspaceRole; query: LocationQuery }
   | { type: 'add'; role: 'catalog'; id: string; path: string[]; variables: string[] }
   | { type: 'ack'; role: 'viewer'; id: string; query: LocationQuery; error?: string }
-  | { type: 'navigate'; role: WorkspaceRole; query: LocationQuery };
+  | { type: 'navigate'; role: WorkspaceRole; query: LocationQuery }
+  | { type: 'focus'; role: WorkspaceRole };
 
 export function connectWorkspaceChannel(options: {
   channel: BroadcastChannel;
@@ -18,6 +19,8 @@ export function connectWorkspaceChannel(options: {
   add: (path: string[], variables: string[]) => Promise<void>;
   navigate: (query: LocationQuery) => Promise<void>;
   notify: () => void;
+  /** A peer that cannot reach this tab's window asks it to come forward. */
+  focus?: () => void;
 }) {
   const { channel, role } = options;
   const pending = new Map<string, { message: Message; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -72,7 +75,7 @@ export function connectWorkspaceChannel(options: {
       void response.then(post);
     } else if (message.type === 'navigate') {
       void options.navigate(message.query).catch(() => undefined);
-    }
+    } else if (message.type === 'focus') options.focus?.();
   };
   post({ type: 'hello', role });
   publish();
@@ -81,6 +84,7 @@ export function connectWorkspaceChannel(options: {
     announce() { post({ type: 'hello', role }); publish(); },
     disconnect() { post({ type: 'bye', role }); },
     navigate: (query: LocationQuery) => post({ type: 'navigate', role, query }),
+    focus: () => post({ type: 'focus', role }),
     add(path: string[], variables: readonly string[]) {
       const id = crypto.randomUUID();
       const message: Message = { type: 'add', role: 'catalog', id, path: [...path], variables: [...variables] };

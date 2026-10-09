@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { defaultLayerInfoLabels, type LayerInfoLabels } from '../labels';
 import type { RightsField, RightsSource } from '../viewer/layer-info';
+import CatalogNodeLink from './CatalogNodeLink.vue';
 defineProps<{ sources: readonly RightsSource[]; labels: LayerInfoLabels }>();
 const allFields = (source: RightsSource): RightsField[] => [...source.fields, ...source.collection?.fields ?? []];
 /** The Item's own declarations and links, then its Collection's under their own heading. */
-function groups(source: RightsSource): { key: string; title?: string; href?: string; catalogHref?: string; fields: RightsField[] }[] {
-  return [{ key: 'item', fields: source.loading || source.error ? [] : source.fields, href: source.href, catalogHref: source.catalogHref },
+function groups(source: RightsSource): { key: string; title?: string; href?: string; catalogHref?: string; catalogPath?: readonly string[]; fields: RightsField[] }[] {
+  return [{ key: 'item', fields: source.loading || source.error ? [] : source.fields, href: source.href, catalogHref: source.catalogHref, catalogPath: source.catalogPath },
     ...source.collection && !source.loading && !source.error ? [{ key: 'collection', ...source.collection }] : []];
 }
 </script>
@@ -42,7 +43,7 @@ function groups(source: RightsSource): { key: string; title?: string; href?: str
           </dd>
         </template>
       </dl>
-      <nav v-if="group.catalogHref || group.href"><a v-if="group.catalogHref" :href="group.catalogHref" target="_blank" rel="noopener noreferrer">{{ labels.catalog }}</a><a v-if="group.href" :href="group.href" target="_blank" rel="noopener noreferrer">{{ labels.document }}</a></nav>
+      <nav v-if="group.catalogHref || group.href"><CatalogNodeLink v-if="group.catalogHref" :href="group.catalogHref" :path="group.catalogPath">{{ labels.catalog }}</CatalogNodeLink><a v-if="group.href" :href="group.href" target="_blank" rel="noopener noreferrer">{{ labels.document }}</a></nav>
     </template>
   </section>
 </template>

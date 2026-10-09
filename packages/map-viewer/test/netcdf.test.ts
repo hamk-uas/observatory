@@ -322,6 +322,44 @@ describe('NetCDF metadata compatibility', () => {
       expect(viewer.colorDefaults.flux).toEqual({ maximum: 1, minimum: undefined });
     } finally { scope.stop(); }
   });
+  it('shows Time for a lone dated raster without a time axis and keeps its date dot once its frame loads', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    // Like a single-band GeoTIFF: a dated asset (2017) whose raster has no time axis.
+    const staticInfo = { ...info, coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, dims: ['lat', 'lon'], shape: [2, 2], chunks: [2, 2] }] };
+    const stock = new DataFeature(new STACFeature({ id: 'stock', sourceHref: 'https://example.org/stock.json', properties: {}, assets: {
+      grid: { href: 'stock.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2017-01-01T00:00:00Z', end_datetime: '2017-12-31T00:00:01Z', ...cubeMetadata(staticInfo) },
+    } }));
+    const hourly = new DataFeature(new STACFeature({ id: 'hourly', sourceHref: 'https://example.org/hourly.json', properties: {}, assets: {
+      '2020-hourly': { href: '2020.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z', ...cubeMetadata(info) },
+    } }));
+    const client = { open: vi.fn(async (href: string) => href.endsWith('stock.nc') ? staticInfo : info),
+      chunk: vi.fn(async (href: string) => href.endsWith('stock.nc') ? { values: new Float64Array([1, 2, 3, 4]), shape: [2, 2], origin: [0, 0] }
+        : { values: new Float64Array([1, 2, 3, 4]), shape: [1, 2, 2], origin: [0, 0, 0] }), dispose: vi.fn() };
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockImplementation(async href => href === stock.href ? stock : hourly);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
+    const stockLayer = { id: 'd', featureId: 's', variable: 'grid::flux' };
+    const wrapper = mount(MapDataViewer, { props: { features: [{ id: 's', href: stock.href }], layers: [stockLayer], source }, global: { stubs: { CatalogMap: true } } });
+    const timeLayers = () => wrapper.getComponent({ name: 'TimeRangeTimeline' }).props('mapTimeLayers') as { id: string; times: number[]; selected?: number }[];
+    const year2017 = Date.UTC(2017, 0, 1);
+    try {
+      await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
+      // The lone layer has a Time control with its date, selected at the dot rather than at the asset's end.
+      expect(timeLayers()).toEqual([expect.objectContaining({ id: 'd', times: [year2017], selected: year2017 })]);
+      expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(year2017));
+      expect(wrapper.get('[aria-label="Next map frame"]').attributes('disabled')).toBeDefined();
+      await wrapper.setProps({ features: [{ id: 's', href: stock.href }, { id: 'h', href: hourly.href }],
+        layers: [stockLayer, { id: 'b', featureId: 'h', variable: 'hourly::flux' }] });
+      await vi.waitFor(() => expect(timeLayers()).toHaveLength(2));
+      const handle = wrapper.get('.map-time-handle');
+      (handle.element as HTMLInputElement).value = String(year2017);
+      await handle.trigger('input');
+      // Selecting the stock's date loads its timeless frame; its availability dot must remain.
+      await vi.waitFor(() => expect(timeLayers()[0]).toMatchObject({ id: 'd', selected: year2017 }));
+      expect(timeLayers()[0]!.times).toEqual([year2017]);
+    } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
+  });
   it('uses the combined raster-only timeline and steps across gaps between subannual assets', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

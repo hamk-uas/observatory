@@ -467,11 +467,21 @@ it('pinch-zooms at the pointer (Ctrl+wheel or Safari gestures), pans with horizo
     expect(Math.abs(range.value[1] - range.value[0] - 5000)).toBeLessThanOrEqual(5);
     await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
     expect(range.value).toEqual([0, 10000]);
-    // Plain vertical (two-finger) scrolling is left to the chart lane or page.
-    const scroll = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: plot.left + plot.width / 4, deltaY: 300 });
-    wrapper.get('.hit').element.dispatchEvent(scroll);
-    await flushPromises();
-    expect(scroll.defaultPrevented).toBe(false);
+    // The mouse wheel zooms time like Ctrl+wheel: a notch of Δy = −ln 2 / 0.002 halves the span around the pointer.
+    await wheel({ deltaY: -Math.log(2) / 0.002 });
+    expect(range.value).toEqual([1250, 6250]);
+    await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
+    // Vertical two-finger trackpad scrolling zooms too. The gesture's axis is decided after 6px of travel (the first,
+    // partly sideways deltas do nothing yet) and kept, so later sideways deltas still zoom instead of panning.
+    await wheel({ deltaY: 2000, ctrlKey: true });
+    await wheel({ deltaX: 3, deltaY: -2 });
+    expect(range.value).toEqual([0, 10000]);
+    await wheel({ deltaX: 1, deltaY: -4 });
+    await wheel({ deltaX: 30, deltaY: -1 });
+    const duration = 10000 * Math.exp(-0.01);
+    expect(Math.abs(range.value[1] - range.value[0] - duration)).toBeLessThanOrEqual(2);
+    expect(Math.abs(range.value[0] - (10000 - duration) / 4)).toBeLessThanOrEqual(2);
+    await wrapper.get('[aria-label="Reset zoom"]').trigger('click');
     expect(range.value).toEqual([0, 10000]);
     // Safari trackpad pinches arrive as gesture events with a cumulative scale.
     const gesture = (type: string, scale: number) => {

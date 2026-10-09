@@ -235,3 +235,16 @@ it('teleports the edit toggle to an external target (a page header) instead of f
     expect(wrapper.find('.add-layer').exists()).toBe(true);
   } finally { wrapper.unmount(); header.remove(); }
 });
+
+it('switches to edit mode on request, e.g. after the host added layers from its catalog', async () => {
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true }, global });
+  try {
+    await flushPromises();
+    const pen = wrapper.get('[data-overlay-id="edit-layers"] .edit-layers');
+    expect(pen.attributes('aria-pressed')).toBe('false');
+    (wrapper.vm as unknown as { startEditing(): void }).startEditing();
+    await flushPromises();
+    expect(pen.attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('.add-layer').exists()).toBe(true);
+  } finally { wrapper.unmount(); }
+});

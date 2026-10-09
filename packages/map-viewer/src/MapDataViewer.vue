@@ -9,6 +9,7 @@ import { useLayerViewer } from './viewer/useLayerViewer';
 import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, sourceCatalogHref, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
+import CatalogNodeLink from './components/CatalogNodeLink.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
 import MapSelector from './components/MapSelector.vue';
 import TimeRangeTimeline from './components/TimeRangeTimeline.vue';
@@ -39,6 +40,9 @@ const editing = ref(!layers.value.length);
 const editButton = ref<HTMLElement | null>(null);
 const editable = computed(() => !props.editControls || editing.value);
 watch(() => layers.value.length, length => { if (!length) editing.value = true; });
+/** Switches to edit mode (when edit controls are shown), e.g. after the host added layers from its catalog. */
+function startEditing() { if (props.editControls) editing.value = true; }
+defineExpose({ startEditing });
 const hiddenLayers = ref<string[]>([]);
 const highlightedKeys = ref<string[]>([]);
 watch([layers, editable], ([value]) => { hiddenLayers.value = value.filter(layer => layer.hidden).map(layer => layer.id); }, { immediate: true });
@@ -124,7 +128,9 @@ const displayedFrameAnnual = computed(() => {
 });
 const displayedMapTime = computed(() => {
   const frame = displayedMapFrame.value;
-  const instant = hasMapTime.value ? frame?.times[frame.timeIndex] ?? mapTime.value : undefined;
+  // Shown frames without a time axis (a dated GeoTIFF) are shown at their asset's date, the layer's availability dot.
+  const undated = frame ? undefined : rasters.value.find(raster => !raster.frame.times.length && Number.isFinite(raster.frame.asset.start))?.frame.asset.start;
+  const instant = hasMapTime.value ? frame?.times[frame.timeIndex] ?? undated ?? mapTime.value : undefined;
   return instant !== undefined && displayedFrameAnnual.value ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
 });
 const sameTimeKey = (left: unknown, right: unknown) => left === right || (Array.isArray(left) || ArrayBuffer.isView(left)) && (Array.isArray(right) || ArrayBuffer.isView(right))
@@ -141,13 +147,15 @@ const mapTimeLayerTimes = computed<readonly number[][]>(previous => {
   const layerKey = rasterLayers.value.map(layer => `${layer.id}\n${layer.variable}`).join('\n');
   if (layerKey !== loadedMapLayers) { loadedMapTimes.clear(); loadedMapLayers = layerKey; }
   for (const raster of rasters.value) {
+    // A frame without a time axis (e.g. a single-band GeoTIFF) keeps its asset's own date as its availability.
+    if (!raster.frame.times.length) continue;
     const href = sourceAssetHref(raster.frame);
     loadedMapTimes.delete(href); loadedMapTimes.set(href, raster.frame.times);
     if (loadedMapTimes.size > 256) loadedMapTimes.delete(loadedMapTimes.keys().next().value!);
   }
   const loaded = loadedMapTimes;
   const keys = rasterLayers.value.map(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable))
-    .flatMap(group => group.assets.map(asset => annualGroups.value.has(group) ? `annual:${asset.start}:${asset.end}` : loaded.get(asset.href) ?? asset.times ?? asset.start)));
+    .flatMap(group => group.assets.map(asset => annualGroups.value.has(group) ? `annual:${asset.start}:${asset.end}` : loaded.get(asset.href) ?? (asset.times?.length ? asset.times : asset.start))));
   if (previous && keys.length === mapTimeKeys.length && keys.every((key, index) => key.length === mapTimeKeys[index]!.length
     && key.every((part, at) => sameTimeKey(part, mapTimeKeys[index]![at])))) return previous;
   mapTimeKeys = keys;
@@ -165,7 +173,8 @@ const mapTimeLayerTimes = computed<readonly number[][]>(previous => {
 const mapTimeLayers = computed(() => rasterLayers.value.map((layer, index) => {
   const groups = layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable));
   const frame = rasters.value.find(raster => raster.id === layer.id)?.frame;
-  const instant = frame?.times[frame.timeIndex];
+  // A shown frame without a time axis is selected at its asset's date.
+  const instant = frame && (frame.times.length ? frame.times[frame.timeIndex] : Number.isFinite(frame.asset.start) ? frame.asset.start : undefined);
   const annual = !!frame && groups.some(group => annualGroups.value.has(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
   const selected = instant === undefined ? undefined : annual ? Date.UTC(new Date(instant).getUTCFullYear(), 0, 1) : instant;
   return { id: layer.id, color: layerColor(layer.id, dark.value, layerColors.value), times: mapTimeLayerTimes.value[index] ?? [], selected };
@@ -261,7 +270,7 @@ const rangeLabel = computed(() => hasMapTime.value && mapTime.value !== undefine
 const noticeHrefs = ref<string[]>([]);
 const capturingNotices = ref(false);
 const dismissedNotices = ref(false);
-const notices = ref<{ href: string; title: string; warnings: string[]; failed: boolean; rewrites: MetadataRewrite[]; compatibility: boolean; catalogHref?: string }[]>([]);
+const notices = ref<{ href: string; title: string; warnings: string[]; failed: boolean; rewrites: MetadataRewrite[]; compatibility: boolean; catalogHref?: string; catalogPath?: readonly string[] }[]>([]);
 watch(() => ({ hrefs: sources.value.map(source => source.href), selections: layers.value.filter(isDataLayer).flatMap(layer => {
   const source = sources.value.find(source => source.id === layer.featureId);
   return source ? [{ href: source.href, key: JSON.stringify([source.href, layer.variable]) }] : [];
@@ -285,7 +294,8 @@ watch(() => [noticeHrefs.value, noticeSessions.value.map(session => [session.sta
     warnings: [...new Set([session.state.error, ...session.state.warnings, ...session.state.failures.map(failure => `${failure.id}: ${failure.message}`)].filter(Boolean))],
     failed: !!session.state.error || session.state.failures.length > 0,
     rewrites: session.state.rewrites.map(rewrite => ({ ...rewrite })), compatibility: !!session.state.raster?.compatibility,
-    catalogHref: sourceCatalogHref(sources.value.find(source => source.href === session.href), props.catalogLink) }));
+    catalogHref: sourceCatalogHref(sources.value.find(source => source.href === session.href), props.catalogLink),
+    catalogPath: sources.value.find(source => source.href === session.href)?.catalogPath }));
   if (noticeSessions.value.length === noticeHrefs.value.length && noticeSessions.value.every(session => !['preparing', 'loading'].includes(session.state.status))
     && (!noticeSessions.value.some(session => session.state.raster) || !rasterLoading.value)) capturingNotices.value = false;
 }, { immediate: true, deep: true });
@@ -372,7 +382,7 @@ function publishLayers(next: ViewerLayer[]) {
       <button class="close-button notice-close" type="button" aria-label="Close warnings" title="Close warnings" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
       <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">
         <p><TriangleAlert :size="20" aria-hidden="true" /><span><strong>{{ notice.title }}:</strong> {{ notice.message }}</span></p>
-        <a v-if="notice.catalogHref" :href="notice.catalogHref" target="_blank" rel="noopener">View details in STAC Browser</a>
+        <CatalogNodeLink v-if="notice.catalogHref" :href="notice.catalogHref" :path="notice.catalogPath">View details in STAC Browser</CatalogNodeLink>
       </section>
     </div></div></template>
     <template #time>

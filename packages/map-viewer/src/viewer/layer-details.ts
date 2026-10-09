@@ -20,11 +20,16 @@ export function buildLayerDetails(layers: readonly ViewerLayer[], sources: reado
   const collectionOf = (feature: DataFeature, path: readonly string[] | undefined, source: DataFeature) => {
     const collection = featureCollection(feature);
     if (!collection || collection.href === source.href) return {};
-    return { collection, catalogHref: path && path.length > 1 && path.at(-2) === collection.id ? link(path.slice(0, -1)) : undefined };
+    const catalogPath = path && path.length > 1 && path.at(-2) === collection.id ? path.slice(0, -1) : undefined;
+    return { collection, catalogPath, catalogHref: link(catalogPath) };
   };
+  // Catalog paths go along with the links, so hosts can open them in their paired catalog tab (see CatalogNodeLink).
   const rights = (feature: DataFeature, catalogHref: string | undefined, assets: Parameters<typeof featureRights>[2], path: readonly string[] | undefined, source: DataFeature) => {
-    const { collection, catalogHref: collectionCatalogHref } = collectionOf(feature, path, source);
-    return featureRights(feature, catalogHref, assets, collection, collectionCatalogHref);
+    const { collection, catalogHref: collectionCatalogHref, catalogPath: collectionPath } = collectionOf(feature, path, source);
+    const result = featureRights(feature, catalogHref, assets, collection, collectionCatalogHref);
+    if (catalogHref && path) result.forEach(entry => { entry.catalogPath = path; });
+    if (result[0]?.collection?.catalogHref) result[0].collection.catalogPath = collectionPath;
+    return result;
   };
   return Object.fromEntries(layers.flatMap(layer => {
     if (isGeometryLayer(layer)) {

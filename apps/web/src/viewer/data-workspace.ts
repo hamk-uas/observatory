@@ -7,6 +7,8 @@ import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
 export function createDataWorkspace() {
   const tabs = shallowRef<WorkspaceTabs>();
   const peerConnected = shallowRef(false);
+  /** Counts additions from the catalog applied in this (viewer) tab. */
+  const additions = shallowRef(0);
   const catalog = shallowRef<LocationQuery>({});
   const viewer = shallowRef<LocationQuery>({});
   const selection = computed(() => {
@@ -29,7 +31,7 @@ export function createDataWorkspace() {
     const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['hidden', 'units', 'listed', 'noOutline', 'noLabels'].includes(key)));
     viewer.value = { ...extra, ...serializeLayerQuery({ features, layers }) };
   }
-  return { catalog, viewer, selection, add, tabs, peerConnected };
+  return { catalog, viewer, selection, add, tabs, peerConnected, additions };
 }
 
 const workspaces = new WeakMap<Router, ReturnType<typeof createDataWorkspace>>();

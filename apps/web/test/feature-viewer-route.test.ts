@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
 import FeatureViewerView from '../src/views/FeatureViewerView.vue';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 
@@ -8,7 +9,9 @@ vi.mock('../src/components/CatalogMap', () => ({ default: { template: '<div />' 
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
-vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls', 'catalogLink'], template: '<div />' } }));
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls', 'catalogLink'],
+  inject: { navigateCatalog: { from: catalogNavigationKey as symbol, default: undefined } }, methods: { startEditing }, template: '<div />' } }));
+const startEditing = vi.hoisted(() => vi.fn());
 const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
 beforeEach(() => {
   sessionStorage.clear();
@@ -16,7 +19,7 @@ beforeEach(() => {
   tab.focus.mockClear();
   vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
 });
-afterEach(() => { resolveFeature.mockClear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { resolveFeature.mockClear(); startEditing.mockClear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('adds from an independent browser without navigating or remounting either page', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -44,10 +47,13 @@ it('adds from an independent browser without navigating or remounting either pag
     await flushPromises();
     await vi.waitFor(() => expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined());
     expect(browser.get('.add-to-view').text()).toBe('Add to view');
-    expect(browser.get('.open-viewer').text()).toBe('Open viewer');
+    expect(browser.get('.open-viewer').text()).toBe('Reopen viewer');
     expect(browser.find('.open-viewer .new-tab-icon').exists()).toBe(true);
+    expect(startEditing).not.toHaveBeenCalled();
     await browser.get('.add-to-view').trigger('click');
     await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('Added to view'));
+    // Layers added from the catalog switch the viewer to edit mode.
+    expect(startEditing).toHaveBeenCalledTimes(1);
     expect(wrapper.getComponent({ name: 'ViewerStub' }).vm).toBe(viewer);
     expect(wrapper.getComponent({ name: 'ViewerStub' }).props('features')).toHaveLength(2);
     expect(router.currentRoute.value.query.c).toBe('second');
@@ -60,6 +66,8 @@ it('adds from an independent browser without navigating or remounting either pag
     expect(browser.get('.add-to-view').attributes('disabled')).toBeDefined();
     expect(window.open).not.toHaveBeenCalled();
     const previousQuery = { ...router.currentRoute.value.query };
+    // The named lookup finds the open viewer tab.
+    tab.location.href = 'https://example.org/en/viewer/';
     await browser.get('.open-viewer').trigger('click');
     expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-viewer$/));
     expect(tab.focus).toHaveBeenCalledTimes(1);
@@ -111,8 +119,9 @@ it('keeps aliases stable through ordering, additions, reload-style navigation an
     expect(viewer.props('features')[0].href).toBe('https://example.org/station.json');
     // Sources carry their catalog path; the viewer builds STAC Browser links (also for Collections and members) from paths.
     expect(viewer.props('features')[0].catalogPath).toEqual(['observations', 'station']);
-    expect(viewer.props('catalogLink')(['observations', 'station'])).toBe('/catalog/?node=observations.station');
-    expect(viewer.props('catalogLink')(['observations'])).toBe('/catalog/?node=observations');
+    const workspaceId = sessionStorage.getItem('observatory-workspace');
+    expect(viewer.props('catalogLink')(['observations', 'station'])).toBe(`/catalog/?node=observations.station&workspace=${workspaceId}`);
+    expect(viewer.props('catalogLink')(['observations'])).toBe(`/catalog/?node=observations&workspace=${workspaceId}`);
     expect(wrapper.find('.viewer-message[role="status"]').exists()).toBe(false);
     const original = viewer.props('layers');
     viewer.vm.$emit('update:layers', [...original].reverse());
@@ -220,5 +229,27 @@ it('re-aliases new compute dependencies together and preserves them on URL resto
     expect(router.currentRoute.value.query.listed).toBeUndefined();
     expect(router.currentRoute.value.query.noOutline).toBeUndefined();
     expect(router.currentRoute.value.query.noLabels).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});
+
+it('opens catalog links from layer and chart information in the paired catalog tab, not in a new unconnected tab', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const navigate = (wrapper.getComponent({ name: 'ViewerStub' }).vm as unknown as { navigateCatalog: (path: string[]) => void }).navigateCatalog;
+    expect(navigate).toBeTypeOf('function');
+    // No catalog tab yet: it opens under the workspace's catalog name at the node, so it pairs with this viewer.
+    navigate(['observations', 'smear']);
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-catalog$/));
+    expect(new URL(tab.location.href).searchParams.get('node')).toBe('observations.smear');
+    expect(new URL(tab.location.href).searchParams.get('workspace')).toBe(sessionStorage.getItem('observatory-workspace'));
+    expect(tab.focus).toHaveBeenCalledTimes(1);
+    // An open catalog tab is switched to (and navigated over the channel) instead of being replaced.
+    const shown = tab.location.href;
+    navigate(['observations', 'station']);
+    expect(tab.location.href).toBe(shown);
+    expect(tab.focus).toHaveBeenCalledTimes(2);
   } finally { wrapper.unmount(); }
 });

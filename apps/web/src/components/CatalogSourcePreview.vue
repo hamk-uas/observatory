@@ -29,9 +29,9 @@ const viewer = reactive({ ...state, variables, selected });
 const error = ref('');
 const adding = ref(false);
 const text = {
-  en: { source: 'Source', variables: 'Variables', view: 'View data', add: 'Add to view', open: 'Open viewer', newTab: 'Open viewer in another tab', adding: 'Adding...', added: 'Added to view' },
-  fi: { source: 'Lähde', variables: 'Muuttujat', view: 'Näytä data', add: 'Lisää näkymään', open: 'Avaa datanäkymä', newTab: 'Avaa datanäkymä toisessa välilehdessä', adding: 'Lisätään...', added: 'Lisätty näkymään' },
-  sv: { source: 'Källa', variables: 'Variabler', view: 'Visa data', add: 'Lägg till i vyn', open: 'Öppna datavyn', newTab: 'Öppna datavyn i en annan flik', adding: 'Lägger till...', added: 'Tillagd i vyn' },
+  en: { source: 'Source', variables: 'Variables', view: 'View data', add: 'Add to view', open: 'Reopen viewer', newTab: 'Switch to the Data viewer tab, or open it again', adding: 'Adding...', added: 'Added to view' },
+  fi: { source: 'Lähde', variables: 'Muuttujat', view: 'Näytä data', add: 'Lisää näkymään', open: 'Avaa datanäkymä uudelleen', newTab: 'Siirry datanäkymän välilehdelle tai avaa se uudelleen', adding: 'Lisätään...', added: 'Lisätty näkymään' },
+  sv: { source: 'Källa', variables: 'Variabler', view: 'Visa data', add: 'Lägg till i vyn', open: 'Öppna datavyn igen', newTab: 'Byt till datavyns flik eller öppna den igen', adding: 'Lägger till...', added: 'Tillagd i vyn' },
 }[locale];
 const labels = { ...defaultViewerLabels, source: text.source, variables: text.variables,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints,

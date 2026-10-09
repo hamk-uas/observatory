@@ -6,8 +6,8 @@ import type { RasterAsset } from './netcdf-source';
 export interface RightsProvider { name: string; roles: string[]; href?: string; description?: string; extra: { key: string; text: string }[] }
 export interface RightsField { key: string; text: string; href?: string; providers?: (RightsProvider | { text: string })[] }
 /** Rights declared by the Collection an Item belongs to, beyond those the Item repeats. */
-export interface CollectionRights { title: string; href?: string; catalogHref?: string; fields: RightsField[] }
-export interface RightsSource { id: string; title: string; href?: string; catalogHref?: string; fields: RightsField[]; collection?: CollectionRights; loading?: boolean; error?: string }
+export interface CollectionRights { title: string; href?: string; catalogHref?: string; catalogPath?: readonly string[]; fields: RightsField[] }
+export interface RightsSource { id: string; title: string; href?: string; catalogHref?: string; catalogPath?: readonly string[]; fields: RightsField[]; collection?: CollectionRights; loading?: boolean; error?: string }
 export type LayerDetails = Readonly<Record<string, readonly RightsSource[]>>;
 const fields = ['license', 'sci:citation', 'sci:doi', 'sci:publications', 'providers', 'attribution', 'copyright', 'rights', 'credits', 'terms', 'use_constraints', 'access_constraints', 'other_constraints'];
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);

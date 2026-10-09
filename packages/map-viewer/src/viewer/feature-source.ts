@@ -58,7 +58,7 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   if (existing) return existing.feature;
   const component = await buildDataFrom(href);
   let feature = asViewerFeature(component);
-  if (!feature) throw new Error('Select a STAC Item or a Collection with GeoTIFF, NetCDF or Zarr data assets to open the data viewer.');
+  if (!feature) throw new Error('Select a STAC Item or a Collection with CSV, GeoTIFF, NetCDF or Zarr data assets to open the data viewer.');
   const links = feature.stac.raw.links;
   const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
   const parent = collectionHref ?? parentLink?.href;
@@ -77,7 +77,7 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: HrefResolver = hre
   if (entry.inspection) return entry.inspection;
   entry.inspection = (async (): Promise<InspectedCSV> => {
     const asset = csvAssets(feature)[0];
-    if (!asset) throw new Error('This Item has no supported CSV, GeoTIFF, NetCDF or Zarr raster assets.');
+    if (!asset) throw new Error(unsupportedDataMessage(feature));
     const documents = new Map<string, Promise<CSVDocument>>();
     const loadDocument: InspectedCSV['loadDocument'] = (href, options) => {
       let pending = documents.get(href);
@@ -181,7 +181,21 @@ export function csvAssets(feature: DataFeature) {
     .sort((left, right) => String(assetMetadata(feature, left.key).start_datetime).localeCompare(String(assetMetadata(feature, right.key).start_datetime)));
 }
 
-/** True when the Item has a CSV, GeoTIFF, NetCDF or Zarr raster asset the viewer can open. */
+/**
+ * Why the viewer cannot open an Item: it names the Item's data assets (which may be of any kind, e.g. spreadsheets or
+ * documents) and the formats the viewer reads, rather than implying the Item has no data.
+ */
+export function unsupportedDataMessage(feature: DataFeature): string {
+  const assets = feature.dataAssets.map(asset => {
+    const type = assetMetadata(feature, asset.key).type;
+    return typeof type === 'string' && type ? `${asset.key} (${type})` : asset.key;
+  });
+  return assets.length
+    ? `The Data viewer cannot open this Item's data assets: ${assets.join(', ')}. It reads CSV tables and GeoTIFF, NetCDF and Zarr rasters.`
+    : 'This Item has no data assets. The Data viewer reads CSV tables and GeoTIFF, NetCDF and Zarr rasters.';
+}
+
+/** True when the Item has a CSV table or a GeoTIFF, NetCDF or Zarr raster asset the viewer can open. */
 export function hasViewerAssets(feature: DataFeature): boolean {
   return hasRasterAssets(feature) || csvAssets(feature).length > 0;
 }

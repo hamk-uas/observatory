@@ -308,7 +308,12 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const now: Record<string, unknown> = JSON.parse(next), before: Record<string, unknown> = previous ? JSON.parse(previous) : {};
     for (const id of Object.keys(now)) if (id in before && JSON.stringify(now[id]) !== JSON.stringify(before[id])) applyColorScale(id);
   });
-  const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']) || rasters.value.some(raster => raster.frame.axes.time >= 0));
+  // Map time applies to time-dependent variables, frames with a time axis, and dated assets (even a single dated GeoTIFF,
+  // whose date is then shown and selectable in the Time control).
+  const hasMapTime = computed(() => rasterLayers.value.some(layer => layer.source.variables.find(variable => variable.name === layer.variable)?.metadata?.['viewer:time-dependent']
+    || layer.source.groups.some(group => group.variables.some(variable => variable.name === layer.variable)
+      && group.assets.some(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end) && asset.end > asset.start)))
+    || rasters.value.some(raster => raster.frame.axes.time >= 0));
   function stepMapTime(direction: number) {
     const frame = [...rasters.value].filter(raster => raster.frame.times.length).sort((left, right) => {
       const step = (raster: RasterDisplay) => raster.frame.times.length > 1 ? raster.frame.times[1]! - raster.frame.times[0]! : Infinity;

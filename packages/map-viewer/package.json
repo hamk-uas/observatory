@@ -24,6 +24,7 @@
     "./viewer/layers": "./src/viewer/layers.ts",
     "./viewer/layer-details": "./src/viewer/layer-details.ts",
     "./viewer/collection-metadata": "./src/viewer/collection-metadata.ts",
+    "./viewer/catalog-navigation": "./src/viewer/catalog-navigation.ts",
     "./viewer/raster-tiles": "./src/viewer/raster-tiles.ts",
     "./viewer/unit-conversion": "./src/viewer/unit-conversion.ts",
     "./viewer/geometry": "./src/viewer/geometry.ts",

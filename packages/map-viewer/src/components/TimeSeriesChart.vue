@@ -296,26 +296,41 @@ function zoomAt(clientX: number, base: TimeRange, factor: number) {
   const duration = clampSpan(Math.max(1, span * factor));
   setViewport(base[0] + anchor * (span - duration), duration);
 }
-// Trackpad pinches (reported as Ctrl+wheel; Ctrl+wheel with a mouse) zoom time, and Shift or mostly horizontal scrolling
-// pans. Plain vertical scrolling is not consumed, so two-finger scrolling scrolls the chart lane or the page.
+// Over the plot, the mouse wheel and vertical two-finger trackpad scrolling zoom time; horizontal scrolling and Shift+wheel
+// pan; trackpad pinches (Ctrl+wheel) and Ctrl+wheel zoom. (Touchscreens keep one-finger vertical drags for scrolling the
+// lane or page, see touch-action.) A scroll gesture keeps the axis it starts on, decided after a few pixels of travel,
+// so a slightly diagonal trackpad swipe does not alternate between panning and zooming.
+const WHEEL_AXIS_TRAVEL = 6;
+const WHEEL_GESTURE_GAP_MS = 200;
+let wheelGesture: { axis?: 'x' | 'y'; x: number; y: number; timer?: ReturnType<typeof setTimeout> } | undefined;
 function wheel(event: WheelEvent) {
   if (!frame.value || !host.value || pointers.size || pinch) return;
   const { plot } = frame.value;
   const span = range.value[1] - range.value[0];
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? plot.width : 1;
-  if (event.ctrlKey) {
-    event.preventDefault();
-    clearCursor();
+  event.preventDefault();
+  clearCursor();
+  if (event.ctrlKey || event.shiftKey) {
+    if (wheelGesture) clearTimeout(wheelGesture.timer);
+    wheelGesture = undefined;
+    if (event.shiftKey) { setViewport(range.value[0] + (event.deltaX || event.deltaY) * unit / plot.width * span, span); return; }
     // Trackpad pinches arrive as small pixel deltas (scale ≈ e^(-deltaY/100) in Chromium), so they get the proportional
     // rate that matches the fingers, like a touchscreen pinch; Ctrl+mouse wheel notches (about ±100) stay gentler.
     const pinch = event.deltaMode === 0 && Math.abs(event.deltaY) < 50;
     zoomAt(event.clientX, range.value, Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * (pinch ? 0.01 : 0.002)))));
-  } else if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-    event.preventDefault();
-    clearCursor();
-    const delta = event.deltaX || event.deltaY;
-    setViewport(range.value[0] + delta * unit / plot.width * span, span);
+    return;
   }
+  const gesture = wheelGesture ??= { x: 0, y: 0 };
+  clearTimeout(gesture.timer);
+  gesture.timer = setTimeout(() => { if (wheelGesture === gesture) wheelGesture = undefined; }, WHEEL_GESTURE_GAP_MS);
+  if (!gesture.axis) {
+    gesture.x += Math.abs(event.deltaX * unit);
+    gesture.y += Math.abs(event.deltaY * unit);
+    if (Math.max(gesture.x, gesture.y) < WHEEL_AXIS_TRAVEL) return;
+    gesture.axis = gesture.x > gesture.y ? 'x' : 'y';
+  }
+  if (gesture.axis === 'x') setViewport(range.value[0] + event.deltaX * unit / plot.width * span, span);
+  else zoomAt(event.clientX, range.value, Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * 0.002))));
 }
 // Safari reports trackpad pinches as gesture events (with a cumulative scale) instead of Ctrl+wheel.
 type PinchEvent = Event & { scale: number; clientX?: number };
