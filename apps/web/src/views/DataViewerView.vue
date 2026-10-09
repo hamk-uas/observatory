@@ -164,7 +164,8 @@ const overlays = computed<OverlayItem[]>(() => [
   { id: 'theme', label: messages.thematicsLabel, region: 'top', alignment: 'start', minWidth: desktop.value ? '26.5rem' : '23.5rem' },
   ...(errors.value.length || tileError.value || visibleWarnings.value.length
     ? [{ id: 'notices', label: warningsLabel, region: 'top', alignment: 'end', maxWidth: '28rem' } as OverlayItem] : []),
-  { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center' },
+  // Expanded, the method chips may use a phone's full width, so each name fits on one line.
+  { id: 'method', label: messages.methodLabel, region: 'bottom', alignment: 'center', ...(methodExpanded.value ? { minWidth: 'min(100%, 22rem)' } : {}) },
   { id: 'time', label: messages.timelineLabel, region: 'bottom', alignment: 'center', grow: timeExpanded.value, maxWidth: '48rem' },
   ...(isNationalBalance.value ? [{ id: 'region', label: messages.region.label, region: 'bottom', alignment: 'center' } as OverlayItem] : []),
   ...(showPrebas.value ? [
@@ -383,6 +384,9 @@ onBeforeUnmount(() => {
 /* The expanded Method and Time captions sit close to their content (Method choices keep their 2.5rem touch rows). */
 :is(.method-disclosure, .time-disclosure).is-expanded:not(.is-floating) :deep(.selector-toggle) { min-height: 2rem; }
 :is(.method-disclosure, .time-disclosure).is-expanded:not(.is-floating) :deep(.selector-content) { margin-top: 0; }
+/* Method is the page's main control: a larger caption, and when collapsed the chosen method shows as a filled accent chip. */
+.method-disclosure :deep(.selector-caption) { font-size: 0.9375rem; font-weight: 700; letter-spacing: 0.01em; }
+.method-disclosure:not(.is-expanded) :deep(.selector-value) { justify-self: start; margin-top: 0.2rem; padding: 0.2rem 0.75rem; border-radius: 999px; background: var(--control-active); color: #0c2414; text-shadow: none; }
 .region-disclosure select, .scenario-disclosure select { box-sizing: border-box; width: 100%; min-height: 2.5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .data-notices { box-sizing: border-box; max-width: 100%; max-height: 15rem; overflow: auto; padding: 0.75rem; font-size: 0.8125rem; }
