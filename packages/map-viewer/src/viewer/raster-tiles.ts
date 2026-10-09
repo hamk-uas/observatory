@@ -12,6 +12,14 @@ import type { NetCDFFrame } from './netcdf-source';
 
 export const rasterColors = { below: [0, 0, 200], centre: [220, 220, 220], above: [200, 0, 0], clipBelow: [0, 224, 224], clipAbove: [255, 214, 0] } as const;
 
+/**
+ * Spinal Tap in reverse: the interactive map is turned down from 11 to 10. CatalogMap draws a black overlay with this alpha
+ * (23/255, about 1/11) over the map, leaving 232/255 (about 10/11) of every raster colour. Legends apply the same factor
+ * (`dimmedColor`) to their gradient and caps, so they match the raster on the map exactly.
+ */
+export const mapDimming = 0x17 / 255;
+export function dimmedColor(rgb: readonly number[]): number[] { return rgb.map(channel => Math.round(channel * (1 - mapDimming))); }
+
 function lab(rgb: readonly number[]) {
   const linear = rgb.map(value => value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
   const red = linear[0]!; const green = linear[1]!; const blue = linear[2]!;

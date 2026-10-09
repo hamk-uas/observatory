@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import RasterLegend from '../src/components/RasterLegend.vue';
-import type { RasterDisplay } from '../src/viewer/raster-tiles';
+import { dimmedColor, mapDimming, rasterColor, rasterColors, sequentialRasterColor, type RasterDisplay } from '../src/viewer/raster-tiles';
 
 vi.mock('@observatory/blur-halo/vue', () => ({ BlurHalo: { template: '<i />' } }));
 const raster = { id: 'a', maximum: 15, frame: { asset: { metadata: {} }, variable: { name: 'flux', attrs: { units: 'mol m-2 year-1' } } } } as unknown as RasterDisplay;
@@ -45,7 +45,7 @@ it('edits sequential minimum and maximum independently and rejects reversed or e
   const minimum = wrapper.get('input[aria-label="Minimum value"]');
   const maximum = wrapper.get('input[aria-label="Maximum value"]');
   expect(wrapper.findAll('.legend-scale span')[2]?.text()).toBe('4');
-  expect(wrapper.get('.legend-bar').attributes('style')).toContain('rgb(68, 1, 84)');
+  expect(wrapper.get('.legend-bar').attributes('style')).toContain('rgb(62, 1, 76)');
   await minimum.setValue('-5');
   await maximum.setValue('20');
   expect(wrapper.emitted('minimum')).toEqual([[-5]]);
@@ -59,4 +59,21 @@ it('edits sequential minimum and maximum independently and rejects reversed or e
   await wrapper.setProps({ raster: { ...raster, minimum: -10, maximum: -2 } });
   await maximum.setValue('-1');
   expect(wrapper.emitted('scale')?.at(-1)).toEqual([-1]);
+});
+
+// The map is seen through a black overlay that turns it from 11 down to 10 (Spinal Tap in reverse); the legend matches it.
+it('dims the gradient and the above/below-scale caps exactly like the map overlay', async () => {
+  expect(mapDimming).toBe(23 / 255);
+  expect(Math.abs((1 - mapDimming) - 10 / 11)).toBeLessThan(0.001);
+  expect(dimmedColor(rasterColors.clipAbove)).toEqual([232, 195, 0]);
+  const rgb = (color: readonly number[]) => `rgb(${dimmedColor(color).join(', ')})`;
+  const wrapper = mount(RasterLegend, { props: { raster, locale: 'en' } });
+  expect((wrapper.get('.legend-cap.above').element as HTMLElement).style.background).toBe(rgb(rasterColors.clipAbove));
+  expect((wrapper.get('.legend-cap.below').element as HTMLElement).style.background).toBe(rgb(rasterColors.clipBelow));
+  const bar = wrapper.get('.legend-bar').attributes('style')!;
+  for (const value of [-1, 0, 1]) expect(bar).toContain(rgb(rasterColor(value)));
+  expect(bar).not.toContain(`rgb(${rasterColor(1).join(', ')})`);
+  await wrapper.setProps({ raster: { ...raster, minimum: 0, maximum: 10 } });
+  expect((wrapper.get('.legend-cap.above').element as HTMLElement).style.background).toBe(rgb(sequentialRasterColor(1)));
+  expect((wrapper.get('.legend-cap.below').element as HTMLElement).style.background).toBe(rgb(sequentialRasterColor(0)));
 });

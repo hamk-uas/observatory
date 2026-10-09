@@ -21,7 +21,7 @@ import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
 import './map-controls.css';
-import { createRasterTileQueue, createRasterTileSource, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
+import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
@@ -58,6 +58,7 @@ let sizeStale = true;
 let fitPending = true;
 let fitTimer: ReturnType<typeof setTimeout> | undefined;
 let attribution: Attribution | undefined;
+const mapDimmingColor = `rgb(0 0 0 / ${mapDimming})`;
 const basemapLayer = new TileLayer<ReturnType<typeof createBlueMarbleSource>>({ preload: 0 });
 let attributionHalo: ReturnType<typeof mountAttribution> | undefined;
 const rasterCache = new globalThis.Map<string, TileLayer<ReturnType<typeof createRasterTileSource>>>();
@@ -541,7 +542,9 @@ onBeforeUnmount(() => {
 .catalog-map { position: relative; width: 100%; max-width: 24rem; height: 16rem; min-width: 0; overflow: hidden; border-radius: var(--radius-sm, 4px); background: #020615; }
 .interactive-map { max-width: none; height: 100%; border-radius: 0; }
 /* Dims the basemap and data layers slightly (not the controls, which live outside the map), so controls stand out. */
-.interactive-map::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #00000017; }
+/* Spinal Tap in reverse: a black overlay turns the map from 11 down to 10 (alpha mapDimming = 23/255, about 1/11, leaving
+   about 10/11 of every colour). Raster legends darken their colours by the same factor so they match the map. */
+.interactive-map::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: v-bind(mapDimmingColor); }
 .raster-tooltip { gap: 0.55rem; max-width: min(17rem, calc(100vw - 16px)); }
 .raster-tooltip-entry { display: grid; gap: 0.2rem; }
 .raster-tooltip-entry + .raster-tooltip-entry { padding-top: 0.55rem; border-top: 1px solid rgb(255 255 255 / 18%); }
