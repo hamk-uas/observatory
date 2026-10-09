@@ -31,7 +31,7 @@ const inputs = [
 ];
 const setup = () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 };
 it('allows region changes only in edit mode while retaining layer identity, name, flags and dependencies', async () => {
   registerBuiltinGeometry('info_regions', { load: () => ({}), selector: { label: 'Region',

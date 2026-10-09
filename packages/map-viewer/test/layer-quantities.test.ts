@@ -25,7 +25,7 @@ it('retains variable identities through masks, products and spatial reductions',
 
 it('hides Add layer when collapsed and separates computed titles from quantity names', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(ViewerLayers, { props: { layers, sources: [], rasters: ['a', 'b', 'm', 'n', 'p'],
     label: 'Layers', removeLabel: 'Remove', addLabels: defaultViewerLabels.addLayer } });
   try {

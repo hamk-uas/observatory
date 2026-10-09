@@ -208,7 +208,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     thematicsLabel: 'Thematic views',
     dataViewerPlaceholder:
       'The interactive data viewer for this thematic view is under construction.',
-    viewerExamples: { label: 'View sample data:', inar: 'INAR CO2 flux', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Tree carbon stock', jsbachAland: 'JSBACH-HIMMELI CO2 Åland' },
+    viewerExamples: { label: 'Sample data views:', inar: 'INAR CO2 flux', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Tree carbon stock', jsbachAland: 'JSBACH-HIMMELI CO2 Åland' },
     intro: {
       body: 'HIKET (Holistic infrastructure for knowledge on land-use sector carbon sinks and emissions tracking) is a joint project of the University of Helsinki, the Finnish Meteorological Institute and the Natural Resources Institute Finland (Luke). It brings together measurements, models and open data to improve understanding of carbon flows and stocks in the land-use sector, reduce the uncertainties in carbon balance estimates, and build a more robust knowledge base for climate policy and decision-making.',
     },
@@ -338,7 +338,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     thematicsLabel: 'Teemanäkymät',
     dataViewerPlaceholder:
       'Tämän teeman interaktiivinen katselin on rakenteilla.',
-    viewerExamples: { label: 'Katso esimerkkiaineistoja:', inar: 'INAR CO2-vuo', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Puuston hiilivarasto', jsbachAland: 'JSBACH-HIMMELI CO2 Ahvenanmaa' },
+    viewerExamples: { label: 'Esimerkkinäkymiä:', inar: 'INAR CO2-vuo', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Puuston hiilivarasto', jsbachAland: 'JSBACH-HIMMELI CO2 Ahvenanmaa' },
     intro: {
       body: 'HIKET on Helsingin yliopiston, Ilmatieteen laitoksen ja Luonnonvarakeskuksen (Luke) yhteinen hiilinielujen havainnointijärjestelmän kehittämishanke. Se kokoaa yhteen mittaukset, mallit ja avoimen datan vähentääkseen maankäyttösektorin kasvihuonekaasutaseiden epävarmuutta ja vahvistaakseen tietopohjaa ilmastopolitiikan ja päätöksenteon tueksi.',
     },
@@ -468,7 +468,7 @@ const uiMessages: Record<Locale, UiMessages> = {
     thematicsLabel: 'Tematiska vyer',
     dataViewerPlaceholder:
       'Den interaktiva datavisaren för denna tematiska vy är under uppbyggnad.',
-    viewerExamples: { label: 'Visa exempeldata:', inar: 'INAR CO2-flöde', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Trädbeståndets kolförråd', jsbachAland: 'JSBACH-HIMMELI CO2 Åland' },
+    viewerExamples: { label: 'Exempelvyer:', inar: 'INAR CO2-flöde', tropomi: 'TROPOMI L3 NO2', treeCarbon: 'Trädbeståndets kolförråd', jsbachAland: 'JSBACH-HIMMELI CO2 Åland' },
     intro: {
       body: 'HIKET är ett gemensamt projekt mellan Helsingfors universitet, Meteorologiska institutet och Naturresursinstitutet (Luke) för att utveckla ett observationssystem för kolsänkor. Det förenar mätningar, modeller och öppna data för att minska osäkerheten i markanvändningssektorns växthusgasbalanser och stärka kunskapsbasen för klimatpolitik och beslutsfattande.',
     },

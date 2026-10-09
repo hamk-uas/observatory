@@ -75,7 +75,32 @@ const theme = window.matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(theme.matches);
 const onTheme = () => { dark.value = theme.matches; };
 theme.addEventListener('change', onTheme);
-onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); emit('highlight', []); });
+/*
+ * The expanded list is max-content wide (capped at the item's 24rem) and scrolls when it must. A scrollbar that appears
+ * while the list settles (e.g. as labels load) narrows rows at the cap, so a long title wraps and keeps the content taller
+ * than the list: the browser then keeps the scrollbar although the rows fit without it. Whenever the list or its rows
+ * resize while it shows a scrollbar, it is laid out once without one; if the rows fit, it stays without.
+ */
+const list = ref<HTMLOListElement>();
+let settleFrame = 0;
+function settleScrollbar() {
+  const element = list.value;
+  if (!element || element.offsetWidth - element.clientWidth <= 0) return;
+  element.style.overflowY = 'hidden';
+  void element.scrollHeight;
+  element.style.overflowY = '';
+}
+const listResize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(entries => {
+  for (const entry of entries) if (!entry.target.isConnected) listResize?.unobserve(entry.target);
+  cancelAnimationFrame(settleFrame);
+  settleFrame = requestAnimationFrame(settleScrollbar);
+});
+watch(list, (element, previous) => {
+  if (previous) listResize?.unobserve(previous);
+  if (element) listResize?.observe(element);
+});
+function observeRow(element: unknown) { if (element instanceof Element) listResize?.observe(element); }
+onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); emit('highlight', []); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
 const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
@@ -130,8 +155,8 @@ function remove(row: LayerRow) {
     <template v-if="editable && addLabels && expanded" #actions>
       <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding" :title="addLabels.open" @click="inspecting = undefined; expanded = true; adding ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
     </template>
-    <ol v-if="rows.length">
-      <li v-for="row in rows" :key="row.id" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
+    <ol v-if="rows.length" ref="list">
+      <li v-for="row in rows" :key="row.id" :ref="observeRow" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
         :class="{ 'is-highlighted': hovered === row.id, 'is-dragging': moving === row.id, 'is-target': moving && target === row.id && moving !== row.id, 'is-target-after': target === row.id && targetAfter }"
         @pointerenter="hovered = row.id" @pointerleave="hovered = undefined"
         @pointerdown.stop="start(row, $event)" @pointermove.stop="track" @pointerup.stop="finish()" @pointercancel.stop="hovered = undefined; finish(true)" @keydown.stop="key(row, $event)"

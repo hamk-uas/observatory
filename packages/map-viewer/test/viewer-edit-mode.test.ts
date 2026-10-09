@@ -20,7 +20,7 @@ function media(desktop: boolean) {
 }
 beforeEach(() => {
   media(true);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   registerBuiltinGeometry('edit_mode_test', { load: () => ({ type: 'Polygon', coordinates: [
     [[24, 60], [25, 60], [25, 61], [24, 60]],
   ] }) });

@@ -17,7 +17,7 @@ const layer = (id: string, featureId: string, standardName?: string, unit = 'mol
 });
 
 it.each([undefined, 'Item-specific description'])('retains inherited chart context with item description %s without changing variable metadata', async description => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const collection = new DataCollection(new STACCollection({
     id: 'collection', sourceHref: 'https://example.org/collection.json', description: 'Collection method and [citation](./citation).',
   }));
@@ -52,7 +52,7 @@ it.each([undefined, 'Item-specific description'])('retains inherited chart conte
 });
 
 it('retains a shared tabular footprint while any visible variable still requests it', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const feature = new DataFeature(new STACFeature({ id: 'station', sourceHref: 'https://example.org/footprint.json',
     geometry: { type: 'Point', coordinates: [25, 60] }, properties: {},
     assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } } }));
@@ -95,7 +95,7 @@ it('groups explicit CF definitions across features in layer order, retaining dif
 });
 
 it('highlights every member of a grouped row and clears on leave, cancellation, removal, collapse and unmount', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(ViewerLayers, { props: {
     layers: [layer('b', 'a'), layer('c', 'a'), { id: 'g', geometry: 'builtin(finland)' }, layer('r', 'a')],
     rasters: ['r'], sources: [], label: 'Layers', removeLabel: 'Remove layer',
@@ -136,7 +136,7 @@ it('does not group by variable name or infer missing CF definitions', () => {
 });
 
 it('marks global sources after the title in the row color without replacing the layer type icon', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(ViewerLayers, { props: {
     layers: [layer('global', 'a'), layer('regional', 'b')], rasters: ['global', 'regional'],
     sources: [{ id: 'a', title: 'Global', global: true }, { id: 'b', title: 'Regional' }],
@@ -167,7 +167,7 @@ it('reorders without mutating or losing layer identities', () => {
 });
 
 it('expands like other map controls, retaining row reordering, removal and Escape dismissal', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const layers = [layer('b', 'a'), layer('d', 'c')];
   const wrapper = mount(ViewerLayers, { attachTo: document.body, props: { layers, sources: [{ id: 'a', title: 'First' }, { id: 'c', title: 'Second' }], label: 'Layers', removeLabel: 'Remove layer' } });
   try {
@@ -192,7 +192,7 @@ it('expands like other map controls, retaining row reordering, removal and Escap
 });
 
 it('toggles layer visibility without removing, reordering or dragging the row', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const layers = [layer('b', 'a'), layer('d', 'c')];
   const wrapper = mount(ViewerLayers, { props: { layers, sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
   try {
@@ -215,7 +215,7 @@ it.each([
   { from: 'b', to: 'e', after: true, expected: ['d', 'e', 'b'] },
   { from: 'e', to: 'b', after: false, expected: ['e', 'b', 'd'] },
 ])('shows the insertion marker on the correct side when dragging $from to $to', async ({ from, to, after, expected }) => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const layers = [layer('b', 'a'), layer('d', 'c'), layer('e', 'f')];
   const wrapper = mount(ViewerLayers, { props: { layers, sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
   const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
@@ -244,7 +244,7 @@ it.each([
 });
 
 it('groups tabular layers of a feature into one row and keeps raster layers separate', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const layers = [layer('a1', 'a'), layer('r1', 'a'), layer('b1', 'c'), layer('a2', 'a'), layer('r2', 'a')];
   expect(groupLayerRows(layers, new Set(['r1', 'r2'])).map(row => [row.id, row.raster, row.layers.map(layer => layer.id)])).toEqual([['a1', false, ['a1', 'a2']], ['r1', true, ['r1']], ['b1', false, ['b1']], ['r2', true, ['r2']]]);
   expect(reorderLayerRows(groupLayerRows(layers, new Set(['r1', 'r2'])), 'a1', 'b1').map(layer => layer.id)).toEqual(['r1', 'b1', 'a1', 'a2', 'r2']);
@@ -272,7 +272,7 @@ it('groups tabular layers of a feature into one row and keeps raster layers sepa
 });
 
 it('summarizes sampling blockers without expanding Layers or repeating diagnostic details', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const feature = new DataFeature(new STACFeature({ id: 'annual', sourceHref: 'https://example.org/annual.json', properties: { start_datetime: '2019-01-01T00:00:00Z', end_datetime: '2025-12-31T23:59:59Z' }, assets: { annual: { href: 'annual.csv', type: 'text/csv', roles: ['data'] } } }));
   const source = createFeatureSource();
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
@@ -329,7 +329,7 @@ it.each([
   { warnings: ['Sampling period is taken from the first timestamp interval; every loaded row is checked against it.', 'CSV timestamps have no timezone; UTC is assumed.'], message: 'Emergency metadata fix applied' },
   { warnings: ['Some selected catalog variables are absent from the CSV.'], message: 'Data warnings were reported' },
 ])('summarizes source warnings as "$message" with one titled details link', async ({ warnings, message }) => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const feature = new DataFeature(new STACFeature({ id: 'station', sourceHref: 'https://example.org/station.json', properties: { title: 'Station flux', start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T23:59:59Z' }, assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } } }));
   const source = createFeatureSource();
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
@@ -353,7 +353,7 @@ it.each([
 
 it.each([true, false])('docks Layers in the outer-right control region with desktop=%s', async desktop => {
   vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   // A nonempty view keeps the viewport-dependent default; empty views always expand Layers.
   const wrapper = mount(MapDataViewer, { props: { features: [], layers: [{ id: 'g', geometry: 'builtin(dock_test)' }] }, global: { stubs: { CatalogMap: true } } });
   try {
@@ -378,7 +378,7 @@ it('keeps colors distinct where hashed colors would collide', () => {
 });
 
 it('shows no kind icon for layers whose kind is still unknown', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(ViewerLayers, { props: { layers: [layer('r1', 'a')], pending: ['r1'], sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
   try {
     expect(wrapper.find('svg.layer-icon').exists()).toBe(false);
@@ -398,4 +398,35 @@ it('names the data assets it cannot open instead of claiming the Item has none',
   await expect(createFeatureSource().inspectFeatureCSV(feature)).rejects.toThrow(message);
   const empty = new DataFeature(new STACFeature({ id: 'empty', sourceHref: 'https://example.org/empty.json', properties: {}, assets: {} }));
   expect(unsupportedDataMessage(empty)).toBe('This Item has no data assets. The Data viewer reads CSV tables and GeoTIFF, NetCDF and Zarr rasters.');
+});
+
+it('re-lays out a list that shows a scrollbar so a stale one is dropped once the rows fit without it', async () => {
+  // Every observer (child controls create their own) is tracked; notify() reports to those watching the list.
+  const observers: { callback: (entries: { target: Element }[]) => void; targets: Set<Element> }[] = [];
+  vi.stubGlobal('ResizeObserver', class {
+    readonly entry: { callback: (entries: { target: Element }[]) => void; targets: Set<Element> };
+    constructor(callback: (entries: { target: Element }[]) => void) { this.entry = { callback, targets: new Set() }; observers.push(this.entry); }
+    observe(element: Element) { this.entry.targets.add(element); } unobserve(element: Element) { this.entry.targets.delete(element); } disconnect() { this.entry.targets.clear(); } });
+  const listObserver = () => observers.find(observer => [...observer.targets].some(target => target.tagName === 'OL'))!;
+  const observed = { has: (element: Element) => listObserver().targets.has(element), rows: () => [...listObserver().targets].filter(element => element.tagName === 'LI') };
+  const notify = () => { const observer = listObserver(); observer.callback([...observer.targets].map(target => ({ target }))); };
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
+  const wrapper = mount(ViewerLayers, { attachTo: document.body, props: { layers: [layer('b', 'a'), layer('c', 'a')], sources: [], label: 'Layers', removeLabel: 'Remove layer' } });
+  try {
+    await wrapper.get('.selector-toggle').trigger('click');
+    const list = wrapper.get('ol').element as HTMLOListElement;
+    expect(observed.has(list)).toBe(true);
+    expect(observed.rows()).toHaveLength(1);
+    const overflowAtMeasure: string[] = [];
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, get: () => { overflowAtMeasure.push(list.style.overflowY); return 170; } });
+    Object.defineProperty(list, 'clientWidth', { configurable: true, value: 369 });
+    Object.defineProperty(list, 'offsetWidth', { configurable: true, value: 384 });
+    notify();
+    // Measured once without a scrollbar, then back to the stylesheet's overflow.
+    expect(overflowAtMeasure).toEqual(['hidden']);
+    expect(list.style.overflowY).toBe('');
+    Object.defineProperty(list, 'clientWidth', { configurable: true, value: 384 });
+    notify();
+    expect(overflowAtMeasure).toHaveLength(1);
+  } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
 });

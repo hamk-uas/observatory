@@ -6,7 +6,7 @@ import RangeBoundaryFeedback from '../src/components/RangeBoundaryFeedback.vue';
 import YearTimeline from '../src/components/YearTimeline.vue';
 import * as timeRange from '../src/time-range';
 
-beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
+beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }));
 afterEach(() => vi.unstubAllGlobals());
 
 it.each([false, true])('flashes at the data boundaries when native handles are dragged past their limits (extended map axis: %s)', async extended => {
@@ -66,7 +66,7 @@ it.each([false, true])('flashes at the data boundaries when native handles are d
 });
 
 it('uses available raster years, selects midyear coordinates and steps across coverage gaps', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(YearTimeline, { props: { years: [2015, 2017, 2026], modelValue: '2017-07-02T12:00:00.000Z', showLegend: false } });
   try {
     expect(wrapper.findAll('.year-label').map(label => label.text())).toEqual(['2015', '2017', '2026']);

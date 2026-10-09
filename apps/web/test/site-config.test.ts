@@ -83,7 +83,7 @@ describe('deployment configuration', () => {
         expect(link.classes()).toContain('utility-button');
         expect(link.get('.lucide-map').attributes()).toMatchObject({ width: '16', height: '16', 'aria-hidden': 'true' });
       }
-      expect(wrapper.get('.viewer-examples p').text()).toBe('View sample data:');
+      expect(wrapper.get('.viewer-examples p').text()).toBe('Sample data views:');
       expect(wrapper.find('.viewer-examples h2').exists()).toBe(false);
       expect(wrapper.get('.grid-wrap').element.lastElementChild).toBe(wrapper.get('.viewer-examples').element);
       expect(links.map(link => link.text())).toEqual(['INAR CO2 flux', 'TROPOMI L3 NO2', 'Tree carbon stock', 'JSBACH-HIMMELI CO2 Åland']);

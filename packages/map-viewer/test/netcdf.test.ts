@@ -183,7 +183,7 @@ describe('NetCDF metadata compatibility', () => {
   });
   it('renders annual frames and their legend from nominal year dots despite offset native bounds', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const native = (year: number): NetCDFInfo => ({ coords: info.coords.map(coord => coord.name === 'time'
       ? { ...coord, values: new Float64Array([182.5 * 86400 + 600]), attrs: { units: `seconds since ${year}-01-01` },
         cellBounds: { start: new Float64Array([Date.UTC(year, 0, 1, 0, 40)]), end: new Float64Array([Date.UTC(year, 11, 31, 23, 40)]) } } : coord),
@@ -237,7 +237,7 @@ describe('NetCDF metadata compatibility', () => {
   });
   it.each(['origin', 'instantaneous'] as const)('retains annual timestamps with explicit %s metadata instead of snapping to New Year midnight', async declaration => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const instant = Date.UTC(2020, 0, 1, 0, 40);
     const native: NetCDFInfo = { coords: info.coords.map(coord => coord.name === 'time'
       ? { ...coord, values: new Float64Array([2400]), attrs: { units: 'seconds since 2020-01-01', calendar: 'proleptic_gregorian' } } : coord),
@@ -324,7 +324,7 @@ describe('NetCDF metadata compatibility', () => {
   });
   it('shows Time for a lone dated raster without a time axis and keeps its date dot once its frame loads', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     // Like a single-band GeoTIFF: a dated asset (2017) whose raster has no time axis.
     const staticInfo = { ...info, coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, dims: ['lat', 'lon'], shape: [2, 2], chunks: [2, 2] }] };
     const stock = new DataFeature(new STACFeature({ id: 'stock', sourceHref: 'https://example.org/stock.json', properties: {}, assets: {
@@ -362,7 +362,7 @@ describe('NetCDF metadata compatibility', () => {
   });
   it('uses the combined raster-only timeline and steps across gaps between subannual assets', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const laterInfo: NetCDFInfo = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, attrs: { ...coord.attrs, units: 'hours since 2022-01-01' } } : coord) };
     const feature = new DataFeature(new STACFeature({ id: 'gaps', sourceHref: 'https://example.org/gaps.json', properties: {}, assets: {
       '2020-hourly': { href: '2020.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z', ...cubeMetadata(info) },
@@ -400,7 +400,7 @@ describe('NetCDF metadata compatibility', () => {
   });
   it('moves the map-time selector at once while frames load, and accumulates quick steps', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const laterInfo: NetCDFInfo = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, attrs: { ...coord.attrs, units: 'hours since 2022-01-01' } } : coord) };
     const feature = new DataFeature(new STACFeature({ id: 'slow', sourceHref: 'https://example.org/slow.json', properties: {}, assets: {
       '2020-hourly': { href: '2020.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-01-01T01:59:59Z', ...cubeMetadata(info) },

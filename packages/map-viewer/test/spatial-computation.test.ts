@@ -931,7 +931,7 @@ it.each([false, true])('renders a hidden reduction with converted units and foot
 
 it('shares mask legends and live limits with their source across visibility, nesting and unit edits', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const data = fixture();
   Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 5] });
   runtime(data).dispose();

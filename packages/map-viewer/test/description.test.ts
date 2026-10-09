@@ -5,7 +5,7 @@ import DescriptionText from '../src/components/DescriptionText.vue';
 afterEach(() => vi.unstubAllGlobals());
 
 it('renders CommonMark descriptions with safe source-relative links and responsive media', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(DescriptionText, { props: {
     text: '## Flux\n\n**Measured** with *uncertainty* and `CO2`. [Guide](./guide.md).\n\n- Daily\n- Annual\n\n> Original units\n\n```json\n{"flux": 1}\n```\n\n![Fields](./fields.jpg)\n\n<script>alert(1)</script>\n\n[Unsafe](javascript:alert%281%29) ![Unsafe](data:text/html,unsafe)',
     baseHref: 'https://example.org/station/item.json',

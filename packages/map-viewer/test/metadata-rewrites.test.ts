@@ -31,7 +31,7 @@ it.each(cases)('names $label in source details (compatibility=$compatibility)', 
 
 it.each(cases.filter(value => !value.compatibility))('names $label in the map warning after native rewrite propagation', async ({ targets, label, plural }) => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   const info: NetCDFInfo = {
     coords: [

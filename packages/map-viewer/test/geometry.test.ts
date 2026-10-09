@@ -8,7 +8,7 @@ import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '<div />' } }));
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => vi.unstubAllGlobals());
 

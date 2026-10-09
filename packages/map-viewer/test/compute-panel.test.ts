@@ -65,7 +65,7 @@ it('offers conversion presets and editable text fields, permits reduced series a
 
 it('omits URL aliases from computation selector labels while retaining their values', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(ViewerLayers, { props: { layers: [
     { id: 'a', featureId: 'f', variable: 'Flux' },
     { id: 'bb', featureId: 'f', variable: 'Area' },
@@ -110,7 +110,7 @@ it('offers typed inputs and emits each operation including self multiplication',
 
 it('prevents removing inputs until dependent compute layers are removed', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const wrapper = mount(ViewerLayers, { props: { layers: [
     { id: 'a', featureId: 'f', variable: 'raster' }, { id: 's', compute: { kind: 'sum', input: 'a' }, name: 'Total' },
   ], rasters: ['a'], sources: [], label: 'Layers', removeLabel: 'Remove', addLabels: defaultViewerLabels.addLayer } });

@@ -106,7 +106,7 @@ it.each([false, true])('uses opt-in signed column colors for bars, probe dots an
 
 it('combines variable, inherited collection and thematic descriptions in one safe disclosure', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const { client } = fakeClient();
   const collection = { text: '**Collection method** and [citation](./citation).', baseHref: 'https://example.org/collection.json' };
   const series = [{ ...layer('a'), descriptions: [collection, { text: 'National totals only.' }] },
@@ -290,7 +290,7 @@ it('shows working dots until aggregation finishes, including returning to native
 });
 
 beforeEach(() => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
   vi.stubGlobal('cancelAnimationFrame', (handle: number) => clearTimeout(handle));
 });
