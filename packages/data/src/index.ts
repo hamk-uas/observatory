@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './utils.js';
 export * from './stac.js';
 export * from './data.js';
 export * from './raster-mosaic.js';

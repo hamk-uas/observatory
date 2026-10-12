@@ -1,0 +1,255 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
+import FeatureViewerView from '../src/views/FeatureViewerView.vue';
+import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
+
+vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: { template: '<div />' } }));
+
+const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
+vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls', 'catalogLink'],
+  inject: { navigateCatalog: { from: catalogNavigationKey as symbol, default: undefined } }, methods: { startEditing }, template: '<div />' } }));
+const startEditing = vi.hoisted(() => vi.fn());
+const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
+beforeEach(() => {
+  sessionStorage.clear();
+  tab.location.href = 'about:blank';
+  tab.focus.mockClear();
+  vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+});
+afterEach(() => { resolveFeature.mockClear(); startEditing.mockClear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('adds from an independent browser without navigating or remounting either page', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href: 'second.json' }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'second', links: [], geometry: null, assets: { data: { href: './data.csv', type: 'text/csv', roles: ['data'] } }, properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'flux' }, { name: 'temperature' }] } };
+  vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('second.json') ? item : root))));
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE&c=second&d=c.temperature');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const browserRouter = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }, { path: '/viewer/', component: FeatureViewerView }] });
+  await browserRouter.push('/catalog/');
+  const browser = mount(CatalogBrowserView, { global: { plugins: [browserRouter] } });
+  let viewerMounted = true;
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' }).vm;
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('editControls')).toBe('');
+    await vi.waitFor(() => expect(browser.findAll('.link-button')).toHaveLength(1));
+    await browser.get('.link-button').trigger('click');
+    await flushPromises();
+    expect(browser.get('#tab-variables').attributes('aria-selected')).toBe('true');
+    await vi.waitFor(() => expect(browser.findAll('.variable-option')).toHaveLength(2));
+    await browser.findAll('.variable-option').find(option => option.text().includes('flux'))!.get('input').setValue(true);
+    await browser.findAll('.variable-option').find(option => option.text().includes('temperature'))!.get('input').setValue(false);
+    await flushPromises();
+    await vi.waitFor(() => expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined());
+    expect(browser.get('.add-to-view').text()).toBe('Add to view');
+    expect(browser.get('.open-viewer').text()).toBe('Reopen viewer');
+    expect(browser.find('.open-viewer .new-tab-icon').exists()).toBe(true);
+    expect(startEditing).not.toHaveBeenCalled();
+    await browser.get('.add-to-view').trigger('click');
+    await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('Added to view'));
+    // Layers added from the catalog switch the viewer to edit mode.
+    expect(startEditing).toHaveBeenCalledTimes(1);
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).vm).toBe(viewer);
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('features')).toHaveLength(2);
+    expect(router.currentRoute.value.query.c).toBe('second');
+    expect(router.currentRoute.value.query.d).toBe('c.temperature');
+    expect(router.currentRoute.value.query.e).toBe('c.flux');
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers').map((layer: { variable: string }) => layer.variable)).toEqual(['flux', 'NEE', 'temperature']);
+    expect(router.currentRoute.value.path).toBe('/viewer/');
+    expect(browserRouter.currentRoute.value.fullPath).toBe('/catalog/?node=second');
+    expect(browser.get('#tab-variables').attributes('aria-selected')).toBe('true');
+    expect(browser.get('.add-to-view').attributes('disabled')).toBeDefined();
+    expect(window.open).not.toHaveBeenCalled();
+    const previousQuery = { ...router.currentRoute.value.query };
+    // The named lookup finds the open viewer tab.
+    tab.location.href = 'https://example.org/en/viewer/';
+    await browser.get('.open-viewer').trigger('click');
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-viewer$/));
+    expect(tab.focus).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.query).toEqual(previousQuery);
+    expect(browser.find('.workspace-switch').exists()).toBe(false);
+    expect(wrapper.find('.workspace-switch').exists()).toBe(false);
+    expect(wrapper.find('.viewer-toolbar').exists()).toBe(false);
+    expect(browserRouter.currentRoute.value.path).toBe('/catalog/');
+    wrapper.unmount();
+    viewerMounted = false;
+    await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('View data'));
+    expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined();
+    expect(browser.find('.open-viewer').exists()).toBe(false);
+    expect(browser.find('.add-to-view .new-tab-icon').exists()).toBe(true);
+  } finally { browser.unmount(); if (viewerMounted) wrapper.unmount(); }
+});
+
+it('opens an empty viewer and switches to the connected catalog tab from its catalog link', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    expect(viewer.props('layers')).toEqual([]);
+    expect(viewer.attributes('catalog-href')).toMatch(/^\/catalog\/\?workspace=/);
+    const click = new MouseEvent('click', { button: 0, cancelable: true });
+    viewer.vm.$emit('open-catalog', click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-catalog$/));
+    expect(tab.focus).toHaveBeenCalledTimes(1);
+    const modified = new MouseEvent('click', { button: 0, ctrlKey: true, cancelable: true });
+    viewer.vm.$emit('open-catalog', modified);
+    expect(modified.defaultPrevented).toBe(false);
+    viewer.vm.$emit('update:layers', [{ id: 'layer-1', geometry: 'builtin(finland_administrative)', name: 'Region' }]);
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ a: 'builtin(finland_administrative).Region' });
+  } finally { wrapper.unmount(); }
+});
+
+it('keeps aliases stable through ordering, additions, reload-style navigation and catalog back links', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE&c=a.CO2');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    expect(viewer.props('projection')).toBe('EPSG:3067');
+    expect(viewer.props('features')[0].href).toBe('https://example.org/station.json');
+    // Sources carry their catalog path; the viewer builds STAC Browser links (also for Collections and members) from paths.
+    expect(viewer.props('features')[0].catalogPath).toEqual(['observations', 'station']);
+    const workspaceId = sessionStorage.getItem('observatory-workspace');
+    expect(viewer.props('catalogLink')(['observations', 'station'])).toBe(`/catalog/?node=observations.station&workspace=${workspaceId}`);
+    expect(viewer.props('catalogLink')(['observations'])).toBe(`/catalog/?node=observations&workspace=${workspaceId}`);
+    expect(wrapper.find('.viewer-message[role="status"]').exists()).toBe(false);
+    const original = viewer.props('layers');
+    viewer.vm.$emit('update:layers', [...original].reverse());
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/viewer/?a=observations.station&c=a.CO2&b=a.NEE');
+    expect(resolveFeature).toHaveBeenCalledTimes(1);
+    viewer.vm.$emit('update:layers', [...viewer.props('layers'), { id: 'new-1', featureId: 'a', variable: 'GPP' }]);
+    await flushPromises();
+    expect(router.currentRoute.value.query.d).toBe('a.GPP');
+    await router.push('/viewer/?a=observations.station&b=a.NEE&c=a.CO2');
+    await flushPromises();
+    expect(viewer.props('layers').map((layer: { id: string }) => layer.id)).toEqual(['b', 'c']);
+    viewer.vm.$emit('back', 'a');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/viewer/');
+    expect(new URL(tab.location.href).searchParams.get('node')).toBe('observations.station');
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-catalog$/));
+  } finally { wrapper.unmount(); }
+});
+
+it('prunes unused one- and two-letter aliases on removal while retaining shared sources and URL settings', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  const extra = { workspace: 'cleanup-test', debug: 'true' };
+  await router.push({ path: '/viewer/', query: { ...extra, a: 'observations.first', b: 'a.NEE', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2', z: 'observations.unused' } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    for (const [removed, expected] of [
+      ['b', { a: 'observations.first', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2' }],
+      ['c', { aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2' }],
+      ['ab', { aa: 'observations.second', ac: 'aa.CO2' }],
+      ['ac', {}],
+    ] as const) {
+      viewer.vm.$emit('update:layers', viewer.props('layers').filter((layer: { id: string }) => layer.id !== removed));
+      await flushPromises();
+      expect(router.currentRoute.value.query).toEqual({ ...extra, ...expected });
+    }
+    // Removing every layer leaves an empty viewer ready for adding layers.
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers')).toEqual([]);
+  } finally { wrapper.unmount(); }
+});
+
+it('reports invalid alias cycles instead of loading a guessed path', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/?a=b.NEE&b=a.NEE');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('must reference a feature');
+    expect(resolveFeature).not.toHaveBeenCalled();
+  } finally { wrapper.unmount(); }
+});
+
+it('re-aliases new compute dependencies together and preserves them on URL restoration', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    viewer.vm.$emit('update:layers', [
+      ...viewer.props('layers'),
+      { id: 'new-geometry', geometry: 'builtin(finland_administrative)', keepListed: true, hideFootprint: true, hideLabel: true },
+      { id: 'new-mask', compute: { kind: 'mask', input: 'b', geometry: 'new-geometry' }, name: 'Finland' },
+      { id: 'new-sum', compute: { kind: 'sum', input: 'new-mask' }, name: 'Total' },
+      { id: 'new-conversion', compute: { kind: 'convert', input: 'new-sum', fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' }, name: 'Mass' },
+    ]);
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ a: 'observations.station', b: 'a.NEE', c: 'builtin(finland_administrative)', d: 'mask(b,c).Finland', e: 'sum(d).Total', listed: 'c' });
+    expect(router.currentRoute.value.query.noOutline).toBe('c');
+    expect(router.currentRoute.value.query.noLabels).toBe('c');
+    const url = router.currentRoute.value.fullPath;
+    await router.push('/viewer/');
+    await router.push(url);
+    await flushPromises();
+    expect(viewer.props('layers').at(-2)).toEqual({ id: 'e', compute: { kind: 'sum', input: 'd' }, name: 'Total' });
+    expect(viewer.props('layers').at(-1)).toEqual({ id: 'f', compute: { kind: 'convert', input: 'e', fromUnit: 'mol / year', toValue: '4.40095e-11', toUnit: 'Mt / year' }, name: 'Mass' });
+    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'd'
+      ? { id: 'd', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' } : layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query).toMatchObject({ d: 'multiply(b,b).Squared%20flux', e: 'sum(d).Total' });
+    const editedUrl = router.currentRoute.value.fullPath;
+    await router.push('/viewer/');
+    await router.push(editedUrl);
+    await flushPromises();
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'd')).toEqual({ id: 'd', compute: { kind: 'multiply', left: 'b', right: 'b' }, name: 'Squared flux' });
+    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string }) => layer.id === 'b' ? { ...layer, hidden: true, keepListed: true }
+      : layer.id === 'd' ? { ...layer, unit: 'kg / m2' } : layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query.hidden).toBe('b');
+    expect(router.currentRoute.value.query.listed).toBe('b,c');
+    expect(router.currentRoute.value.query.units).toBe('{"d":"kg / m2"}');
+    const stateUrl = router.currentRoute.value.fullPath;
+    await router.push('/viewer/');
+    await router.push(stateUrl);
+    await flushPromises();
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'b')).toMatchObject({ hidden: true, keepListed: true });
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'c')).toMatchObject({ hideFootprint: true, hideLabel: true });
+    expect(viewer.props('layers').find((layer: { id: string }) => layer.id === 'd')).toMatchObject({ unit: 'kg / m2' });
+    viewer.vm.$emit('update:layers', viewer.props('layers').map(({ hidden: _hidden, unit: _unit, keepListed: _listed, hideFootprint: _outline, hideLabel: _label, ...layer }: { hidden?: boolean; unit?: string; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean }) => layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query.hidden).toBeUndefined();
+    expect(router.currentRoute.value.query.units).toBeUndefined();
+    expect(router.currentRoute.value.query.listed).toBeUndefined();
+    expect(router.currentRoute.value.query.noOutline).toBeUndefined();
+    expect(router.currentRoute.value.query.noLabels).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});
+
+it('opens catalog links from layer and chart information in the paired catalog tab, not in a new unconnected tab', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/?a=observations.station&b=a.NEE');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const navigate = (wrapper.getComponent({ name: 'ViewerStub' }).vm as unknown as { navigateCatalog: (path: string[]) => void }).navigateCatalog;
+    expect(navigate).toBeTypeOf('function');
+    // No catalog tab yet: it opens under the workspace's catalog name at the node, so it pairs with this viewer.
+    navigate(['observations', 'smear']);
+    expect(window.open).toHaveBeenCalledWith('', expect.stringMatching(/-catalog$/));
+    expect(new URL(tab.location.href).searchParams.get('node')).toBe('observations.smear');
+    expect(new URL(tab.location.href).searchParams.get('workspace')).toBe(sessionStorage.getItem('observatory-workspace'));
+    expect(tab.focus).toHaveBeenCalledTimes(1);
+    // An open catalog tab is switched to (and navigated over the channel) instead of being replaced.
+    const shown = tab.location.href;
+    navigate(['observations', 'station']);
+    expect(tab.location.href).toBe(shown);
+    expect(tab.focus).toHaveBeenCalledTimes(2);
+  } finally { wrapper.unmount(); }
+});

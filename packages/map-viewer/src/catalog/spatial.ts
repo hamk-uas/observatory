@@ -9,14 +9,12 @@ import { containsExtent, createEmpty, extend, getCenter, type Extent } from 'ol/
 import { get as getProjection, getTransform } from 'ol/proj';
 import { register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
+import { isRecord as record } from '@observatory/data/utils';
 
 export const finlandExtent = [19, 59, 32, 70.2];
 proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
 register(proj4);
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function numbers(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(number => typeof number === 'number' && Number.isFinite(number));

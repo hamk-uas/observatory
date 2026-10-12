@@ -203,7 +203,7 @@ for (const file of readdirSync(mirror, { recursive: true }).filter(file => file.
   visit(JSON.parse(readFileSync(new URL(file.replaceAll('\\', '/'), mirror), 'utf8')), file.replaceAll('\\', '/'));
 }
 const source = { cfVersion: 95, cfSource, modifierSource, sha256: createHash('sha256').update(xml).digest('hex') };
-const output = new URL('apps/web/audits/stac/', root);
+const output = new URL('docs/audits/hiket-stac/', root);
 mkdirSync(output, { recursive: true });
 writeFileSync(new URL('../src/observatory-variable-hints.json', import.meta.url), `${JSON.stringify({ ...source, containers: [...containers.values()] }, null, 2)}\n`);
 writeFileSync(new URL('variable-audit.json', output), `${JSON.stringify({ ...source, documents, distinctVariables: inventory.size, modifiers, vocabulary: [...used.values()], variables: [...inventory.values()] }, null, 2)}\n`);

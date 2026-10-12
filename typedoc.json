@@ -1,0 +1,18 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPointStrategy": "packages",
+  "entryPoints": ["packages/data", "packages/blur-halo", "packages/map-viewer", "packages/explorer"],
+  "out": "apps/lab/public/api",
+  "name": "Observatory API",
+  "readme": "none",
+  "includeVersion": false,
+  "customCss": "packages/data/typedoc-custom.css",
+  "navigationLinks": {
+    "Observatory lab": "https://hamk-uas.github.io/observatory/",
+    "GitHub": "https://github.com/hamk-uas/observatory"
+  },
+  "packageOptions": {
+    "excludeInternal": true,
+    "skipErrorChecking": true
+  }
+}

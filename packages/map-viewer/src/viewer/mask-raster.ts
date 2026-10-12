@@ -1,15 +1,11 @@
 import type Geometry from 'ol/geom/Geometry';
 import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon from 'ol/geom/Polygon';
+import { lowerBound } from '@observatory/data/utils';
 
 interface Edge { ring: number; up: boolean; x1: number; y1: number; x2: number; y2: number }
 
 /** Index of the first value in ascending `values` that is not below `value`. */
-function lowerBound(values: Float64Array, value: number): number {
-  let low = 0, high = values.length;
-  while (low < high) { const middle = (low + high) >>> 1; if (values[middle]! < value) low = middle + 1; else high = middle; }
-  return low;
-}
 
 /**
  * Selection of cell centres by polygons, identical to OpenLayers' `intersectsCoordinate` (winding number on

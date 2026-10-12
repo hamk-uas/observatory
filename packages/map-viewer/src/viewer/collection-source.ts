@@ -3,8 +3,8 @@ import { createPatch } from 'diff';
 import { inspectNetCDFFeature, isCOGAsset, isZarrAsset, rasterAssets, tropomiProduct, type MetadataRewrite, type NetCDFFrame, type NetCDFSource, type RasterAsset, type RasterGroup } from './netcdf-source';
 import type { NetCDFClient } from './netcdf-client';
 import { tropomiDisplayDefaults } from './tropomi-metadata';
+import { asRecord as record } from '@observatory/data/utils';
 
-const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const publicCarbonAsset = 'luke_carbon_stock_at_paituli_tiff';
 
 async function forEachConcurrent<T>(values: readonly T[], visit: (value: T) => Promise<void>) {

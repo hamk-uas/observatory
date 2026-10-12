@@ -622,7 +622,7 @@ it('samples the built-in Finland geometry on a projected grid', async () => {
   source.frame.info.coords[2]!.values.set([point[0]!, point[0]! + 1000, point[0]! + 2000, point[0]! + 3000]);
   source.frame.info.projection = 'EPSG:3067';
   registerBuiltinGeometry('finland_administrative', { load: async () => {
-    const bytes = gunzipSync(await readFile(resolve('..', '..', 'apps', 'web', 'public', 'data', 'boundaries-2025', 'country-FI.wkb.gz')));
+    const bytes = gunzipSync(await readFile(resolve('..', '..', 'packages', 'explorer', 'src', 'finland', 'boundaries-2025', 'country-FI.wkb.gz')));
     return new GeoJSON().writeGeometryObject(new WKB().readGeometry(bytes, { dataProjection: 'EPSG:3067', featureProjection: 'EPSG:4326' }));
   } });
   const graph = new SpatialComputation(layers.map(layer => layer.id === 'g' ? { id: 'g', geometry: 'builtin(finland_administrative)' } : layer),

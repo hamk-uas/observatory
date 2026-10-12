@@ -35,6 +35,10 @@
       "types": "./dist/ndarray.d.ts",
       "import": "./dist/ndarray.js"
     },
+    "./utils": {
+      "types": "./dist/utils.d.ts",
+      "import": "./dist/utils.js"
+    },
     "./zarr": {
       "types": "./dist/zarr.d.ts",
       "import": "./dist/zarr.js"
@@ -49,13 +53,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "pnpm run schemas:generate && tsup",
-    "dev": "pnpm run schemas:generate && tsup --watch",
-    "docs": "typedoc",
+    "build": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs && tsup",
+    "dev": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs && tsup --watch",
     "schemas:generate": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs",
     "schemas:check": "node scripts/inject-schema-i18n.mjs --check && node scripts/generate-schemas.mjs --check",
-    "test": "pnpm run build && node --test test/build-stac-from.unit.test.mjs test/metadata-rewrites.unit.test.mjs test/xlsx.unit.test.mjs test/local-catalog.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
-    "test:live": "pnpm run build && node --test test/build-stac-from.test.mjs test/ndarray.live.test.mjs",
+    "test": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.unit.test.mjs test/metadata-rewrites.unit.test.mjs test/xlsx.unit.test.mjs test/local-catalog.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
+    "test:live": "node scripts/inject-schema-i18n.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.test.mjs test/ndarray.live.test.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"
   },
@@ -63,7 +66,9 @@
     "@types/papaparse": "^5.5.2",
     "fast-xml-parser": "^5.11.1",
     "jpeg-js": "^0.4.4",
-    "typedoc": "^0.28.20"
+    "rimraf": "^6.1.3",
+    "tsup": "^8.5.1",
+    "typescript": "^6.0.3"
   },
   "dependencies": {
     "@hamk-uas/jax-js-nonconsuming": "file:vendor/hamk-uas-jax-js-nonconsuming-0.12.14.tgz",

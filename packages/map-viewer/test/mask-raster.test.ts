@@ -42,7 +42,7 @@ it.each([
   ['country-FI', [24.94, 60.17]],
   ['region-19', [25.7, 66.5]],
 ])('matches OpenLayers on the published %s boundary over a projected 1 km grid', async (name, [longitude, latitude]) => {
-  const bytes = gunzipSync(await readFile(resolve('..', '..', 'apps', 'web', 'public', 'data', 'boundaries-2025', `${name}.wkb.gz`)));
+  const bytes = gunzipSync(await readFile(resolve('..', '..', 'packages', 'explorer', 'src', 'finland', 'boundaries-2025', `${name}.wkb.gz`)));
   const geometry = new WKB().readGeometry(bytes, { dataProjection: 'EPSG:3067', featureProjection: 'EPSG:3067' });
   const [west, south, east, north] = geometry.getExtent();
   // A coarse grid over the whole boundary and a fine grid around a coastal or boundary area.

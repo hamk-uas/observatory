@@ -1,0 +1,55 @@
+{
+  "name": "@observatory/explorer",
+  "version": "0.1.0",
+  "description": "STAC Browser and Data viewer pages for Observatory web apps, with catalog-to-viewer tab pairing, layer URLs and shared site helpers.",
+  "type": "module",
+  "files": [
+    "src",
+    "tooling"
+  ],
+  "sideEffects": [
+    "**/*.css",
+    "**/*.vue"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./vite": "./tooling/vite.mjs",
+    "./tooling/*": "./tooling/*",
+    "./*.vue": "./src/*.vue",
+    "./*.css": "./src/*.css",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "boundaries:build": "node tooling/build-boundaries.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "node --test test/*.test.mjs && vitest run"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0",
+    "vue-router": "^5.3.0"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.41.0",
+    "@observatory/blur-halo": "workspace:*",
+    "@observatory/data": "workspace:*",
+    "@observatory/map-viewer": "workspace:*",
+    "diff": "^9.0.0",
+    "fast-json-patch": "^3.1.1",
+    "markdown-it": "^15.0.2",
+    "ol": "^10.10.0",
+    "polygon-clipping": "^0.15.7"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "@vue/test-utils": "^2.5.0",
+    "jsdom": "^30.0.1",
+    "shapefile": "^0.6.6",
+    "typescript": "^6.0.3",
+    "vite": "^8.2.2",
+    "vitest": "^5.0.0",
+    "vue": "^3.5.42",
+    "vue-router": "^5.3.0",
+    "vue-tsc": "^3.3.11"
+  }
+}

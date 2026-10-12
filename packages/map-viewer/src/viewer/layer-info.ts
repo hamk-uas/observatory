@@ -2,6 +2,7 @@ import type { DataCollection, DataFeature } from '@observatory/data';
 import { resolveHref } from '../markdown';
 import { computeInputs, isComputeLayer, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
+import { isRecord as record } from '@observatory/data/utils';
 
 export interface RightsProvider { name: string; roles: string[]; href?: string; description?: string; extra: { key: string; text: string }[] }
 export interface RightsField { key: string; text: string; href?: string; providers?: (RightsProvider | { text: string })[] }
@@ -10,7 +11,6 @@ export interface CollectionRights { title: string; href?: string; catalogHref?: 
 export interface RightsSource { id: string; title: string; href?: string; catalogHref?: string; catalogPath?: readonly string[]; fields: RightsField[]; collection?: CollectionRights; loading?: boolean; error?: string }
 export type LayerDetails = Readonly<Record<string, readonly RightsSource[]>>;
 const fields = ['license', 'sci:citation', 'sci:doi', 'sci:publications', 'providers', 'attribution', 'copyright', 'rights', 'credits', 'terms', 'use_constraints', 'access_constraints', 'other_constraints'];
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): string => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 
 function providerDetails(value: unknown, baseHref?: string): RightsProvider | { text: string } {

@@ -2,6 +2,7 @@ import { openZarrStore, readZarrMultiscales, type ZarrArray, type ZarrStore } fr
 import { get as getProjection } from 'ol/proj';
 import DataTileSource from 'ol/source/DataTile';
 import TileGrid from 'ol/tilegrid/TileGrid';
+import { escapeMarkup as escapeHtml } from '../markup';
 
 export const finlandTileGrid = new TileGrid({
   origin: [-548576, 8388608],
@@ -107,7 +108,6 @@ function zarrAsset(item: StacItem): StacAsset {
   return asset;
 }
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 
 function anchor(label: string, href: string | undefined, base: string) {

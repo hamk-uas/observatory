@@ -1,0 +1,6 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": ["./src/index.ts", "./src/finland/geometries.ts", "./src/presets/unit-conversions.ts", "./src/viewer/workspace-tabs.ts"],
+  "tsconfig": "./tsconfig.json",
+  "readme": "./README.md"
+}

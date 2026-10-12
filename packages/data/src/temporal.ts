@@ -1,3 +1,4 @@
+import { isRecord as record } from './utils.js';
 /** Gregorian calendar arithmetic with fixed UTC offsets, on the Unix-millisecond axis. */
 export type TimeUnit = 'millisecond' | 'second' | 'minute' | 'hour' | 'day' | 'month' | 'year';
 export interface TimeStep { readonly unit: TimeUnit; readonly count: number }
@@ -43,7 +44,6 @@ export interface TimeAxis {
 
 const milliseconds = { millisecond: 1, second: 1000, minute: 60000, hour: 3600000, day: 86400000 };
 const offsetKeys = ['years', 'months', 'days', 'hours', 'minutes', 'seconds', 'milliseconds'] as const;
-const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 export function assertInstant(value: number): void {
     if (!Number.isSafeInteger(value) || Math.abs(value) > 8.64e15) throw new Error('Time must be a representable integer Unix millisecond');

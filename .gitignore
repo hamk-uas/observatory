@@ -45,3 +45,5 @@ temp/
 # OS Files
 .DS_Store
 Thumbs.db
+# Generated API docs (pnpm docs)
+apps/lab/public/api/

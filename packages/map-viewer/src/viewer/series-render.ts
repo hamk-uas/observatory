@@ -3,6 +3,8 @@ import type { ChartColumn, ChartFrame, ChartSpec, PlotArea } from './series-prot
 import { createNumberFormatter } from '../number-format';
 import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
 import { columnColor } from './series-data';
+import { lowerBound } from '@observatory/data/utils';
+import { escapeMarkup } from '../markup';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
 export interface SeriesSegment { time: Float64Array; nominalValues?: Float64Array; values: ArrayLike<number>; bounds?: TimeBounds; integration?: 'instantaneous'; timezoneOffsetMinutes?: number }
@@ -40,7 +42,6 @@ function numberFormat(locale: string) {
   return format;
 }
 
-export const escapeMarkup = (value: string) => value.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
 const safeColor = (value: string) => /^#[0-9a-f]{3,8}$/i.test(value) ? value : 'currentColor';
 
 export function plotArea(spec: Pick<ChartSpec, 'width' | 'height' | 'scales'>): PlotArea {
@@ -53,16 +54,6 @@ export function plotArea(spec: Pick<ChartSpec, 'width' | 'height' | 'scales'>): 
 }
 
 /** First index whose time is not before `value`. */
-export function lowerBound(time: Float64Array, value: number): number {
-  let low = 0;
-  let high = time.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (time[middle]! < value) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
 
 export function niceStep(span: number, count: number): number {
   const raw = span / Math.max(1, count);

@@ -4,8 +4,9 @@ import { ComputationRuntime, createMemoryComputationSource, type ComputationGrap
 import { uncoveredRanges, type TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
 import { chartAggregationSampling, mergeAggregationSeries } from './chart-aggregation';
-import { lowerBound, renderChart, type RenderLayer } from './series-render';
+import { renderChart, type RenderLayer } from './series-render';
 import type { ChartFrame, ChartLayerSpec, ChartSpec, ProbeResult, SeriesRequest, SeriesResponse, SeriesSourceSpec } from './series-protocol';
+import { lowerBound } from '@observatory/data/utils';
 
 interface StoredChunk {
   start: number;

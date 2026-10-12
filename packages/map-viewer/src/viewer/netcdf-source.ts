@@ -4,13 +4,13 @@ import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTempora
 import { MetadataRewriteSession } from '@observatory/data/metadata';
 import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite } from './netcdf-client';
 import { tropomiDisplayDefaults } from './tropomi-metadata';
+import { asRecord as record } from '@observatory/data/utils';
 
 export type MetadataRewrite = RasterMetadataRewrite;
 export interface RasterAsset { key: string; href: string; start: number; end: number; metadata: Record<string, unknown>; times?: readonly number[]; timeAxis?: TimeAxis; timeAxes?: ReadonlyMap<string, TimeAxis>; coverage?: readonly [number, number] }
 export interface RasterGroup { id: string; label: string; assets: RasterAsset[]; variables: ChunkVariable[] }
 export interface RasterVariable extends ChunkVariable { group: string; variable: string }
 const datacube = 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json';
-const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 export function tropomiProduct(collectionId: string): string | undefined {
   return /^tropomi-l3-(ch4|co|no2|sif)$/.exec(collectionId)?.[1];

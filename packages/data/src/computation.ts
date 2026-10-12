@@ -1,3 +1,4 @@
+import { lowerBound } from './utils.js';
 import {
     aggregateTime, assertInstant, createTimeAxis, floorSampleIndex, parseTimeStep, regularTimeAxis, sampleTime,
     updateCFTimeCellMethod, type TemporalAggregationState, type TimeAxis, type TimeSampling,
@@ -137,15 +138,6 @@ function pickSeries(series: TemporalSeries, indices: readonly number[]): Tempora
     };
 }
 
-function lowerBound(values: Float64Array, value: number, inclusive = false): number {
-    let low = 0, high = values.length;
-    while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (values[middle]! < value || (inclusive && values[middle] === value)) low = middle + 1;
-        else high = middle;
-    }
-    return low;
-}
 
 /** Snapshot adapter for loaded tables or time-major raster buffers; no network or browser dependencies. */
 export function createMemoryComputationSource(variables: ReadonlyMap<string, TemporalSeries>): ComputationSource {

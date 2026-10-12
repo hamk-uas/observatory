@@ -1,3 +1,4 @@
+import { isRecord as record } from '@observatory/data/utils';
 /** A GeoJSON Feature with a WGS84 (CRS84) geometry. */
 export interface GeometryFeature { type: 'Feature'; geometry: Record<string, unknown>; properties?: Record<string, unknown> | null }
 export interface LoadedGeometry { title: string; features: GeometryFeature[] }
@@ -56,9 +57,6 @@ export function geometrySource(definition: string): Pick<BuiltinGeometry, 'metad
   return parsed ? builtins.get(parsed.name) : undefined;
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function toFeatures(value: unknown): GeometryFeature[] {
   if (!record(value)) return [];

@@ -1,14 +1,7 @@
 {
-  "entryPoints": ["./src/index.ts", "./src/ndarray/index.ts", "./src/temporal.ts", "./src/computation.ts", "./src/zarr.ts"],
-  "out": "../../apps/web/public/api/data",
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": ["./src/index.ts", "./src/ndarray/index.ts", "./src/temporal.ts", "./src/computation.ts", "./src/zarr.ts", "./src/utils.ts"],
   "tsconfig": "./tsconfig.json",
-  "name": "@observatory/data",
   "readme": "./api-overview.md",
-  "customCss": "./typedoc-custom.css",
-  "includeVersion": true,
-  "excludeInternal": true,
-  "intentionallyNotExported": ["STACComponentInput", "STACCatalogLikeInput", "STACCollectionInput", "STACFeatureInput", "DataProperties"],
-  "navigationLinks": {
-    "Observatory": "/"
-  }
+  "intentionallyNotExported": ["STACComponentInput", "STACCatalogLikeInput", "STACCollectionInput", "STACFeatureInput", "DataProperties"]
 }

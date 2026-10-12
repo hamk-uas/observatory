@@ -8,3 +8,7 @@ allowBuilds:
 patchedDependencies:
   ol@10.10.0: patches/ol@10.10.0.patch
   zarrita@0.7.5: patches/zarrita@0.7.5.patch
+
+# The ol patch targets this exact version.
+overrides:
+  ol: 10.10.0

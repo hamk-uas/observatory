@@ -3,6 +3,7 @@ import { lintObservatoryMetadata, observatoryDeclarationNote } from './observato
 import { getSTACDocumentFieldSchemaInfo, type STACFieldScope, type STACSchemaContext } from './schema-metadata.js';
 import { getVendoredExtensionUris, isRegisteredSchemaUri } from './schema-registry.js';
 import type { STACComponentType } from './types.js';
+import { escapeJsonPointerSegment as escapePointerSegment } from './utils.js';
 
 /**
  * Rule-based review of a single STAC document, complementing schema validation. `warning` findings
@@ -401,9 +402,6 @@ const MOJIBAKE = /â€|Ã[\u0080-\u00BF]|Â[\u00A0-\u00BF]|\?\?\?|\uFFFD/;
 
 const RULE_SEVERITY = (code: STACLintRuleCode): STACLintSeverity => STAC_LINT_RULES[code].severity;
 
-function escapePointerSegment(segment: string): string {
-    return segment.replaceAll('~', '~0').replaceAll('/', '~1');
-}
 
 function vendoredExtensionLink(name: string): STACLintLink | undefined {
     const uri = getVendoredExtensionUris().find((candidate) => candidate.includes(`/${name}/`));

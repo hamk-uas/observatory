@@ -1,1 +1,0 @@
-export { default } from '@observatory/map-viewer/viewer/MapOverlayLayout.vue';

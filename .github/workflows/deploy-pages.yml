@@ -1,4 +1,4 @@
-name: Deploy demo to GitHub Pages
+name: Deploy the Observatory lab to GitHub Pages
 
 on:
   push:
@@ -38,9 +38,9 @@ jobs:
         run: pnpm --filter @observatory/data schemas:check
 
       - name: Build
-        run: pnpm build:web
+        run: pnpm build:lab
 
-      - name: Check libraries and demo
+      - name: Check libraries and lab
         run: |
           pnpm typecheck
           pnpm test
@@ -48,7 +48,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/web/dist
+          path: apps/lab/dist
 
   deploy:
     needs: build

@@ -1,9 +1,8 @@
 import type { STACAsset } from './stac.js';
 import type { STACLink } from './types.js';
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { isRecord } from './utils.js';
+import { isRecord } from './utils.js';
 
 export function isSTACLink(value: unknown): value is STACLink {
     return isRecord(value) && typeof value.href === 'string'
