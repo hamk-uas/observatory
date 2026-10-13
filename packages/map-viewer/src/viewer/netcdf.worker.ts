@@ -20,7 +20,7 @@ async function openFile(href: string, configuration?: RasterOpenOptions): Promis
   if (configuration?.format === 'zarr') {
     const key = JSON.stringify([href, configuration]);
     const file = await openZarrRaster(href, configuration, zarrInfos.get(key));
-    // Verified TROPOMI metadata is small; retain it independently of file/byte/chunk caches.
+    // Rewritten (verified) Zarr metadata is small; retain it independently of file/byte/chunk caches.
     if (file.info.rewrites?.length) {
       zarrInfos.delete(key); zarrInfos.set(key, file.info);
       while (zarrInfos.size > 12) zarrInfos.delete(zarrInfos.keys().next().value!);

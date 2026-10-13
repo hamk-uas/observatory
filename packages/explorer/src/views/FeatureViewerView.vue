@@ -7,6 +7,8 @@ import { featureSource } from '@observatory/map-viewer/viewer/feature-source';
 import { isComputeLayer, isDataLayer, type CatalogLink, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
+import { catalogRootLoader, pathRegistrationQuery, queryRegistrations } from '../catalog/registrations';
+import { explorerConfig } from '../config';
 import { encodeNodePath } from '../catalog/node-path';
 import { chartAggregationLevels } from '../site';
 import { formatLocale, locale, messages } from '../i18n';
@@ -25,15 +27,29 @@ const parsed = computed(() => {
   try { return { ...parseLayerQuery(query.value), error: '' }; }
   catch (error) { return { features: [], layers: [], error: String(error instanceof Error ? error.message : error) }; }
 });
+// `center=<longitude>,<latitude>&zoom=<level>` opens the map at that view instead of fitting the layers (links only, no UI).
+const initialView = computed(() => {
+  const center = typeof query.value.center === 'string' ? query.value.center.split(',').map(Number) : [];
+  const zoom = Number(query.value.zoom);
+  return center.length === 2 && center.every(Number.isFinite) && Math.abs(center[1]!) <= 90 && Number.isFinite(zoom)
+    ? { center: [center[0]!, center[1]!] as [number, number], zoom } : undefined;
+});
 const features = shallowRef<ViewerFeature[]>([]);
 const loading = ref(false);
 const errors = ref<string[]>([]);
-const resolveFeature = createFeaturePathResolver();
-const standaloneCatalogLink = useCatalogLink();
+// Registered catalogs (`stac.<key>`) form the root that feature paths start in; a new set needs a new resolver.
+const registrations = computed(() => JSON.stringify(queryRegistrations(query.value)));
+let resolverRegistrations = '';
+let resolveFeature = createFeaturePathResolver(catalogRootLoader([]));
+const standaloneCatalogLink = useCatalogLink(() => undefined, () => query.value);
 // Catalog links carry this tab's workspace, so even a catalog opened by a modified click pairs with this viewer.
-const catalogLink: CatalogLink = path => workspace.tabs.value?.href('catalog', { node: encodeNodePath(path) }) ?? standaloneCatalogLink(path);
+const catalogLink: CatalogLink = path => workspace.tabs.value?.href('catalog', { node: encodeNodePath(path), ...pathRegistrationQuery(path, query.value) }) ?? standaloneCatalogLink(path);
 let request: AbortController | undefined;
-watch(() => JSON.stringify(parsed.value.features), async () => {
+watch(() => `${JSON.stringify(parsed.value.features)}|${registrations.value}`, async () => {
+  if (resolverRegistrations !== registrations.value) {
+    resolverRegistrations = registrations.value;
+    resolveFeature = createFeaturePathResolver(catalogRootLoader(JSON.parse(registrations.value)));
+  }
   request?.abort();
   const signal = (request = new AbortController()).signal;
   loading.value = true;
@@ -53,11 +69,11 @@ const localized = {
   en: { ...viewerTimeLabels.en, source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer',
     addLayer: addLayerLabels.en },
   fi: { ...viewerTimeLabels.fi, source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso',
-    editLayers: 'Muokkaa tasoja',
+    editLayers: 'Muokkaa tasoja', zoomIn: 'Lähennä ladataksesi tasot: {layers}.',
     customView: { title: 'Oma näkymä käyttäjän määrittelemällä laskennalla', info: 'Tietoa omasta näkymästä', close: 'Sulje', disclaimer: 'Näkymän tulokset eivät ole julkaistuja datatuotteita, vaan käyttäjän määrittelemien laskentojen tuloksia. Palvelu ei hyväksy eikä vahvista laskentoja tai niiden tuloksia. Lähteiden lisenssit ja rajoitukset ovat edelleen voimassa; näkymä ei anna lupaa julkaista tai jakaa johdettua dataa. Tarkista lähdedata, yksiköt, menetelmät ja oikeudet ennen tulosten käyttöä tai jakamista.' },
     addLayer: addLayerLabels.fi },
   sv: { ...viewerTimeLabels.sv, source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager',
-    editLayers: 'Redigera lager',
+    editLayers: 'Redigera lager', zoomIn: 'Zooma in för att läsa in lager: {layers}.',
     customView: { title: 'Anpassad vy med användardefinierad beräkning', info: 'Om denna anpassade vy', close: 'Stäng', disclaimer: 'Resultaten i denna vy är inte publicerade dataprodukter utan resultat av användardefinierade beräkningar. Beräkningarna och resultaten är inte godkända eller validerade av tjänsten. Källornas licenser och begränsningar gäller fortfarande; vyn ger inte tillstånd att publicera eller distribuera härledda data. Kontrollera källdata, enheter, metoder och rättigheter innan resultaten används eller delas.' },
     addLayer: addLayerLabels.sv },
 };
@@ -89,7 +105,7 @@ function choose(layers: ViewerLayer[]) {
 }
 function back(featureId?: string) {
   const feature = parsed.value.features.find(feature => feature.id === featureId) ?? parsed.value.features[0];
-  try { workspace.tabs.value?.open('catalog', feature ? { node: encodeNodePath(feature.path) } : undefined); }
+  try { workspace.tabs.value?.open('catalog', feature ? { node: encodeNodePath(feature.path), ...pathRegistrationQuery(feature.path, query.value) } : undefined); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 const catalogHref = computed(() => workspace.tabs.value?.href('catalog'));
@@ -107,7 +123,7 @@ const viewer = ref<InstanceType<typeof MapDataViewer>>();
 watch(() => workspace.additions.value, () => viewer.value?.startEditing());
 provide(catalogNavigationKey, path => {
   if (!workspace.tabs.value) { window.open(standaloneCatalogLink(path), '_blank', 'noopener'); return; }
-  try { workspace.tabs.value.open('catalog', { node: encodeNodePath(path) }); }
+  try { workspace.tabs.value.open('catalog', { node: encodeNodePath(path), ...pathRegistrationQuery(path, query.value) }); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 });
 </script>
@@ -115,7 +131,7 @@ provide(catalogNavigationKey, path => {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" projection="EPSG:3067" roi="builtin(finland_administrative)" :view-options="{ enableRotation: false }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="explorerConfig.viewer.projection" :roi="explorerConfig.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(explorerConfig.viewer.maxZoom ? { maxZoom: explorerConfig.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

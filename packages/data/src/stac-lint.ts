@@ -206,7 +206,7 @@ const PROJ_CODE: FieldRecommendation = {
 const LINK_ABOUT: FieldRecommendation = { recommendation: 'Publish URLs as entries of `links`, with `rel: "about"` for documentation, `"via"` for the origin of the metadata or `"describedby"` for external metadata records.', links: [LINK_RELATIONS_LINK, IANA_RELATIONS_LINK] };
 
 const FIELD_RECOMMENDATIONS: Readonly<Record<string, FieldRecommendation>> = {
-    // HIKET-specific keys seen in the 2026-09-22 census
+    // Non-standard keys seen in a 2026-09-22 census of a production catalog
     access_restriction: {
         recommendation: 'For technical authentication, use the Authentication Extension (`auth:schemes` on the Collection or Item, `auth:refs` on assets and links). Actual legal terms belong in `license` plus a `license` link. Preserve ordering or other restrictions in `description` when neither field represents them.',
         links: [EXTENSION_LINKS.auth, COMMON_METADATA_LINK],
@@ -233,7 +233,7 @@ const FIELD_RECOMMENDATIONS: Readonly<Record<string, FieldRecommendation>> = {
         scopes: ['component'],
     },
     dataset: {
-        recommendation: 'For HIKET constituent or thematic labels such as `co2` and `ch4`, use `keywords`; describe measured variables in `cube:variables` with units and, where applicable, CF metadata. Use Product `product:type` only if the value actually identifies a product class, not merely a dataset or constituent.',
+        recommendation: 'For constituent or thematic labels such as `co2` and `ch4`, use `keywords`; describe measured variables in `cube:variables` with units and, where applicable, CF metadata. Use Product `product:type` only if the value actually identifies a product class, not merely a dataset or constituent.',
         scopes: ['properties'],
         links: [
             { title: 'Keywords: descriptive tags', href: `${COMMON_METADATA_LINK.href}#basics` },

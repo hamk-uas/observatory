@@ -21,13 +21,17 @@ import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
 import './map-controls.css';
-import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
+import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterReadBudget, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
+import { unByKey } from 'ol/Observable';
+import type { EventsKey } from 'ol/events';
+import { registerDebugMap } from '../viewer/debug';
 import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
-const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean] }>();
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+/** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
+const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]] }>();
 // The pointer cursor promises a click action, so it is shown only when the host handles selection.
 const instance = getCurrentInstance();
 const selectsOnClick = () => !!instance?.vnode.props?.onSelect;
@@ -56,6 +60,7 @@ let dirty = true;
 // Measuring the map forces a synchronous layout, so it happens only after a resize, not on every data update.
 let sizeStale = true;
 let fitPending = true;
+let initialViewApplied = false;
 let fitTimer: ReturnType<typeof setTimeout> | undefined;
 let attribution: Attribution | undefined;
 const mapDimmingColor = `rgb(0 0 0 / ${mapDimming})`;
@@ -65,6 +70,36 @@ const rasterCache = new globalThis.Map<string, TileLayer<ReturnType<typeof creat
 const activeRasters: TileLayer<ReturnType<typeof createRasterTileSource>>[] = [];
 const pendingRasterTiles = new WeakMap<ReturnType<typeof createRasterTileSource>, Set<unknown>>();
 const rasterQueue = createRasterTileQueue(() => map?.render());
+const rasterLabels = new WeakMap<TileLayer<ReturnType<typeof createRasterTileSource>>, string>();
+let overBudget = '';
+let viewKeys: EventsKey[] = [];
+let unregisterDebug = () => {};
+/** Estimated decoded storage bytes the layer's tiles in the current view read; `undefined` before the map has a size. */
+function viewReadBytes(layer: TileLayer<ReturnType<typeof createRasterTileSource>>) {
+  const view = map?.getView(); const size = map?.getSize(); const resolution = view?.getResolution();
+  if (!view || !size?.[0] || !size[1] || !resolution || !view.getCenter()) return undefined;
+  return layer.getSource()!.viewReadBytes(view.calculateExtent(size), view.getProjection(), resolution);
+}
+/**
+ * Hides the rasters whose tiles in the current view would exceed the read budget. Runs synchronously on view, size and
+ * layer changes, before the next render, so an over-budget view never creates its tiles.
+ */
+function applyReadBudget() {
+  if (!map) return;
+  const skipped: string[] = [];
+  for (const layer of activeRasters) {
+    const bytes = viewReadBytes(layer);
+    layer.setVisible(bytes !== undefined && bytes <= rasterReadBudget);
+    if (bytes !== undefined && bytes > rasterReadBudget) skipped.push(rasterLabels.get(layer)!);
+  }
+  const key = skipped.join('\n');
+  if (key !== overBudget) { overBudget = key; emit('over-budget', skipped); }
+}
+function bindView() {
+  unByKey(viewKeys);
+  const view = map?.getView();
+  viewKeys = view ? [view.on('change:resolution', applyReadBudget), view.on('change:center', applyReadBudget)] : [];
+}
 function reportRasterLoading() {
   emit('loading', activeRasters.some(layer => {
     const source = layer.getSource();
@@ -91,9 +126,11 @@ function updateRasters() {
       catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); continue; }
     }
     rasterCache.delete(key); rasterCache.set(key, layer);
+    rasterLabels.set(layer, rasterVariableLabel(display.frame));
     layer.setZIndex(stackIndex(displays.length, 2 * index + 1));
     map.addLayer(layer); activeRasters.push(layer);
   }
+  applyReadBudget();
   restackVectors();
   reportRasterLoading();
   for (const [key, layer] of rasterCache) {
@@ -381,9 +418,13 @@ function update() {
     ensureVectorSlots(1);
     map.addLayer(highlightLayer);
     map.addLayer(labelLayer);
+    bindView();
+    if (props.interactive) unregisterDebug = registerDebugMap(map, () => activeRasters.map(layer => ({ label: rasterLabels.get(layer) ?? '', layer, readBytes: () => viewReadBytes(layer) })));
+    map.on('change:view', () => { bindView(); applyReadBudget(); });
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
     map.on('movestart', () => { hideTooltip(); clearHover(); });
     map.on('change:size', event => {
+      applyReadBudget();
       const before = event.oldValue as number[] | undefined;
       const after = map?.getSize();
       const center = map?.getView().getCenter();
@@ -408,7 +449,15 @@ function update() {
   else if (sizeStale) map.updateSize();
   sizeStale = false;
   if (dirty && map.getView().getProjection().getCode() !== frame.projection) {
-    map.setView(createView(frame.projection));
+    const previous = map.getView();
+    const view = createView(frame.projection);
+    // A requested initial view is not refitted, so the new projection keeps the current place and zoom level.
+    const center = previous.getCenter(); const zoom = previous.getZoom();
+    if (initialViewApplied && center && zoom !== undefined) {
+      view.setCenter(transform(center, previous.getProjection(), frame.projection));
+      view.setZoom(zoom);
+    }
+    map.setView(view);
     setBasemap(frame.projection);
   }
   if (dirty) {
@@ -443,6 +492,15 @@ function update() {
     updateHighlight();
   }
   const fitView = (requireSize = false) => {
+    // A requested initial view (longitude/latitude centre and zoom) replaces fitting, once; later the user controls the view.
+    if (props.initialView) {
+      if (!initialViewApplied && map) {
+        map.getView().setCenter(transform([...props.initialView.center], 'EPSG:4326', frame.projection));
+        map.getView().setZoom(props.initialView.zoom);
+        initialViewApplied = true;
+      }
+      return;
+    }
     const extent = transformExtent(props.fitExtent ?? frame.extent, 'EPSG:4326', frame.projection, 16);
     const size = map?.getSize();
     if (requireSize && !(size?.[0] && size[1])) return;
@@ -505,6 +563,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(fitTimer);
+  unByKey(viewKeys);
+  unregisterDebug();
   window.removeEventListener('resize', resizeViewport);
   theme?.removeEventListener?.('change', onTheme);
   cancelAnimationFrame(highlightAnimation);

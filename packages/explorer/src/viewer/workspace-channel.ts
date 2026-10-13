@@ -5,7 +5,7 @@ type Message =
   | { type: 'hello'; role: WorkspaceRole }
   | { type: 'bye'; role: WorkspaceRole }
   | { type: 'state'; role: WorkspaceRole; query: LocationQuery }
-  | { type: 'add'; role: 'catalog'; id: string; path: string[]; variables: string[] }
+  | { type: 'add'; role: 'catalog'; id: string; path: string[]; variables: string[]; catalogs?: Record<string, string> }
   | { type: 'ack'; role: 'viewer'; id: string; query: LocationQuery; error?: string }
   | { type: 'navigate'; role: WorkspaceRole; query: LocationQuery }
   | { type: 'focus'; role: WorkspaceRole };
@@ -16,7 +16,8 @@ export function connectWorkspaceChannel(options: {
   query: () => LocationQuery;
   peer: (query: LocationQuery) => void;
   peerClosed?: () => void;
-  add: (path: string[], variables: string[]) => Promise<void>;
+  /** `catalogs` holds the `stac.<key>` registration the path starts in, when the catalog page registers catalogs. */
+  add: (path: string[], variables: string[], catalogs: Record<string, string>) => Promise<void>;
   navigate: (query: LocationQuery) => Promise<void>;
   notify: () => void;
   /** A peer that cannot reach this tab's window asks it to come forward. */
@@ -62,7 +63,8 @@ export function connectWorkspaceChannel(options: {
         response = additions.then(async (): Promise<Message> => {
           try {
             const before = JSON.stringify(options.query());
-            await options.add(message.path, message.variables);
+            const catalogs = message.catalogs && typeof message.catalogs === 'object' ? Object.fromEntries(Object.entries(message.catalogs).filter(([, value]) => typeof value === 'string')) : {};
+            await options.add(message.path, message.variables, catalogs);
             if (before !== JSON.stringify(options.query())) options.notify();
             return { type: 'ack', role: 'viewer', id: message.id, query: options.query() };
           } catch (error) {
@@ -85,9 +87,9 @@ export function connectWorkspaceChannel(options: {
     disconnect() { post({ type: 'bye', role }); },
     navigate: (query: LocationQuery) => post({ type: 'navigate', role, query }),
     focus: () => post({ type: 'focus', role }),
-    add(path: string[], variables: readonly string[]) {
+    add(path: string[], variables: readonly string[], catalogs: Readonly<Record<string, string>> = {}) {
       const id = crypto.randomUUID();
-      const message: Message = { type: 'add', role: 'catalog', id, path: [...path], variables: [...variables] };
+      const message: Message = { type: 'add', role: 'catalog', id, path: [...path], variables: [...variables], catalogs: { ...catalogs } };
       return new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);

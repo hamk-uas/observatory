@@ -4,6 +4,7 @@ import type { NdDataset } from './ndarray/types.js';
 import { buildSTACFrom, buildSTACFromJSON, STACCatalog, STACCatalogLike, STACCollection, STACComponent, STACFeature } from './stac.js';
 import { isRecord, isSTACLink, resolveSTACHref } from './document-fields.js';
 import { LazyResource } from './lazy-resource.js';
+import { fetchResource } from './utils.js';
 
 type DataProperties = Readonly<Record<string, unknown>>;
 
@@ -40,6 +41,19 @@ export interface LocalCatalogInput {
     title?: string;
     description?: string;
     itemNodes?: readonly DataItemNode[];
+    /** Child catalogs and collections, for example registered catalogs created with {@link DataChildNode.create}. */
+    childNodes?: readonly DataChildNode[];
+}
+
+/** Options of a {@link DataChildNode} that is not a plain STAC `child` link. */
+export interface DataChildNodeOptions {
+    /** Supplies the component instead of fetching the href, for example from an already fetched document or a constructed catalog. */
+    load?: () => Promise<DataComponent>;
+    /**
+     * The node's ID in catalog paths, replacing the loaded component's `id`. Registered catalogs use their registration
+     * key, so paths stay stable and unique however the catalogs name themselves.
+     */
+    pathId?: string;
 }
 
 interface DataItemNodeOptions {
@@ -137,7 +151,41 @@ function toDataComponent(
 
 async function loadDataFrom(href: string, parentProperties: DataProperties = {}): Promise<DataComponent> {
     const stac = await buildSTACFrom(href);
-    return toDataComponent(stac, parentProperties);
+    const component = toDataComponent(stac, parentProperties);
+    if (component instanceof DataCatalog && !component.childNodes.length) await addApiCollections(component);
+    return component;
+}
+
+const maxCollectionPages = 100;
+
+/**
+ * A STAC API landing page lists its collections at the `data` link (`/collections`) rather than as `child` links.
+ * Those collections become child nodes, built from the listed documents without fetching each one again.
+ */
+async function addApiCollections(catalog: DataCatalog): Promise<void> {
+    const link = catalog.stac.links.find(candidate => {
+        const type = Reflect.get(candidate, 'type');
+        return candidate.rel === 'data' && (type === undefined || (typeof type === 'string' && type.includes('json')));
+    });
+    let next = link && resolveSTACHref(link.href, catalog.href);
+    const seen = new Set<string>();
+    for (let page = 0; next && !seen.has(next) && page < maxCollectionPages; page++) {
+        seen.add(next);
+        const response = await fetchResource(next);
+        const pageHref = response.url || next;
+        if (!response.ok) throw new Error(`Failed to load STAC API collections from ${pageHref}: ${response.status} ${response.statusText}`);
+        const body = await response.json() as unknown;
+        if (!isRecord(body) || !Array.isArray(body.collections)) return;
+        for (const raw of body.collections) {
+            if (!isRecord(raw) || typeof raw.id !== 'string') continue;
+            const self = Array.isArray(raw.links) ? raw.links.find(candidate => isSTACLink(candidate) && candidate.rel === 'self') : undefined;
+            const href = (isSTACLink(self) ? resolveSTACHref(self.href, pageHref) : undefined) ?? `${pageHref.replace(/[?#].*$/, '').replace(/\/$/, '')}/${encodeURIComponent(raw.id)}`;
+            const title = typeof raw.title === 'string' && raw.title ? raw.title : raw.id;
+            catalog.addChildNode(DataChildNode.create(href, { title, load: async () => toDataComponent(await buildSTACFromJSON(raw, href)) }));
+        }
+        const following = Array.isArray(body.links) ? body.links.find(candidate => isSTACLink(candidate) && candidate.rel === 'next') : undefined;
+        next = isSTACLink(following) ? resolveSTACHref(following.href, pageHref) : undefined;
+    }
 }
 
 /**
@@ -165,12 +213,22 @@ export abstract class DataComponent<TSTAC extends STACComponent = STACComponent>
  */
 export class DataChildNode {
     readonly #resource: LazyResource<DataComponent>;
+    /** ID of this node in catalog paths when it differs from the loaded component's `id` (see {@link DataChildNodeOptions.pathId}). */
+    readonly pathId: string | undefined;
 
     constructor(
         private readonly ref: STACChildComponentRef,
         private readonly resolvedHref: string = ref.href,
+        options: DataChildNodeOptions = {},
     ) {
-        this.#resource = new LazyResource(() => loadDataFrom(this.resolvedHref));
+        this.#resource = new LazyResource(options.load ?? (() => loadDataFrom(this.resolvedHref)));
+        this.pathId = options.pathId;
+    }
+
+    /** A child node for `href` (an absolute URL or a synthetic URN) with an optional title, loader and path ID. */
+    static create(href: string, options: DataChildNodeOptions & { title?: string } = {}): DataChildNode {
+        const { title, ...rest } = options;
+        return new DataChildNode({ rel: 'child', href, ...(title ? { title } : {}) }, href, rest);
     }
 
     get href() { return this.resolvedHref; }
@@ -295,7 +353,7 @@ export class DataAsset {
 
 /** Shared base wrapper for loaded catalogs and collections. */
 export abstract class DataCatalogLike<TSTAC extends STACCatalogLike = STACCatalogLike> extends DataComponent<TSTAC> {
-    readonly #childNodes: readonly DataChildNode[];
+    readonly #childNodes: DataChildNode[];
     readonly #itemNodes: DataItemNode[];
 
     constructor(stac: TSTAC, parentProperties: DataProperties = {}) {
@@ -310,6 +368,11 @@ export abstract class DataCatalogLike<TSTAC extends STACCatalogLike = STACCatalo
 
     get itemNodes(): readonly DataItemNode[] {
         return this.#itemNodes;
+    }
+
+    /** Adds a child catalog or collection alongside those linked from the STAC document. */
+    addChildNode(node: DataChildNode): void {
+        this.#childNodes.push(node);
     }
 
     /** Adds an item (typically local or synthetic) alongside those linked from the STAC document. */
@@ -336,6 +399,7 @@ export class DataCatalog extends DataCatalogLike<STACCatalog> {
             description: input.description ?? '',
             links: [],
         }));
+        for (const node of input.childNodes ?? []) catalog.addChildNode(node);
         for (const node of input.itemNodes ?? []) catalog.addItemNode(node);
         return catalog;
     }
@@ -380,7 +444,7 @@ export class DataCollection extends DataCatalogLike<STACCollection> {
         base.search = '';
         base.hash = '';
         const href = `${base.href.replace(/\/$/, '')}/${encodeURIComponent(id)}`;
-        const response = await fetch(href);
+        const response = await fetchResource(href);
         if (response.status === 404) return undefined;
         if (!response.ok) throw new Error(`Failed to load STAC item from ${response.url || href}: ${response.status} ${response.statusText}`);
         return toApiItemNode(await response.json() as unknown, response.url || href, this.#properties);
@@ -442,7 +506,7 @@ function toApiItemNode(raw: unknown, fallbackHref: string, parentProperties: Dat
 }
 
 async function loadItemsPage(href: string, parentProperties: DataProperties): Promise<DataItemsPage> {
-    const response = await fetch(href);
+    const response = await fetchResource(href);
     const pageHref = response.url || href;
     if (!response.ok) throw new Error(`Failed to load STAC items from ${pageHref}: ${response.status} ${response.statusText}`);
     const page = await response.json() as unknown;

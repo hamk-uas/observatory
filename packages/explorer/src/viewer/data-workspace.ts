@@ -3,6 +3,7 @@ import { useRoute, useRouter, type LocationQuery, type Router } from 'vue-router
 import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type LayerReference } from './layer-query';
 import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
+import { mergePathRegistration } from '../catalog/registrations';
 
 export function createDataWorkspace() {
   const tabs = shallowRef<WorkspaceTabs>();
@@ -15,7 +16,9 @@ export function createDataWorkspace() {
     try { return parseLayerQuery(viewer.value); }
     catch { return { features: [], layers: [] }; }
   });
-  function add(path: string[], variables: readonly string[]) {
+  /** Adds variables of the source at `path`; `catalogs` holds the `stac.<key>` registration the path starts in. */
+  function add(requestedPath: string[], variables: readonly string[], catalogs: Readonly<Record<string, string>> = {}) {
+    const { path, registrations } = mergePathRegistration(requestedPath, catalogs, viewer.value);
     const current = parseLayerQuery(viewer.value);
     const used = new Set([...current.features, ...current.layers].map(entry => entry.id));
     const allocate = () => { const id = nextViewerAlias(used); used.add(id); return id; };
@@ -29,7 +32,7 @@ export function createDataWorkspace() {
     // The first layers in the URL are topmost, so new ones go in front.
     const layers = [...added, ...current.layers];
     const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['hidden', 'units', 'listed', 'noOutline', 'noLabels'].includes(key)));
-    viewer.value = { ...extra, ...serializeLayerQuery({ features, layers }) };
+    viewer.value = { ...extra, ...registrations, ...serializeLayerQuery({ features, layers }) };
   }
   return { catalog, viewer, selection, add, tabs, peerConnected, additions };
 }

@@ -29,7 +29,7 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'open-catalog': [event: MouseEvent] }>();
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
@@ -68,6 +68,8 @@ const tileError = ref('');
 const layersExpanded = ref(false);
 const chartMinimumSpan = computed(() => Math.max(0, ...charts.value.map(chart => chartMinimumSpans[chart.id] ?? 0)));
 const tilesLoading = ref(false);
+const overBudget = ref<string[]>([]);
+const zoomInNotice = computed(() => overBudget.value.length ? labels.value.zoomIn.replace('{layers}', [...new Set(overBudget.value)].join(', ')) : '');
 // The `roi` override fits the map to a builtin geometry's extent (WGS84) instead of the layers' footprints.
 const roiExtent = shallowRef<number[]>();
 const roiLoading = ref(false);
@@ -372,8 +374,8 @@ function publishLayers(next: ViewerLayer[]) {
 
 <template>
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
-    <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" /></slot></template>
-    <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /></template>
+    <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget"><CatalogMap :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" @loading="tilesLoading = $event" @raster-error="tileError = $event" @over-budget="overBudget = $event" /></slot></template>
+    <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /><p v-if="zoomInNotice" class="map-zoom-in" role="status">{{ zoomInNotice }}</p></template>
     <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @highlight="highlightedKeys = $event" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @expanded="layersExpanded = $event" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
@@ -413,6 +415,8 @@ function publishLayers(next: ViewerLayer[]) {
 .time-control.is-expanded:has(.stacked-dates) :deep(.selector-toggle) { top: 28px; }
 .time-control.is-expanded :deep(.selector-content) { margin-top: 0; padding-left: 3.5rem; }
 .map-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.map-zoom-in { position: absolute; left: 50%; top: calc(50% + 1.5rem); max-width: calc(100% - 2rem); margin: 0; padding: 0.3rem 0.65rem; transform: translateX(-50%);
+  border-radius: 999px; background: rgb(2 6 21 / 75%); color: #fff; font-size: 0.85rem; text-align: center; pointer-events: none; }
 .layer-controls { display: flex; flex-direction: column; flex: 0 1 auto; min-width: 0; min-height: 0; max-width: 24rem; overflow-wrap: anywhere; }
 .layer-controls > p { flex: none; }
 :global(.overlay-item:has(> .layer-controls)) { display: flex; flex-direction: column; }

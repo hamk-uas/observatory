@@ -1,14 +1,14 @@
 # @observatory/explorer
 
-STAC Browser and Data viewer pages for Observatory web apps, shared by the Observatory lab (`apps/lab`) and the HIKET visualisation site (the separate `hiket-viz` repository, which includes this repository as a submodule).
+STAC Browser and Data viewer pages for Observatory web apps, such as the Observatory lab (`apps/lab`) or a site that includes this repository as a git submodule.
 
-- **STAC Browser** (`views/CatalogBrowserView.vue`): catalog tree with search and recursive search, raw and schema-described fields, lint findings and repair previews, catalog scans, map footprints, asset previews, and variable selection for the Data viewer.
-- **Data viewer** (`views/FeatureViewerView.vue`): a [`MapDataViewer`](../map-viewer/README.md) whose layers, computations and view settings live in the URL (`a=ecosystem-modelling.x.y&b=a.variable…`, see `viewer/layer-query.ts`).
+- **STAC Browser** (`views/CatalogBrowserView.vue`): catalog registration (`components/CatalogRegistry.vue`), catalog tree with search and recursive search, raw and schema-described fields, lint findings and repair previews, catalog scans, map footprints, asset previews, and variable selection for the Data viewer.
+- **Data viewer** (`views/FeatureViewerView.vue`): a [`MapDataViewer`](../map-viewer/README.md) whose layers, computations and view settings live in the URL (`a=eopf.collection.item&b=a.variable…`, see `viewer/layer-query.ts`), with the catalogs they come from (`stac.<key>=…`) and an optional initial view (`center=<longitude>,<latitude>&zoom=<level>`).
 - **Tab pairing**: opened from each other, the two pages are browser tabs of one data workspace (`viewer/data-workspace.ts`, `workspace-tabs.ts`, `workspace-channel.ts`). The browser adds selections to the paired viewer over a `BroadcastChannel`, and catalog links in the viewer switch to the paired catalog tab.
 - **Browser internals**: `catalog/useCatalogTree.ts` (lazy tree, search, navigation), `useCatalogScan.ts` (the debug scan) and `useResizableTree.ts` (the tree/details splitter); the page's styles are in `views/CatalogBrowserView.css`.
-- **Header actions** (`components/ViewerHeaderActions.vue`): the slot for the viewer's edit toggle and a Share panel.
+- **Header actions** (`components/ViewerHeaderActions.vue`): the slot for the viewer's edit toggle and a Share panel, also used on the catalog page to share its registered catalogs.
 - **Optional data**: Finland 2025 administrative boundaries as builtin geometries (`finland/geometries.ts`, `builtin(finland_administrative)`, `builtin(finland_regions,<code>)`, `builtin(finland_mainland)`), bundled as assets, and a CO₂ mol/year → Mt/year unit preset (`presets/unit-conversions.ts`).
-- **Site helpers**: `site.ts` locales (`en`, `fi`, `sv`) and base-path-aware route helpers for static multilingual sites; `tooling/vite.mjs` static per-route pages, API docs serving, development data-host proxies and workspace source aliases.
+- **Site helpers**: `site.ts` locales (`en`, `fi`, `sv`) and base-path-aware route helpers for static multilingual sites; `tooling/vite.mjs` static per-route pages and workspace source aliases.
 
 ## Use
 
@@ -17,9 +17,19 @@ import { configureExplorer } from '@observatory/explorer/config';
 import { registerBuiltinGeometries } from '@observatory/explorer/finland/geometries';
 import '@observatory/explorer/style.css';
 
+// Users register catalogs in the STAC Browser (the default), with all built-in catalogs as quick picks:
 configureExplorer({
-  catalogHref: 'https://lake.fmi.fi/hiket-stac/catalog.json', // the default
-  routes: { catalog: '/catalog/', viewer: '/viewer/' },        // the defaults
+  registration: true,
+  quickCatalogs: ['eopf', 'tessera'],                          // optional subset and order of the quick picks
+  schemaHosts: 'any',                                          // fetch extension/convention schemas from any host
+  viewer: { projection: 'EPSG:3857', maxZoom: 22 },            // the default projection; deeper zoom for fine rasters
+});
+
+// Or one fixed catalog, without registration:
+configureExplorer({
+  catalogHref: 'https://example.org/stac/catalog.json',
+  registration: false,
+  viewer: { projection: 'EPSG:3067', roi: 'builtin(finland_administrative)' },
   messages: { en: { browser: { title: 'My data catalog' } } }, // per-locale text overrides
 });
 registerBuiltinGeometries();
@@ -29,9 +39,11 @@ Route `@observatory/explorer/views/CatalogBrowserView.vue` as `catalog` and `Fea
 
 The package exports TypeScript and Vue sources (no build step), so apps bundle it with Vite. During development, `workspaceSourceAliases` resolves the other Observatory packages to their sources as well.
 
-## Catalog and STAC rewrites
+## Catalogs, registrations and repairs
 
-Until Observatory publishes its own catalog, the default is the HIKET STAC catalog. Its known metadata problems are repaired for the session (never in the published STAC) by the rewrites in `@observatory/data` (`stac-rewrites.ts`) and `@observatory/map-viewer` (raster metadata recovery, Collection item-asset fixes), and listed to users as warnings. Development asset proxies for hosts without CORS (Paituli) and production URL repairs are in `viewer/asset-href.ts` and `tooling/vite.mjs`.
+Without `catalogHref`, the STAC Browser's root lists the catalogs registered in its URL (`stac.<key>=<https URL or builtin(name)>`, read and written by `@observatory/data`'s `readCatalogRegistrations`/`writeCatalogRegistrations`); its panel registers any STAC catalog or STAC API URL or a built-in catalog, and removes registrations. Node paths then begin with the registration key (`node=eopf.sentinel-2-l2a.<item>`), and links between the pages carry the registrations they need (`catalog/registrations.ts`). With `catalogHref`, registrations are ignored and paths are IDs below that root.
+
+Known metadata problems of a catalog are repaired for the session (never in the published STAC) by the deployment: it registers STAC rewriters (`registerSTACRewriter`), asset href resolvers (`registerHrefResolver`, used by `viewer/asset-href.ts`) and raster source adapters (`registerRasterSourceAdapter` in `@observatory/map-viewer`) before the app mounts. The pages list every applied repair to users as a warning with its diff.
 
 ## Checks
 

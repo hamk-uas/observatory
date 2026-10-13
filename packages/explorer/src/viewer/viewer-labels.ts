@@ -3,8 +3,8 @@ import type { Locale } from '../i18n';
 
 // Shared by the generic Data Viewer and the thematic views (layer and chart information panels).
 export const addLayerLabels = {
-  en: { ...defaultViewerLabels.addLayer, catalog: 'Open HIKET data catalog' },
-  fi: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa HIKET-datakatalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
+  en: { ...defaultViewerLabels.addLayer },
+  fi: { open: 'Lisää taso', title: 'Lisää taso', close: 'Sulje', catalog: 'Avaa STAC-katalogi', catalogHint: 'Valitse katalogista datamuuttujia ja lisää ne tähän näkymään.',
       builtins: 'Valmiit tasot', compute: 'Laske tasoista', computeInputs: 'Lähtötasot', computePending: 'Vain yhtenevät ruudukot. Maski käyttää solujen keskipisteitä. Summa poistaa x/y-ulottuvuudet, ohittaa puuttuvat arvot ja säilyttää ajan. Ei pinta-alapainotusta.',
       operation: 'Laskutoimitus', mask: 'Geometriamaski', multiply: 'Alkioittainen kertolasku', sum: 'Spatiaalinen reduktio (summa)',
       area: 'Rasterisolun pinta-ala (m²)', areaHint: 'Pinta-ala WGS84-ellipsoidilla ilman maastokorjausta. Geometriamaskit säilyvät; lähteen puuttuvat arvot ohitetaan. Muut kuin paikkaulottuvuudet supistuvat pituuteen 1 ja laajenevat kertolaskussa.',
@@ -12,7 +12,7 @@ export const addLayerLabels = {
       conversionHint: '1 lähtöyksikkö = kohdearvo kohdeyksikköä. Arvot kerrotaan positiivisella kertoimella. Lähtötason yksikön on vastattava lähtöyksikköä; ei automaattisia etuliite-, aika-, siirtymä- tai yhdistelmäyksikkömuunnoksia. Tukee rastereita ja paikan yli summattuja aikasarjoja.',
       rasterInput: 'Rasteritaso', secondInput: 'Toinen rasteritaso', geometryInput: 'Geometriataso', dependency: 'Poista ensin tästä riippuvat laskentatasot.',
       computeName: 'Laskettu taso', name: 'Tason nimi', add: 'Lisää' },
-  sv: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna HIKETs datakatalog', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
+  sv: { open: 'Lägg till lager', title: 'Lägg till lager', close: 'Stäng', catalog: 'Öppna STAC-katalogen', catalogHint: 'Välj datavariabler i katalogen och lägg till dem i den här vyn.',
       builtins: 'Inbyggda lager', compute: 'Beräkna från lager', computeInputs: 'Indatalager', computePending: 'Endast matchande rutnät. Masken använder cellernas mittpunkter. Summan tar bort x/y, hoppar över saknade värden och behåller tid. Ingen areaviktning.',
       operation: 'Operation', mask: 'Geometrimask', multiply: 'Elementvis multiplikation', sum: 'Rumslig reduktion (summa)',
       area: 'Rastercellens area (m²)', areaHint: 'Ytarea på WGS84-ellipsoiden utan terrängkorrigering. Geometrimasker behålls; saknade källvärden ignoreras. Icke-rumsliga dimensioner får längd 1 och expanderas vid multiplikation.',

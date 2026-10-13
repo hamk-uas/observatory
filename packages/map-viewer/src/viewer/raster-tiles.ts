@@ -4,8 +4,8 @@ import type { FrameState } from 'ol/Map';
 import TileQueue, { getTilePriority } from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import { getUid } from 'ol/util';
-import { equivalent, transform, type Projection } from 'ol/proj';
-import { getHeight, getWidth } from 'ol/extent';
+import { equivalent, get as getProjection, transform, transformExtent, type Projection, type ProjectionLike } from 'ol/proj';
+import { getArea, getHeight, getIntersection, getWidth, isEmpty, type Extent } from 'ol/extent';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { createForProjection, extentFromProjection } from 'ol/tilegrid';
 import type { NetCDFFrame } from './netcdf-source';
@@ -67,9 +67,44 @@ const sequentialPalette = Array.from({ length: 1025 }, (_, index) => sequentialR
  */
 const reprojectedTileSize = 512;
 
+/**
+ * Decoded bytes of storage chunks a view may read for one raster layer. A view needing more (a zoomed-out view of a fine
+ * raster without coarser overviews, which could mean millions of tiles) skips the layer until the user zooms in.
+ */
+export const rasterReadBudget = 512 * 2 ** 20;
+
 class RasterTileSource extends DataTileSource {
   readonly #targetGrids = new Map<string, TileGrid>();
+  #readBytes: number[] = [];
   configureTileSizes(sizes: [number, number][]) { this.setTileSizes(sizes); }
+  /** Decoded storage bytes one tile read costs at each zoom level of the tile grid. */
+  configureReadBytes(bytes: number[]) { this.#readBytes = bytes; }
+  /**
+   * Estimated decoded storage bytes for the tiles covering `extent` of a view in `projection` at `resolution`
+   * (view units per pixel). `Infinity` when the view cannot be mapped to the raster's grid.
+   */
+  viewReadBytes(extent: Extent, projection: ProjectionLike, resolution: number): number {
+    const own = this.getProjection(); const grid = this.getTileGrid(); const target = getProjection(projection);
+    const rasterExtent = grid?.getExtent();
+    if (!own || !grid || !target || !rasterExtent) return Infinity;
+    let sourceExtent: Extent; let sourceResolution = resolution;
+    if (equivalent(own, target)) sourceExtent = getIntersection(extent, rasterExtent);
+    else {
+      let inView = transformExtent(rasterExtent, own, target, 8);
+      const targetExtent = target.getExtent();
+      if (targetExtent) inView = getIntersection(inView, targetExtent);
+      const visible = getIntersection(extent, inView);
+      if (isEmpty(visible)) return 0;
+      sourceExtent = getIntersection(transformExtent(visible, target, own, 8), rasterExtent);
+      // Source units per view pixel, from the areas the visible part of the raster covers in both projections.
+      sourceResolution = Math.sqrt(getArea(sourceExtent) / getArea(visible)) * resolution;
+    }
+    if (isEmpty(sourceExtent)) return 0;
+    if (!sourceExtent.every(Number.isFinite) || !Number.isFinite(sourceResolution) || sourceResolution <= 0) return Infinity;
+    const z = grid.getZForResolution(sourceResolution, this.zDirection);
+    const range = grid.getTileRangeForExtentAndZ(sourceExtent, z);
+    return (range.maxX - range.minX + 1) * (range.maxY - range.minY + 1) * (this.#readBytes[z] ?? Infinity);
+  }
   override getTileGridForProjection(projection: Projection): TileGrid {
     const own = this.getProjection();
     if (!own || equivalent(own, projection)) return super.getTileGridForProjection(projection);
@@ -136,10 +171,16 @@ export function createRasterTileQueue(render: () => void) {
   };
 }
 
+// Tiles and probes ask for the layout of the same coordinates repeatedly; a long axis (a UTM zone has millions of rows) is
+// checked for regularity once.
+const regularSteps = new WeakMap<Float64Array, number>();
 function regular(values: Float64Array, name: string) {
+  const known = regularSteps.get(values);
+  if (known !== undefined) return known;
   if (values.length < 2) throw new Error(`${name}: at least two cell centres are required`);
   const step = (values.at(-1)! - values[0]!) / (values.length - 1);
   if (!Number.isFinite(step) || !step || values.some((value, index) => !Number.isFinite(value) || Math.abs(value - values[0]! - index * step) > Math.max(Math.abs(step) * 1e-4, Math.abs(value) * 2 ** -22))) throw new Error(`${name}: irregular coordinates cannot be rendered as a regular raster`);
+  regularSteps.set(values, step);
   return step;
 }
 
@@ -254,5 +295,6 @@ export function createRasterTileSource(display: RasterDisplay, onError: (message
     },
   });
   source.configureTileSizes(levels.map(level => level.tileSize));
+  source.configureReadBytes(levels.map(({ frame: { variable } }) => variable.readBytes ?? variable.chunks.reduce((size, length) => size * length, 4)));
   return source;
 }

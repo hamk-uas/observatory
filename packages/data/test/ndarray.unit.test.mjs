@@ -1,9 +1,9 @@
 test('S3 resolution accepts already-encoded asset URLs without double encoding', async () => {
   const { resolveS3Href } = await import('../dist/index.js');
   const raw = 's3://bucket/Hyyti\u00e4l\u00e4/flux data.csv';
-  const expected = 'https://lake.fmi.fi/bucket/Hyyti%C3%A4l%C3%A4/flux%20data.csv';
-  assert.equal(resolveS3Href(raw, 'https://lake.fmi.fi'), expected);
-  assert.equal(resolveS3Href(new URL(raw).href, 'https://lake.fmi.fi'), expected);
+  const expected = 'https://lake.example.org/bucket/Hyyti%C3%A4l%C3%A4/flux%20data.csv';
+  assert.equal(resolveS3Href(raw, 'https://lake.example.org'), expected);
+  assert.equal(resolveS3Href(new URL(raw).href, 'https://lake.example.org'), expected);
 });
 
 test('elementwise multiplication calculates units without converting values or inventing missing units', async () => {
@@ -705,9 +705,14 @@ test('gridGeometry reports cell-edge extent and row order', async () => {
   }
 });
 
-test('resolveS3Href rewrites s3 hrefs against a path-style endpoint', () => {
-  assert.equal(resolveS3Href('s3://hiket-data/fmi/a b/file.nc', 'https://lake.fmi.fi'), 'https://lake.fmi.fi/hiket-data/fmi/a%20b/file.nc');
-  assert.equal(resolveS3Href('https://example.com/x.nc', 'https://lake.fmi.fi'), 'https://example.com/x.nc');
+test('resolveS3Href rewrites s3 hrefs against a path-style endpoint or AWS S3', () => {
+  assert.equal(resolveS3Href('s3://bucket/dir/a b/file.nc', 'https://lake.example.org'), 'https://lake.example.org/bucket/dir/a%20b/file.nc');
+  assert.equal(resolveS3Href('s3://bucket/dir/a b/file.nc', { endpoint: 'https://lake.example.org/' }), 'https://lake.example.org/bucket/dir/a%20b/file.nc');
+  assert.equal(resolveS3Href('https://example.com/x.nc', 'https://lake.example.org'), 'https://example.com/x.nc');
+  assert.equal(resolveS3Href('s3://bucket/x.nc'), 'https://bucket.s3.amazonaws.com/x.nc');
+  assert.equal(resolveS3Href('s3://bucket/x.nc', { region: 'eu-north-1' }), 'https://bucket.s3.eu-north-1.amazonaws.com/x.nc');
+  assert.equal(resolveS3Href('s3://us-west-2.opendata.source.coop/tessera/v1/zarr.json'), 'https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/tessera/v1/zarr.json');
+  assert.equal(resolveS3Href('s3://my.bucket/x.nc'), 'https://s3.amazonaws.com/my.bucket/x.nc');
 });
 
 /** North-up 3x4 GeoTIFF over the fixture's extent: row 0 is the northern row (lat 60.5). */

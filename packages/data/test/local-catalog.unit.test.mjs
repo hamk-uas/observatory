@@ -67,12 +67,12 @@ test('local catalogs hold added items and dispose their data together', async ()
   const datasets = [];
   const loader = async () => { const dataset = fakeDataset('x'); datasets.push(dataset); return dataset; };
   const catalog = DataCatalog.local({
-    id: 'hiket-local',
+    id: 'example-local',
     title: 'Local data',
     itemNodes: [DataItemNode.local({ id: 'a', title: 'A', href: 'https://example.com/a.tif' }, loader)],
   });
-  assert.equal(catalog.id, 'hiket-local');
-  assert.equal(catalog.href, 'urn:observatory:local:hiket-local');
+  assert.equal(catalog.id, 'example-local');
+  assert.equal(catalog.href, 'urn:observatory:local:example-local');
   assert.equal(catalog.stac.title, 'Local data');
   assert.equal(catalog.childNodes.length, 0);
   assert.equal(catalog.itemNodes.length, 1);

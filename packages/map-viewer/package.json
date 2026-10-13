@@ -31,6 +31,7 @@
     "./viewer/spatial-computation": "./src/viewer/spatial-computation.ts",
     "./viewer/useLayerViewer": "./src/viewer/useLayerViewer.ts",
     "./viewer/feature-source": "./src/viewer/feature-source.ts",
+    "./viewer/source-adapters": "./src/viewer/source-adapters.ts",
     "./components/blue-marble": "./src/components/blue-marble.ts",
     "./components/attribution": "./src/components/attribution.ts",
     "./catalog/spatial": "./src/catalog/spatial.ts",

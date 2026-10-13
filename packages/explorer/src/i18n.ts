@@ -74,6 +74,20 @@ export interface ExplorerMessages {
     source: string;
     title: string;
     tree: string;
+    registeredTitle: string;
+  };
+  /** Catalog registration in the STAC Browser. */
+  registry: {
+    heading: string;
+    intro: string;
+    url: string;
+    add: string;
+    builtin: string;
+    registered: string;
+    remove: string;
+    none: string;
+    invalidUrl: string;
+    added: string;
   };
   resizeMap: string;
   overlay: {
@@ -154,6 +168,19 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       source: 'Source URL',
       title: 'STAC Browser',
       tree: 'Catalog tree',
+      registeredTitle: 'Registered catalogs',
+    },
+    registry: {
+      heading: 'Register STAC catalogs',
+      intro: 'Add a STAC catalog or STAC API by the URL of its root document, or pick a built-in catalog. Registrations are kept in the page address, so a shared link shares them.',
+      url: 'Catalog or STAC API URL',
+      add: 'Register',
+      builtin: 'Built-in catalogs',
+      registered: 'Registered',
+      remove: 'Remove {title}',
+      none: 'No catalogs are registered yet.',
+      invalidUrl: 'Enter an absolute http(s) URL of a STAC catalog or STAC API.',
+      added: 'Already registered as {key}.',
     },
     resizeMap: 'Resize the map',
     overlay: {
@@ -232,6 +259,19 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       source: 'Lähdeosoite',
       title: 'STAC-selain',
       tree: 'Katalogipuu',
+      registeredTitle: 'Rekisteröidyt katalogit',
+    },
+    registry: {
+      heading: 'Rekisteröi STAC-katalogeja',
+      intro: 'Lisää STAC-katalogi tai STAC-rajapinta sen juuridokumentin osoitteella tai valitse valmis katalogi. Rekisteröinnit tallentuvat sivun osoitteeseen, joten jaettu linkki jakaa ne.',
+      url: 'Katalogin tai STAC-rajapinnan osoite',
+      add: 'Rekisteröi',
+      builtin: 'Valmiit katalogit',
+      registered: 'Rekisteröity',
+      remove: 'Poista {title}',
+      none: 'Katalogeja ei ole vielä rekisteröity.',
+      invalidUrl: 'Anna STAC-katalogin tai STAC-rajapinnan täydellinen http(s)-osoite.',
+      added: 'Rekisteröity jo tunnuksella {key}.',
     },
     resizeMap: 'Muuta kartan korkeutta',
     overlay: {
@@ -310,6 +350,19 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       source: 'Käll-URL',
       title: 'STAC-bl?ddrare',
       tree: 'Katalogträd',
+      registeredTitle: 'Registrerade kataloger',
+    },
+    registry: {
+      heading: 'Registrera STAC-kataloger',
+      intro: 'Lägg till en STAC-katalog eller ett STAC-API med adressen till dess rotdokument, eller välj en inbyggd katalog. Registreringarna sparas i sidans adress, så en delad länk delar dem.',
+      url: 'Adress till katalog eller STAC-API',
+      add: 'Registrera',
+      builtin: 'Inbyggda kataloger',
+      registered: 'Registrerad',
+      remove: 'Ta bort {title}',
+      none: 'Inga kataloger har registrerats ännu.',
+      invalidUrl: 'Ange en fullständig http(s)-adress till en STAC-katalog eller ett STAC-API.',
+      added: 'Redan registrerad som {key}.',
     },
     resizeMap: 'Ändra kartans höjd',
     overlay: {

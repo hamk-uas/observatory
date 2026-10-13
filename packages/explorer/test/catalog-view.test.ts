@@ -6,19 +6,24 @@ import CatalogSourcePreview from '../src/components/CatalogSourcePreview.vue';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
 import { createDataWorkspace } from '../src/viewer/data-workspace';
 import type { NetCDFRequest, NetCDFResponse } from '@observatory/map-viewer/viewer/netcdf-client';
+import { configureExplorer } from '../src/config';
+import { isRecord, registerSTACRewriter } from '@observatory/data';
+
+// A single-catalog deployment, as the catalog pages run without registrations.
+configureExplorer({ catalogHref: 'https://stac.example.org/catalog.json', registration: false });
 
 vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
 
 it('maps catalog children beyond the prefetch limit and clears them when selecting an Item', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
+  const rootHref = 'https://stac.example.org/catalog.json';
   const items = Array.from({ length: 14 }, (_, index) => ({
     stac_version: '1.1.0', type: 'Feature', id: `station-${index}`, links: [], assets: {},
     geometry: { type: 'Point', coordinates: [25, 61 + index / 10] },
     bbox: [25, 61 + index / 10, 25, 61 + index / 10], properties: { datetime: '2020-01-01T00:00:00Z', description: '**Station** [guide](./guide.md)' },
   }));
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: '**Stations** [guide](./guide.md)\n\n<script>alert(1)</script>',
-    links: items.map(item => ({ rel: 'item', href: `https://lake.fmi.fi/hiket-stac/${item.id}.json` })) };
+    links: items.map(item => ({ rel: 'item', href: `https://stac.example.org/${item.id}.json` })) };
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === rootHref ? root
     : items.find(item => input.endsWith(`/${item.id}.json`))), { headers: { 'Content-Type': 'application/json' } })));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
@@ -31,7 +36,7 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('root');
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('records')[13].record.geometry).toEqual(items[13]!.geometry);
     expect(wrapper.get('#catalog-description strong').text()).toBe('Stations');
-    expect(wrapper.get('#catalog-description a').attributes('href')).toBe('https://lake.fmi.fi/hiket-stac/guide.md');
+    expect(wrapper.get('#catalog-description a').attributes('href')).toBe('https://stac.example.org/guide.md');
     expect(wrapper.find('#catalog-description script').exists()).toBe(false);
     expect(wrapper.findAll('.link-description')[0]!.text()).toBe('Station guide');
     expect(wrapper.find('.link-button a').exists()).toBe(false);
@@ -59,17 +64,29 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record').id).toBe('station-13');
     expect(router.currentRoute.value.query.node).toBe('station-13');
     expect(wrapper.get('#catalog-description strong').text()).toBe('Station');
-    expect(wrapper.get('#catalog-description a').attributes('href')).toBe('https://lake.fmi.fi/hiket-stac/guide.md');
+    expect(wrapper.get('#catalog-description a').attributes('href')).toBe('https://stac.example.org/guide.md');
   } finally { wrapper.unmount(); }
 });
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-it('shows PREBAS emergency rewrite warnings and diffs outside tabs for Collections and XLSX Items', async () => {
+it('shows registered STAC rewrite warnings and diffs outside tabs for Collections and XLSX Items', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
-  const collectionHref = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/collection.json';
+  const rootHref = 'https://stac.example.org/catalog.json';
+  const collectionHref = 'https://stac.example.org/ecosystem-modelling/uh/prebas/collection.json';
   const itemHref = new URL('./prebas-nbe/prebas-nbe.json', collectionHref).href;
+  // Session repairs of the kind a deployment registers for verified catalog defects.
+  const targets: Record<string, string> = { parent: '../../catalog.json', root: '../../../catalog.json', self: collectionHref };
+  const unregister = registerSTACRewriter((document, href) => href === collectionHref
+    ? Object.entries(targets).map(([rel, target]) => ({ asset: `/links/${rel}`, reason: `Repair the ${rel} link.`, matches: () => true,
+      transform: data => { for (const link of data.links as unknown[]) if (isRecord(link) && link.rel === rel) link.href = target; return data; } }))
+    : href === itemHref ? [
+      { asset: '/collection', reason: 'The linked Collection declares id "uh-prebas-data".', matches: data => data.collection === undefined,
+        transform: data => { data.collection = 'uh-prebas-data'; return data; } },
+      { asset: '/assets/areas', reason: 'Add the companion areas.xlsx from the same Zenodo record.', matches: data => isRecord(data.assets) && !Object.hasOwn(data.assets, 'areas'),
+        transform: data => { (data.assets as Record<string, unknown>).areas = { href: 'https://zenodo.org/records/7850309/files/areas.xlsx?download=1',
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', title: 'Forest areas', roles: ['data'] }; return data; } },
+    ] : undefined);
   const documents: Record<string, unknown> = {
     [rootHref]: { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root',
       links: [{ rel: 'child', href: collectionHref }] },
@@ -107,13 +124,13 @@ it('shows PREBAS emergency rewrite warnings and diffs outside tabs for Collectio
     expect(area.get('a.utility-button').attributes('href')).toBe('https://zenodo.org/records/7850309/files/areas.xlsx?download=1');
     expect(wrapper.findAll('.asset-entry .rewrite-addition')).toHaveLength(1);
     expect(wrapper.findAll('.netcdf-notice .rewrite-diff').some(diff => /^\+.*"areas": \{/m.test(diff.text()))).toBe(true);
-  } finally { wrapper.unmount(); }
+  } finally { wrapper.unmount(); unregister(); }
 });
 
 it('exposes scans only in debug mode and supports stopping, restarting and opening report nodes', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
-  const childHref = 'https://lake.fmi.fi/hiket-stac/scan-child.json';
+  const rootHref = 'https://stac.example.org/catalog.json';
+  const childHref = 'https://stac.example.org/scan-child.json';
   const pending = Promise.withResolvers<Response>();
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'scan-root', description: 'Scan fixture', links: [{ rel: 'child', href: childHref }] };
   const child = { stac_version: '1.1.0', type: 'Catalog', id: 'scan-child', description: 'Child fixture', links: [] };
@@ -155,9 +172,9 @@ it('exposes scans only in debug mode and supports stopping, restarting and openi
 
 it('inspects CSV columns during Scan and cancels in-flight inspection requests', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
-  const itemHref = 'https://lake.fmi.fi/hiket-stac/csv-station.json';
-  const csvHref = 'https://lake.fmi.fi/hiket-stac/scan-data.csv';
+  const rootHref = 'https://stac.example.org/catalog.json';
+  const itemHref = 'https://stac.example.org/csv-station.json';
+  const csvHref = 'https://stac.example.org/scan-data.csv';
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'CSV scan', links: [{ rel: 'item', href: itemHref }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'station', geometry: null, links: [],
     properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'advertised_flux' }] },
@@ -202,7 +219,7 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     observe() {}
     disconnect() {}
   });
-  const href = 'https://lake.fmi.fi/hiket-stac/item%2Fname.json';
+  const href = 'https://stac.example.org/item%2Fname.json';
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
     links: [{ rel: 'item', href }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'item/name', geometry: null, links: [],
@@ -295,7 +312,7 @@ it.each([
     }
     terminate() {}
   });
-  const href = `https://lake.fmi.fi/hiket-stac/${id}.json`;
+  const href = `https://stac.example.org/${id}.json`;
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id, geometry: null, links: [], properties: { datetime: '2020-01-01T00:00:00Z' },
     assets: { data: { href: `./${file}`, type, roles: ['data'] } } };
@@ -311,7 +328,7 @@ it.each([
       await vi.waitFor(() => expect((wrapper.get('.add-to-view').element as HTMLButtonElement).disabled).toBe(false));
       expect((wrapper.get('.variable-option input').element as HTMLInputElement).checked).toBe(true);
       expect(workerRequests).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        type: 'open', href: 'https://lake.fmi.fi/hiket-stac/data.tif', options: { format: 'geotiff' },
+        type: 'open', href: 'https://stac.example.org/data.tif', options: { format: 'geotiff' },
       }));
     } else {
       await vi.waitFor(() => expect(wrapper.find('.catalog-source-preview [role="alert"], .catalog-source-preview .load-error').exists()).toBe(true));
@@ -326,8 +343,8 @@ it.each(['hourly', 'yearly'])('hands off only %s and restores its aggregation wh
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const workerRequests = vi.fn();
   vi.stubGlobal('Worker', class { addEventListener() {} postMessage = workerRequests; terminate() {} });
-  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
-  const itemHref = 'https://lake.fmi.fi/hiket-stac/grouped.json';
+  const rootHref = 'https://stac.example.org/catalog.json';
+  const itemHref = 'https://stac.example.org/grouped.json';
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Grouped raster', links: [{ rel: 'item', href: itemHref }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'grouped', geometry: null, links: [],
     properties: { datetime: '2020-01-01T00:00:00Z',
@@ -389,8 +406,8 @@ it('warns when a compact bookmark matches duplicate IDs', async () => {
     observe() {}
     disconnect() {}
   });
-  const firstHref = 'https://lake.fmi.fi/hiket-stac/first.json';
-  const secondHref = 'https://lake.fmi.fi/hiket-stac/second.json';
+  const firstHref = 'https://stac.example.org/first.json';
+  const secondHref = 'https://stac.example.org/second.json';
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
     links: [{ rel: 'item', href: firstHref }, { rel: 'item', href: secondHref }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'duplicate', geometry: null, links: [],
@@ -412,8 +429,8 @@ it('opens the exact duplicate-ID entry selected by the user', async () => {
     observe() {}
     disconnect() {}
   });
-  const firstHref = 'https://lake.fmi.fi/hiket-stac/first.json';
-  const secondHref = 'https://lake.fmi.fi/hiket-stac/second.json';
+  const firstHref = 'https://stac.example.org/first.json';
+  const secondHref = 'https://stac.example.org/second.json';
   const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root description',
     links: [{ rel: 'item', href: firstHref }, { rel: 'item', href: secondHref }] };
   const item = { stac_version: '1.1.0', type: 'Feature', id: 'duplicate', geometry: null, links: [],
@@ -432,7 +449,7 @@ it('opens the exact duplicate-ID entry selected by the user', async () => {
     expect(wrapper.find('.path-warning').text()).toContain('multiple entries have the ID "duplicate"');
     expect(wrapper.find('.tree-row.is-selected .tree-node').attributes('title')).toBe('duplicate');
     expect(wrapper.getComponent({ name: 'CatalogMapStub' }).props('record')).toBeDefined();
-    expect(wrapper.find('.utility-button[href="https://lake.fmi.fi/hiket-stac/second.json"]').exists()).toBe(true);
+    expect(wrapper.find('.utility-button[href="https://stac.example.org/second.json"]').exists()).toBe(true);
   } finally { wrapper.unmount(); }
 });
 
@@ -441,11 +458,11 @@ it('searches the whole catalog recursively from the browser and resolves circula
     observe() {}
     disconnect() {}
   });
-  const rootHref = 'https://lake.fmi.fi/hiket-stac/catalog.json';
-  const branchHref = 'https://lake.fmi.fi/hiket-stac/branch.json';
-  const nestedHref = 'https://lake.fmi.fi/hiket-stac/nested.json';
-  const otherHref = 'https://lake.fmi.fi/hiket-stac/other.json';
-  const itemHref = 'https://lake.fmi.fi/hiket-stac/needle.json';
+  const rootHref = 'https://stac.example.org/catalog.json';
+  const branchHref = 'https://stac.example.org/branch.json';
+  const nestedHref = 'https://stac.example.org/nested.json';
+  const otherHref = 'https://stac.example.org/other.json';
+  const itemHref = 'https://stac.example.org/needle.json';
   const root = {
     stac_version: '1.1.0',
     type: 'Catalog',

@@ -1,13 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { paituliProxy, resolveViewerHref } from '../src/viewer/asset-href';
-
-it.each(['http://nic.funet.fi', 'https://www.nic.funet.fi'])('proxies only the Paituli origin %s with its path and query intact, without a warning', origin => {
-  const path = '/index/geodata/test%20file.tif?version=1';
-  const report = vi.fn();
-  expect(resolveViewerHref(origin + path, report, false)).toBe(paituliProxy + path);
-  expect(resolveViewerHref(origin + path, report, true)).toBe(location.origin + '/paituli-data' + path);
-  expect(report).not.toHaveBeenCalled();
-});
+import { registerHrefResolver } from '@observatory/data';
+import { resolveViewerHref } from '../src/viewer/asset-href';
 
 it.each([
   ['https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1', 'https://zenodo.org/api/records/7850309/files/NBEave.xlsx/content'],
@@ -37,9 +30,24 @@ it('rewrites only Zenodo record file downloads', () => {
   expect(report).not.toHaveBeenCalled();
 });
 
-it('preserves unrelated origins and the existing S3 resolver', () => {
-  for (const href of ['https://example.org/a.tif', 'https://www.nic.funet.fi.example.org/a.tif', paituliProxy + '/a.tif']) {
-    expect(resolveViewerHref(href, undefined, false)).toBe(href);
-  }
-  expect(resolveViewerHref('s3://bucket/data.nc', undefined, false)).toBe('https://lake.fmi.fi/bucket/data.nc');
+it('resolves s3 hrefs on AWS, inferring region prefixes of bucket names', () => {
+  expect(resolveViewerHref('s3://bucket/data.nc', undefined, false)).toBe('https://bucket.s3.amazonaws.com/data.nc');
+  expect(resolveViewerHref('s3://us-west-2.opendata.source.coop/tessera/v1/zarr.json', undefined, false))
+    .toBe('https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/tessera/v1/zarr.json');
+  expect(resolveViewerHref('https://example.org/a.tif', undefined, false)).toBe('https://example.org/a.tif');
+});
+
+it('consults registered resolvers first, in order, with the development flag and optional notices', () => {
+  const report = vi.fn();
+  const removeProxy = registerHrefResolver((href, { development }) => href.startsWith('https://nocors.example.org/')
+    ? href.replace('https://nocors.example.org', development ? '/proxy' : 'https://proxy.example.org') : undefined);
+  const removeFix = registerHrefResolver(href => href === 's3://lake/a.nc' ? { href: 'https://lake.example.org/lake/a.nc', notice: 'fixed' } : undefined);
+  try {
+    expect(resolveViewerHref('https://nocors.example.org/a.tif', report, false)).toBe('https://proxy.example.org/a.tif');
+    expect(resolveViewerHref('https://nocors.example.org/a.tif', report, true)).toBe('/proxy/a.tif');
+    expect(report).not.toHaveBeenCalled();
+    expect(resolveViewerHref('s3://lake/a.nc', report, false)).toBe('https://lake.example.org/lake/a.nc');
+    expect(report).toHaveBeenCalledWith('fixed');
+  } finally { removeProxy(); removeFix(); }
+  expect(resolveViewerHref('https://nocors.example.org/a.tif', undefined, false)).toBe('https://nocors.example.org/a.tif');
 });

@@ -1,11 +1,13 @@
 /**
  * Zarr v3 stores over HTTP, built on zarrita. This layer has no jax dependency: it opens stores, caches arrays and
  * downloaded bytes, and parses the geospatial Zarr conventions. Renderers read native chunks with
- * `array.getChunk(...)`; a lazy labelled-array session can build on the same store.
+ * `array.getChunk(...)` or regions spanning several chunks with {@link readZarrRegion}; a lazy labelled-array session can
+ * build on the same store.
  *
  * @module
  */
-import { FetchStore, open, registry, root, withMaybeConsolidatedMetadata, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
+import { unreachableError } from './utils.js';
+import { FetchStore, get, open, registry, root, slice, withMaybeConsolidatedMetadata, withRangeCoalescing, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
 
 export type { ZarrArray };
 
@@ -226,7 +228,7 @@ const fetchRetries = 2;
  * Retries requests that fail before any response arrives. Chrome intermittently fails concurrent range requests to one
  * object with `net::ERR_CACHE_OPERATION_NOT_SUPPORTED` when its HTTP cache holds a partial (sparse) entry for it, which
  * is the usual state of shard files served without `Cache-Control`. Retries skip the HTTP cache. HTTP error statuses
- * are returned as they are.
+ * are returned as they are; a request still failing names its URL and the likely causes (unreachable host or no CORS).
  */
 function withRetry(fetchImpl: (request: Request) => Promise<Response>): (request: Request) => Promise<Response> {
   return async request => {
@@ -234,7 +236,8 @@ function withRetry(fetchImpl: (request: Request) => Promise<Response>): (request
       try {
         return await fetchImpl(attempt === 0 ? request : new Request(request, { cache: 'no-store' }));
       } catch (error) {
-        if (attempt >= fetchRetries || request.signal.aborted || !(error instanceof TypeError)) throw error;
+        if (request.signal.aborted || !(error instanceof TypeError)) throw error;
+        if (attempt >= fetchRetries) throw unreachableError(request.url, error);
         await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
       }
     }
@@ -252,7 +255,8 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
   registerZstdDecoder();
   registerJpegCodec();
   const base = url.replace(/\/+$/, '');
-  const fetchStore: Required<AsyncReadable> = new FetchStore(base, { fetch: withRetry(options.fetch ?? (request => fetch(request))) });
+  // Concurrent range reads of one object (inner chunks of a shard) that are adjacent or nearly so share one request.
+  const fetchStore: Required<AsyncReadable> = withRangeCoalescing(new FetchStore(base, { fetch: withRetry(options.fetch ?? (request => fetch(request))) }));
   const reader = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
   const store = await withMaybeConsolidatedMetadata(reader, { format: 'v3' });
   const nodes = 'contents' in store
@@ -281,6 +285,24 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
   };
 }
 
+/** Bytes per element of a numeric Zarr data type, or `undefined` for others. */
+export function zarrItemSize(dtype: string): number | undefined { return itemSizes[dtype]; }
+
+/** A decoded region in C order of its own shape. */
+export interface ZarrRegion { data: ArrayLike<number | bigint | boolean>; shape: number[]; stride: number[] }
+
+/**
+ * Reads a region of an array: per axis a `[start, stop)` range, or a single index that drops the axis. Only the storage
+ * chunks (inner chunks of sharded arrays) overlapping the region are fetched and decoded, all at once, so their byte
+ * ranges in one shard coalesce into few requests.
+ */
+export async function readZarrRegion(array: ZarrArray<DataType, Readable>, selection: readonly (number | readonly [number, number])[], options: { signal?: AbortSignal } = {}): Promise<ZarrRegion> {
+  if (selection.length !== array.shape.length) throw new Error('Zarr region selection must cover every axis');
+  const region = await get(array, selection.map(axis => typeof axis === 'number' ? axis : slice(axis[0], axis[1])), options);
+  if (typeof region !== 'object' || region === null || !('data' in region)) throw new Error('Zarr region selection must keep at least one axis');
+  return region as unknown as ZarrRegion;
+}
+
 /** One resolution level of a multiscales pyramid. */
 export interface ZarrGridLevel {
   /** Group path of the level relative to the store root. */
@@ -303,6 +325,39 @@ export interface ZarrMultiscales {
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
 const numbers = (value: unknown, length: number) =>
   Array.isArray(value) && value.length === length && value.every(item => typeof item === 'number' && Number.isFinite(item)) ? value as number[] : undefined;
+
+/** A regular grid described by the zarr-conventions `spatial` and `proj` attributes of one group or array. */
+export interface ZarrGrid {
+  /** `proj:code`, e.g. `EPSG:32635`. */
+  crs: string | undefined;
+  /** `spatial:dimensions`, the names of the `[y, x]` array dimensions. Defaults to `['y', 'x']`. */
+  dimensions: [string, string];
+  /** Affine `spatial:transform` `[a, b, c, d, e, f]`: `x = a * col + b * row + c`, `y = d * col + e * row + f`. */
+  transform: [number, number, number, number, number, number];
+  /** `spatial:shape` `[height, width]`. */
+  shape: [number, number];
+  /** `spatial:registration`: whether the transform maps pixel corners (`pixel`, the default) or centers (`node`). */
+  registration: 'pixel' | 'node';
+}
+
+/**
+ * Reads the `spatial:`/`proj:` convention fields of a group's or array's attributes
+ * (https://github.com/zarr-conventions/spatial, https://github.com/zarr-conventions/proj). Returns `undefined` when
+ * there is no affine `spatial:transform` with a `spatial:shape`; throws on contradictory or unsupported values.
+ */
+export function readZarrGrid(attributes: Readonly<Record<string, unknown>>): ZarrGrid | undefined {
+  const transform = numbers(attributes['spatial:transform'], 6);
+  const shape = numbers(attributes['spatial:shape'], 2);
+  if (!transform || !shape) return undefined;
+  const type = attributes['spatial:transform_type'];
+  if (type !== undefined && type !== 'affine') throw new Error(`Unsupported spatial:transform_type ${String(type)}`);
+  const dimensions = attributes['spatial:dimensions'] ?? ['y', 'x'];
+  if (!Array.isArray(dimensions) || dimensions.length !== 2 || dimensions.some(name => typeof name !== 'string' || !name)) throw new Error('spatial:dimensions must name two dimensions');
+  const registration = attributes['spatial:registration'] ?? 'pixel';
+  if (registration !== 'pixel' && registration !== 'node') throw new Error(`Unsupported spatial:registration ${String(registration)}`);
+  if (!shape.every(size => Number.isSafeInteger(size) && size > 0)) throw new Error('spatial:shape must contain positive integers');
+  return { crs: string(attributes['proj:code']), dimensions: dimensions as [string, string], transform: transform as ZarrGrid['transform'], shape: shape as [number, number], registration };
+}
 
 /**
  * Reads a pyramid described by the zarr-conventions `multiscales`, `proj` and `spatial` attributes

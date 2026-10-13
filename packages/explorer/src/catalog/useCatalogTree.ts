@@ -2,6 +2,9 @@ import { computed, markRaw, onScopeDispose, reactive, ref, shallowRef } from 'vu
 import { buildDataFrom, DataCatalogLike, DataCollection, type DataComponent, type DataItemNode } from '@observatory/data';
 import { encodeNodePath, hrefNamesId, parseNodePath } from './node-path';
 
+/** The tree's root: a STAC document URL, or a key naming the root (for example the registered catalogs) with its loader. */
+export type CatalogTreeRoot = string | { href: string; load: () => Promise<DataComponent> };
+
 export interface BrowserNode {
   /** True for items listed by a collection's STAC API `items` endpoint rather than linked as `item` documents. */
   api?: boolean;
@@ -17,6 +20,8 @@ export interface BrowserNode {
   /** Paging state of a collection's STAC API items; `next` is absent once every page is loaded. */
   more?: { error?: string; matched?: number; next?: string; state: 'idle' | 'loading' | 'error' };
   parent?: BrowserNode;
+  /** ID of the node in catalog paths instead of its component's `id` (a registered catalog's key). */
+  pathId?: string;
   state: 'idle' | 'loading' | 'ready' | 'error';
 }
 
@@ -43,8 +48,9 @@ export function getNodePath(node: BrowserNode): string[] {
   const ids: string[] = [];
   let current = node;
   while (current.parent) {
-    if (!current.component?.id) return [];
-    ids.unshift(current.component.id);
+    const id = current.pathId ?? current.component?.id;
+    if (!id) return [];
+    ids.unshift(id);
     current = current.parent;
   }
   return ids;
@@ -71,7 +77,8 @@ function getDuplicateSiblingId(node: BrowserNode): string {
   return node.parent.children.some(sibling => sibling !== node && sibling.component?.id === id) ? id : '';
 }
 
-export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
+/** `root` is read on every {@link loadRoot}, so a getter lets the tree follow a changing root (registrations). */
+export function useCatalogTree(root: CatalogTreeRoot | (() => CatalogTreeRoot), options: TreeOptions = {}) {
   const rootNode = shallowRef<BrowserNode | null>(null);
   const selectedNode = shallowRef<BrowserNode | null>(null);
   const browserState = ref<'loading' | 'ready' | 'error'>('loading');
@@ -98,11 +105,11 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     }
   }
 
-  function createNode(href: string, kind: BrowserNode['kind'], label: string, loader: () => Promise<DataComponent>, parent?: BrowserNode, index = 0, api = false): BrowserNode {
+  function createNode(href: string, kind: BrowserNode['kind'], label: string, loader: () => Promise<DataComponent>, parent?: BrowserNode, index = 0, api = false, pathId?: string): BrowserNode {
     let pending: Promise<void> | undefined;
     const node: BrowserNode = reactive({
       api, children: [], expanded: kind === 'root', href, key: parent ? `${parent.key}/${index}` : 'root',
-      kind, label, parent, state: 'idle',
+      kind, label, parent, state: 'idle', ...(pathId ? { pathId } : {}),
       load() {
         if (pending) return pending;
         if (node.state === 'ready') return Promise.resolve();
@@ -158,7 +165,7 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
       ...component.itemNodes.map(link => ({ link, kind: 'item' as const })),
     ];
     return links.map(({ link, kind }, index) => createNode(link.href, kind,
-      link.title ?? link.href.split('/').filter(Boolean).at(-1) ?? link.href, () => link.get(), parent, index));
+      link.title ?? link.href.split('/').filter(Boolean).at(-1) ?? link.href, () => link.get(), parent, index, false, 'pathId' in link ? link.pathId : undefined));
   }
 
   function prefetch(node: BrowserNode) {
@@ -186,7 +193,7 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
 
   /** The child whose document URL names `id`, so most path steps fetch one document instead of every sibling. */
   function hintedChild(parent: BrowserNode, id: string): BrowserNode | undefined {
-    return parent.children.find(child => hrefNamesId(child.href, id));
+    return parent.children.find(child => !child.pathId && hrefNamesId(child.href, id));
   }
 
   /** Walks the path without selecting intermediate nodes, then selects the deepest resolved node once. */
@@ -201,14 +208,16 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     for (const id of ids) {
       if (cancelled()) return;
       const matches: BrowserNode[] = [];
-      const hinted = hintedChild(current, id);
+      const keyed = current.children.find(child => child.pathId === id);
+      if (keyed) matches.push(keyed);
+      const hinted = keyed ? undefined : hintedChild(current, id);
       if (hinted) {
         await hinted.load();
         if (cancelled()) return;
         if (hinted.component?.id === id) matches.push(hinted);
       }
       if (!matches.length) {
-        for (const child of current.children) {
+        for (const child of current.children.filter(child => !child.pathId)) {
           await child.load();
           if (cancelled()) return;
           if (child.component?.id === id) matches.push(child);
@@ -250,7 +259,7 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     await node.load();
     if (generation !== navigationGeneration || disposed) return;
     pathWarning.value = getDuplicateSiblingId(node);
-    if (node.component?.id) await options.onNavigate?.(encodeNodePath(getNodePath(node)));
+    if (node.pathId ?? node.component?.id) await options.onNavigate?.(encodeNodePath(getNodePath(node)));
     if (generation !== navigationGeneration || disposed) return;
     node.expanded = true;
     await loadFirstItems(node);
@@ -312,18 +321,20 @@ export function useCatalogTree(rootHref: string, options: TreeOptions = {}) {
     ++navigationGeneration;
     browserState.value = 'loading';
     browserError.value = '';
-    const root = createNode(rootHref, 'root', rootHref, () => (options.fetchRoot ?? buildDataFrom)(rootHref));
-    await root.load();
+    const current = typeof root === 'function' ? root() : root;
+    const rootHref = typeof current === 'string' ? current : current.href;
+    const node = createNode(rootHref, 'root', rootHref, typeof current === 'string' ? () => (options.fetchRoot ?? buildDataFrom)(rootHref) : current.load);
+    await node.load();
     if (generation !== rootGeneration || disposed) return;
-    if (root.state === 'error') {
+    if (node.state === 'error') {
       browserState.value = 'error';
-      browserError.value = root.error ?? '';
+      browserError.value = node.error ?? '';
       return;
     }
-    rootNode.value = root;
+    rootNode.value = node;
     const ids = parseNodePath(value);
     if (!ids.length) {
-      selectedNode.value = root;
+      selectedNode.value = node;
       browserState.value = 'ready';
     }
     await selectPath(value);

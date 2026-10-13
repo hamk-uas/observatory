@@ -331,6 +331,11 @@ export interface NetCDFVariable {
     readonly shape: readonly number[];
     readonly chunks: readonly number[];
     readonly nativeChunks: boolean;
+    /**
+     * Decoded bytes of the storage chunks one chunk read decodes, when it differs from the chunk's own cells, e.g. when
+     * every channel of an interleaved storage chunk is decoded to read one. Renderers budget their reads with it.
+     */
+    readonly readBytes?: number;
     readonly attrs: NdAttributes;
 }
 

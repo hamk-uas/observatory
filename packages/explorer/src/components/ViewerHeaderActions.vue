@@ -5,9 +5,10 @@ import { Copy, Share2, X } from '@lucide/vue';
 import { locale } from '../i18n';
 
 /**
- * Site-header actions of the Data viewer page: the slot the viewer teleports its edit (pen) toggle into
- * (`FeatureViewerView`'s `edit-target`, `#viewer-edit-slot`) and a Share button whose panel offers the current view's
- * link without the tab-pairing `workspace` parameter. Render it in the header only on the viewer route.
+ * Site-header actions of the Data viewer and STAC Browser pages: a Share button whose panel offers the current page's
+ * link (with its layers or catalog node and registered catalogs) without the tab-pairing `workspace` parameter, and the
+ * slot the viewer teleports its edit (pen) toggle into (`FeatureViewerView`'s `edit-target`, `#viewer-edit-slot`).
+ * Render it in the header on those routes.
  */
 const route = useRoute();
 const router = useRouter();

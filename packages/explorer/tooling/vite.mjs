@@ -1,4 +1,4 @@
-// Vite helpers shared by Observatory web apps (static multilingual pages, API docs, dev proxies for data hosts).
+// Vite helpers shared by Observatory web apps (static multilingual pages, API docs, workspace source aliases).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
@@ -33,18 +33,6 @@ export function staticPages({ routeDirs, locales }) {
     },
   };
 }
-
-/**
- * Development proxies for data hosts without CORS. Paituli's Funet mirror serves the Luke carbon-stock GeoTIFFs;
- * `resolveViewerHref` maps their URLs to `/paituli-data/` in development (production uses the direct URLs).
- */
-export const dataHostProxies = {
-  '/paituli-data/': {
-    target: 'https://www.nic.funet.fi',
-    changeOrigin: true,
-    rewrite: path => path.replace(/^\/paituli-data/, ''),
-  },
-};
 
 /** Aliases resolving workspace packages to their sources during development, so dist builds are not required. */
 export function workspaceSourceAliases(packagesDir) {

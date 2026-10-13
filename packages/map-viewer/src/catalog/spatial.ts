@@ -7,7 +7,7 @@ import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import { containsExtent, createEmpty, extend, getCenter, type Extent } from 'ol/extent';
 import { get as getProjection, getTransform } from 'ol/proj';
-import { register } from 'ol/proj/proj4';
+import { fromEPSGCode, register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
 import { isRecord as record } from '@observatory/data/utils';
 
@@ -31,6 +31,18 @@ function projection(value: unknown): string | undefined {
     return code;
   }
   return undefined;
+}
+
+/**
+ * Makes an EPSG projection known to OpenLayers: UTM zones (EPSG:326xx/327xx) are defined locally, other codes are looked
+ * up once from epsg.io. Rejects codes whose definition cannot be loaded.
+ */
+export async function ensureProjection(code: string): Promise<string> {
+  if (projection(code)) return code;
+  if (!/^EPSG:\d+$/.test(code)) throw new Error(`Unsupported projection ${code}`);
+  try { await fromEPSGCode(code); }
+  catch { throw new Error(`Unknown projection ${code}: its definition could not be loaded`); }
+  return code;
 }
 
 function position(value: unknown): boolean {

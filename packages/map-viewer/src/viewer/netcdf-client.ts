@@ -1,4 +1,5 @@
 import type { NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
+import { ensureProjection } from '../catalog/spatial';
 
 export interface RasterMetadataRewrite {
   asset: string; message: string; diff: string;
@@ -6,9 +7,29 @@ export interface RasterMetadataRewrite {
   target?: 'STAC' | 'Zarr';
 }
 export interface NetCDFInfo { variables: NetCDFVariable[]; coords: NdCoordinate[]; projection?: string; overviews?: NetCDFInfo[]; rewrites?: RasterMetadataRewrite[] }
-export interface RasterOpenOptions { format?: 'zarr' | 'geotiff'; variables?: string[]; tropomi?: boolean;
+/**
+ * A verified, session-only repair of a Zarr store's metadata. Native values that conflict with it are rejected, so the
+ * repair cannot silently override corrected stores. It must stay structured-clone serializable (it reaches the workers).
+ */
+export interface ZarrMetadataRewrite {
+  /** Attributes merged over the root group's attributes, for example `spatial:` and `proj:` convention fields. */
+  attributes?: Record<string, unknown>;
+  /** Dimension names of every opened data array, replacing missing native names. */
+  dimensions?: string[];
+  /** Why the repair is correct; shown in the viewer's metadata-fix notice. */
+  reason: string;
+}
+export interface RasterOpenOptions { format?: 'zarr' | 'geotiff'; variables?: string[];
   /** GeoTIFF values that are missing besides the native nodata (declared as `missing_value` in STAC `cube:variables`). */
-  missing?: number[] }
+  missing?: number[];
+  /** Zarr: metadata repair applied before georeferencing. */
+  zarrRewrite?: ZarrMetadataRewrite;
+  /** Zarr: dimension names of data arrays that declare none (neither `dimension_names` nor `_ARRAY_DIMENSIONS`). */
+  defaultDimensions?: string[];
+  /** Zarr: the time coordinate is this array of `[year, month, day]` rows (one per frame) instead of a CF time array. */
+  dateRows?: string;
+  /** Zarr: without spatial conventions, latitude/longitude are rectilinear `(1, y, x)` meshes rather than 1-D arrays. */
+  meshCoordinates?: boolean }
 export type NetCDFRequest = { id: number; type: 'open'; href: string; options?: RasterOpenOptions }
   /** `configure` carries the asset's open options to pool workers that have not opened it themselves. */
   | { id: number; type: 'chunk'; href: string; variable: string; indices: number[]; level?: number; configure?: { options?: RasterOpenOptions } };
@@ -69,7 +90,11 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
   return {
     open: (href: string, options?: RasterOpenOptions) => {
       openOptions.set(href, options);
-      const opened = request<NetCDFInfo>(0, { type: 'open', href, options });
+      // Projected rasters (for example UTM zones from Zarr proj:code) need their projection known to OpenLayers before use.
+      const opened = request<NetCDFInfo>(0, { type: 'open', href, options }).then(async info => {
+        if (info.projection) await ensureProjection(info.projection);
+        return info;
+      });
       configured[0]?.add(href);
       return opened;
     },

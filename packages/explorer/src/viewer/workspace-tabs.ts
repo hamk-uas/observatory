@@ -4,6 +4,7 @@ import { explorerConfig } from '../config';
 import type { createDataWorkspace } from './data-workspace';
 import { connectWorkspaceChannel, type WorkspaceRole } from './workspace-channel';
 import { createTabNotification } from './tab-notification';
+import { pathRegistrationQuery } from '../catalog/registrations';
 
 export interface WorkspaceTabs {
   href(target: WorkspaceRole, query?: LocationQuery): string;
@@ -51,9 +52,9 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     },
     peerClosed: resetPeer,
     navigate,
-    add: async (path, variables) => {
+    add: async (path, variables, catalogs) => {
       const previous = workspace.viewer.value;
-      workspace.add(path, variables);
+      workspace.add(path, variables, catalogs);
       const query = workspace.viewer.value;
       workspace.viewer.value = previous;
       const failure = await router.replace({ query });
@@ -82,7 +83,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     // Within the click's user activation, window.open by name switches to an existing tab;
     // focus() alone cannot raise a remembered tab such as window.opener.
     if (!peer || focus) peer = window.open('', name(target)) ?? peer;
-    if (!peer) throw new Error('Allow this site to open the Data viewer and HIKET data catalog in another tab.');
+    if (!peer) throw new Error('Allow this site to open the Data viewer and STAC Browser in another tab.');
     let location: URL | undefined;
     try { location = new URL(peer.location.href); } catch {}
     if (location?.pathname.replace(/\/$/, '').endsWith(`/${target}`)) {
@@ -99,9 +100,9 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       if (query) channel?.navigate({ ...workspace[target].value, ...query, workspace: id });
       channel?.focus();
       throw new Error(target === 'viewer' ? 'The Data viewer is already open in another tab; switch to it there (its tab icon is marked).'
-        : 'The HIKET data catalog is already open in another tab and now shows this source; switch to it there (its tab icon is marked).');
+        : 'The STAC Browser is already open in another tab and now shows this source; switch to it there (its tab icon is marked).');
     }
-    // A named tab now showing another page (e.g. a full reload elsewhere in the demo) keeps that page;
+    // A named tab now showing another page (e.g. a full reload elsewhere in the app) keeps that page;
     // its stale name is released and the target opens in a new tab, which the browser brings to the front.
     if (location && location.href !== 'about:blank') {
       try { peer.name = ''; } catch {}
@@ -126,7 +127,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     if (peer) peer.location.href = url;
     else {
       peer = window.open(url, name(target)) ?? undefined;
-      if (!peer) throw new Error('Allow this site to open the Data viewer and HIKET data catalog in another tab.');
+      if (!peer) throw new Error('Allow this site to open the Data viewer and STAC Browser in another tab.');
     }
     if (focus) peer.focus();
   }
@@ -136,7 +137,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       if (!channel) throw new Error('This browser does not support communication between tabs.');
       checkPeer();
       if (!workspace.peerConnected.value) open('viewer', undefined, false);
-      await channel.add(path, variables);
+      await channel.add(path, variables, pathRegistrationQuery(path, workspace.catalog.value));
     },
     close() {
       stop();

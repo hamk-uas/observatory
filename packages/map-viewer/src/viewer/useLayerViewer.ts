@@ -8,6 +8,8 @@ import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { isAnnualRasterGroup } from './netcdf-source';
+import { rasterSourceAdaptersFor, type RasterColorRange } from './source-adapters';
+import type { DataFeature } from '@observatory/data';
 import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
@@ -18,7 +20,14 @@ import { floorSampleIndex, sampleTime } from '@observatory/data/temporal';
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
 export type ComputedSeriesTransform = (range: TimeRange, read: (range: TimeRange) => AsyncIterable<TemporalSeries>) => AsyncIterable<TemporalSeries>;
 const annualMolarFluxMaximum = 15;
-const hourlyCarbonFluxMaximum = 0.25;
+
+/** The first registered adapter default color scale for a layer, if any. */
+function defaultColorRange(feature: DataFeature | undefined, selection: string, units: string, sequential: boolean): RasterColorRange | undefined {
+  for (const adapter of rasterSourceAdaptersFor(feature)) {
+    const range = adapter.defaultColorRange?.({ feature, selection, units, sequential });
+    if (range) return range;
+  }
+}
 /** Computed series with more native samples than `threshold` in view first load `points` spread-out samples, `concurrency` at a time. */
 export const computedSeriesPreview = { threshold: 2048, points: 64, concurrency: 8 };
 
@@ -250,17 +259,17 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
           const stored = metadata?.['viewer:color-range'] ?? frame.variable.attrs['viewer:color-range'];
           const original = allRasterLayers.value.find(candidate => candidate.id === scaleId);
           const href = features().find(feature => feature.id === (original?.featureId ?? layer.featureId))?.href;
-          const featureId = sessions.value.find(session => session.href === href)?.state.feature?.id;
+          const feature = sessions.value.find(session => session.href === href)?.state.feature;
+          let adapted: RasterColorRange | undefined;
           if (stored !== undefined) {
             if (!Array.isArray(stored) || stored.length !== 2 || !stored.every(value => typeof value === 'number' && Number.isFinite(value))
               || stored[0] >= stored[1] || (!sequential && stored[0] !== -stored[1])) throw new Error('Invalid stored viewer:color-range: expected ordered finite bounds (symmetric for a divergent scale).');
             if (sequential) colorMinimum[scaleId] = stored[0];
             colorMaximum[scaleId] = stored[1];
-          } else if (!sequential && featureId === 'jsbach-himmeli-co2-flux' && (original?.variable ?? layer.variable) === 'hourly::CO2_flux_net'
-            && ['mol(CO2) m-2(grid box) s-1', 'mol(CO2) m^-2(grid box) s^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = 0.00001;
-          else if (!sequential && ['mol m-2 year-1', 'mol m^-2 year^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = annualMolarFluxMaximum;
-          else if (!sequential && featureId === 'cif-flexpart-co2' && (original?.variable ?? layer.variable) === 'monthly::Optimized_CO2_flux'
-            && ['gC m-2 hr-1', 'gC m^-2 hr^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = hourlyCarbonFluxMaximum;
+          } else if ((adapted = defaultColorRange(feature, original?.variable ?? layer.variable, String(frame.variable.attrs.units), sequential))) {
+            if (sequential) colorMinimum[scaleId] = adapted.minimum ?? 0;
+            colorMaximum[scaleId] = adapted.maximum;
+          } else if (!sequential && ['mol m-2 year-1', 'mol m^-2 year^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = annualMolarFluxMaximum;
           else {
             if (sequential) colorMinimum[scaleId] = 0;
             colorMaximum[scaleId] = 1;

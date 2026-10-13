@@ -6,11 +6,11 @@ import '@observatory/explorer/style.css';
 
 import App from './App.vue';
 import { router } from './router';
-import { catalogMessages } from './i18n';
 
-// The lab uses the HIKET STAC catalog (the explorer default) and its session-only STAC rewrites until Observatory
-// publishes its own catalog.
-configureExplorer({ messages: catalogMessages });
+// The lab browses whichever catalogs users register (kept in the page URL, offered with built-in quick picks), and
+// fetches the schemas of any STAC extension or Zarr convention they declare, wherever they are published.
+// Its map zooms from the whole world down to sub-metre pixels, for 10 m Sentinel-2 and TESSERA data alike.
+configureExplorer({ registration: true, schemaHosts: 'any', viewer: { maxZoom: 22 } });
 registerBuiltinGeometries();
 registerUnitConversionPresets();
 

@@ -125,7 +125,7 @@ plan with the array-backend-free `@observatory/data/csv` entry (which also provi
 
 ```ts
 import type { DataFeature } from '@observatory/data';
-import { resolveS3Href } from '@observatory/data';
+import { resolveAssetHref } from '@observatory/data';
 import {
 	createCSVFeatureCube,
 	type CSVFeatureCubeOptions,
@@ -141,7 +141,7 @@ async function readSeries(
 ) {
 	const cube = createCSVFeatureCube(feature, {
 		...reviewedOptions,
-		resolveHref: href => resolveS3Href(href, 'https://lake.fmi.fi'),
+		resolveHref: href => resolveAssetHref(href),
 	});
 	try {
 		for await (const event of cube.stream({ variables: names, signal })) {
@@ -430,14 +430,23 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
 	<dt style="margin:0;">{@link index.buildDataFrom}</dt><dd style="margin:0;">Loads a STAC document and wraps it in the lazy data hierarchy used by the web app.</dd>
+	<dt style="margin:0;">{@link index.builtinCatalogs}</dt><dd style="margin:0;">Lists the built-in catalogs offered for quick registration (<code>builtin(&lt;name&gt;)</code>); <code>registerBuiltinCatalog</code> adds more.</dd>
 	<dt style="margin:0;">{@link index.buildSTACFrom}</dt><dd style="margin:0;">Fetches a STAC Catalog, Collection, or Feature and returns the matching normalized subclass.</dd>
+	<dt style="margin:0;">{@link index.configureSchemaHosts}</dt><dd style="margin:0;">Sets the hosts runtime STAC extension and Zarr convention schemas may be fetched from, or <code>'any'</code>.</dd>
+	<dt style="margin:0;">{@link index.createCatalogPathResolver}</dt><dd style="margin:0;">Resolves a catalog path of IDs (registration key first) to its component, loading only the documents on the way.</dd>
+	<dt style="margin:0;">{@link index.createCatalogRoot}</dt><dd style="margin:0;">Builds a virtual root catalog whose keyed children are the registered catalogs.</dd>
+	<dt style="margin:0;">{@link index.createTesseraCatalog}</dt><dd style="margin:0;">Constructs the TESSERA embeddings catalog from the public Zarr store listing.</dd>
 	<dt style="margin:0;">{@link index.getSTACComponentFieldSchemaInfo}</dt><dd style="margin:0;">Looks up title and description metadata for a specific STAC field on a component type.</dd>
 	<dt style="margin:0;">{@link index.getSTACComponentSchemaInfo}</dt><dd style="margin:0;">Looks up title and description metadata for a whole STAC component schema.</dd>
 	<dt style="margin:0;">{@link index.getSTACFieldSchemaInfo}</dt><dd style="margin:0;">Looks up title and description metadata for a version-wide STAC field.</dd>
 	<dt style="margin:0;">{@link index.isSTACAsset}</dt><dd style="margin:0;">Narrows unknown values to valid STAC asset objects.</dd>
 	<dt style="margin:0;">{@link index.isSTACLink}</dt><dd style="margin:0;">Narrows unknown values to valid STAC link objects.</dd>
 	<dt style="margin:0;">{@link index.materializeProperties}</dt><dd style="margin:0;">Flattens inherited property objects into a plain serializable record.</dd>
-	<dt style="margin:0;">{@link index.resolveS3Href}</dt><dd style="margin:0;">Rewrites an <code>s3://bucket/key</code> asset href to a path-style HTTPS URL on a given endpoint.</dd>
+	<dt style="margin:0;">{@link index.readCatalogRegistrations}</dt><dd style="margin:0;">Reads catalog registrations from <code>stac.&lt;key&gt;=&lt;source&gt;</code> URL query parameters; <code>writeCatalogRegistrations</code> writes them.</dd>
+	<dt style="margin:0;">{@link index.registerHrefResolver}</dt><dd style="margin:0;">Registers an asset href resolver (access route or correction) consulted before the built-in rules.</dd>
+	<dt style="margin:0;">{@link index.registerSTACRewriter}</dt><dd style="margin:0;">Registers verified session-only repairs of loaded STAC documents, reported with diffs.</dd>
+	<dt style="margin:0;">{@link index.resolveAssetHref}</dt><dd style="margin:0;">Maps an asset href to the URL to request: registered resolvers, then <code>s3://</code> and Zenodo rules.</dd>
+	<dt style="margin:0;">{@link index.resolveS3Href}</dt><dd style="margin:0;">Rewrites an <code>s3://bucket/key</code> asset href to an HTTPS URL on AWS (region inferred from the bucket name) or a given S3-compatible endpoint.</dd>
 	<dt style="margin:0;">{@link index.resolveSTACHref}</dt><dd style="margin:0;">Resolves a possibly relative STAC href against a base document URL.</dd>
 	<dt style="margin:0;">{@link index.validateLoadedSTACDocument}</dt><dd style="margin:0;">Validates loaded STAC JSON and returns non-fatal warnings for recoverable issues.</dd>
 </dl>

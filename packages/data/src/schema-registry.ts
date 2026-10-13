@@ -9,14 +9,34 @@ for (const { schema, uri } of stacSchemaEntries) {
     schemaByUri.set(uri, schema);
 }
 
-/** Hosts whose JSON Schemas may be fetched at runtime when a document declares an unvendored extension. */
+/**
+ * Default origins whose JSON Schemas may be fetched at runtime when a document declares an unvendored STAC extension or
+ * Zarr convention. An entry is a host name (`proj.org`) or a host with a path prefix (`raw.githubusercontent.com/zarr-conventions/`).
+ */
 export const SCHEMA_HOST_ALLOWLIST: readonly string[] = [
     'schemas.stacspec.org',
     'stac-extensions.github.io',
     'geojson.org',
     'proj.org',
     'cs-si.github.io',
+    'raw.githubusercontent.com/zarr-conventions/',
 ];
+
+let schemaHosts: readonly string[] | 'any' = SCHEMA_HOST_ALLOWLIST;
+
+/**
+ * Sets which origins runtime schemas may be fetched from: a list of hosts or host/path prefixes (see
+ * {@link SCHEMA_HOST_ALLOWLIST}, the default) or `'any'` to allow every HTTPS origin, for tools that inspect arbitrary
+ * catalogs. Schemas already fetched or refused stay cached for the page.
+ */
+export function configureSchemaHosts(hosts: readonly string[] | 'any'): void {
+    schemaHosts = hosts === 'any' ? 'any' : [...hosts];
+}
+
+/** The origins currently allowed by {@link configureSchemaHosts}. */
+export function allowedSchemaHosts(): readonly string[] | 'any' {
+    return schemaHosts;
+}
 
 const MAX_SCHEMA_BYTES = 1_000_000;
 
@@ -37,7 +57,10 @@ export function normalizeSchemaUri(uri: string): string {
 export function isAllowedSchemaUri(uri: string): boolean {
     try {
         const url = new URL(uri);
-        return url.protocol === 'https:' && SCHEMA_HOST_ALLOWLIST.includes(url.hostname);
+        if (url.protocol !== 'https:') return false;
+        if (schemaHosts === 'any') return true;
+        const location = `${url.hostname}${url.pathname}`;
+        return schemaHosts.some(entry => entry.includes('/') ? location.startsWith(entry) : url.hostname === entry);
     } catch {
         return false;
     }

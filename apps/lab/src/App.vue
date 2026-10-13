@@ -22,8 +22,8 @@ const languageHref = (target: typeof locales[number]) => `${localizedHref(target
         <RouterLink class="site-nav-link" :to="{ name: 'catalog' }">{{ messages.nav.catalog }}</RouterLink>
         <RouterLink class="site-nav-link" :to="{ name: 'viewer' }">{{ messages.nav.viewer }}</RouterLink>
       </nav>
-      <!-- The Data viewer teleports its edit (pen) toggle into this header. -->
-      <ViewerHeaderActions v-if="route.name === 'viewer'" />
+      <!-- Share links of the STAC Browser and Data viewer; the viewer also teleports its edit (pen) toggle here. -->
+      <ViewerHeaderActions v-if="route.name === 'viewer' || route.name === 'catalog'" />
       <nav class="language-nav" :aria-label="messages.languageNav">
         <a v-for="target of locales" :key="target" :href="languageHref(target)" :lang="target" :hreflang="target"
           :title="languageNames[target]" :aria-current="target === locale ? 'page' : undefined">{{ target.toUpperCase() }}</a>

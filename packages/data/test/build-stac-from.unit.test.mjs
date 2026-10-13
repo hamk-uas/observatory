@@ -21,6 +21,7 @@ import {
   STACCatalog,
   STACCollection,
   STACFeature,
+  registerSTACRewriter,
 } from '../dist/index.js';
 
 const realFetch = globalThis.fetch;
@@ -72,99 +73,29 @@ function omitKey(object, key) {
   return rest;
 }
 
-test('repairs only the verified PREBAS Items before validation, without mutating published input', async () => {
-  const base = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/';
-  for (const id of ['prebas-nbe', 'prebas-cstock']) {
-    const href = `${base}${id}/${id}.json`;
-    const geometry = { type: 'Polygon', coordinates: [[[20.6456, 59.8464], [32, 59.8464], [32, 70.1642], [20.6456, 70.1642], [20.6456, 59.8464]]] };
-    const original = validFeature({ id, geometry, bbox: [20.6456, 59.8464, 31.5161, 70.1642],
-      links: [{ rel: 'collection', href: '../collection.json' }],
-      assets: { data: { href: 'https://example.org/data.xlsx', roles: ['data'] } } });
-    const snapshot = structuredClone(original);
+test('registered STAC rewriters repair matching documents before validation, without mutating published input', async () => {
+  const href = 'https://example.org/stac/item.json';
+  const original = validFeature({ id: 'item', links: [{ rel: 'collection', href: './collection.json' }] });
+  const snapshot = structuredClone(original);
+  const unregister = registerSTACRewriter((document, source) => source === href ? [{
+    asset: '/collection', reason: 'The linked Collection declares id "verified".',
+    matches: data => data.collection === undefined, transform: data => { data.collection = 'verified'; return data; },
+  }] : undefined);
+  try {
     stubFetch({ [href]: original });
     const result = await buildSTACFrom(href);
-    assert.equal(result.raw.collection, 'uh-prebas-data');
-    assert.deepEqual(result.raw.geometry, geometry);
-    assert.deepEqual(result.raw.assets, original.assets);
-    assert.deepEqual(result.raw.bbox, [20.6456, 59.8464, id === 'prebas-nbe' ? 32 : 31.5161, 70.1642]);
-    assert.ok(result.validationWarnings.some(warning => warning.path === '/collection' && warning.message.includes('Published STAC')));
-    assert.equal(result.metadataRewrites.length, id === 'prebas-nbe' ? 2 : 1);
-    assert.deepEqual(result.metadataRewrites.map(rewrite => rewrite.asset), id === 'prebas-nbe' ? ['/collection', '/bbox'] : ['/collection']);
-    assert.match(result.metadataRewrites[0].diff, /^\+.*"collection": "uh-prebas-data"/m);
-    assert.equal(Object.hasOwn(result.raw, 'metadataRewrites'), false);
+    assert.equal(result.raw.collection, 'verified');
     assert.deepEqual(original, snapshot);
+    assert.deepEqual(result.metadataRewrites.map(rewrite => rewrite.asset), ['/collection']);
+    assert.match(result.metadataRewrites[0].diff, /^\+.*"collection": "verified"/m);
+    assert.ok(result.validationWarnings.some(warning => warning.path === '/collection' && warning.message.includes('Published STAC')));
     stubFetch({ [href]: result.raw });
-    const corrected = await buildSTACFrom(href);
-    assert.equal(corrected.validationWarnings.filter(warning => warning.message.includes('Emergency')).length, 0);
-    assert.deepEqual(corrected.metadataRewrites, []);
-    const changed = { ...original, collection: 'provider-corrected', geometry: null };
-    stubFetch({ [href]: changed });
-    const preserved = await buildSTACFrom(href);
-    assert.equal(preserved.raw.collection, 'provider-corrected');
-    assert.deepEqual(preserved.raw.bbox, original.bbox);
-    const otherHref = `https://example.org/${id}.json`;
-    stubFetch({ [otherHref]: original });
-    await assert.rejects(buildSTACFrom(otherHref), /collection/);
-  }
-});
-
-test('adds the verified PREBAS forest-area asset with automatic provenance, preserving provider assets', async () => {
-  const href = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/prebas-nbe/prebas-nbe.json';
-  const original = validFeature({ id: 'prebas-nbe', assets: {
-    data: { href: 'https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1', roles: ['data'] },
-  } });
-  const snapshot = structuredClone(original);
+    assert.deepEqual((await buildSTACFrom(href)).metadataRewrites, []);
+    stubFetch({ ['https://example.org/other.json']: original });
+    await assert.rejects(buildSTACFrom('https://example.org/other.json'), /collection/);
+  } finally { unregister(); }
   stubFetch({ [href]: original });
-  const result = await buildSTACFrom(href);
-  assert.deepEqual(original, snapshot);
-  assert.deepEqual(result.raw.assets.data, original.assets.data);
-  assert.deepEqual(result.raw.assets.areas, {
-    href: 'https://zenodo.org/records/7850309/files/areas.xlsx?download=1',
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    title: 'Forest areas',
-    description: 'Published forest areas for mainland Finland and its regions, excluding undrained peatlands. Sheet Area_1000ha gives total, mineral-soil and drained-organic-soil areas in thousands of hectares.',
-    roles: ['data'],
-  });
-  assert.equal(result.metadataRewrites.length, 1);
-  assert.deepEqual(result.metadataRewrites[0].addedAssets, ['areas']);
-  assert.equal(result.metadataRewrites[0].asset, '/assets/areas');
-  assert.match(result.metadataRewrites[0].diff, /^\+.*"areas": \{/m);
-  assert.ok(result.validationWarnings.some(warning => warning.path === '/assets/areas' && warning.message.includes('Published STAC')));
-  for (const [url, document] of [
-    [href, result.raw],
-    [href, { ...original, assets: { ...original.assets, areas: { href: 'https://example.org/provider-areas.xlsx', roles: ['data'] } } }],
-    [href, { ...original, assets: { data: { href: 'https://example.org/different.xlsx', roles: ['data'] } } }],
-    ['https://example.org/prebas-nbe.json', original],
-    [href, { ...original, id: 'another-dataset' }],
-  ]) {
-    stubFetch({ [url]: document });
-    const unchanged = await buildSTACFrom(url);
-    assert.deepEqual(unchanged.raw.assets, document.assets);
-    assert.deepEqual(unchanged.metadataRewrites, []);
-  }
-});
-
-test('repairs PREBAS Collection navigation and leaves already corrected metadata alone', async () => {
-  const href = 'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/collection.json';
-  const original = validCollection({ id: 'uh-prebas-data', links: [
-    { rel: 'parent', href: './catalog.json' }, { rel: 'root', href: './catalog.json' },
-    { rel: 'self', href: './collection.json' }, { rel: 'item', href: './prebas-nbe/prebas-nbe.json' },
-  ] });
-  stubFetch({ [href]: original });
-  const result = await buildSTACFrom(href);
-  assert.deepEqual(result.links.map(link => new URL(link.href, href).href), [
-    'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/catalog.json',
-    'https://lake.fmi.fi/hiket-stac/catalog.json', href,
-    'https://lake.fmi.fi/hiket-stac/ecosystem-modelling/uh/prebas/prebas-nbe/prebas-nbe.json',
-  ]);
-  assert.equal(result.validationWarnings.filter(warning => warning.message.includes('Emergency')).length, 3);
-  assert.equal(result.metadataRewrites.length, 3);
-  assert.match(result.metadataRewrites[0].diff, /^-.*"href": "\.\/catalog.json"/m);
-  assert.match(result.metadataRewrites[0].diff, /^\+.*"href": "\.\.\/\.\.\/catalog.json"/m);
-  assert.equal(original.links[0].href, './catalog.json');
-  stubFetch({ [href]: result.raw });
-  const corrected = await buildSTACFrom(href);
-  assert.equal(corrected.validationWarnings.filter(warning => warning.message.includes('Emergency')).length, 0);
+  await assert.rejects(buildSTACFrom(href), /collection/);
 });
 
 /**

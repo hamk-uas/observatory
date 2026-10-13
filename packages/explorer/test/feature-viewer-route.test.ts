@@ -4,6 +4,10 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
 import FeatureViewerView from '../src/views/FeatureViewerView.vue';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
+import { configureExplorer } from '../src/config';
+
+// A single-catalog deployment with the default viewer projection.
+configureExplorer({ catalogHref: 'https://example.org/catalog.json', registration: false });
 
 vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: { template: '<div />' } }));
 
@@ -115,7 +119,7 @@ it('keeps aliases stable through ordering, additions, reload-style navigation an
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
-    expect(viewer.props('projection')).toBe('EPSG:3067');
+    expect(viewer.props('projection')).toBe('EPSG:3857');
     expect(viewer.props('features')[0].href).toBe('https://example.org/station.json');
     // Sources carry their catalog path; the viewer builds STAC Browser links (also for Collections and members) from paths.
     expect(viewer.props('features')[0].catalogPath).toEqual(['observations', 'station']);

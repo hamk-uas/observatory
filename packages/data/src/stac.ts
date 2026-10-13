@@ -2,6 +2,7 @@ import type { STACLink, STACComponentType } from './types.js';
 
 import { validateLoadedSTACDocument, type STACValidationWarning } from './validation.js';
 import { isRecord, isSTACAsset, isSTACLink } from './document-fields.js';
+import { fetchResource } from './utils.js';
 import { rewriteSTACDocument, type STACMetadataRewrite } from './stac-rewrites.js';
 
 /** @internal */
@@ -55,7 +56,7 @@ function toProperties(properties: unknown): Readonly<STACProperties> {
 
 async function loadSTACData(href: string): Promise<STACLoadedData> {
     const requestedHref = new URL(href).toString();
-    const response = await fetch(requestedHref);
+    const response = await fetchResource(requestedHref);
     const sourceHref = response.url || requestedHref;
 
     if (!response.ok) {

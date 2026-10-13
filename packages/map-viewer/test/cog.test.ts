@@ -37,7 +37,7 @@ it('reads only a requested overview tile, applies native packing and nodata, and
   await expect(file.readChunk('band_1', [1, 0], 1)).rejects.toThrow('outside raster');
   file.dispose();
   expect(vi.mocked(fromUrl).mock.calls.at(-1)?.[2]?.aborted).toBe(true);
-  // Declared missing values (such as Paituli's 32766 "missing data") are masked like the native nodata, before scaling.
+  // Declared missing values (CF-style missing_value in cube:variables) are masked like the native nodata, before scaling.
   const declared = await openCOGRaster('https://example.org/data.tif', [10]);
   expect((await declared.readChunk('band_1', [0, 0], 1)).values).toEqual(new Float64Array([1, NaN, NaN, 41]));
   declared.dispose();
@@ -79,23 +79,22 @@ it('preserves declared band semantics for computation and rejects conflicting na
   await expect(inspectNetCDFFeature(feature, href => href, client, vi.fn())).rejects.toThrow('Conflicting GeoTIFF units');
 });
 
-it('repairs Paituli metadata without mutation, excludes Roihu, and builds a native pyramid', async () => {
+it('recovers COG metadata without mutation and builds a native pyramid', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const raw = { id: 'luke_carbon_stock_at_paituli_1_2017', collection: 'luke_carbon_stock_at_paituli', sourceHref: 'https://example.org/item.json',
+  const raw = { id: 'stock_2017', collection: 'stock', sourceHref: 'https://example.org/item.json',
     properties: { datetime: '2017-01-01T00:00:00Z' }, assets: {
-      luke_carbon_stock_at_paituli_tiff: { href: 'https://www.nic.funet.fi/public.tif', type: 'image/tiff; application=geotiff', roles: ['data'] },
-      luke_carbon_stock_at_roihu_tiff: { href: '/dataset/private.tif', type: 'image/tiff; application=geotiff', roles: ['data'] },
+      stock_tiff: { href: 'https://data.example.org/public.tif', type: 'image/tiff; application=geotiff', roles: ['data'] },
     } };
   const before = JSON.stringify(raw);
   const feature = new DataFeature(new STACFeature(raw));
   const info = { ...level(4, 16), overviews: [level(2, 32)] };
   const client = { open: vi.fn(async () => info), chunk: vi.fn(async () => ({ values: new Float64Array([1, 2, 3, 4]), shape: [2, 2], origin: [0, 0] })), dispose: vi.fn() };
   expect(rasterAssets(feature)).toHaveLength(1);
-  const source = await inspectNetCDFFeature(feature, href => href.replace('https://www.nic.funet.fi', 'https://proxy.example.org'), client, vi.fn());
+  const source = await inspectNetCDFFeature(feature, href => href.replace('https://data.example.org', 'https://proxy.example.org'), client, vi.fn());
   expect(client.open).toHaveBeenCalledWith('https://proxy.example.org/public.tif', { format: 'geotiff' });
-  expect(source.rewrites).toHaveLength(2);
-  expect(source.variables.map(variable => variable.name)).toEqual(['luke_carbon_stock_at_paituli_tiff::band_1']);
-  expect(source.rewrittenAssets.luke_carbon_stock_at_paituli_tiff).toMatchObject({ 'cube:dimensions': { x: { reference_system: 3067 }, y: { reference_system: 3067 } } });
+  expect(source.rewrites).toHaveLength(1);
+  expect(source.variables.map(variable => variable.name)).toEqual(['stock_tiff::band_1']);
+  expect(source.rewrittenAssets.stock_tiff).toMatchObject({ 'cube:dimensions': { x: { reference_system: 3067 }, y: { reference_system: 3067 } } });
   expect(JSON.stringify(raw)).toBe(before);
   const frame = (await source.frame(source.variables[0]!.name, Date.UTC(2017, 0, 1)))!;
   expect(rasterAxes(info, info.variables[0]!)).toEqual({ x: 1, y: 0, time: -1 });
@@ -103,13 +102,19 @@ it('repairs Paituli metadata without mutation, excludes Roihu, and builds a nati
   expect(tiles.getProjection()?.getCode()).toBe('EPSG:3067');
   expect(tiles.getTileGrid()?.getResolutions()).toEqual([32, 16]);
   expect(tiles.getTileGrid()?.getExtent()).toEqual([500000, 6999936, 500064, 7000000]);
-  const { get } = await import('ol/proj');
+  const { get, transformExtent } = await import('ol/proj');
   // Native views use the source grid; reprojected views use cached 512 px target grids limited to the source detail.
   expect(tiles.getTileGridForProjection(get('EPSG:3067')!)).toBe(tiles.getTileGrid());
   const mercator = tiles.getTileGridForProjection(get('EPSG:3857')!);
   expect(mercator.getTileSize(0)).toBe(512);
   expect(mercator.getMaxZoom()).toBe(Math.ceil(Math.log2(2 * 20037508.342789244 / 512 / 16)) + 1);
   expect(tiles.getTileGridForProjection(get('EPSG:3857')!)).toBe(mercator);
+  // Read estimates: the level OpenLayers picks for the view times the tiles covering it, here 2 × 2 cells of 4 bytes each.
+  const extent = [500000, 6999936, 500064, 7000000];
+  expect(tiles.viewReadBytes(extent, 'EPSG:3067', 16)).toBe(4 * 16);
+  expect(tiles.viewReadBytes(extent, 'EPSG:3067', 32)).toBe(16);
+  expect(tiles.viewReadBytes([0, 0, 10, 10], 'EPSG:3067', 16)).toBe(0);
+  expect(tiles.viewReadBytes(transformExtent(extent, 'EPSG:3067', 'EPSG:3857'), 'EPSG:3857', 32)).toBeGreaterThan(0);
   await rasterOverviewFrame(frame, 1).client.chunk(frame.asset.href, 'band_1', [0, 0]);
   expect(client.chunk).toHaveBeenLastCalledWith(frame.asset.href, 'band_1', [0, 0], 1);
   const { transform } = await import('ol/proj');

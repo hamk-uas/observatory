@@ -10,6 +10,7 @@ export * from './viewer/layers';
 export * from './viewer/unit-conversion';
 export * from './viewer/geometry';
 export * from './viewer/useLayerViewer';
+export * from './viewer/source-adapters';
 export * from './viewer/series-client';
 export type * from './viewer/series-protocol';
 export { defaultChartAggregationLevels, type ChartAggregationLevel } from './viewer/chart-aggregation';

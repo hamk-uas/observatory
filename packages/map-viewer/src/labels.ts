@@ -85,6 +85,8 @@ export interface ViewerLabels {
   invalidDate: string;
   retry: string;
   loading: string;
+  /** Shown when rasters are skipped because the view would read too much of them; `{layers}` lists them. */
+  zoomIn: string;
   hints: string;
   back: string;
   resize: string;
@@ -110,6 +112,6 @@ export const defaultViewerLabels: ViewerLabels = {
     rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input', dependency: 'Remove dependent compute layers first.',
     computeName: 'Computed layer', name: 'Layer name', add: 'Add',
   },
-  from: 'From', through: 'Through', invalidDate: 'Enter a valid date.', retry: 'Try again', loading: 'Loading...',
+  from: 'From', through: 'Through', invalidDate: 'Enter a valid date.', retry: 'Try again', loading: 'Loading...', zoomIn: 'Zoom in to load {layers}.',
   hints: 'Hints', back: 'Back to catalog', resize: 'Resize the map', attribution: 'Attribution', overlay: defaultOverlayLabels,
 };

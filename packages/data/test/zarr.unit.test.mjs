@@ -144,10 +144,11 @@ test('the byte cache shares downloads between arrays and readers', async () => {
   stubFetch(server.fetch);
   const store = await openZarrStore(storeUrl);
   const array = await store.array('0/a');
-  // Concurrent and repeated reads of one chunk share the shard index and the chunk download.
+  // Concurrent and repeated reads of one chunk share the shard index and the chunk download; the concurrent reads of
+  // adjacent inner chunks coalesce into one range request.
   await Promise.all([array.getChunk([0]), array.getChunk([0]), array.getChunk([1])]);
   await array.getChunk([0]);
-  assert.deepEqual(server.requests.slice(1), ['/0/a/c/0 bytes=0-31', '/0/a/c/0 bytes=32-33', '/0/a/c/0 bytes=34-35']);
+  assert.deepEqual(server.requests.slice(1), ['/0/a/c/0 bytes=0-31', '/0/a/c/0 bytes=32-35']);
 });
 
 test('the byte cache does not keep failures', async () => {

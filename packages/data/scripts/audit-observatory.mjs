@@ -5,6 +5,9 @@ import { XMLParser } from 'fast-xml-parser';
 import './generate-schemas.mjs';
 
 const root = new URL('../../../', import.meta.url);
+// `--name <catalog>` audits the STAC mirror temp/<catalog>-stac/ into docs/audits/<catalog>-stac/.
+const nameArgument = process.argv.indexOf('--name');
+const catalogName = nameArgument > 0 && process.argv[nameArgument + 1] ? process.argv[nameArgument + 1] : 'catalog';
 const xml = readFileSync(new URL('temp/cf-standard-name-table-v95.xml', root), 'utf8');
 const vocabulary = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', parseTagValue: false }).parse(xml).standard_name_table;
 assert.equal(Number(vocabulary.version_number), 95);
@@ -187,7 +190,7 @@ function reviewContainer(kind, variables, file, path) {
 }
 
 let documents = 0;
-const mirror = new URL('temp/hiket-stac/', root);
+const mirror = new URL(`temp/${catalogName}-stac/`, root);
 function visit(node, file, path = '') {
   if (!node || typeof node !== 'object') return;
   for (const [key, value] of Object.entries(node)) {
@@ -203,13 +206,13 @@ for (const file of readdirSync(mirror, { recursive: true }).filter(file => file.
   visit(JSON.parse(readFileSync(new URL(file.replaceAll('\\', '/'), mirror), 'utf8')), file.replaceAll('\\', '/'));
 }
 const source = { cfVersion: 95, cfSource, modifierSource, sha256: createHash('sha256').update(xml).digest('hex') };
-const output = new URL('docs/audits/hiket-stac/', root);
+const output = new URL(`docs/audits/${catalogName}-stac/`, root);
 mkdirSync(output, { recursive: true });
 writeFileSync(new URL('../src/observatory-variable-hints.json', import.meta.url), `${JSON.stringify({ ...source, containers: [...containers.values()] }, null, 2)}\n`);
 writeFileSync(new URL('variable-audit.json', output), `${JSON.stringify({ ...source, documents, distinctVariables: inventory.size, modifiers, vocabulary: [...used.values()], variables: [...inventory.values()] }, null, 2)}\n`);
 const cell = value => String(value ?? '').replaceAll('|', '\\|').replaceAll('\n', ' ');
 const rows = [...inventory.values()].map(entry => `| ${cell(entry.name)} | ${cell(entry.title || entry.description)} | ${cell(entry.unit)} | ${cell(entry.review.add['cf:standard_name'] ?? (entry.review.candidate ? `REVIEW: ${entry.review.candidate['cf:standard_name']}` : 'Withheld'))} | ${cell(entry.review.unitCheck)} ${cell(entry.review.note)} | ${entry.occurrences.length} |`);
-writeFileSync(new URL('variable-audit.md', output), `# HIKET variable audit\n\n${documents} mirrored documents; ${inventory.size} distinct name/title/description/unit signatures. Sources: [CF v95](${cfSource}) and [CF 1.7 modifiers](${modifierSource}). XML SHA-256: ${source.sha256}.\n\nThis is a metadata audit, not a check of CSV/NetCDF values. REVIEW candidates must not be applied until their stated conditions are resolved. Compatible scaled units do not require changing values; quantity conversions do. No upstream documents were modified. Exact occurrence paths and reviewed CF definitions are in variable-audit.json. No full CF vocabulary is shipped to the browser.\n\n| Variable | Source title/description | Source unit | CF assignment | Unit check and qualifications | Occurrences |\n| --- | --- | --- | --- | --- | --- |\n${rows.join('\n')}\n`);
+writeFileSync(new URL('variable-audit.md', output), `# ${catalogName} variable audit\n\n${documents} mirrored documents; ${inventory.size} distinct name/title/description/unit signatures. Sources: [CF v95](${cfSource}) and [CF 1.7 modifiers](${modifierSource}). XML SHA-256: ${source.sha256}.\n\nThis is a metadata audit, not a check of CSV/NetCDF values. REVIEW candidates must not be applied until their stated conditions are resolved. Compatible scaled units do not require changing values; quantity conversions do. No upstream documents were modified. Exact occurrence paths and reviewed CF definitions are in variable-audit.json. No full CF vocabulary is shipped to the browser.\n\n| Variable | Source title/description | Source unit | CF assignment | Unit check and qualifications | Occurrences |\n| --- | --- | --- | --- | --- | --- |\n${rows.join('\n')}\n`);
 console.log(JSON.stringify({ documents, distinctVariables: inventory.size, containers: containers.size, cfEntries: used.size }));
 
 if (process.argv.includes('--check-hints')) {

@@ -96,7 +96,7 @@ it('clears a closed viewer even without a departure message and opens it without
     viewer.announce();
     await vi.waitFor(() => expect(workspace.peerConnected.value).toBe(true));
     await tabs.add(['new-station'], ['CO2']);
-    expect(newAdd).toHaveBeenCalledExactlyOnceWith(['new-station'], ['CO2']);
+    expect(newAdd).toHaveBeenCalledExactlyOnceWith(['new-station'], ['CO2'], {});
     expect(oldAdd).not.toHaveBeenCalled();
     expect(workspace.viewer.value).toEqual({ a: 'new-station', b: 'a.CO2', workspace: newId });
     tabs.open('viewer');

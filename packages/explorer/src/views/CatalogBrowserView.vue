@@ -28,6 +28,9 @@ import { useCatalogScan } from '../catalog/useCatalogScan';
 import { useResizableTree } from '../catalog/useResizableTree';
 import CatalogSourcePreview from '../components/CatalogSourcePreview.vue';
 import NetCDFNotice from '@observatory/map-viewer/components/NetCDFNotice.vue';
+import CatalogRegistry from '../components/CatalogRegistry.vue';
+import { catalogRootLoader, queryRegistrations, withRegistrations } from '../catalog/registrations';
+import type { CatalogRegistration } from '@observatory/data';
 
 interface DisplayLink {
   description?: string;
@@ -52,7 +55,12 @@ const router = useRouter();
 const { query, active } = useWorkspaceRoute('catalog');
 const debugMode = computed(() => query.value.debug === 'true');
 let internallyNavigatedPath: string | undefined;
-const tree = useCatalogTree(explorerConfig.catalogHref, {
+// Without a configured catalog the tree's root lists the catalogs registered in the URL (`stac.<key>=<source>`).
+const registrations = computed(() => queryRegistrations(query.value));
+const registrationKey = computed(() => JSON.stringify(registrations.value));
+const registering = computed(() => !explorerConfig.catalogHref && explorerConfig.registration);
+const tree = useCatalogTree(() => explorerConfig.catalogHref
+  ?? { href: `urn:observatory:catalogs:${encodeURIComponent(registrationKey.value)}`, load: catalogRootLoader(registrations.value) }, {
   onNavigate: async node => {
     if (!active.value || query.value.node === node) return;
     internallyNavigatedPath = node;
@@ -368,6 +376,14 @@ watch(() => query.value.node, value => {
   if (value === internallyNavigatedPath) return;
   void tree.selectPath(value);
 });
+
+watch(registrationKey, (current, previous) => { if (current !== previous) void loadRoot(); });
+
+function updateRegistrations(next: CatalogRegistration[]) {
+  void router.replace({ query: withRegistrations(query.value, next) });
+}
+const isWebHref = (href: string) => /^https?:/i.test(href);
+const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tree.rootNode.value);
 </script>
 
 <template>
@@ -482,7 +498,7 @@ watch(() => query.value.node, value => {
                 <FileJson v-else-if="selectedComponent.type === 'Feature'" :size="14" aria-hidden="true" />
                 <Folder v-else :size="14" aria-hidden="true" />{{ selectedComponent.type }}
               </span>
-              <a class="utility-button" :href="selectedComponent.href" rel="noreferrer" target="_blank"><Braces :size="16" aria-hidden="true" />{{ messages.browser.openJson }}<ArrowRight :size="14" class="external-arrow" aria-hidden="true" /></a>
+              <a v-if="isWebHref(selectedComponent.href)" class="utility-button" :href="selectedComponent.href" rel="noreferrer" target="_blank"><Braces :size="16" aria-hidden="true" />{{ messages.browser.openJson }}<ArrowRight :size="14" class="external-arrow" aria-hidden="true" /></a>
             </div>
             <div class="detail-title-row">
               <img v-if="selectedComponentIconHref" class="detail-logo" :src="selectedComponentIconHref" alt="" aria-hidden="true" />
@@ -495,6 +511,8 @@ watch(() => query.value.node, value => {
               </button>
             </div>
           </header>
+
+          <CatalogRegistry v-if="registering && atRoot" :registrations="registrations" @update="updateRegistrations" />
 
           <NetCDFNotice :rewrites="selectedComponent.metadataRewrites" compact />
 

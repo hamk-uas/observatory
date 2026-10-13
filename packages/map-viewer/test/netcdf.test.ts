@@ -61,38 +61,31 @@ describe('NetCDF metadata compatibility', () => {
     await expect(rasterTilePixels(frame, 0, 0, NaN, -2)).rejects.toThrow('Invalid raster color range');
   });
 
-  it('rewrites TROPOMI Zarr URLs and legacy variables using native dimensions without changing published STAC', async () => {
-    const raw = { type: 'Feature', id: 'co-2020', collection: 'tropomi-l3-co', sourceHref: 'https://example.org/item.json',
-      properties: { datetime: '2020-01-01T00:00:00Z' }, assets: { data: { href: 'https://arctic-tropomi-co-l3.lake.fmi.fi/', type: 'application/vnd+zarr', roles: ['data'],
-        alternate: { s3: { href: 's3://arctic-tropomi-co-l3/arctic_tropomi_co_l3_2020.zarr' } } } } };
+  it('uses the store path of a Zarr bucket root published in alternate.s3.href, and legacy variables, without changing published STAC', async () => {
+    const make = (href: string) => ({ type: 'Feature', id: 'store-2020', sourceHref: 'https://example.org/item.json',
+      properties: { datetime: '2020-01-01T00:00:00Z' }, assets: { data: { href, type: 'application/vnd+zarr', roles: ['data'],
+        alternate: { s3: { href: 's3://data-bucket/stores/2020.zarr' } } } } });
+    const raw = make('https://data-bucket.storage.example.org/');
     const feature = new DataFeature(new STACFeature(raw), { 'cube:variables': [{ name: 'flux', unit: 'original units', description: 'Published description' }] });
     const before = JSON.stringify(raw);
     const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
     const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
-    expect(client.open).toHaveBeenCalledWith('https://arctic-tropomi-co-l3.lake.fmi.fi/arctic_tropomi_co_l3_2020.zarr', { format: 'zarr', variables: ['flux'], tropomi: true });
+    expect(client.open).toHaveBeenCalledWith('https://data-bucket.storage.example.org/stores/2020.zarr', { format: 'zarr', variables: ['flux'] });
     expect(source.variables.map(variable => variable.name)).toEqual(['data::flux']);
     expect(source.variables[0]?.metadata).toMatchObject({ dimensions: ['time', 'lat', 'lon'], unit: 'original units', description: 'Published description', 'viewer:time-dependent': true });
     expect(source.rewrites).toHaveLength(2);
+    expect(source.rewrites[0]?.asset).toBe('data:href');
+    expect(source.rewrites[0]?.message).toContain('virtual-hosted-style bucket');
     expect(source.rewrites[1]?.message).toContain('Datacube v2.2.0 requires');
-    expect(source.rewrittenAssets.data).toMatchObject({ href: 'https://arctic-tropomi-co-l3.lake.fmi.fi/arctic_tropomi_co_l3_2020.zarr' });
+    expect(source.rewrittenAssets.data).toMatchObject({ href: 'https://data-bucket.storage.example.org/stores/2020.zarr' });
     expect(JSON.stringify(raw)).toBe(before);
     expect((await source.frame('data::flux', Date.UTC(2020, 0, 1, 1)))?.timeIndex).toBe(1);
-  });
-
-  it('expands monthly gzip URLs and recovers the native measurement interval', async () => {
-    const feature = new DataFeature(new STACFeature({ id: 'co-2020-02', collection: 'tropomi-l3-co', sourceHref: 'https://example.org/item.json',
-      properties: { datetime: '2020-02-01T00:00:00Z' }, assets: { data: { href: 'https://tropomi-co-l3.data.lit.fmi.fi/S5P_OFFL_L3_CO_monthlycomposite_{date}.nc.gz', roles: ['data'] } } }),
-      { 'cube:variables': [{ name: 'flux', unit: 'K' }] });
-    const native = { coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, shape: [1, 2, 2] },
-      ...['datetime_start', 'datetime_stop'].map(name => ({ name, dims: ['time'], shape: [1], chunks: [1], nativeChunks: false, attrs: { units: 'days since 2020-02-01' } }))] };
-    const client = { open: vi.fn(async () => native), chunk: vi.fn(async (_href: string, name: string) => ({ values: new Float64Array([name === 'datetime_start' ? 0.5 : 29]), shape: [1], origin: [0] })), dispose: vi.fn() };
-    expect(rasterAssets(feature)).toHaveLength(1);
-    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
-    expect(client.open).toHaveBeenCalledWith('https://tropomi-co-l3.data.lit.fmi.fi/S5P_OFFL_L3_CO_monthlycomposite_202002.nc.gz');
-    expect(source.groups[0]?.assets[0]?.start).toBe(Date.UTC(2020, 1, 1, 12));
-    expect(source.groups[0]?.assets[0]?.end).toBe(Date.UTC(2020, 2, 1));
-    expect((await source.frame('data::flux', Date.UTC(2020, 1, 15)))?.timeIndex).toBe(0);
-    expect(source.rewrites[1]?.message).toContain('complete download');
+    for (const href of ['https://other-bucket.storage.example.org/', 'https://data-bucket.storage.example.org/index', 'https://storage.example.org/data-bucket/']) {
+      const unrelated = new DataFeature(new STACFeature(make(href)), { 'cube:variables': [{ name: 'flux' }] });
+      const other = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
+      await inspectNetCDFFeature(unrelated, value => value, other, vi.fn());
+      expect(other.open).toHaveBeenCalledWith(href, { format: 'zarr', variables: ['flux'] });
+    }
   });
   it('does not merge independent raster assets merely because their cadence matches', async () => {
     const make = (name: string) => ({ href: `${name}.nc`, type: 'application/netcdf', roles: ['data'],
@@ -263,10 +256,9 @@ describe('NetCDF metadata compatibility', () => {
     } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
   });
   it.each([
-    { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 0.00001 },
     { id: 'other', group: 'hourly', units: 'mol(CO2) m-2(grid box) s-1', maximum: 1 },
-    { id: 'jsbach-himmeli-co2-flux', group: 'hourly', units: 'gC m-2 hr-1', maximum: 1 },
-    { id: 'jsbach-himmeli-co2-flux', group: 'yearly', units: 'mol m-2 year-1', maximum: 15 },
+    { id: 'annual-model', group: 'hourly', units: 'gC m-2 hr-1', maximum: 1 },
+    { id: 'annual-model', group: 'yearly', units: 'mol m-2 year-1', maximum: 15 },
   ])('sets a stable scale for $id $group in $units and preserves manual overrides', async ({ id, group, units, maximum }) => {
     const native: NetCDFInfo = { ...info, variables: [{ ...info.variables[0]!, name: 'CO2_flux_net', attrs: { units } }] };
     const feature = new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/scale.json', properties: {}, assets: {
@@ -298,7 +290,7 @@ describe('NetCDF metadata compatibility', () => {
       } }));
       return { feature, native };
     };
-    const first = make('jsbach-himmeli-co2-flux', 'mol m-2 year-1');
+    const first = make('annual-model', 'mol m-2 year-1');
     const second = make('other', 'gC m-2 hr-1');
     const client = (native: NetCDFInfo) => ({ open: vi.fn(async () => native), chunk: vi.fn(async () => ({ values: new Float64Array([0, 1, 2, 3]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() });
     const source = createFeatureSource();
@@ -431,116 +423,53 @@ describe('NetCDF metadata compatibility', () => {
       expect(client.open.mock.calls.filter(([href]) => String(href).endsWith('2020.nc')).length).toBeLessThanOrEqual(1);
     } finally { release(); wrapper.unmount(); vi.unstubAllGlobals(); }
   });
-  it('includes all CIF-FLEXPART yearly partitions in one monthly variable without inspecting NetCDF until rendering', async () => {
-    const nativeForYear = (year: number): NetCDFInfo => ({ ...info, variables: [{ ...info.variables[0]!, name: 'Optimized_CO2_flux', shape: [12, 2, 2] }],
-      coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: Float64Array.from({ length: 12 }, (_, month) => (Date.UTC(year, month, 1) - Date.UTC(year, 0, 1)) / 86400000), attrs: { units: `days since ${year}-01-01` } } : { ...coord, attrs: {} }) });
-    const native = nativeForYear(2020);
-    const years = [2024, 2020, 2021, 2019, 2023, 2022];
-    const feature = new DataFeature(new STACFeature({ id: 'cif-flexpart-co2', sourceHref: 'https://example.org/collection.json', properties: {
-      'cube:variables': [{ name: 'Optimized_CO2_flux', unit: 'gC m-2 hr-1', description: 'Optimized total CO2 flux from CIF-FLEXPART inversion' }],
-      'cube:dimensions': { lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' }, time: { type: 'temporal' } },
-    }, assets: Object.fromEntries(years.map(year => [String(year), { href: `${year}.nc`, type: 'application/netcdf', roles: ['data'] }])) }));
+  it('repairs a legacy single-variable cube:variables array from the declared x, y and time dimensions without reading assets', async () => {
+    const make = (variables: unknown, dimensions: unknown = { lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' }, time: { type: 'temporal' } }) => new DataFeature(new STACFeature({
+      id: 'legacy-array', sourceHref: 'https://example.org/collection.json', properties: { 'cube:variables': variables, 'cube:dimensions': dimensions },
+      assets: { data: { href: 'data.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z' } } }));
+    const feature = make([{ name: 'flux', unit: 'gC m-2 hr-1', description: 'Published description' }]);
     const before = JSON.stringify(feature.stac.raw);
-    const client = { open: vi.fn(async (href: string) => nativeForYear(Number(/(\d{4})\.nc$/.exec(href)![1]))), chunk: vi.fn(async () => ({ values: new Float64Array([1, 2, 3, 4]), shape: [1, 2, 2], origin: [0, 0, 0] })), dispose: vi.fn() };
+    const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
     const report = vi.fn();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const scope = effectScope();
     try {
       const source = await inspectNetCDFFeature(feature, href => href, client, report);
       expect(client.open).not.toHaveBeenCalled();
-      expect(client.chunk).not.toHaveBeenCalled();
-      expect(source.groups).toHaveLength(1);
-      expect(source.groups[0]!.assets.map(asset => asset.key)).toEqual(['2019', '2020', '2021', '2022', '2023', '2024']);
-      expect(source.groups[0]!.assets.flatMap(asset => asset.times ?? [])).toHaveLength(72);
-      for (const asset of source.groups[0]!.assets) {
-        const expected = Array.from({ length: 12 }, (_, month) => Date.UTC(Number(asset.key), month, 1));
-        expect(asset.times).toEqual(expected);
-        expect(source.rewrittenAssets[asset.key]).toMatchObject({ 'cube:dimensions': {
-          lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' },
-          time: { type: 'temporal', step: 'P1M', extent: [new Date(expected[0]!).toISOString(), new Date(expected[11]!).toISOString()], values: expected.map(time => new Date(time).toISOString()) },
-        } });
-      }
-      expect(source.variables.map(variable => variable.name)).toEqual(['monthly::Optimized_CO2_flux']);
-      expect(source.rewrites[1]!.message).toContain('All years are included together');
-      expect(source.rewrites[1]!.diff).toContain('"P1M"');
-      expect(source.rewrites[1]!.diff).toContain('2020-03-01T00:00:00.000Z');
-      expect(source.variables[0]!.metadata).toMatchObject({ unit: 'gC m-2 hr-1', description: 'Optimized total CO2 flux from CIF-FLEXPART inversion', dimensions: ['lat', 'lon', 'time'] });
-      expect(source.rewrites[0]!.message).toContain('No NetCDF metadata was read');
+      expect(report).toHaveBeenCalledOnce();
+      expect(source.variables.map(variable => variable.name)).toEqual(['data::flux']);
+      expect(source.variables[0]!.metadata).toMatchObject({ unit: 'gC m-2 hr-1', description: 'Published description', dimensions: ['lat', 'lon', 'time'], 'viewer:time-dependent': true });
+      expect(source.rewrites[0]!.asset).toBe('cube:variables');
       expect(source.rewrites[0]!.message).toMatch(/^Emergency STAC metadata fix/);
+      expect(source.rewrites[0]!.message).toContain('single flux variable uses the declared lat, lon, time cube:dimensions');
+      expect(source.rewrites[0]!.message).toContain('No NetCDF metadata was read');
       expect(source.rewrites[0]!.message).toContain('Published STAC and data values are unchanged');
       expect(source.rewrites[0]!.diff).toContain('"dimensions"');
-      const api = createFeatureSource();
-      vi.spyOn(api, 'loadViewerFeature').mockResolvedValue(feature);
-      vi.spyOn(api, 'inspectFeatureNetCDF').mockResolvedValue(source);
-      const viewer = scope.run(() => useLayerViewer(() => [{ id: 'a', href: feature.href }], () => [{ id: 'b', featureId: 'a', variable: '2020::Optimized_CO2_flux' }], href => href, api))!;
-      await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(1));
-      expect(viewer.rasterBounds.value).toEqual([Date.UTC(2019, 0, 1), Date.UTC(2025, 0, 1)]);
-      expect(viewer.mapTime.value).toBe(Date.UTC(2024, 11, 1));
-      expect(viewer.rasters.value[0]!.frame.asset.key).toBe('2024');
-      expect(viewer.rasters.value[0]!.frame.timeIndex).toBe(11);
-      expect(viewer.rasterLayers.value[0]!.variable).toBe('monthly::Optimized_CO2_flux');
-      expect(viewer.sessions.value[0]!.state.selected).toEqual(['monthly::Optimized_CO2_flux']);
-      viewer.stepMapTime(-1);
-      await vi.waitFor(() => expect(viewer.rasters.value[0]?.frame.timeIndex).toBe(10));
-      for (const year of [...years].sort()) {
-        const frame = await source.frame('monthly::Optimized_CO2_flux', Date.UTC(year, 11, 31));
-        expect(frame?.asset.key).toBe(String(year));
-        expect(frame?.timeIndex).toBe(11);
-        expect(frame?.axes).toEqual({ x: 2, y: 1, time: 0 });
+      expect(source.rewrittenAssets.data).toMatchObject({ 'cube:variables': { flux: { dimensions: ['lat', 'lon', 'time'] } } });
+      expect(JSON.stringify(feature.stac.raw)).toBe(before);
+      // Without exactly one variable over the declared x, y and time dimensions, metadata is recovered from the asset instead.
+      for (const unsafe of [
+        make([{ name: 'flux' }, { name: 'other' }]),
+        make([{ name: 'flux', dimensions: ['lat', 'lon'] }]),
+        make([{ name: 'flux' }], { lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' }, level: { type: 'additional' } }),
+        make([{ name: 'flux' }], { lat: { type: 'spatial', axis: 'y' }, lon: { type: 'spatial', axis: 'x' }, time: { type: 'temporal' }, level: { type: 'additional' } }),
+      ]) {
+        const fallback = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
+        const recovered = await inspectNetCDFFeature(unsafe, href => href, fallback, vi.fn()).catch(() => undefined);
+        expect(fallback.open).toHaveBeenCalled();
+        expect(recovered?.rewrites.some(rewrite => rewrite.asset === 'cube:variables')).not.toBe(true);
       }
-      expect(await source.frame('monthly::Optimized_CO2_flux', Date.UTC(2025, 0, 1))).toBeUndefined();
-      expect((await source.frame('2019::Optimized_CO2_flux', Date.UTC(2024, 11, 1)))?.asset.key).toBe('2024');
-      const dimensions = feature.effectiveProperties['cube:dimensions'] as Record<string, unknown>;
-      expect(rasterAxes(native, native.variables[0]!, { ...dimensions, lon: { type: 'spatial', axis: 'x', reference_system: 3067 } })).toBeUndefined();
-      expect(rasterAxes({ ...native, coords: native.coords.map(coord => coord.name === 'lat' ? { ...coord, attrs: { units: 'm' } } : coord) }, native.variables[0]!, dimensions)).toBeUndefined();
-      expect(native.coords[1]!.attrs).toEqual({});
-      expect(JSON.stringify(feature.stac.raw)).toBe(before);
-    } finally { scope.stop(); warn.mockRestore(); }
-  });
-  it('prepopulates JSBACH hourly availability from the inspected cadence without opening other years', async () => {
-    const native = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, attrs: { units: 'hours since 2019-01-01 00:40:00' } } : coord) };
-    const later = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: new Float64Array([0, 2]), attrs: { units: 'hours since 2020-01-01 00:40:00' } } : coord) };
-    const feature = new DataFeature(new STACFeature({ id: 'jsbach-himmeli-co2-flux', sourceHref: 'https://example.org/item.json', properties: {}, assets: Object.fromEntries([2019, 2020, 2021].map(year => [`${year}-hourly`, {
-      href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(native),
-    }])) }));
-    const before = JSON.stringify(feature.stac.raw);
-    const client = { open: vi.fn(async (href: string) => href.endsWith('2020.nc') ? later : native), chunk: vi.fn(), dispose: vi.fn() };
-    const report = vi.fn();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const source = await inspectNetCDFFeature(feature, href => href, client, report);
-      expect(client.open).toHaveBeenCalledExactlyOnceWith('https://example.org/2019.nc');
-      expect(client.chunk).not.toHaveBeenCalled();
-      const assets = source.groups[0]!.assets;
-      expect(assets[0]!.times).toEqual([Date.UTC(2019, 0, 1, 0, 40), Date.UTC(2019, 0, 1, 1, 40)]);
-      expect(assets[1]!.times).toHaveLength(8784);
-      expect(assets[1]!.times).toContain(Date.UTC(2020, 1, 29, 12, 40));
-      expect(assets[1]!.times?.at(-1)).toBe(Date.UTC(2020, 11, 31, 23, 40));
-      expect(assets[2]!.times).toHaveLength(8760);
-      expect(source.rewrittenAssets['2020-hourly']).toMatchObject({ 'cube:dimensions': { time: { step: 'PT1H', extent: ['2020-01-01T00:40:00.000Z', '2020-12-31T23:40:00.000Z'] } } });
-      expect(report).toHaveBeenCalledOnce();
-      expect(source.rewrites[0]!.message).toContain('Emergency STAC metadata fix');
-      expect(source.rewrites[0]!.diff).toContain('PT1H');
-      await source.open(assets[1]!);
-      expect(assets[1]!.times).toEqual([Date.UTC(2020, 0, 1, 0, 40), Date.UTC(2020, 0, 1, 2, 40)]);
-      expect(JSON.stringify(feature.stac.raw)).toBe(before);
     } finally { warn.mockRestore(); }
   });
-  it.each([
-    { id: 'other-hourly-dataset', values: [0, 1] },
-    { id: 'jsbach-himmeli-co2-flux', values: [0, 1, 3] },
-    { id: 'jsbach-himmeli-co2-flux', values: [0, 2, 4] },
-  ])('does not infer hourly availability for $id with reference coordinates $values', async ({ id, values }) => {
-    const native = { ...info, coords: info.coords.map(coord => coord.name === 'time' ? { ...coord, values: new Float64Array(values) } : coord) };
-    const feature = new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/item.json', properties: {}, assets: Object.fromEntries([2020, 2021].map(year => [`${year}-hourly`, {
-      href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(native),
+  it('does not infer availability of unopened hourly files without a source adapter', async () => {
+    const feature = new DataFeature(new STACFeature({ id: 'other-hourly-dataset', sourceHref: 'https://example.org/item.json', properties: {}, assets: Object.fromEntries([2020, 2021].map(year => [`${year}-hourly`, {
+      href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(info),
     }])) }));
-    const client = { open: vi.fn(async () => native), chunk: vi.fn(), dispose: vi.fn() };
+    const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
     const report = vi.fn();
     const source = await inspectNetCDFFeature(feature, href => href, client, report);
     expect(source.groups[0]!.assets[1]!.times).toBeUndefined();
     expect(report).not.toHaveBeenCalled();
-    if (id === 'other-hourly-dataset') expect(client.open).not.toHaveBeenCalled();
+    expect(client.open).not.toHaveBeenCalled();
   });
   it('recovers invalid annual coverage from CF bounds before listing years without changing published STAC', async () => {
     const annual: NetCDFInfo = { coords: [{ name: 'time', dim: 'time', values: new Float64Array([182.5]), attrs: { units: 'days since 2018-01-01', bounds: 'time_bnds' } }, ...info.coords.slice(1)],

@@ -4,6 +4,7 @@ import { SpatialComputation, assertMatchingGrids, clearSharedComputationCaches, 
 import { registerBuiltinGeometry } from '../src/viewer/geometry';
 import { validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
+import { registerRasterSourceAdapter } from '../src/viewer/source-adapters';
 import { createRasterProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
 import { SeriesEngine } from '../src/viewer/series-engine';
 import type { SeriesResponse } from '../src/viewer/series-protocol';
@@ -360,9 +361,9 @@ it('preserves masked variable labels and propagates unit overrides without conve
   const data = fixture();
   Object.assign(data.frame.variable.attrs, { units: 'mol m-2', long_name: 'Net CO2 flux' });
   runtime(data).dispose();
-  const definitions: ViewerLayer[] = layers.map(layer => layer.id === 'm' ? { ...layer, name: 'JSBACH-HIMMELI Finland', unit: 'kg / s' }
+  const definitions: ViewerLayer[] = layers.map(layer => layer.id === 'm' ? { ...layer, name: 'Model flux Finland', unit: 'kg / s' }
     : layer.id === 's' ? { ...layer, unit: 'kg / mol' } : layer);
-  const graph = new SpatialComputation(definitions, new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'JSBACH-HIMMELI' }])));
+  const graph = new SpatialComputation(definitions, new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'Model flux' }])));
   try {
     const masked = await graph.frame('m', 10);
     expect(rasterVariableLabel(masked)).toBe('Net CO2 flux');
@@ -821,13 +822,15 @@ it('extends computed requests to whole periods of the selected chart aggregation
 });
 
 it.each([
-  { id: 'jsbach-himmeli-co2-flux', variable:  'yearly::CO2_flux_net', units: 'mol m-2 year-1', maximum: 15 },
-  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 0.25 },
-  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m^-2 hr^-1', maximum: 0.25 },
-  { id: 'another-model', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 1 },
-  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 day-1', maximum: 1 },
-  { id: 'cif-flexpart-co2', variable: 'monthly::Optimized_CO2_flux', units: 'gC m-2 hr-1', maximum: 0.05, stored: [-0.05, 0.05] },
+  { id: 'annual-model', variable:  'yearly::CO2_flux_net', units: 'mol m-2 year-1', maximum: 15 },
+  { id: 'adapted-model', variable: 'monthly::flux', units: 'gC m-2 hr-1', maximum: 0.25 },
+  { id: 'another-model', variable: 'monthly::flux', units: 'gC m-2 hr-1', maximum: 1 },
+  { id: 'adapted-model', variable: 'monthly::flux', units: 'gC m-2 day-1', maximum: 1 },
+  { id: 'adapted-model', variable: 'monthly::flux', units: 'gC m-2 hr-1', maximum: 0.05, stored: [-0.05, 0.05] },
 ])('defaults $id ($units) to $maximum without changing data or overriding edits', async ({ id, variable, units, maximum, stored }) => {
+  // A source adapter supplies a dataset-specific default scale; the stored range and other datasets keep their defaults.
+  const unregister = registerRasterSourceAdapter({ name: 'test:default-scale', appliesTo: feature => feature.id === 'adapted-model',
+    defaultColorRange: ({ selection, units, sequential }) => !sequential && selection === 'monthly::flux' && units === 'gC m-2 hr-1' ? { maximum: 0.25 } : undefined });
   const data = fixture();
   data.frame.variable.attrs.units = units;
   data.source.variables[0]!.name = variable;
@@ -853,7 +856,7 @@ it.each([
     expect(viewer.rasters.value[0]!.maximum).toBe(0.03);
     expect(data.client.chunk).not.toHaveBeenCalled();
     expect(viewer.rasterErrors.value).toEqual({});
-  } finally { scope.stop(); vi.restoreAllMocks(); }
+  } finally { scope.stop(); vi.restoreAllMocks(); unregister(); }
 });
 
 it('gives area an independent useful sequential scale and shares it with area masks, not flux', async () => {
