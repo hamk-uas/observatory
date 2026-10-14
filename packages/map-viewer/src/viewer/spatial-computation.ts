@@ -104,9 +104,26 @@ async function timed<T>(run: () => Promise<T>): Promise<T> {
   try { return await run(); } finally { work.kernels++; work.kernelMs += performance.now() - start; }
 }
 
+// V8 hashes strings longer than 16383 characters by length only, so cache keys embedding whole coordinate arrays
+// collide and every lookup compares their long shared prefixes. Each distinct grid is interned once as a short id.
+const gridIdsByContent = new Map<string, string>();
+const gridIdsByArrays = new WeakMap<object, WeakMap<object, Map<string, string>>>();
+/** Exact identity of CRS and x/y coordinates (including orientation); equal grids share an id across assets and graphs. */
 function spatialGridKey(frame: NetCDFFrame): string {
-  return JSON.stringify([frame.info.projection ?? 'EPSG:4326', ...[frame.axes.x, frame.axes.y].map(axis =>
-    Array.from(frame.info.coords.find(coord => coord.dim === frame.variable.dims[axis])!.values))]);
+  const projection = frame.info.projection ?? 'EPSG:4326';
+  const [x, y] = [frame.axes.x, frame.axes.y].map(axis => frame.info.coords.find(coord => coord.dim === frame.variable.dims[axis])!.values);
+  let byY = gridIdsByArrays.get(x!);
+  if (!byY) gridIdsByArrays.set(x!, byY = new WeakMap());
+  let byProjection = byY.get(y!);
+  if (!byProjection) byY.set(y!, byProjection = new Map());
+  let id = byProjection.get(projection);
+  if (id === undefined) {
+    const content = JSON.stringify([projection, Array.from(x!), Array.from(y!)]);
+    id = gridIdsByContent.get(content);
+    if (id === undefined) gridIdsByContent.set(content, id = `grid:${gridIdsByContent.size}`);
+    byProjection.set(projection, id);
+  }
+  return id;
 }
 
 /** Spatial axes match exactly; singleton non-spatial axes may broadcast without coordinate alignment. */

@@ -2,7 +2,7 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource, type HrefResolver } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ChartLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ChartLayer, type ComputeLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import { SpatialComputation } from './spatial-computation';
 import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
@@ -122,7 +122,12 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer]))); }
     catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
   }, { immediate: true });
-  const reductions = computed(() => computeLayers.value.filter(layer => isSeriesLayer(layer, layers()) && !hidden().includes(layer.id)));
+  // Visibility edits elsewhere (and republished layer objects) keep the same selection, so running series are not restarted.
+  const reductions = computed<ComputeLayer[]>(previous => {
+    const next = computeLayers.value.filter(layer => isSeriesLayer(layer, layers()) && !hidden().includes(layer.id));
+    const definition = (layer: ComputeLayer) => JSON.stringify([layer.id, layer.compute, layer.name, layer.unit]);
+    return previous && previous.length === next.length && previous.every((layer, index) => definition(layer) === definition(next[index]!)) ? previous : next;
+  });
   const computationBounds = computed<TimeRange[]>(() => reductions.value.flatMap(layer => {
     if (!computation.value?.dependenciesReady(layer.id)) return [];
     const { source, variable } = computation.value.source(layer.id);

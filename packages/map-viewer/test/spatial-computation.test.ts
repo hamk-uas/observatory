@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createTimeAxis } from '@observatory/data/temporal';
-import { SpatialComputation, assertMatchingGrids, clearSharedComputationCaches, computationStats, resetComputationStats } from '../src/viewer/spatial-computation';
+import { BlockCache, SpatialComputation, assertMatchingGrids, clearSharedComputationCaches, computationStats, resetComputationStats } from '../src/viewer/spatial-computation';
 import { registerBuiltinGeometry } from '../src/viewer/geometry';
 import { isSeriesLayer, validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
@@ -345,6 +345,38 @@ it('keys static grid chunks by all coordinates and mask definitions, not just ex
     expect(left.client.chunk).not.toHaveBeenCalled();
     expect(right.client.chunk).not.toHaveBeenCalled();
   } finally { graph.dispose(); }
+});
+
+it('keeps cache keys short for wide grids while sharing equal coordinates and separating changed ones', async () => {
+  clearSharedComputationCaches();
+  // Coordinates whose JSON exceeds V8's 16383-character content-hashing limit for string keys.
+  const wide = (offset = 0) => {
+    const data = fixture([1, 3, 4096], Array(3 * 3 * 4096).fill(2));
+    data.frame.variable.shape[2] = 4096;
+    data.frame.info.coords[2] = { ...data.frame.info.coords[2]!, values: Float64Array.from({ length: 4096 }, (_, i) => 20 + i * 0.0123456789 + offset) };
+    return data;
+  };
+  const keys: string[] = [];
+  const get = BlockCache.prototype.get;
+  const spy = vi.spyOn(BlockCache.prototype, 'get').mockImplementation(function (this: BlockCache, key, ...rest) { keys.push(key); return get.call(this, key, ...rest); });
+  const reduce = async (data: ReturnType<typeof fixture>) => {
+    const graph = new SpatialComputation([{ id: 'a', featureId: 'f', variable: 'data::v' }, { id: 's', compute: { kind: 'weighted-mean', input: 'a' } }],
+      new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Wide' }]]));
+    try { return (await collect(graph)).flatMap(part => [...part.values]); } finally { graph.dispose(); }
+  };
+  try {
+    expect(JSON.stringify(Array.from(wide().frame.info.coords[2]!.values)).length).toBeGreaterThan(16383);
+    expect(await reduce(wide())).toEqual([2, 2, 2]);
+    expect(Math.max(...keys.map(key => key.length))).toBeLessThan(1000);
+    resetComputationStats();
+    // Equal coordinates in new arrays (another asset or session) reuse the reduction and grid entries.
+    expect(await reduce(wide())).toEqual([2, 2, 2]);
+    expect(computationStats().reductions.misses).toBe(0);
+    resetComputationStats();
+    expect(await reduce(wide(1e-9))).toEqual([2, 2, 2]);
+    expect(computationStats().reductions.misses).toBeGreaterThan(0);
+    expect(computationStats().grid.misses).toBeGreaterThan(0);
+  } finally { spy.mockRestore(); }
 });
 
 it.each([false, true])('broadcasts singleton area on either side (%s) and reduces native time chunks', async areaFirst => {
@@ -899,6 +931,17 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     expect(viewer.sessions.value).toHaveLength(1);
     expect(viewer.mapRecords.value.filter(record => ['m', 'p', 's'].includes(record.key)).map(record => record.record)).toEqual(
       Array(3).fill({ type: 'Feature', geometry: null, bbox: [23.5, 59.5, 26.5, 62.5], properties: {} }));
+    // Toggling a raster layer or republishing equal definitions keeps the reduced chart's series running.
+    const restarts = vi.spyOn(SpatialComputation.prototype, 'series');
+    hidden.value = ['a', 'b', 'g', 'm'];
+    await vi.waitFor(() => expect(viewer.rasters.value.map(raster => raster.id)).toEqual(['p']));
+    hidden.value = ['a', 'b', 'g'];
+    await vi.waitFor(() => expect(viewer.rasters.value.map(raster => raster.id)).toEqual(['m', 'p']));
+    definitions.value = layers.map(layer => ({ ...layer }));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(restarts).not.toHaveBeenCalled();
+    expect(viewer.computationLoading.value).toEqual([]);
+    restarts.mockRestore();
     const rendered = viewer.rasters.value.map(raster => raster.frame.asset.href);
     definitions.value = layers.map(layer => ({ ...layer, hideFootprint: true }));
     await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideFootprint)).toBe(true));
