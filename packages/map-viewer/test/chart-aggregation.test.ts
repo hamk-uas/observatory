@@ -4,6 +4,17 @@ import { aggregateChartSeries, chartAggregationTarget, defaultChartAggregationLe
 
 const hour = 3600000;
 
+it('allows choosing sum or mean without changing the original observations', () => {
+  const source = { axis: createTimeAxis([0, 1, 2, hour, hour + 1], { integration: 'instantaneous' }), values: [2, 4, NaN, 0, 0] };
+  const target = chartAggregationTarget(source.axis, 'PT1H')!;
+  const sum = aggregateChartSeries(source, target, 'sum');
+  const mean = aggregateChartSeries(source, target, 'mean');
+  expect([...sum.values]).toEqual([6, 0]);
+  expect([...mean.values]).toEqual([3, 0]);
+  expect([...sum.counts]).toEqual([2, 2]);
+  expect(source.values).toEqual([2, 4, NaN, 0, 0]);
+});
+
 it('offers only coarser reductions, including configurable multiples', () => {
   const axis = regularTimeAxis({ origin: 0, step: 'PT1H' }, 48);
   expect(defaultChartAggregationLevels.filter(level => chartAggregationTarget(axis, level.step)).map(level => level.step))

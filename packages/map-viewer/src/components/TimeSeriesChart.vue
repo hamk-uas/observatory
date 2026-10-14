@@ -72,15 +72,24 @@ const number = computed(() => createNumberFormatter(props.locale, { maximumSigni
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
 const aggregationStep = ref<string>();
+const methodOverride = ref<'mean' | 'sum'>();
 const aggregationSelection = computed({
   get: () => aggregationStep.value ?? '',
   set: (value: string) => { aggregationStep.value = value || undefined; },
 });
 const aggregationLevels = computed(() => props.aggregationLevels ?? defaultChartAggregationLevels);
-const selectedLevel = computed(() => aggregationLevels.value.find(level => level.step === aggregationStep.value));
-const displayedLevel = computed(() => aggregationLevels.value.find(level => level.step === frame.value?.aggregationStep));
+function levelWithMethod(step: string | undefined, method?: 'mean' | 'sum') {
+  const level = aggregationLevels.value.find(level => level.step === step);
+  return level && method ? { ...level, method, unit: method === (level.method ?? 'mean') ? level.unit : undefined } : level;
+}
+const selectedLevel = computed(() => levelWithMethod(aggregationStep.value, methodOverride.value));
+const displayedLevel = computed(() => levelWithMethod(frame.value?.aggregationStep, frame.value?.aggregationMethod));
+const aggregationMethod = computed({
+  get: () => selectedLevel.value?.method ?? methodOverride.value ?? 'mean',
+  set: (value: 'mean' | 'sum') => { methodOverride.value = value; },
+});
 const aggregationLabels = computed(() => props.aggregationLabels ?? defaultChartAggregationLabels);
-const aggregationMethodLabel = (level?: ChartAggregationLevel) => level?.method === 'sum'
+const aggregationMethodLabel = (level?: ChartAggregationLevel) => (methodOverride.value ?? level?.method) === 'sum'
   ? aggregationLabels.value.sum ?? defaultChartAggregationLabels.sum : aggregationLabels.value.mean;
 const availableLevels = computed(() => aggregationLevels.value.filter(level => frame.value?.availableAggregationSteps?.includes(level.step)));
 const aggregationLabel = computed(() => aggregationStep.value
@@ -469,6 +478,12 @@ async function download() {
             <option v-for="level in availableLevels" :key="level.step" :value="level.step">{{ aggregationMethodLabel(level) }}: {{ level.label }}</option>
           </select>
         </div>
+        <select v-if="aggregationStep" v-model="aggregationMethod" class="aggregation-method"
+          :aria-label="aggregationLabels.method ?? defaultChartAggregationLabels.method"
+          :title="aggregationLabels.hint">
+          <option value="mean">{{ aggregationLabels.mean }}</option>
+          <option value="sum">{{ aggregationLabels.sum ?? defaultChartAggregationLabels.sum }}</option>
+        </select>
         <button v-if="$slots.info" ref="infoButton" type="button" class="chart-info-button" aria-haspopup="dialog" :aria-expanded="infoOpen" :title="infoLabel" :aria-label="infoLabel" @click="infoOpen = !infoOpen"><Info :size="18" aria-hidden="true" /></button>
         <button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom">
           <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -555,6 +570,7 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 .series-swatch { display: inline-block; flex: none; width: 0.75rem; height: 0.2rem; }
 button, .aggregation-control { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
+.aggregation-method { flex: none; box-sizing: border-box; min-width: 0; max-width: 8rem; height: 2.25rem; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
 .chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .chart-toggle svg { flex: none; }
 /* Free-floating information panel (teleported): a zero-size anchor at the ⓘ button's corner; the panel hangs from it. */

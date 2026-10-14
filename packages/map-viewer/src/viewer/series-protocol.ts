@@ -38,6 +38,7 @@ export interface ChartFrame {
   columns?: ChartColumn[];
   availableAggregationSteps?: string[];
   aggregationStep?: string;
+  aggregationMethod?: 'mean' | 'sum';
   aggregationError?: string;
 }
 

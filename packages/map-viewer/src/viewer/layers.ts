@@ -24,7 +24,11 @@ export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean
 export interface DataLayer extends LayerState { featureId: string; variable: string }
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
 export interface GeometryLayer extends LayerState { geometry: string; name?: string }
-export type ComputeOperation = { kind: 'mask'; input: string; geometry: string } | { kind: 'multiply'; left: string; right: string } | { kind: 'sum' | 'area'; input: string }
+export type SpatialReductionKind = 'sum' | 'mean' | 'weighted-sum' | 'weighted-mean';
+export function isSpatialReduction(kind: ComputeOperation['kind']): kind is SpatialReductionKind {
+  return kind === 'sum' || kind === 'mean' || kind === 'weighted-sum' || kind === 'weighted-mean';
+}
+export type ComputeOperation = { kind: 'mask'; input: string; geometry: string } | { kind: 'multiply'; left: string; right: string } | { kind: SpatialReductionKind | 'area'; input: string }
   | ({ kind: 'convert'; input: string } & UnitConversion);
 export interface ComputeLayer extends LayerState { compute: ComputeOperation; name?: string; unit?: string }
 export interface ComputeInputOption { id: string; title: string; kind?: 'raster' | 'geometry' | 'series'; computed?: boolean }
@@ -40,13 +44,13 @@ export function computeInputs(operation: ComputeOperation): string[] {
 }
 export function isSeriesLayer(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): boolean {
   if (!isComputeLayer(layer) || visited.has(layer.id)) return false;
-  if (layer.compute.kind === 'sum') return true;
+  if (isSpatialReduction(layer.compute.kind)) return true;
   if (layer.compute.kind !== 'convert') return false;
   const inputId = layer.compute.input;
   const input = layers.find(candidate => candidate.id === inputId);
   return !!input && isSeriesLayer(input, layers, new Set(visited).add(layer.id));
 }
-/** Masks and spatial sums retain the input quantity; products name both quantities. */
+/** Masks and spatial reductions retain the input quantity; products name both quantities. */
 export function layerVariableName(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): string {
   if (isDataLayer(layer)) return layer.variable;
   if (!isComputeLayer(layer) || visited.has(layer.id)) return '';
@@ -84,7 +88,7 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
     visiting.add(id);
     if (isComputeLayer(layer)) {
       const operation = layer.compute;
-      if (!['mask', 'multiply', 'sum', 'area', 'convert'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
+      if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
       const inputs = computeInputs(operation).map(visit);
       if (operation.kind === 'convert') validateUnitConversion(operation);
       if ((inputs[0] !== 'raster' && !(operation.kind === 'convert' && inputs[0] === 'series')) || (operation.kind === 'mask' && inputs[1] !== 'geometry') || (operation.kind === 'multiply' && inputs[1] !== 'raster')) {

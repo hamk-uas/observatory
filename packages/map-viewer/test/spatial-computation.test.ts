@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { createTimeAxis } from '@observatory/data/temporal';
 import { SpatialComputation, assertMatchingGrids, clearSharedComputationCaches, computationStats, resetComputationStats } from '../src/viewer/spatial-computation';
 import { registerBuiltinGeometry } from '../src/viewer/geometry';
-import { validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
+import { isSeriesLayer, validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
 import { registerRasterSourceAdapter } from '../src/viewer/source-adapters';
 import { createRasterProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
@@ -75,7 +75,8 @@ async function collect(graph: SpatialComputation, range: readonly [number, numbe
   return parts;
 }
 
-it('samples the mask and calculates cell areas once across twelve yearly assets without caching the flux values across years', async () => {
+it.each(['sum', 'weighted-sum', 'weighted-mean'] as const)('reuses mask and cell areas across twelve yearly assets for %s without caching flux across years', async kind => {
+  clearSharedComputationCaches();
   const data = fixture([1, 3, 4], Array(36).fill(1));
   data.frame.variable.shape[0] = 1;
   runtime(data).dispose();
@@ -98,7 +99,7 @@ it('samples the mask and calculates cell areas once across twelve yearly assets 
   const definitions: ViewerLayer[] = [...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
     { id: 'area', compute: { kind: 'area', input: 'm' } },
     { id: 'weighted', compute: { kind: 'multiply', left: 'm', right: 'area' } },
-    { id: 's', compute: { kind: 'sum', input: 'weighted' } },
+    { id: 's', compute: { kind, input: kind === 'sum' ? 'weighted' : 'm' } },
   ];
   const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
   const intersects = vi.spyOn(maskRaster, 'rasterizePolygonMask');
@@ -123,9 +124,145 @@ it('samples the mask and calculates cell areas once across twelve yearly assets 
     rest.forEach((part, index) => expect(part.values[0]! / first.values[0]!).toBeCloseTo(index + 2, 12));
     expect(intersects).toHaveBeenCalledTimes(maskCalls);
     expect(areas).toHaveBeenCalledTimes(areaCalls);
+    expect(areaFactory).toHaveBeenCalledTimes(1);
     expect(data.client.chunk).toHaveBeenCalledTimes(12);
     expect([first, ...rest].flatMap(part => [...part.axis.values])).toEqual(frames.map(frame => frame.asset.start));
-  } finally { graph.dispose(); intersects.mockRestore(); areaFactory.mockRestore(); }
+  } finally { graph.dispose(); intersects.mockRestore(); areaFactory.mockRestore(); clearSharedComputationCaches(); }
+});
+
+it('recycles cell-area tiles across compatible rasters with different axes and chunk layouts, but not changed grids', async () => {
+  clearSharedComputationCaches();
+  const left = fixture(), right = fixture();
+  left.frame.variable.shape[2] = 260;
+  left.frame.variable.chunks = [2, 2, 100];
+  left.frame.info.coords[2]!.values = Float64Array.from({ length: 260 }, (_, i) => 24 + i / 10);
+  Object.assign(right.frame.variable, { dims: ['lon', 'time', 'lat'], shape: [260, 3, 3], chunks: [257, 1, 3] });
+  right.frame.axes = { x: 0, y: 2, time: 1 };
+  right.frame.info.coords[2]!.values = left.frame.info.coords[2]!.values.slice();
+  right.frame.asset.href = 'https://example.org/compatible.nc';
+  const definitions: ViewerLayer[] = [
+    { id: 'a', featureId: 'f', variable: 'data::v' }, { id: 'b', featureId: 'f', variable: 'data::v' },
+    { id: 'c', compute: { kind: 'area', input: 'a' } }, { id: 'd', compute: { kind: 'area', input: 'b' } },
+  ];
+  const build = () => new SpatialComputation(definitions, new Map([
+    ['a', { source: left.source, variable: 'data::v', sourceTitle: 'Left' }],
+    ['b', { source: right.source, variable: 'data::v', sourceTitle: 'Right' }],
+  ]));
+  const calculate = vi.fn();
+  const original = cellArea.rasterCellAreas;
+  const factory = vi.spyOn(cellArea, 'rasterCellAreas').mockImplementation(frame => {
+    const result = original(frame);
+    return { ...result, area: (column, row) => { calculate(column, row); return result.area(column, row); } };
+  });
+  const read = async (graph: SpatialComputation, id: string) => {
+    const frame = await graph.frame(id, 10);
+    const layout = frame.variable;
+    for (let y = 0; y < Math.ceil(layout.shape[frame.axes.y]! / layout.chunks[frame.axes.y]!); y++) {
+      for (let x = 0; x < Math.ceil(layout.shape[frame.axes.x]! / layout.chunks[frame.axes.x]!); x++) {
+        const indices = layout.dims.map((_, axis) => axis === frame.axes.x ? x : axis === frame.axes.y ? y : 0);
+        const chunk = await frame.client.chunk(frame.asset.href, id, indices);
+        expect(chunk.values.every(value => Number.isFinite(value) && value > 0)).toBe(true);
+      }
+    }
+  };
+  const first = build();
+  let second: SpatialComputation | undefined;
+  try {
+    await read(first, 'c');
+    expect(calculate).toHaveBeenCalledTimes(780);
+    first.dispose();
+    second = build();
+    await read(second, 'd');
+    expect(calculate).toHaveBeenCalledTimes(780);
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(left.client.chunk).not.toHaveBeenCalled();
+    expect(right.client.chunk).not.toHaveBeenCalled();
+    second.dispose();
+    right.frame.info.coords[1]!.values = Float64Array.of(60.001, 61.001, 62.001);
+    second = build();
+    await read(second, 'd');
+    expect(calculate).toHaveBeenCalledTimes(1560);
+    expect(factory).toHaveBeenCalledTimes(2);
+  } finally { first.dispose(); second?.dispose(); factory.mockRestore(); clearSharedComputationCaches(); }
+});
+
+it('shares canonical grid factors and reduced totals between direct and step-by-step area weighting', async () => {
+  clearSharedComputationCaches();
+  resetComputationStats();
+  const data = fixture([2, 2, 3]);
+  runtime(data).dispose();
+  const graph = new SpatialComputation([
+    ...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 'area', compute: { kind: 'area', input: 'm' } },
+    { id: 'all-area', compute: { kind: 'area', input: 'a' } },
+    { id: 'p', compute: { kind: 'multiply', left: 'm', right: 'area' } },
+    { id: 's', compute: { kind: 'sum', input: 'p' } },
+    { id: 'direct', compute: { kind: 'weighted-sum', input: 'm' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  const calculate = vi.fn();
+  const original = cellArea.rasterCellAreas;
+  const factory = vi.spyOn(cellArea, 'rasterCellAreas').mockImplementation(frame => {
+    const result = original(frame);
+    return { ...result, area: (column, row) => { calculate(column, row); return result.area(column, row); } };
+  });
+  try {
+    const frame = await graph.frame('area', 10);
+    await frame.client.chunk(frame.asset.href, 'area', [0, 0, 0]);
+    const expected = (await collect(graph)).flatMap(part => [...part.values]);
+    const reads = data.client.chunk.mock.calls.length, kernels = computationStats().kernels;
+    const direct = [];
+    for await (const part of graph.series('direct', [5, 35], new AbortController().signal)) direct.push(...part.values);
+    expect(direct).toEqual(expected);
+    expect(data.client.chunk).toHaveBeenCalledTimes(reads);
+    expect(computationStats().kernels).toBe(kernels);
+    expect(calculate).toHaveBeenCalledTimes(8);
+    const allArea = await graph.frame('all-area', 10);
+    for (const indices of [[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1]]) {
+      await allArea.client.chunk(allArea.asset.href, 'all-area', indices);
+    }
+    expect(calculate).toHaveBeenCalledTimes(12);
+    expect(factory).toHaveBeenCalledTimes(1);
+  } finally { graph.dispose(); factory.mockRestore(); clearSharedComputationCaches(); }
+});
+
+it.each(['mean', 'weighted-mean'] as const)('fuses %s over masked values without intermediate mask/product kernels', async kind => {
+  clearSharedComputationCaches();
+  resetComputationStats();
+  const data = fixture();
+  runtime(data).dispose();
+  const graph = new SpatialComputation([
+    ...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 's', compute: { kind, input: 'm' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    const parts = await collect(graph);
+    expect(parts.flatMap(part => [...part.values])).toHaveLength(3);
+    // Four spatial tiles and two native time chunks: one statistics kernel per block, not mask then statistics.
+    expect(computationStats().kernels).toBe(8);
+    const reads = data.client.chunk.mock.calls.length;
+    await collect(graph);
+    expect(computationStats().kernels).toBe(8);
+    expect(data.client.chunk).toHaveBeenCalledTimes(reads);
+  } finally { graph.dispose(); clearSharedComputationCaches(); }
+});
+
+it.each(['mean', 'weighted-mean'] as const)('keeps denominator weighting separate from factored input quantities for %s', async kind => {
+  clearSharedComputationCaches();
+  const data = fixture();
+  const graph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::v' },
+    { id: 'area', compute: { kind: 'area', input: 'a' } },
+    { id: 'p', compute: { kind: 'multiply', left: 'a', right: 'area' } },
+    { id: 'identity', compute: { kind: 'convert', input: 'p', fromUnit: 'mol m2', toValue: '1', toUnit: 'mol m2' } },
+    { id: 's', compute: { kind, input: 'p' } },
+    { id: 'fallback', compute: { kind, input: 'identity' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    const fused = (await collect(graph)).flatMap(part => [...part.values]);
+    const fallback = [];
+    for await (const part of graph.series('fallback', [5, 35], new AbortController().signal)) fallback.push(...part.values);
+    fallback.forEach((value, index) => expect(value / fused[index]!).toBeCloseTo(1, 14));
+  } finally { graph.dispose(); clearSharedComputationCaches(); }
 });
 
 it('generates masked cell areas lazily with singleton non-spatial axes and ignores source nodata', async () => {
@@ -237,6 +374,105 @@ it.each([false, true])('broadcasts singleton area on either side (%s) and reduce
     expect(override.variable.attrs.units).toBe('km^2');
     expect(await createRasterProbe(override)([24, 60])).toBe(geographicCellArea(23.5, 59.5, 24.5, 60.5));
   } finally { graph.dispose(); }
+});
+
+it.each(['mean', 'weighted-sum', 'weighted-mean'] as const)('reduces %s across uneven chunks using valid-cell denominators and native dates', async kind => {
+  clearSharedComputationCaches();
+  const data = fixture([2, 2, 3], Array.from({ length: 36 }, (_, i) => i >= 24 || [0, 3, 12, 14, 20].includes(i) ? NaN : i - 6));
+  data.frame.variable.attrs.units = 'mol m-2';
+  runtime(data).dispose();
+  const definitions: ViewerLayer[] = [
+    ...layers.filter(layer => ['a', 'g', 'm'].includes(layer.id)),
+    { id: 's', compute: { kind, input: 'm' } },
+    { id: 'plain', compute: { kind: 'sum', input: 'm' } },
+    { id: 'converted', compute: { kind: 'convert', input: 's',
+      fromUnit: kind === 'weighted-sum' ? 'mol' : 'mol m-2', toValue: '2', toUnit: 'kg' } },
+    { id: 'override', compute: { kind, input: 'm' }, unit: 'kg' },
+  ];
+  const graph = new SpatialComputation(definitions, new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    expect(isSeriesLayer(definitions.find(layer => layer.id === 's')!, definitions)).toBe(true);
+    await expect(graph.frame('s', 10)).rejects.toThrow('not a raster');
+    const parts = await collect(graph);
+    const expected = [0, 1, 2].map(time => {
+      let sum = 0, weights = 0;
+      for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
+        if (row === 1 && column === 1) continue;
+        const value = data.values[time * 12 + row * 4 + column]!;
+        if (Number.isNaN(value)) continue;
+        const weight = kind === 'mean' ? 1 : geographicCellArea(23.5 + column, 59.5 + row, 24.5 + column, 60.5 + row);
+        sum += value * weight; weights += weight;
+      }
+      return weights ? sum / (kind === 'weighted-sum' ? 1 : weights) : NaN;
+    });
+    const actual = parts.flatMap(part => [...part.values]);
+    actual.forEach((value, index) => Number.isNaN(expected[index]) ? expect(value).toBeNaN()
+      : expect(value).toBeCloseTo(expected[index]!, kind === 'weighted-sum' ? 4 : 12));
+    expect(parts.flatMap(part => [...part.axis.values])).toEqual([10, 20, 30]);
+    expect(parts[0]!.axis.bounds!.start).toEqual(Float64Array.of(5, 15));
+    expect(parts[0]!.attrs.units).toBe(kind === 'weighted-sum' ? 'mol' : 'mol m^-2');
+    expect(parts[0]!.attrs.spatial_weighting).toBe(kind === 'mean' ? 'uniform' : 'cell-area');
+    expect(parts[0]!.attrs.cell_methods).toBe(kind === 'weighted-sum' ? 'area: sum' : 'area: mean');
+    expect(parts[0]!.attrs.scale_factor).toBeUndefined();
+    const converted = [];
+    for await (const part of graph.series('converted', [5, 35], new AbortController().signal)) converted.push(...part.values);
+    converted.forEach((value, index) => Number.isNaN(actual[index]) ? expect(value).toBeNaN() : expect(value).toBe(actual[index]! * 2));
+    for await (const part of graph.series('override', [5, 35], new AbortController().signal)) expect(part.attrs.units).toBe('kg');
+    for await (const part of graph.series('plain', [5, 35], new AbortController().signal)) {
+      expect(part.attrs.cell_methods).toBe('area: sum');
+      expect(part.attrs.units).toBe('mol m^-2');
+    }
+  } finally { graph.dispose(); clearSharedComputationCaches(); }
+});
+
+it('area-weighted sum gives the same result for fused and elementwise inputs', async () => {
+  clearSharedComputationCaches();
+  const data = fixture([2, 2, 3]);
+  const graph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::v' },
+    { id: 'converted', compute: { kind: 'convert', input: 'a', fromUnit: 'mol', toValue: '1', toUnit: 'mol' } },
+    { id: 's', compute: { kind: 'weighted-sum', input: 'a' } },
+    { id: 'fallback', compute: { kind: 'weighted-sum', input: 'converted' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    const fused = (await collect(graph)).flatMap(part => [...part.values]);
+    const fallback = [];
+    for await (const part of graph.series('fallback', [5, 35], new AbortController().signal)) fallback.push(...part.values);
+    expect(fallback).toEqual(fused);
+  } finally { graph.dispose(); clearSharedComputationCaches(); }
+});
+
+it.each(['mean', 'weighted-sum', 'weighted-mean'] as const)('reduces %s with reversed coordinates and x/time/y axis order', async kind => {
+  clearSharedComputationCaches();
+  const data = fixture();
+  Object.assign(data.frame.variable, { dims: ['lon', 'time', 'lat'], shape: [4, 3, 3], chunks: [3, 2, 2] });
+  data.frame.axes = { x: 0, y: 2, time: 1 };
+  data.frame.info.coords[1]!.values.set([62, 61, 60]);
+  data.frame.info.coords[2]!.values.set([27, 26, 25, 24]);
+  data.client.chunk.mockImplementation(async (_href, _name, indices) => {
+    const origin = indices.map((index, axis) => index * data.frame.variable.chunks[axis]!);
+    const shape = origin.map((start, axis) => Math.min(data.frame.variable.chunks[axis]!, data.frame.variable.shape[axis]! - start));
+    const values = [];
+    for (let x = 0; x < shape[0]!; x++) for (let t = 0; t < shape[1]!; t++) for (let y = 0; y < shape[2]!; y++) {
+      values.push(x + origin[0]! === 0 && y + origin[2]! === 0 ? NaN : (t + origin[1]!) * 12 + (y + origin[2]!) * 4 + x + origin[0]! + 1);
+    }
+    return { origin, shape, values: Float64Array.from(values) };
+  });
+  const graph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::v' }, { id: 's', compute: { kind, input: 'a' } },
+  ], new Map([['a', { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }]]));
+  try {
+    const expected = [0, 1, 2].map(time => {
+      let sum = 0, weights = 0;
+      for (let y = 0; y < 3; y++) for (let x = 0; x < 4; x++) {
+        if (!x && !y) continue;
+        const area = kind === 'mean' ? 1 : geographicCellArea(26.5 - x, 61.5 - y, 27.5 - x, 62.5 - y);
+        sum += (time * 12 + y * 4 + x + 1) * area; weights += area;
+      }
+      return sum / (kind === 'weighted-sum' ? 1 : weights);
+    });
+    (await collect(graph)).flatMap(part => [...part.values]).forEach((value, index) => expect(value / expected[index]!).toBeCloseTo(1, 14));
+  } finally { graph.dispose(); clearSharedComputationCaches(); }
 });
 
 it('generates areas with reversed axes and nonstandard dimension order', async () => {
@@ -500,11 +736,11 @@ it('retries shared work for other graphs when the graph that started it is cance
   } finally { gate.resolve(); first.dispose(); second.dispose(); }
 });
 
-it('retries fused reductions left in flight by an aborted request of the same graph', async () => {
+it.each(['sum', 'mean', 'weighted-sum', 'weighted-mean'] as const)('retries fused %s reductions left in flight by an aborted request of the same graph', async kind => {
   clearSharedComputationCaches();
   const data = fixture();
   runtime(data).dispose(); // Register the test geometry.
-  const fusedLayers: ViewerLayer[] = [...layers, { id: 'r', compute: { kind: 'sum', input: 'm' } }];
+  const fusedLayers: ViewerLayer[] = [...layers, { id: 'r', compute: { kind, input: 'm' } }];
   const build = () => new SpatialComputation(fusedLayers, new Map(['a', 'b'].map(id => [id, { source: data.source, variable: 'data::v', sourceTitle: 'Flux' }])));
   const expected: number[] = [];
   const reference = build();

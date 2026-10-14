@@ -214,6 +214,57 @@ function validateAxes(array: NdDataArray, axes: readonly number[]): void {
     if (!axes.length || new Set(axes).size !== axes.length || axes.some(axis => !Number.isInteger(axis) || axis < 0 || axis >= array.dims.length)) throw new Error('Invalid spatial reduction axes');
 }
 
+type SpatialMeanProgram = (values: JaxArray, weights?: JaxArray, inputFactors?: JaxArray) => { sums: JaxArray; weights: JaxArray };
+const spatialMeans = new Map<string, SpatialMeanProgram>();
+function spatialMeanProgram(axes: readonly number[]): SpatialMeanProgram {
+    const key = axes.join(',');
+    let program = spatialMeans.get(key);
+    if (!program) {
+        program = jit((values: JaxArray, weights?: JaxArray, inputFactors?: JaxArray) => {
+            const input = inputFactors ? np.multiply(values, inputFactors) : values;
+            const products = weights ? np.multiply(input, weights) : input;
+            const missing = np.isnan(products);
+            return {
+                sums: np.sum(np.where(missing, 0, products), [...axes]),
+                weights: np.sum(np.where(missing, 0, weights ?? 1), [...axes]),
+            };
+        });
+        spatialMeans.set(key, program);
+    }
+    return program;
+}
+
+/** Additive, compiled statistics for spatial means. Input factors affect values, not denominator weights. */
+export async function spatialMeanStatistics(array: NdDataArray, axes: readonly number[], weights?: NdDataArray, inputFactors?: NdDataArray): Promise<{ sums: NdDataArray; weights: NdDataArray }> {
+    validateAxes(array, axes);
+    if ([weights, inputFactors].some(factors => factors && (array.dims.length !== factors.dims.length || array.dims.some((dim, i) => dim !== factors.dims[i]
+        || (array.shape[i] !== factors.shape[i] && factors.shape[i] !== 1))))) {
+        throw new Error('Weighted reduction requires matching dimensions and broadcastable weight shapes');
+    }
+    await ensureArrayBackend();
+    const temporaries: JaxArray[] = [];
+    const keep = (value: JaxArray) => { temporaries.push(value); return value; };
+    let result: ReturnType<SpatialMeanProgram> | undefined;
+    try {
+        const wide = (value: NdDataArray) => value.dtype === 'float64' ? backend(value) : keep(np.astype(backend(value), np.float64));
+        const attrs = { ...derivedAttributes(array.attrs, {}) };
+        for (const factors of [inputFactors, weights]) if (factors) {
+            const units = multiplyUnitExpressions(attrs.units, factors.attrs.units);
+            if (units === undefined) delete attrs.units; else attrs.units = units;
+        }
+        const spec = { name: array.name, dtype: 'float64' as const, dims: array.dims.filter((_, axis) => !axes.includes(axis)),
+            attrs, coords: [...array.coords.values()] };
+        result = spatialMeanProgram(axes)(wide(array), weights && wide(weights), inputFactors && wide(inputFactors));
+        const sums = wrapBackendArray({ ...spec, values: owned(result.sums) });
+        const totals = wrapBackendArray({ ...spec, name: 'spatial_weights', attrs: { units: weights?.attrs.units ?? '1' },
+            values: owned(result.weights) });
+        return { sums, weights: totals };
+    } catch (error) {
+        result?.sums.dispose(); result?.weights.dispose();
+        throw error;
+    } finally { temporaries.forEach(value => value.dispose()); }
+}
+
 // One traced program per reduction-axes set; jax-js caches compiled kernels per input shape inside it.
 const weightedSums = new Map<string, (values: JaxArray, weights: JaxArray) => JaxArray>();
 function weightedSum(axes: readonly number[]) {

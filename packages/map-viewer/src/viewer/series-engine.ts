@@ -316,7 +316,8 @@ export class SeriesEngine {
       segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.nominalValues ?? chunk.axes.get(layer.variable)!.values,
         values: chunk.values.get(layer.variable)! })) }));
     chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
-      aggregationStep: chart.spec.aggregationStep, aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
+      aggregationStep: chart.spec.aggregationStep, aggregationMethod: chart.spec.aggregationStep ? chart.spec.aggregationMethod ?? 'mean' : undefined,
+      aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
     this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
   }
 

@@ -6,6 +6,16 @@ import { featureViewerQuery, nextViewerAlias, parseLayerQuery, serializeLayerQue
 
 afterEach(() => vi.unstubAllGlobals());
 
+it.each(['mean', 'weighted-sum', 'weighted-mean'])('round-trips %s computations and rejects invalid reduction inputs', kind => {
+  const query = { a: 'catalog.item', b: 'a.flux', c: `${kind}(b).Spatial%20result`, d: 'convert(c,mol,2,kg)' };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers[1]).toEqual({ id: 'c', name: 'Spatial result', compute: { kind, input: 'b' } });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  for (const changes of [{ c: `${kind}(b,b)` }, { c: `${kind}()` }, { e: 'sum(c)' }, { e: 'multiply(b,c)' }, { e: 'mask(b,c)' }]) {
+    expect(() => parseLayerQuery({ ...query, ...changes })).toThrow();
+  }
+});
+
 it('persists region codes, Unicode display names and masks without confusing selection codes with aliases', () => {
   const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_regions,21).%C3%85land', d: 'mask(b,c)', hidden: 'b,c', noOutline: 'c' };
   const parsed = parseLayerQuery(query);

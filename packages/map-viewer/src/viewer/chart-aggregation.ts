@@ -82,6 +82,6 @@ export function chartAggregationTarget(axis: TimeAxis, step: string): TimeAxis |
   return extent && extent.count <= 100_000 ? regularTimeAxis(extent.sampling, extent.count, extent.first) : undefined;
 }
 
-export function aggregateChartSeries(source: AggregationSeries, target: TimeAxis) {
-  return aggregateTime(source.values, source.axis, target, { method: 'mean', partial: 'allow' });
+export function aggregateChartSeries(source: AggregationSeries, target: TimeAxis, method: 'mean' | 'sum' = 'mean') {
+  return aggregateTime(source.values, source.axis, target, { method, partial: 'allow' });
 }

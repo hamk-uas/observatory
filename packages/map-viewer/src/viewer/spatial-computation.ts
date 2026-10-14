@@ -5,7 +5,7 @@ import { createTimeAxis, type TimeAxis } from '@observatory/data/temporal';
 import type { TemporalSeries } from '@observatory/data/computation';
 import type { NdDataArray } from '@observatory/data/ndarray';
 import { geometryRevision, loadGeometry } from './geometry';
-import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, validateLayerGraph, type ComputeLayer, type ViewerLayer } from './layers';
+import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, validateLayerGraph, type ComputeLayer, type ViewerLayer, type SpatialReductionKind } from './layers';
 import { isAnnualRasterGroup, sourceAssetHref, type NetCDFFrame, type NetCDFSource } from './netcdf-source';
 import { rasterLayout, rasterVariableLabel } from './raster-tiles';
 import { computedUnit } from './computed-unit';
@@ -20,6 +20,13 @@ type Chunk = Awaited<ReturnType<NetCDFFrame['client']['chunk']>>;
 interface MaskBlock { values: Uint8Array; fill: 'empty' | 'full' | 'partial' }
 /** A grid-only factor of a fused reduction: a geometry selection, or cell areas retaining the given selections. */
 interface FusedStatic { kind: 'mask' | 'area'; masks: readonly string[] }
+function staticFactors(statics: readonly FusedStatic[]) {
+  return { areas: statics.filter(item => item.kind === 'area').length, masks: [...new Set(statics.flatMap(item => item.masks))].sort() };
+}
+function staticFactorKey(statics: readonly FusedStatic[]) {
+  const factors = staticFactors(statics);
+  return [factors.areas, factors.masks.map(mask => [mask, geometryRevision(mask)])];
+}
 export interface ComputationRaster { source: NetCDFSource; variable: string; sourceTitle: string; bbox?: number[] }
 const product = (shape: readonly number[]) => shape.reduce((a, b) => a * b, 1);
 const yieldTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -27,6 +34,7 @@ const MiB = 1024 * 1024;
 // Reductions keep this many native time chunks in flight ahead of the consumer, sharing this many concurrent tile reads.
 const seriesWindow = 8;
 const seriesConcurrency = 8;
+const areaTileSize = 256;
 // Computed frame hrefs are structural descriptions, not layer ids, so equivalent graphs share results.
 const computedHrefPrefix = '["compute"';
 const allMissing = (values: ArrayLike<number>) => { for (let index = 0; index < values.length; index++) if (!Number.isNaN(values[index])) return false; return true; };
@@ -250,28 +258,59 @@ export class SpatialComputation {
     }
     return undefined;
   }
-  /** Grid-only weights of one spatial block in the frame's x/y axis order: 1 or cell area where selected, NaN elsewhere. */
-  #weights(frame: NetCDFFrame, statics: readonly FusedStatic[], column: number, row: number, width: number, height: number) {
-    const key = JSON.stringify(['weights', spatialGridKey(frame), frame.axes.x < frame.axes.y,
-      statics.map(item => [item.kind, item.masks.map(mask => [mask, geometryRevision(mask)])]), column, row, width, height]);
-    return this.#shared(this.shared.grid, key, async () => {
-      const values = new Float64Array(width * height).fill(1);
-      const at = frame.axes.x < frame.axes.y ? (ix: number, iy: number) => ix * height + iy : (ix: number, iy: number) => iy * width + ix;
-      const areas = statics.some(item => item.kind === 'area') ? rasterCellAreas(frame) : undefined;
-      for (const item of statics) {
-        const mask = item.masks.length ? await this.#mask(frame, item.masks, column, row, width, height) : undefined;
-        if (mask?.fill === 'empty') return { values: values.fill(NaN), fill: 'empty' as const };
-        for (let iy = 0; iy < height; iy++) {
-          for (let ix = 0; ix < width; ix++) {
-            const index = at(ix, iy);
-            if (mask && !mask.values[iy * width + ix]) values[index] = NaN;
-            else if (item.kind === 'area' && !Number.isNaN(values[index])) values[index]! *= areas!.area(column + ix, row + iy);
+  #areaGrid(frame: NetCDFFrame) {
+    const coords = [frame.axes.x, frame.axes.y].map(axis => frame.info.coords.find(coord => coord.dim === frame.variable.dims[axis])!);
+    return this.shared.grid.get(JSON.stringify(['area-grid', spatialGridKey(frame)]), async () => rasterCellAreas(frame),
+      this.#controller.signal, () => coords.reduce((bytes, coord) => bytes + coord.values.byteLength, 0));
+  }
+  /** Canonical grid tiles retain lazily filled cell areas across masks, axes, assets and native chunk layouts. */
+  async #areaBlock(frame: NetCDFFrame, mask: MaskBlock | undefined, column: number, row: number, width: number, height: number, signal: AbortSignal) {
+    const grid = spatialGridKey(frame), areas = await this.#areaGrid(frame);
+    const layout = rasterLayout(frame);
+    const values = new Float64Array(width * height).fill(NaN);
+    for (let tileRow = Math.floor(row / areaTileSize); tileRow * areaTileSize < row + height; tileRow++) {
+      for (let tileColumn = Math.floor(column / areaTileSize); tileColumn * areaTileSize < column + width; tileColumn++) {
+        signal.throwIfAborted();
+        const left = tileColumn * areaTileSize, top = tileRow * areaTileSize;
+        const tileWidth = Math.min(areaTileSize, layout.width - left), tileHeight = Math.min(areaTileSize, layout.height - top);
+        const tile = await this.#shared(this.shared.grid, JSON.stringify(['cell-areas', grid, tileColumn, tileRow]),
+          async () => ({ values: new Float64Array(tileWidth * tileHeight).fill(NaN) }), signal);
+        for (let y = Math.max(row, top); y < Math.min(row + height, top + tileHeight); y++) {
+          for (let x = Math.max(column, left); x < Math.min(column + width, left + tileWidth); x++) {
+            const index = (y - row) * width + x - column;
+            if (mask && !mask.values[index]) continue;
+            const cell = (y - top) * tileWidth + x - left;
+            // Computation and publication are synchronous; concurrent readers never calculate the same cell twice.
+            if (Number.isNaN(tile.values[cell])) tile.values[cell] = areas.area(x, y);
+            values[index] = tile.values[cell]!;
           }
-          if (iy % 32 === 0) { await yieldTask(); this.#controller.signal.throwIfAborted(); }
+          if ((y - row) % 32 === 0) { await yieldTask(); signal.throwIfAborted(); }
         }
       }
+    }
+    return values;
+  }
+  /** Grid-only weights in the frame's x/y axis order, with equivalent factor graphs sharing one entry. */
+  #weights(frame: NetCDFFrame, statics: readonly FusedStatic[], column: number, row: number, width: number, height: number, signal = this.#controller.signal) {
+    const key = JSON.stringify(['weights', spatialGridKey(frame), frame.axes.x < frame.axes.y,
+      staticFactorKey(statics), column, row, width, height]);
+    return this.#shared(this.shared.grid, key, async () => {
+      const factors = staticFactors(statics);
+      const mask = factors.masks.length ? await this.#mask(frame, factors.masks, column, row, width, height) : undefined;
+      const values = new Float64Array(width * height).fill(1);
+      if (mask?.fill === 'empty') return { values: values.fill(NaN), fill: 'empty' as const };
+      const at = frame.axes.x < frame.axes.y ? (ix: number, iy: number) => ix * height + iy : (ix: number, iy: number) => iy * width + ix;
+      const areas = factors.areas ? await this.#areaBlock(frame, mask, column, row, width, height, signal) : undefined;
+      for (let iy = 0; iy < height; iy++) {
+        for (let ix = 0; ix < width; ix++) {
+          const index = at(ix, iy);
+          if (mask && !mask.values[iy * width + ix]) values[index] = NaN;
+          else if (areas) for (let count = 0; count < factors.areas; count++) values[index]! *= areas[iy * width + ix]!;
+        }
+        if (iy % 32 === 0) { await yieldTask(); signal.throwIfAborted(); }
+      }
       return { values, fill: allMissing(values) ? 'empty' as const : 'partial' as const };
-    });
+    }, signal);
   }
   async footprint(id: string, frame: NetCDFFrame): Promise<number[] | null> {
     const masks = [...new Set(this.#masks(id))].sort();
@@ -312,8 +351,8 @@ export class SpatialComputation {
     return this.#display.get(key, run, this.#controller.signal, chunk => chunk.values.byteLength);
   }
   /** `signal` defaults to the graph's; work that also observes a request signal must pass a signal that aborts with it. */
-  #shared<T extends { values: { byteLength: number } }>(tier: BlockCache, key: string, run: () => Promise<T>, signal = this.#controller.signal): Promise<T> {
-    return tier.get(key, run, signal, value => value.values.byteLength);
+  #shared<T extends { values: { byteLength: number }; weights?: { byteLength: number } }>(tier: BlockCache, key: string, run: () => Promise<T>, signal = this.#controller.signal): Promise<T> {
+    return tier.get(key, run, signal, value => value.values.byteLength + (value.weights?.byteLength ?? 0));
   }
   async #polygons(definition: string, projection: string): Promise<Geometry[]> {
     const key = JSON.stringify([definition, projection]);
@@ -385,13 +424,13 @@ export class SpatialComputation {
           return chunk;
         }) } };
     }
-    if (!isComputeLayer(layer) || layer.compute.kind === 'sum') throw new Error(`Layer ${id} is not a raster`);
+    if (!isComputeLayer(layer) || isSpatialReduction(layer.compute.kind)) throw new Error(`Layer ${id} is not a raster`);
     const op = layer.compute;
     const left = await this.frame(op.kind === 'multiply' ? op.left : op.input, instant);
     const right = op.kind === 'multiply' ? await this.frame(op.right, instant) : undefined;
     if (right) assertMatchingGrids(left, right);
     const geometry = op.kind === 'mask' ? this.#layers.get(op.geometry) : undefined;
-    const cellAreas = op.kind === 'area' ? rasterCellAreas(left) : undefined;
+    const cellAreas = op.kind === 'area' ? await this.#areaGrid(left) : undefined;
     const factor = op.kind === 'convert' ? conversionFactor(op, left.variable.attrs.units) : undefined;
     const areaMasks = cellAreas ? [...new Set(this.#masks(id))].sort() : [];
     const attrs = { ...left.variable.attrs };
@@ -453,26 +492,9 @@ export class SpatialComputation {
               throw new Error('Cell area: invalid chunk indices');
             }
             const width = shape[left.axes.x]!, height = shape[left.axes.y]!;
-            // Cell areas and masks depend on the grid, not the asset's year or data values.
-            const spatialKey = JSON.stringify(['area', spatialGridKey(left), areaMasks.map(mask => [mask, geometryRevision(mask)]), origin[left.axes.x], origin[left.axes.y], width, height]);
-            const spatial = await this.#shared(this.shared.grid, spatialKey, async () => {
-              const mask = areaMasks.length ? await this.#mask(left, areaMasks, origin[left.axes.x]!, origin[left.axes.y]!, width, height) : undefined;
-              const values = new Float64Array(width * height);
-              if (mask?.fill === 'empty') return { values: values.fill(NaN) };
-              for (let row = 0; row < height; row++) {
-                for (let column = 0; column < width; column++) {
-                  const ix = origin[left.axes.x]! + column, iy = origin[left.axes.y]! + row;
-                  values[row * width + column] = !mask || mask.values[row * width + column] ? cellAreas.area(ix, iy) : NaN;
-                }
-                if (row % 32 === 0) { await yieldTask(); signal.throwIfAborted(); }
-              }
-              return { values };
-            });
+            const spatial = await this.#weights(left, [{ kind: 'area', masks: areaMasks }], origin[left.axes.x]!, origin[left.axes.y]!, width, height);
             signal.throwIfAborted();
-            const strides = shape.map((_, axis) => product(shape.slice(axis + 1)));
-            const values = Float64Array.from({ length: product(shape) }, (_, offset) =>
-              spatial.values[Math.floor(offset / strides[left.axes.y]!) % height * width + Math.floor(offset / strides[left.axes.x]!) % width]!);
-            return { values, origin, shape };
+            return { values: spatial.values, origin, shape };
           }
           const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
           const shape = variable.shape.map((size, axis) => Math.min(variable.chunks[axis]!, size - origin[axis]!));
@@ -536,10 +558,10 @@ export class SpatialComputation {
       }
       return;
     }
-    if (!layer || !isComputeLayer(layer) || layer.compute.kind !== 'sum') throw new Error(`${id} is not a spatial reduction`);
+    if (!layer || !isComputeLayer(layer) || !isSpatialReduction(layer.compute.kind) || !('input' in layer.compute)) throw new Error(`${id} is not a spatial reduction`);
     // Up to `seriesWindow` time chunks are computed ahead of the consumer; parts are still emitted in order.
     const pending: Promise<TemporalSeries>[] = [];
-    for await (const job of this.#reductionJobs(id, layer, layer.compute.input, range, signal)) {
+    for await (const job of this.#reductionJobs(id, layer, layer.compute.input, layer.compute.kind, range, signal)) {
       const started = job();
       started.catch(() => {}); // Surfaced in order below; prevents unhandled rejections of look-ahead work.
       pending.push(started);
@@ -558,15 +580,16 @@ export class SpatialComputation {
     }
   }
 
-  /** sum_xy(data × weights) for one block of `frame` with one weighted product in jax-js; no intermediate chunks. */
-  async #fusedReduction(id: string, frame: NetCDFFrame, data: NetCDFFrame, statics: readonly FusedStatic[], indices: readonly number[], signal: AbortSignal) {
+  /** Sum or mean statistics of factored data, without materialising intermediate raster chunks. */
+  async #fusedReduction(id: string, frame: NetCDFFrame, data: NetCDFFrame, statics: readonly FusedStatic[], mean: boolean, weighted: boolean, indices: readonly number[], signal: AbortSignal): Promise<Chunk & { weights?: Float64Array }> {
     const { x, y } = frame.axes;
     const origin = indices.map((index, axis) => index * frame.variable.chunks[axis]!);
     const shape = frame.variable.shape.map((size, axis) => Math.min(frame.variable.chunks[axis]!, size - origin[axis]!));
     const reducedShape = shape.filter((_, axis) => axis !== x && axis !== y);
     const missing = () => ({ values: new Float64Array(product(reducedShape)).fill(NaN), shape: reducedShape, origin: [] });
-    const weights = await this.#weights(frame, statics, origin[x]!, origin[y]!, shape[x]!, shape[y]!);
-    if (weights.fill === 'empty') return missing();
+    const computationSignal = AbortSignal.any([signal, this.#controller.signal]);
+    const weights = !mean || statics.length ? await this.#weights(frame, statics, origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal) : undefined;
+    if (weights?.fill === 'empty') return missing();
     const block = await readBlock(data, origin, shape, signal);
     signal.throwIfAborted();
     if (allMissing(block.values)) return missing();
@@ -575,12 +598,25 @@ export class SpatialComputation {
     try {
       const values = await api.createDataArray({ name: id, values: block.values, shape: block.shape, dims: frame.variable.dims });
       arrays.push(values);
-      const factors = await api.createDataArray({ name: 'weights', values: weights.values, dims: frame.variable.dims,
-        shape: frame.variable.dims.map((_, axis) => axis === x ? shape[x]! : axis === y ? shape[y]! : 1) });
-      arrays.push(factors);
+      const factorShape = frame.variable.dims.map((_, axis) => axis === x ? shape[x]! : axis === y ? shape[y]! : 1);
+      const factors = weights && await api.createDataArray({ name: 'weights', values: weights.values, dims: frame.variable.dims, shape: factorShape });
+      if (factors) arrays.push(factors);
+      let denominator: NdDataArray | undefined;
+      if (mean && weighted) {
+        const areaWeights = await this.#weights(frame, [{ kind: 'area', masks: staticFactors(statics).masks }],
+          origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal);
+        denominator = await api.createDataArray({ name: 'cell_area', values: areaWeights.values, dims: frame.variable.dims, shape: factorShape, attrs: { units: 'm2' } });
+        arrays.push(denominator);
+      }
       return await timed(async () => {
+        if (mean) {
+          const stats = await api.spatialMeanStatistics(values, [x, y], denominator, factors);
+          arrays.push(stats.sums, stats.weights);
+          return { values: Float64Array.from(await stats.sums.toTypedArray()), weights: Float64Array.from(await stats.weights.toTypedArray()),
+            shape: stats.sums.shape, origin: [] };
+        }
         // One compiled program (multiply, missing-aware sum and count); bit-identical to multiply-then-sum.
-        const result = await api.weightedSumSpatial(values, factors, [x, y]);
+        const result = await api.weightedSumSpatial(values, factors!, [x, y]);
         arrays.push(result);
         return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [] };
       });
@@ -588,11 +624,14 @@ export class SpatialComputation {
   }
 
   /** Native time chunks of a reduction in time order, each as deferred work. */
-  async *#reductionJobs(id: string, layer: ComputeLayer, input: string, range: readonly [number, number], signal: AbortSignal): AsyncGenerator<() => Promise<TemporalSeries>> {
+  async *#reductionJobs(id: string, layer: ComputeLayer, input: string, kind: SpatialReductionKind, range: readonly [number, number], signal: AbortSignal): AsyncGenerator<() => Promise<TemporalSeries>> {
+    const mean = kind === 'mean' || kind === 'weighted-mean';
+    const weighted = kind === 'weighted-sum' || kind === 'weighted-mean';
     const { source, variable } = this.source(input);
     const groups = source.groups.filter(group => group.variables.some(value => value.name === variable));
     const seen = new Set<string>();
     const fused = this.#fusion(input);
+    if (fused && weighted && !mean) fused.statics.push({ kind: 'area', masks: [] });
     for (const asset of groups.flatMap(group => group.assets)) {
       signal.throwIfAborted();
       if (Number.isFinite(asset.start) && Number.isFinite(asset.end) && (asset.end <= range[0] || asset.start >= range[1])) continue;
@@ -615,6 +654,9 @@ export class SpatialComputation {
       const size = timeAxis < 0 ? 1 : frame.variable.chunks[timeAxis]!;
       const { columns, rows } = rasterLayout(frame);
       const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href] : [frame.asset.href, frame.variable.name];
+      const reductionIdentity = dataFrame ? [mean ? 'mean' : 'sum', dataFrame.asset.href, dataFrame.variable.name,
+        spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics), mean && weighted]
+        : [kind, ...identity];
       for (let start = 0; start < axis.values.length; start += size) {
         const end = Math.min(start + size, axis.values.length);
         // Whole native time chunks are emitted even when the range covers only part of one: their
@@ -629,20 +671,37 @@ export class SpatialComputation {
         const reduce = (indices: number[]) => this.#limited(() => {
           signal.throwIfAborted(); this.#controller.signal.throwIfAborted();
           // Fused reads observe the request signal: an entry left by an aborted request is retried by other requests.
-          return this.#shared(this.shared.reductions, JSON.stringify(['sum', ...identity, indices]), async () => {
-            if (dataFrame) return this.#fusedReduction(id, frame, dataFrame, fused!.statics, indices, signal);
+          return this.#shared(this.shared.reductions, JSON.stringify([...reductionIdentity, indices]), async (): Promise<Chunk & { weights?: Float64Array }> => {
+            if (dataFrame) return this.#fusedReduction(id, frame, dataFrame, fused!.statics, mean, weighted, indices, signal);
             const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, indices);
             const shape = chunk.shape.filter((_, axis) => axis !== frame.axes.x && axis !== frame.axes.y);
             if (allMissing(chunk.values)) return { values: new Float64Array(product(shape)).fill(NaN), shape, origin: [] };
             const api = await ndarray();
             const array = await api.createDataArray({ name: id, values: Float64Array.from(chunk.values), shape: chunk.shape, dims: frame.variable.dims });
-            let result: NdDataArray | undefined;
+            const arrays: NdDataArray[] = [array];
             try {
+              let factors: NdDataArray | undefined;
+              if (weighted) {
+                const areas = await this.#weights(frame, [{ kind: 'area', masks: [] }],
+                  chunk.origin[frame.axes.x]!, chunk.origin[frame.axes.y]!, chunk.shape[frame.axes.x]!, chunk.shape[frame.axes.y]!);
+                factors = await api.createDataArray({ name: 'cell_area', values: areas.values, dims: frame.variable.dims,
+                  shape: frame.variable.dims.map((_, axis) => axis === frame.axes.x || axis === frame.axes.y ? chunk.shape[axis]! : 1),
+                  attrs: { units: 'm2' } });
+                arrays.push(factors);
+              }
               return await timed(async () => {
-                result = await api.sumSpatial(array, [frame.axes.x, frame.axes.y]);
+                if (mean) {
+                  const stats = await api.spatialMeanStatistics(array, [frame.axes.x, frame.axes.y], factors);
+                  arrays.push(stats.sums, stats.weights);
+                  return { values: Float64Array.from(await stats.sums.toTypedArray()), weights: Float64Array.from(await stats.weights.toTypedArray()),
+                    shape: stats.sums.shape, origin: [] };
+                }
+                const result = factors ? await api.weightedSumSpatial(array, factors, [frame.axes.x, frame.axes.y])
+                  : await api.sumSpatial(array, [frame.axes.x, frame.axes.y]);
+                arrays.push(result);
                 return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [] };
               });
-            } finally { result?.dispose(); array.dispose(); }
+            } finally { arrays.forEach(array => array.dispose()); }
           }, AbortSignal.any([signal, this.#controller.signal]));
         });
         yield async () => {
@@ -650,25 +709,33 @@ export class SpatialComputation {
           signal.throwIfAborted();
           // Tiles are added in row-major order whatever order their reads finished in, so totals are deterministic.
           const sums = new Float64Array(end - start), correction = new Float64Array(end - start), valid = new Uint8Array(end - start);
+          const weights = new Float64Array(end - start), weightCorrection = new Float64Array(end - start);
           for (const tile of reduced) for (let i = 0; i < sums.length; i++) {
             const value = tile.values[i]!;
             if (Number.isNaN(value)) continue;
             const adjusted = value - correction[i]!, total = sums[i]! + adjusted;
             correction[i] = Number.isFinite(total) ? total - sums[i]! - adjusted : 0;
             sums[i] = total; valid[i] = 1;
+            if (tile.weights) {
+              const adjustedWeight = tile.weights[i]! - weightCorrection[i]!, totalWeight = weights[i]! + adjustedWeight;
+              weightCorrection[i] = totalWeight - weights[i]! - adjustedWeight;
+              weights[i] = totalWeight;
+            }
           }
           const pick = (values: Float64Array) => Float64Array.from(picks, i => values[i]!);
-          const name = layer.name ?? `sum(${input})`;
+          const name = layer.name ?? `${kind}(${input})`;
           const attrs: Record<string, unknown> = { ...frame.variable.attrs, long_name: name, description: name,
             bbox: footprint, 'viewer:annual': annual,
-            cell_methods: `${String(frame.variable.attrs.cell_methods ?? '').replace(/\barea:\s*\w+/g, '').trim()} area: sum`.trim() };
-          const units = computedUnit(layer.unit, frame.variable.attrs.units);
+            cell_methods: `${String(frame.variable.attrs.cell_methods ?? '').replace(/\barea:\s*\w+/g, '').trim()} area: ${mean ? 'mean' : 'sum'}`.trim(),
+            spatial_weighting: weighted ? 'cell-area' : 'uniform' };
+          const units = computedUnit(layer.unit, frame.variable.attrs.units, 'm2', kind === 'weighted-sum');
           if (units === undefined) delete attrs.units; else attrs.units = units;
           for (const key of ['_FillValue', 'missing_value', 'scale_factor', 'add_offset', 'valid_min', 'valid_max', 'valid_range']) delete attrs[key];
           return { width: 1, axis: { ...axis, values: pick(axis.values), nominalValues: nominal && pick(nominal),
             bounds: axis.bounds && { start: pick(axis.bounds.start), end: pick(axis.bounds.end) },
             cellBounds: axis.cellBounds && { start: pick(axis.cellBounds.start), end: pick(axis.cellBounds.end) } },
-            values: Float64Array.from(picks, i => valid[i - start] ? sums[i - start]! : NaN),
+            values: Float64Array.from(picks, i => valid[i - start] && (!mean || weights[i - start]! > 0)
+              ? sums[i - start]! / (mean ? weights[i - start]! : 1) : NaN),
             attrs };
         };
       }

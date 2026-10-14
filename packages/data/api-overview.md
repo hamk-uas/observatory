@@ -168,6 +168,23 @@ an inspected document via the feature cube's `documents` map (asset key to docum
 owns its cache and cancellation policy; clear it when the feature session ends. Array creation
 remains lazy even when the document has already been inspected.
 
+### Spatial Mean Statistics
+
+For blockwise spatial means, `spatialMeanStatistics(array, axes, weights?)` from
+`@observatory/data/ndarray` returns owned `sums` and `weights` arrays with the selected
+dimensions removed. Without weights, the denominator counts non-missing cells; with
+broadcastable weights, it sums weights only where the value-weight product is not missing.
+Combine both statistics across spatial blocks before dividing, and leave zero-denominator
+slices missing. Dispose both returned arrays. For cell-area weighting, use square-metre
+weights from the grid: the numerator has input units multiplied by m² and dividing by
+the valid-cell area restores input units.
+
+An optional fourth argument, `inputFactors`, fuses broadcastable input masks/products
+into the statistics kernel without materializing their raster values. These factors
+affect the numerator and missing-cell selection, not the denominator's weights.
+The JIT-compiled program is reused by reduction axes and input shape, and computes
+both additive statistics together.
+
 ### Loading And Ownership
 
 - `readChunk(id, names, signal?)` returns the selected arrays and explicitly linked companions.

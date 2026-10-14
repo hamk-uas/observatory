@@ -6,6 +6,31 @@ test('S3 resolution accepts already-encoded asset URLs without double encoding',
   assert.equal(resolveS3Href(new URL(raw).href, 'https://lake.example.org'), expected);
 });
 
+test('spatial mean statistics preserve coordinates and exclude missing cells from their denominator', async () => {
+  const { createDataArray, spatialMeanStatistics } = await import('../dist/ndarray.js');
+  const coords = [{ name: 'time', dim: 'time', values: Float64Array.of(10, 20, 30), attrs: {} }];
+  const values = await createDataArray({ name: 'flux', dims: ['x', 'time'], shape: [2, 3], dtype: 'float32',
+    values: Float32Array.of(2, NaN, NaN, 8, 4, NaN), attrs: { units: 'mol m-2' }, coords });
+  const area = await createDataArray({ name: 'area', dims: ['x', 'time'], shape: [2, 1],
+    values: Float64Array.of(1, 3), attrs: { units: 'm2' } });
+  try {
+    for (const weighted of [false, true]) {
+      const stats = await spatialMeanStatistics(values, [0], weighted ? area : undefined);
+      try {
+        assert.deepEqual([...await stats.sums.toTypedArray()], weighted ? [26, 12, 0] : [10, 4, 0]);
+        assert.deepEqual([...await stats.weights.toTypedArray()], weighted ? [4, 3, 0] : [2, 1, 0]);
+        assert.deepEqual(stats.sums.dims, ['time']);
+        assert.deepEqual([...stats.sums.coords.get('time').values], [10, 20, 30]);
+        assert.deepEqual([...stats.weights.coords.get('time').values], [10, 20, 30]);
+        assert.equal(stats.sums.attrs.units, weighted ? 'mol' : 'mol m-2');
+        assert.equal(stats.weights.attrs.units, weighted ? 'm2' : '1');
+      } finally { stats.sums.dispose(); stats.weights.dispose(); }
+    }
+    await assert.rejects(spatialMeanStatistics(values, [2]), /Invalid spatial reduction axes/);
+    await assert.rejects(spatialMeanStatistics(area, [0], values), /broadcastable/);
+  } finally { values.dispose(); area.dispose(); }
+});
+
 test('elementwise multiplication calculates units without converting values or inventing missing units', async () => {
   const { createDataArray, multiplyArrays } = await import('../dist/ndarray.js');
   const left = await createDataArray({ name: 'flux', dims: ['x'], shape: [2], values: Float64Array.from([2, 3]), attrs: { units: 'mol / m2 / s' } });
@@ -21,6 +46,29 @@ test('elementwise multiplication calculates units without converting values or i
     try { assert.equal(missing.attrs.units, undefined); } finally { missing.dispose(); }
     assert.equal(left.attrs.units, 'mol / m2 / s');
   } finally { left.dispose(); right.dispose(); unknown.dispose(); }
+});
+
+test('compiled mean statistics fuse input factors without treating them as denominator weights', async () => {
+  const { createDataArray, multiplyArrays, spatialMeanStatistics } = await import('../dist/ndarray.js');
+  const dims = ['x', 'time'];
+  const data = await createDataArray({ name: 'flux', dims, shape: [3, 2], values: Float64Array.of(2, 0, 5, NaN, 7, 11), attrs: { units: 'mol' } });
+  const factors = await createDataArray({ name: 'input_area', dims, shape: [3, 1], values: Float64Array.of(10, NaN, 30), attrs: { units: 'm2' } });
+  const area = await createDataArray({ name: 'area', dims, shape: [3, 1], values: Float64Array.of(1, 2, 3), attrs: { units: 'm2' } });
+  const product = await multiplyArrays(data, factors, true);
+  try {
+    for (const weights of [undefined, area]) {
+      const expected = await spatialMeanStatistics(product, [0], weights);
+      const actual = await spatialMeanStatistics(data, [0], weights, factors);
+      try {
+        assert.deepEqual([...await actual.sums.toTypedArray()], weights ? [650, 990] : [230, 330]);
+        assert.deepEqual([...await actual.weights.toTypedArray()], weights ? [4, 4] : [2, 2]);
+        assert.deepEqual(await actual.sums.toTypedArray(), await expected.sums.toTypedArray());
+        assert.deepEqual(await actual.weights.toTypedArray(), await expected.weights.toTypedArray());
+        assert.equal(actual.sums.attrs.units, expected.sums.attrs.units);
+      } finally { [expected.sums, expected.weights, actual.sums, actual.weights].forEach(array => array.dispose()); }
+    }
+    await assert.rejects(spatialMeanStatistics(factors, [0], undefined, data), /broadcastable/);
+  } finally { [data, factors, area, product].forEach(array => array.dispose()); }
 });
 
 test('JAX multiplication broadcasts singleton labelled axes without repeating input buffers', async () => {

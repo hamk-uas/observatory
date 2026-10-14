@@ -20,16 +20,16 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
-    const computation = /^(mask|multiply|sum|area|convert)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
+    const computation = /^(mask|multiply|sum|mean|weighted-sum|weighted-mean|area|convert)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
     if (computation) {
       const [, kind, arguments_, name] = computation;
       const inputs = arguments_!.split(',');
-      if (inputs.length !== (kind === 'convert' ? 4 : kind === 'sum' || kind === 'area' ? 1 : 2)
+      if (inputs.length !== (kind === 'convert' ? 4 : kind === 'mask' || kind === 'multiply' ? 2 : 1)
         || !(kind === 'convert' ? inputs.slice(0, 1) : inputs).every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
       const compute: ComputeOperation = kind === 'mask' ? { kind, input: inputs[0]!, geometry: inputs[1]! }
         : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! }
         : kind === 'convert' ? { kind, input: inputs[0]!, fromUnit: decodeURIComponent(inputs[1]!), toValue: decodeURIComponent(inputs[2]!), toUnit: decodeURIComponent(inputs[3]!) }
-        : { kind: kind === 'area' ? 'area' : 'sum', input: inputs[0]! };
+        : { kind: kind === 'area' ? 'area' : kind === 'mean' ? 'mean' : kind === 'weighted-sum' ? 'weighted-sum' : kind === 'weighted-mean' ? 'weighted-mean' : 'sum', input: inputs[0]! };
       layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
       continue;
     }

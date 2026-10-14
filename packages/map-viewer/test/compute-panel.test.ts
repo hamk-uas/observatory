@@ -105,6 +105,12 @@ it('offers typed inputs and emits each operation including self multiplication',
     expect(panel.text()).toContain('WGS84 ellipsoidal surface area');
     await panel.get('form').trigger('submit');
     expect(panel.emitted('add')![3]).toEqual([{ name: 'Computed layer', compute: { kind: 'area', input: 'a' } }]);
+    for (const [index, kind] of ['mean', 'weighted-sum', 'weighted-mean'].entries()) {
+      await panel.findAll('select')[0]!.setValue(kind);
+      expect(panel.findAll('[role="combobox"]')).toHaveLength(1);
+      await panel.get('form').trigger('submit');
+      expect(panel.emitted('add')![4 + index]).toEqual([{ name: 'Computed layer', compute: { kind, input: 'a' } }]);
+    }
   } finally { panel.unmount(); }
 });
 

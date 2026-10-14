@@ -74,6 +74,39 @@ it('switches monthly totals to yearly sums and changes displayed units only with
   } finally { wrapper.unmount(); }
 });
 
+it('selects time mean or sum independently of the period and keeps frame units consistent', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const bounds = [0, 2 * 3600000] as const;
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: { name: 'Flux' }, series: [layer('a')], bounds, range: bounds,
+    aggregationLevels: [{ step: 'PT1H', label: 'Hourly', method: 'sum', unit: 'kg' }, { step: 'PT2H', label: '2-hourly' }] } });
+  const chart = charts[0]!;
+  const render = () => chart.listener?.({ ...renderChart(chart.spec!, []), availableAggregationSteps: ['PT1H', 'PT2H'],
+    aggregationStep: chart.spec!.aggregationStep, aggregationMethod: chart.spec!.aggregationMethod });
+  try {
+    render();
+    await flushPromises();
+    expect(wrapper.find('.aggregation-method').exists()).toBe(false);
+    await wrapper.get('.aggregation-select').setValue('PT1H');
+    expect(chart.spec).toMatchObject({ aggregationMethod: 'sum', scales: [{ key: 'kg' }] });
+    render();
+    await flushPromises();
+    expect(wrapper.get('header').text()).toContain('kg');
+    await wrapper.get('.aggregation-method').setValue('mean');
+    expect(chart.spec).toMatchObject({ aggregationMethod: 'mean', scales: [{ key: 'mol' }] });
+    expect(wrapper.get('header').text()).toContain('kg');
+    render();
+    await flushPromises();
+    expect(wrapper.get('header').text()).toContain('mol');
+    await wrapper.get('.aggregation-method').setValue('sum');
+    expect(chart.spec).toMatchObject({ aggregationMethod: 'sum', scales: [{ key: 'kg' }] });
+    await wrapper.get('.aggregation-select').setValue('PT2H');
+    expect(chart.spec).toMatchObject({ aggregationStep: 'PT2H', aggregationMethod: 'sum', scales: [{ key: 'mol' }] });
+    await wrapper.get('.aggregation-select').setValue('');
+    expect(wrapper.find('.aggregation-method').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
 it.each([false, true])('uses opt-in signed column colors for bars, probe dots and legend (dark=%s)', async dark => {
   vi.stubGlobal('matchMedia', () => ({ matches: dark, addEventListener() {}, removeEventListener() {} }));
   const times = Float64Array.from([2019, 2020, 2021].map(year => Date.UTC(year, 0, 1)));
