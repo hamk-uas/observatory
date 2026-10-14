@@ -227,6 +227,12 @@ function stepSharedMapTime(direction: number) {
   const target = mapStepTargets.value[direction < 0 ? 0 : 1];
   if (target !== undefined) selectedMapTime.value = target;
 }
+// A clicked chart column moves the map to its time; when every raster is annual, to the year the column falls in, since
+// the nearest annual frame may be the following year's.
+function selectChartTime(time: number) {
+  if (annualMapTime.value) mapYearDate.value = new Date(Date.UTC(new Date(time).getUTCFullYear(), 0, 1)).toISOString();
+  else selectedMapTime.value = time;
+}
 const selectedMapTime = computed({
   get: () => shownMapTime.value,
   set: (instant: number | undefined) => {
@@ -409,7 +415,7 @@ function publishLayers(next: ViewerLayer[]) {
     </template>
     <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" :scale-changed="isScaleChanged(legend.id)" @scale="setColorScale(legend.id, { maximum: $event })" @minimum="setColorScale(legend.id, { minimum: $event })" @reset="resetColorScaleControl(legend.id)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :drawing-mode="chartDrawingMode(chart.id)" :drawing-labels="labels.drawing" @update:drawing-mode="updateChartDrawingMode(chart.id, $event)" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" @select-year="mapYearDate = new Date(Date.UTC($event, 0, 1)).toISOString()" @aggregation-step="updateChartAggregation(chart.layers, $event)" @minimum-span="chartMinimumSpans[chart.id] = $event" :info-label="labels.layerInfo.open"><template #info="{ close }"><LayerInfoPanel :editable="false" :row="chartInfoRow(chart)" :title="chart.title" :layers="layers" :inputs="infoTitles" :details="layerDetails" :labels="labels.layerInfo" :compute-labels="labels.addLayer" @close="close" /></template></TimeSeriesChart></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :drawing-mode="chartDrawingMode(chart.id)" :drawing-labels="labels.drawing" @update:drawing-mode="updateChartDrawingMode(chart.id, $event)" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" @select-time="selectChartTime" @aggregation-step="updateChartAggregation(chart.layers, $event)" @minimum-span="chartMinimumSpans[chart.id] = $event" :info-label="labels.layerInfo.open"><template #info="{ close }"><LayerInfoPanel :editable="false" :row="chartInfoRow(chart)" :title="chart.title" :layers="layers" :inputs="infoTitles" :details="layerDetails" :labels="labels.layerInfo" :compute-labels="labels.addLayer" @close="close" /></template></TimeSeriesChart></template>
   </MapOverlayLayout>
 </template>
 
