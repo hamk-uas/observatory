@@ -13,6 +13,7 @@ export interface SeriesSourceSpec {
 export interface ChartLayerSpec { id: string; source: string; variable: string; color: string; scale: string; title: string }
 export interface ChartScaleSpec { key: string; label: string }
 export interface ColumnColors { positive: string; negative: string; zero: string }
+export type ChartDrawingMode = 'stepped-line' | 'columns';
 export interface ChartSpec {
   width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[];
   aggregationSteps?: readonly string[];
@@ -20,6 +21,7 @@ export interface ChartSpec {
   aggregationMethod?: 'mean' | 'sum';
   aggregationPartial?: 'allow' | 'reject';
   columnColors?: ColumnColors;
+  drawingMode?: ChartDrawingMode;
 }
 
 export interface PlotArea { left: number; top: number; width: number; height: number }
@@ -33,6 +35,7 @@ export interface ChartFrame {
   /** Largest per-layer sample count inside the range. */
   samples: number;
   scales: { key: string; min: number; max: number }[];
+  drawingMode?: ChartDrawingMode;
   /** True while any layer's source is still loading, i.e. this is not the final frame. */
   pending?: boolean;
   columns?: ChartColumn[];

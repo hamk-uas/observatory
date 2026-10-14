@@ -13,7 +13,7 @@ vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: {
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
-vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'projection', 'editControls', 'catalogLink'],
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'columnLayers', 'projection', 'editControls', 'catalogLink'],
   inject: { navigateCatalog: { from: catalogNavigationKey as symbol, default: undefined } }, methods: { startEditing }, template: '<div />' } }));
 const startEditing = vi.hoisted(() => vi.fn());
 const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
@@ -24,6 +24,42 @@ beforeEach(() => {
   vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
 });
 afterEach(() => { resolveFeature.mockClear(); startEditing.mockClear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('restores independent chart preferences through history and edits without restarting graph inputs', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/?a=station&b=a.flux&c=a.temperature&columns=b');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' }), layers = viewer.props('layers'), features = viewer.props('features');
+    expect(viewer.props('columnLayers')).toEqual(['b']);
+    const resolved = resolveFeature.mock.calls.length;
+    viewer.vm.$emit('update:columnLayers', ['b', 'c']);
+    await flushPromises();
+    expect(router.currentRoute.value.query.columns).toBe('b,c');
+    expect(viewer.props('layers')).toBe(layers);
+    expect(viewer.props('features')).toBe(features);
+    expect(resolveFeature).toHaveBeenCalledTimes(resolved);
+    viewer.vm.$emit('update:columnLayers', []);
+    await flushPromises();
+    expect(router.currentRoute.value.query).not.toHaveProperty('columns');
+    expect(viewer.props('columnLayers')).toEqual([]);
+    router.back();
+    await vi.waitFor(() => expect(viewer.props('columnLayers')).toEqual(['b', 'c']));
+    router.back();
+    await vi.waitFor(() => expect(viewer.props('columnLayers')).toEqual(['b']));
+    router.forward();
+    await vi.waitFor(() => expect(viewer.props('columnLayers')).toEqual(['b', 'c']));
+    viewer.vm.$emit('update:layers', [layers[1]]);
+    await flushPromises();
+    expect(router.currentRoute.value.query.columns).toBe('c');
+    expect(viewer.props('columnLayers')).toEqual(['c']);
+    viewer.vm.$emit('update:layers', []);
+    await flushPromises();
+    expect(router.currentRoute.value.query).not.toHaveProperty('columns');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
 
 it('adds from an independent browser without navigating or remounting either page', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

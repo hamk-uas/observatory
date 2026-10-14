@@ -35,6 +35,43 @@ function fakeClient(probe?: (time: number) => Promise<ProbeResult>) {
 
 const layer = (id: string, unit = 'mol'): ChartLayer => ({ id, featureId: id, variable: 'flux', definition: { name: 'flux', metadata: { unit } }, sourceTitle: `${id} station`, source: `source-${id}`, order: 0 });
 
+it('toggles drawing independently per chart and keeps interval selection and styling aligned with the displayed frame', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const bounds = [0, 20] as const, axis = regularTimeAxis({ origin: 0, step: 'PT0.01S' }, 2);
+  const colors = { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' };
+  const props = { client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds, columnColors: colors, cursorTime: 5 };
+  const first = mount(TimeSeriesChart, { props }), second = mount(TimeSeriesChart, { props });
+  const render = () => charts[0]!.listener?.(renderChart(charts[0]!.spec!, [{ id: 'a', scale: 'mol', color: '#123456',
+    segments: [{ time: axis.values, bounds: axis.bounds, values: [100, 101] }] }]));
+  try {
+    expect(charts.map(chart => chart.spec!.drawingMode)).toEqual(['stepped-line', 'stepped-line']);
+    render();
+    await flushPromises();
+    expect(first.get('.drawing-mode').attributes('aria-label')).toBe('Show columns');
+    expect(first.find('.selected-step').exists()).toBe(true);
+    expect(first.get('.series-legend').text()).not.toContain('> 0');
+    await first.get('[data-column-time="10"]').trigger('click');
+    expect(first.emitted('selectTime')).toEqual([[10]]);
+    await first.get('.drawing-mode').trigger('click');
+    expect(charts.map(chart => chart.spec!.drawingMode)).toEqual(['columns', 'stepped-line']);
+    expect(first.emitted('update:drawingMode')).toEqual([['columns']]);
+    expect(first.find('.selected-step').exists()).toBe(true);
+    render();
+    await flushPromises();
+    expect(first.get('.drawing-mode').attributes('aria-label')).toBe('Show stepped line');
+    expect(first.find('.selected-step').exists()).toBe(false);
+    expect(first.find('.selected-column').element.tagName).toBe('rect');
+    expect(first.get('.series-legend').text()).toContain('> 0');
+    await first.get('.drawing-mode').trigger('click');
+    expect(charts[0]!.spec!.drawingMode).toBe('stepped-line');
+    render();
+    await flushPromises();
+    expect(first.find('.selected-step').exists()).toBe(true);
+    expect(first.get('.series-legend').text()).not.toContain('> 0');
+  } finally { first.unmount(); second.unmount(); }
+});
+
 it('switches monthly totals to yearly sums and changes displayed units only with the returned frame', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts } = fakeClient();
@@ -116,7 +153,7 @@ it.each([false, true])('uses opt-in signed column colors for bars, probe dots an
   const { client, charts } = fakeClient(async time => ({ time, layers: [{ id: 'a', value: values[times.indexOf(time)]!, quality: {}, y: 40 }] }));
   const bounds = [times[0]!, Date.UTC(2022, 0, 1)] as const;
   const wrapper = mount(TimeSeriesChart, { props: {
-    client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds, columnColors: colors,
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds, columnColors: colors, drawingMode: 'columns',
   } });
   try {
     expect(charts[0]!.spec!.columnColors).toEqual(colors);
@@ -342,7 +379,7 @@ it.each([
   const firstMiddle = (axis.bounds!.start[0]! + axis.bounds!.end[0]!) / 2;
   const timeProps = (time: number) => withMap ? { mapTime: time } : { cursorTime: time };
   const wrapper = mount(TimeSeriesChart, { props: {
-    client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds,
+    client, variable: { name: 'flux' }, series: [layer('a')], bounds, range: bounds, drawingMode: 'columns',
     rasterYears: withMap ? [2019, 2020] : undefined, ...timeProps(firstMiddle),
   } });
   try {
@@ -649,7 +686,7 @@ it('selects raster years from annual columns without zooming, rejects unavailabl
   const { client, charts } = fakeClient();
   const bounds = [Date.UTC(2019, 0, 1), Date.UTC(2023, 0, 1)] as const;
   const series = [layer('annual')];
-  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds, rasterYears: [2019, 2020, 2021], mapTime: Date.UTC(2020, 0, 1) } });
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: series[0]!.definition, series, bounds, range: bounds, drawingMode: 'columns', rasterYears: [2019, 2020, 2021], mapTime: Date.UTC(2020, 0, 1) } });
   try {
     await flushPromises();
     const frame = renderChart(charts[0]!.spec!, [{ id: 'annual', color: '#2166ac', scale: 'mol', annual: true, segments: [{ time: Float64Array.from([2019, 2020, 2021, 2022].map(year => Date.UTC(year, 0, 1))), values: [-2, 3, -4, 5] }] }]);

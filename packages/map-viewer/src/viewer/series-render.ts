@@ -99,7 +99,60 @@ export function timeTicks(range: TimeRange, width: number, spacing = 100): { tic
   return { ticks, unit: 'year' };
 }
 
-function visibleExtent(layer: RenderLayer, range: TimeRange): [number, number, number] {
+function layerCadence(layer: RenderLayer): number {
+  let cadence = Infinity, before = NaN;
+  for (const { time } of layer.segments) for (const instant of time) {
+    const spacing = instant - before;
+    if (spacing > 0 && spacing < cadence) cadence = spacing;
+    before = instant;
+  }
+  return cadence;
+}
+
+/** Display support is not integration support: point observations are never extended beyond the next sample. */
+function* stepPoints(layer: RenderLayer, range: TimeRange) {
+  const cadence = layerCadence(layer);
+  let previous = NaN, previousValue = NaN, previousEnd = NaN;
+  for (const { time, values, bounds } of layer.segments) {
+    if (bounds) {
+      previous = NaN;
+      for (let index = 0; index < time.length; index++) {
+        const start = Math.max(range[0], bounds.start[index]!);
+        const end = Math.min(range[1], bounds.end[index]!);
+        if (end <= start) continue;
+        const value = values[index]!;
+        yield { time: start, value, breakBefore: start !== previousEnd };
+        yield { time: end, value, breakBefore: false };
+        previousEnd = Number.isFinite(value) ? end : NaN;
+      }
+      continue;
+    }
+    previousEnd = NaN;
+    const gap = 1.5 * (time.length > 1 ? time[1]! - time[0]! : cadence);
+    const from = Math.max(0, lowerBound(time, range[0]) - 1);
+    const to = Math.min(time.length, lowerBound(time, range[1]) + 1);
+    for (let index = from; index < to; index++) {
+      const instant = time[index]!, value = values[index]!;
+      const connected = Number.isFinite(previous) && instant > previous && instant - previous <= gap;
+      if (connected && previous < range[1] && instant > range[0]) {
+        // Centre point steps on observations, matching the existing nearest-sample cursor.
+        const middle = (previous + instant) / 2;
+        if (middle > range[0]) {
+          yield { time: Math.max(previous, range[0]), value: previousValue, breakBefore: previous < range[0] };
+          yield { time: Math.min(middle, range[1]), value: previousValue, breakBefore: false };
+        }
+        if (middle < range[1]) {
+          yield { time: Math.max(middle, range[0]), value, breakBefore: middle <= range[0] };
+          yield { time: Math.min(instant, range[1]), value, breakBefore: false };
+        }
+      }
+      if (instant >= range[0] && instant < range[1]) yield { time: instant, value, breakBefore: !connected };
+      previous = instant; previousValue = value;
+    }
+  }
+}
+
+function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false): [number, number, number] {
   let minimum = Infinity;
   let maximum = -Infinity;
   let count = 0;
@@ -110,15 +163,20 @@ function visibleExtent(layer: RenderLayer, range: TimeRange): [number, number, n
       if (bounds && (bounds.start[index]! >= range[1] || bounds.end[index]! <= range[0])) continue;
       count++;
       const value = values[index]!;
+      if (!Number.isFinite(value)) continue;
       if (value < minimum) minimum = value;
       if (value > maximum) maximum = value;
     }
+  }
+  if (stepped) for (const { value } of stepPoints(layer, range)) {
+    if (!Number.isFinite(value)) continue;
+    minimum = Math.min(minimum, value); maximum = Math.max(maximum, value);
   }
   return [minimum, maximum, count];
 }
 
 /** Min/max per pixel column (first, extremes in order, last), so dense data keeps its envelope. */
-export function linePath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>): string {
+export function linePath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>, stepped = false): string {
   const kx = area.width / (range[1] - range[0]);
   const ky = area.height / (scale.max - scale.min);
   const bottom = area.top + area.height;
@@ -126,66 +184,116 @@ export function linePath(layer: RenderLayer, range: TimeRange, area: PlotArea, s
   let points = 0;
   let column = -1;
   let filled = false;
+  let breakBefore = false, firstBreak = false, columnBreak = false;
   let first = 0, last = 0, low = 0, high = 0, lowAt = 0, highAt = 0, counter = 0;
   let previous = NaN;
-  const emit = (x: number, value: number) => { parts.push(`${points ? 'L' : 'M'}${x} ${(bottom - (value - scale.min) * ky).toFixed(1)}`); points++; };
-  const flush = () => {
-    if (!filled) return;
-    const x = area.left + column + 0.5;
-    const [earlier, later] = lowAt <= highAt ? [low, high] : [high, low];
-    emit(x, first);
-    if (earlier !== first) emit(x, earlier);
-    if (later !== earlier) emit(x, later);
-    if (last !== later) emit(x, last);
-    filled = false;
-  };
-  const lift = () => {
-    flush();
+  const resetPath = () => {
     if (points === 1) parts.push('h0');
     points = 0;
   };
-  // One-sample segments (such as one-step chunks) use the layer's finest spacing, so sparse samples stay unconnected.
-  let cadence = Infinity;
-  let before = NaN;
-  for (const { time } of layer.segments) for (let index = 0; index < time.length; index++) {
-    const spacing = time[index]! - before;
-    if (spacing > 0 && spacing < cadence) cadence = spacing;
-    before = time[index]!;
+  const emit = (x: number, value: number, disconnected = false) => {
+    if (disconnected) resetPath();
+    const y = (bottom - (value - scale.min) * ky).toFixed(1);
+    parts.push(points ? stepped ? `H${x}V${y}` : `L${x} ${y}` : `M${x} ${y}`); points++;
+  };
+  const flush = () => {
+    if (!filled) return;
+    const x = area.left + Math.min(area.width - 0.5, column + 0.5);
+    const [earlier, later] = lowAt <= highAt ? [low, high] : [high, low];
+    emit(x, first, firstBreak);
+    if (earlier !== first) emit(x, earlier, columnBreak);
+    if (later !== earlier) emit(x, later, columnBreak);
+    if (last !== later || columnBreak) emit(x, last, columnBreak);
+    filled = false;
+  };
+  const lift = () => {
+    // Subpixel gaps become disconnected envelope dots rather than unbounded per-observation paths.
+    if (stepped) { breakBefore = true; return; }
+    flush();
+    resetPath();
+  };
+  const add = (instant: number, value: number) => {
+    const next = Math.min(Math.ceil(area.width) - 1, Math.max(0, Math.floor((instant - range[0]) * kx)));
+    if (next !== column || !filled) {
+      flush();
+      column = next; first = last = low = high = value; lowAt = highAt = counter; filled = true;
+      firstBreak = breakBefore; columnBreak = false;
+    } else {
+      if (breakBefore) columnBreak = true;
+      last = value;
+      if (value < low) { low = value; lowAt = counter; }
+      if (value > high) { high = value; highAt = counter; }
+    }
+    breakBefore = false;
+    counter++;
+  };
+  if (stepped) {
+    for (const point of stepPoints(layer, range)) {
+      if (point.breakBefore || !Number.isFinite(point.value)) lift();
+      if (Number.isFinite(point.value)) add(point.time, point.value);
+    }
+    flush(); resetPath();
+    return parts.join('');
   }
+  // One-step chunks use the finest spacing, so sparse preview samples stay unconnected.
+  const cadence = layerCadence(layer);
   for (const { time, values } of layer.segments) {
     const gap = 1.5 * (time.length > 1 ? time[1]! - time[0]! : cadence);
     const to = lowerBound(time, range[1]);
-    for (let index = lowerBound(time, range[0]); index < to; index++, counter++) {
+    for (let index = lowerBound(time, range[0]); index < to; index++) {
       const instant = time[index]!;
       const value = values[index]!;
       if (instant - previous > gap) lift();
       previous = instant;
       if (!Number.isFinite(value)) { lift(); continue; }
-      const next = Math.min(area.width - 1, Math.floor((instant - range[0]) * kx));
-      if (next !== column || !filled) {
-        flush();
-        column = next; first = last = low = high = value; lowAt = highAt = counter; filled = true;
-      } else {
-        last = value;
-        if (value < low) { low = value; lowAt = counter; }
-        if (value > high) { high = value; highAt = counter; }
-      }
+      add(instant, value);
     }
   }
   lift();
   return parts.join('');
 }
 
+/** Dense columns retain extrema per pixel; unbounded observations use one-pixel timestamp columns. */
+function denseColumns(layer: RenderLayer, spec: ChartSpec, area: PlotArea, scale: ScaleDomain, opacity: number): string {
+  const low = new Float64Array(Math.ceil(area.width)).fill(Infinity);
+  const high = new Float64Array(low.length).fill(-Infinity);
+  const kx = area.width / (spec.range[1] - spec.range[0]);
+  for (const { time, values, bounds } of layer.segments) for (let index = 0; index < time.length; index++) {
+    const start = bounds?.start[index] ?? time[index]!, end = bounds?.end[index] ?? start;
+    if (bounds ? start >= spec.range[1] || end <= spec.range[0] : start < spec.range[0] || start >= spec.range[1]) continue;
+    const value = values[index]!;
+    if (!Number.isFinite(value)) continue;
+    const first = Math.max(0, Math.floor((start - spec.range[0]) * kx));
+    const last = Math.min(low.length, Math.max(first + 1, Math.ceil((end - spec.range[0]) * kx)));
+    for (let pixel = first; pixel < last; pixel++) {
+      low[pixel] = Math.min(low[pixel]!, value); high[pixel] = Math.max(high[pixel]!, value);
+    }
+  }
+  const ky = area.height / (scale.max - scale.min), zero = area.top + area.height + scale.min * ky;
+  const bars: string[] = [];
+  for (let pixel = 0; pixel < low.length; pixel++) {
+    if (!Number.isFinite(low[pixel])) continue;
+    const extrema = low[pixel]! < 0 && high[pixel]! > 0 ? [low[pixel]!, high[pixel]!] : [Math.abs(low[pixel]!) > Math.abs(high[pixel]!) ? low[pixel]! : high[pixel]!];
+    for (const value of extrema) {
+      const y = zero - value * ky;
+      bars.push(`<rect class="series-column" x="${area.left + pixel}" y="${Math.min(zero, y)}" width="${Math.min(1, area.width - pixel)}" height="${Math.max(1, Math.abs(y - zero))}" fill="${safeColor(columnColor(value, layer.color, spec.columnColors))}" fill-opacity="${opacity}"/>`);
+    }
+  }
+  return bars.join('');
+}
+
 /** Renders a complete chart as SVG markup; all text is escaped and numbers are formatted here. */
 export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): ChartFrame {
-  // The legacy annual flag explicitly requests whole-year bars; newer callers supply bounds.
+  // The legacy annual flag supplies whole-year support; newer callers provide bounds.
   for (const layer of layers) for (const segment of layer.segments) {
     if (segment.integration === 'instantaneous' && segment.bounds) throw new Error('Instantaneous samples cannot have integration bounds');
+    if (segment.bounds) validateTimeBounds(segment.bounds, segment.time.length);
   }
   layers = layers.map(layer => layer.annual && !layer.segments.some(segment => segment.integration === 'instantaneous') ? { ...layer, segments: layer.segments.map(segment => segment.bounds ? segment : {
     ...segment, bounds: { start: segment.time.slice(), end: segment.time.map(origin => sampleTime({ origin, step: 'P1Y', timezoneOffsetMinutes: segment.timezoneOffsetMinutes }, 1)) },
   }) } : layer);
   const area = plotArea(spec);
+  const drawingMode = spec.drawingMode ?? 'stepped-line';
   const annualLayers = layers.filter(layer => layer.annual);
   const annualOnly = layers.length > 0 && annualLayers.length === layers.length && layers.every(layer => layer.segments.every(segment => !segment.timezoneOffsetMinutes));
   const range: TimeRange = spec.range;
@@ -194,11 +302,11 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const extents = new Map(spec.scales.map(scale => [scale.key, [Infinity, -Infinity]]));
   let samples = 0;
   for (const layer of layers) {
-    const [minimum, maximum, count] = visibleExtent(layer, spec.range);
+    const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line');
     const extent = extents.get(layer.scale);
     const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
-    const bars = layer.segments.some(segment => segment.bounds);
-    if (extent) { extent[0] = Math.min(extent[0]!, layer.annual && Number.isFinite(limit) ? -limit : bars ? Math.min(0, minimum) : minimum); extent[1] = Math.max(extent[1]!, layer.annual && Number.isFinite(limit) ? limit : bars ? Math.max(0, maximum) : maximum); }
+    const bars = drawingMode === 'columns' && Number.isFinite(minimum);
+    if (extent) { extent[0] = Math.min(extent[0]!, bars && layer.annual ? -limit : bars ? Math.min(0, minimum) : minimum); extent[1] = Math.max(extent[1]!, bars && layer.annual ? limit : bars ? Math.max(0, maximum) : maximum); }
     samples = Math.max(samples, count);
   }
   const scales = spec.scales.map(scale => scaleDomain(scale.key, extents.get(scale.key)![0]!, extents.get(scale.key)![1]!, area.height));
@@ -245,6 +353,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
         return valid;
       });
     });
+      const opacity = 1 / Math.max(1, layers.length);
     if (scale && partition && visibleExtent(layer, range)[2] <= area.width) {
       const ky = area.height / (scale.max - scale.min);
       const zero = bottom + scale.min * ky;
@@ -260,19 +369,23 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
           const x = Math.max(area.left, area.left + (bounds.start[index]! - range[0]) * kx);
           const edge = Math.min(right, area.left + (bounds.end[index]! - range[0]) * kx);
           const y = bottom - (value - scale.min) * ky;
-          const column = { layer: layer.id, time: segment.nominalValues?.[index] ?? time[index]!, value, x, y: Math.min(zero, y), width: edge - x, height: Math.max(1, Math.abs(y - zero)),
+          const column = { layer: layer.id, time: segment.nominalValues?.[index] ?? time[index]!, value, x, y: drawingMode === 'columns' ? Math.min(zero, y) : y, width: edge - x, height: drawingMode === 'columns' ? Math.max(1, Math.abs(y - zero)) : 1,
             interval: [bounds.start[index]!, bounds.end[index]!] as const };
           columns.push(column);
-          bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(columnColor(value, layer.color, spec.columnColors))}" fill-opacity="${1 / Math.max(1, layers.filter(candidate => candidate.segments.some(part => part.bounds)).length)}"/>`);
+          if (drawingMode === 'columns') bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(columnColor(value, layer.color, spec.columnColors))}" fill-opacity="${opacity}"/>`);
         }
         return bars.join('');
-      }).join('');
+      }).join('') || (drawingMode === 'stepped-line' ? pathMarkup(layer, linePath(layer, range, area, scale, true)) : '');
     }
-    const d = scale ? linePath(layer, range, area, scale) : '';
-    return d ? `<path class="series" fill="none" stroke="${safeColor(layer.color)}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" d="${d}"/>` : '';
+    if (!scale) return '';
+    return drawingMode === 'columns' ? denseColumns(layer, spec, area, scale, opacity) : pathMarkup(layer, linePath(layer, range, area, scale, true));
   });
   const gridPath = grid.join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`
     + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${lines.reverse().join('')}</svg>`;
-  return { svg, gridPath, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns };
+  return { svg, gridPath, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns, drawingMode };
+}
+
+function pathMarkup(layer: RenderLayer, d: string): string {
+  return d ? `<path class="series" fill="none" stroke="${safeColor(layer.color)}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" d="${d}"/>` : '';
 }

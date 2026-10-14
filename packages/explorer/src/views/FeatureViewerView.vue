@@ -5,7 +5,7 @@ import { resolveViewerHref } from '../viewer/asset-href';
 import MapDataViewer from '@observatory/map-viewer/MapDataViewer.vue';
 import { featureSource } from '@observatory/map-viewer/viewer/feature-source';
 import { isComputeLayer, isDataLayer, type CatalogLink, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
-import { nextViewerAlias, parseLayerQuery, serializeLayerQuery } from '../viewer/layer-query';
+import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type ViewerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { catalogRootLoader, pathRegistrationQuery, queryRegistrations } from '../catalog/registrations';
 import { explorerConfig } from '../config';
@@ -23,8 +23,14 @@ const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.ste
 const { query, active, workspace } = useWorkspaceRoute('viewer');
 const previousTitle = document.title;
 onMounted(() => { document.title = { en: 'Data viewer', fi: 'Datanäkymä', sv: 'Datavy' }[locale]; });
-const parsed = computed(() => {
-  try { return { ...parseLayerQuery(query.value), error: '' }; }
+const parsed = computed<ViewerQuery & { error: string }>(previous => {
+  try {
+    const next = parseLayerQuery(query.value);
+    // Presentation-only URL edits retain graph inputs, so spatial series are not restarted.
+    if (previous && JSON.stringify(previous.features) === JSON.stringify(next.features)) next.features = previous.features;
+    if (previous && JSON.stringify(previous.layers) === JSON.stringify(next.layers)) next.layers = previous.layers;
+    return { ...next, error: '' };
+  }
   catch (error) { return { features: [], layers: [], error: String(error instanceof Error ? error.message : error) }; }
 });
 // `center=<longitude>,<latitude>&zoom=<level>` opens the map at that view instead of fitting the layers (links only, no UI).
@@ -97,11 +103,22 @@ function choose(layers: ViewerLayer[]) {
     return { ...layer, id, compute: op.kind === 'multiply' ? { ...op, left: input(op.left), right: input(op.right) }
       : op.kind === 'mask' ? { ...op, input: input(op.input), geometry: input(op.geometry) } : { ...op, input: input(op.input) } };
   });
-  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'hidden', 'units', 'listed', 'noOutline', 'noLabels', 'colorMin', 'colorMax'].includes(key)));
+  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'hidden', 'units', 'listed', 'noOutline', 'noLabels', 'colorMin', 'colorMax', 'columns'].includes(key)));
   const referenced = new Set(next.filter(isDataLayer).map(layer => layer.featureId));
   const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
-  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next }) } }); }
+  const columnLayers = parsed.value.columnLayers?.filter(id => next.some(layer => layer.id === id));
+  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers }) } }); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
+}
+function chooseColumns(ids: string[]) {
+  if (!active.value) return;
+  const next = { ...query.value };
+  delete next.columns;
+  try {
+    const columns = serializeLayerQuery({ ...parsed.value, columnLayers: ids }).columns;
+    if (columns) next.columns = columns;
+    void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+  } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function back(featureId?: string) {
   const feature = parsed.value.features.find(feature => feature.id === featureId) ?? parsed.value.features[0];
@@ -131,7 +148,7 @@ provide(catalogNavigationKey, path => {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="explorerConfig.viewer.projection" :roi="explorerConfig.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(explorerConfig.viewer.maxZoom ? { maxZoom: explorerConfig.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="explorerConfig.viewer.projection" :roi="explorerConfig.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(explorerConfig.viewer.maxZoom ? { maxZoom: explorerConfig.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

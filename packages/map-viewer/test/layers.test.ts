@@ -8,12 +8,54 @@ import { assignLayerColors, layerColor } from '../src/viewer/series-data';
 import { createFeatureSource, unsupportedDataMessage } from '../src/viewer/feature-source';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
-vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('../src/components/TimeSeriesChart.vue', () => ({ default: { name: 'ChartStub', props: ['series', 'drawingMode', 'drawingLabels'], template: '<div />' } }));
 beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
 afterEach(() => vi.unstubAllGlobals());
 
 const layer = (id: string, featureId: string, standardName?: string, unit = 'mol'): ChartLayer => ({
   id, featureId, variable: 'flux', definition: { name: 'flux', metadata: { 'cf:standard_name': standardName, unit } }, sourceTitle: featureId, source: featureId, order: 0,
+});
+
+it('persists modes independently for grouped charts, including hidden members, without modifying layers', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const feature = new DataFeature(new STACFeature({ id: 'station', sourceHref: 'https://example.org/modes.json', geometry: null,
+    properties: {}, assets: { data: { href: 'data.csv', type: 'text/csv', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  const variables = [layer('b', 'a', 'carbon_flux').definition, { ...layer('c', 'a', 'carbon_flux').definition, name: 'flux2' },
+    { ...layer('d', 'a', 'temperature').definition, name: 'temperature' }];
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({ key: 'data', document: { header: ['time', 'flux', 'flux2', 'temperature'], rows: [] },
+    loadDocument: vi.fn(), variables, sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 3600000 }, warnings: [] });
+  const definitions = variables.map((variable, index) => ({ id: ['b', 'c', 'd'][index]!, featureId: 'a', variable: variable.name, ...(index === 1 ? { hidden: true } : {}) }));
+  const wrapper = mount(MapDataViewer, { props: { features: [{ id: 'a', href: feature.href }], layers: definitions, source, columnLayers: ['c'] },
+    global: { stubs: { CatalogMap: true } } });
+  try {
+    await vi.waitFor(() => expect(wrapper.findAllComponents({ name: 'ChartStub' })).toHaveLength(2));
+    const charts = () => wrapper.findAllComponents({ name: 'ChartStub' });
+    expect(charts().map(chart => chart.props('drawingMode'))).toEqual(['columns', 'stepped-line']);
+    expect(charts()[0]!.props('series').map((track: ChartLayer) => track.id)).toEqual(['b']);
+    charts()[0]!.vm.$emit('update:drawingMode', 'stepped-line');
+    await flushPromises();
+    expect(wrapper.emitted('update:columnLayers')!.at(-1)).toEqual([[]]);
+    await wrapper.setProps({ columnLayers: [] });
+    charts()[0]!.vm.$emit('update:drawingMode', 'columns');
+    await flushPromises();
+    expect(wrapper.emitted('update:columnLayers')!.at(-1)).toEqual([['b', 'c']]);
+    await wrapper.setProps({ columnLayers: ['b', 'c'] });
+    charts()[1]!.vm.$emit('update:drawingMode', 'columns');
+    await flushPromises();
+    expect(wrapper.emitted('update:columnLayers')!.at(-1)).toEqual([['b', 'c', 'd']]);
+    await wrapper.setProps({ columnLayers: ['b', 'c', 'd'] });
+    charts()[0]!.vm.$emit('update:drawingMode', 'stepped-line');
+    await flushPromises();
+    expect(wrapper.emitted('update:columnLayers')!.at(-1)).toEqual([['d']]);
+    await wrapper.setProps({ columnLayers: ['d'], layers: definitions.map(layer => ({ ...layer, hidden: false })) });
+    expect(charts().map(chart => chart.props('drawingMode'))).toEqual(['stepped-line', 'columns']);
+    expect(charts()[0]!.props('series')).toHaveLength(2);
+    expect(wrapper.emitted('update:layers')).toBeUndefined();
+    expect(source.loadViewerFeature).toHaveBeenCalledTimes(1);
+    expect(source.inspectFeatureCSV).toHaveBeenCalledTimes(1);
+  } finally { wrapper.unmount(); vi.restoreAllMocks(); }
 });
 
 it.each([undefined, 'Item-specific description'])('retains inherited chart context with item description %s without changing variable metadata', async description => {

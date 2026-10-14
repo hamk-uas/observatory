@@ -6,7 +6,7 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
 import { chartContentKey, type SeriesClient } from '../viewer/series-client';
-import type { ChartColumn, ChartFrame, ChartSpec, ColumnColors, ProbeResult } from '../viewer/series-protocol';
+import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ColumnColors, ProbeResult } from '../viewer/series-protocol';
 import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
@@ -14,16 +14,19 @@ import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber } from '../number-format';
 import { markdownText, uniqueDescriptions } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
-import { defaultChartAggregationLabels, type ChartAggregationLabels } from '../labels';
+import { defaultChartAggregationLabels, defaultChartDrawingLabels, type ChartAggregationLabels, type ChartDrawingLabels } from '../labels';
 import { useBoundaryFeedback } from '../boundary-feedback';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; notice?: string; fullDescription?: boolean; infoLabel?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
 const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
+const drawingMode = defineModel<ChartDrawingMode>('drawingMode', { default: 'stepped-line' });
+const drawingLabel = computed(() => (props.drawingLabels ?? defaultChartDrawingLabels)[drawingMode.value === 'columns' ? 'showSteppedLine' : 'showColumns']);
+const displayedColumns = computed(() => frame.value?.drawingMode === 'columns');
 const expanded = ref(true);
 const contentId = useId();
 const host = ref<HTMLDivElement>();
@@ -54,8 +57,7 @@ let gesture: { range: TimeRange; x: number; distance: number; width: number; lef
 
 const tracks = computed(() => props.series);
 const trackColor = (track: { id: string; featureId?: string }) => layerColor(track.featureId || track.id, dark.value, props.colors);
-const hasColumns = (id: string) => frame.value?.columns?.some(column => column.layer === id);
-const pointColor = (track: ChartLayer, value: number | null) => columnColor(value, trackColor(track), hasColumns(track.id) ? props.columnColors : undefined);
+const pointColor = (track: ChartLayer, value: number | null) => columnColor(value, trackColor(track), displayedColumns.value ? props.columnColors : undefined);
 const rawUnit = (track: ChartLayer, level?: ChartAggregationLevel) => level?.unit ?? String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
 const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track, displayedLevel.value));
 const scaleKey = (track: ChartLayer, level?: ChartAggregationLevel) => rawUnit(track, level) || `unknown:${track.id}`;
@@ -108,6 +110,7 @@ watch(aggregationLevels, levels => {
 watch(aggregationStep, step => emit('aggregationStep', step));
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
   columnColors: props.columnColors,
+  drawingMode: drawingMode.value,
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
   aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
@@ -456,6 +459,10 @@ async function download() {
   <section class="series-chart" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
     <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading" data-overlay-title>{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions">
+        <button class="drawing-mode" type="button" :title="drawingLabel" :aria-label="drawingLabel" :data-drawing-mode="drawingMode" @click="drawingMode = drawingMode === 'columns' ? 'stepped-line' : 'columns'">
+          <ChartNoAxesColumnIncreasing v-if="drawingMode === 'columns'" :size="18" aria-hidden="true" />
+          <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h6v-6h6V6h6" /></svg>
+        </button>
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
           <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="2" y="3" width="20" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -510,7 +517,10 @@ async function download() {
         @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @dblclick="resetZoom"
         @click.self="pressedColumn !== undefined && clickColumn(pressedColumn)">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
-          <rect v-if="columnSelected(column)" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
+          <template v-if="columnSelected(column)">
+            <rect v-if="displayedColumns" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
+            <line v-else class="selected-column selected-step" :x1="column.x" :x2="column.x + column.width" :y1="column.y" :y2="column.y" />
+          </template>
         </template>
         <g v-if="todayX !== undefined" class="today-marker">
           <title>Today: {{ todayLabel }}</title>
@@ -536,7 +546,7 @@ async function download() {
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
-    <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && hasColumns(track.id)"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
+    <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
     <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
     <Teleport to="body">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
@@ -554,7 +564,7 @@ async function download() {
 
 <style scoped>
 .series-chart { container-type: inline-size; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%); padding: 1rem 0.75rem; box-sizing: border-box; }
-header { position: relative; display: flex; justify-content: space-between; gap: 0.75rem; padding: 0 0.25rem; }
+header { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; padding: 0 0.25rem; }
 
 header > div:first-child { min-width: 0; }
 h2 { margin: 0; font-size: 1rem; color: var(--heading); overflow-wrap: anywhere; }
@@ -601,6 +611,7 @@ header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 .annual-target:hover, .annual-target:focus-visible { fill: color-mix(in srgb, var(--text) 7%, transparent); }
 .annual-target[aria-disabled='true'] { cursor: default; }
 .selected-column { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
+.selected-step { stroke-width: 3; stroke-linecap: round; }
 .cursor { stroke: var(--text-muted); stroke-dasharray: 4 3; pointer-events: none; }
 .cursor-point { stroke: var(--surface-raised); stroke-width: 1.5; pointer-events: none; transition-property: none; }
 .map-time-marker { color: var(--heading); pointer-events: none; }

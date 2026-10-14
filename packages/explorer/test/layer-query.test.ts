@@ -6,6 +6,20 @@ import { featureViewerQuery, nextViewerAlias, parseLayerQuery, serializeLayerQue
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('persists only non-default chart modes by layer alias without changing graph definitions', () => {
+  const query = { a: 'catalog.item', b: 'a.flux', c: 'a.temperature', d: 'mean(b)', columns: 'b,d' };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.columnLayers).toEqual(['b', 'd']);
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  const defaults = { a: query.a, b: query.b, c: query.c, d: query.d };
+  expect(parseLayerQuery(defaults).layers).toEqual(parsed.layers);
+  expect(serializeLayerQuery({ ...parsed, columnLayers: [] })).toEqual(defaults);
+  expect(parseLayerQuery(defaults)).not.toHaveProperty('columnLayers');
+  expect(parseLayerQuery({ ...query, columns: 'b,b' }).columnLayers).toEqual(['b']);
+  for (const columns of ['', 'a', 'z', 'b,', ['b'], null]) expect(() => parseLayerQuery({ ...query, columns })).toThrow(/columns/);
+  expect(() => serializeLayerQuery({ ...parsed, columnLayers: ['z'] })).toThrow(/columns/);
+});
+
 it.each(['mean', 'weighted-sum', 'weighted-mean'])('round-trips %s computations and rejects invalid reduction inputs', kind => {
   const query = { a: 'catalog.item', b: 'a.flux', c: `${kind}(b).Spatial%20result`, d: 'convert(c,mol,2,kg)' };
   const parsed = parseLayerQuery(query);

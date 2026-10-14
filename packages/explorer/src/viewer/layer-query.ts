@@ -6,7 +6,7 @@ import { parseUnit } from '@observatory/data/units';
 export interface FeatureReference { id: string; path: string[] }
 /** A feature variable (`<feature alias>.<variable>`) or a standalone geometry such as `builtin(finland_administrative)`, optionally followed by `.<layer name>`. */
 export type LayerReference = ViewerLayer;
-export interface ViewerQuery { features: FeatureReference[]; layers: LayerReference[] }
+export interface ViewerQuery { features: FeatureReference[]; layers: LayerReference[]; columnLayers?: string[] }
 
 const aliasPattern = /^[a-z]{1,2}$/;
 // Catalog IDs escape parentheses, so an unescaped call form is always a geometry definition.
@@ -86,7 +86,11 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
     }
   }
   validateLayerGraph(layers);
-  return { features, layers };
+  if (query.columns === undefined) return { features, layers };
+  if (typeof query.columns !== 'string' || !query.columns) throw new Error('Invalid columns layer list.');
+  const columnLayers = [...new Set(query.columns.split(','))];
+  for (const id of columnLayers) if (!layers.some(layer => layer.id === id)) throw new Error(`Unknown columns layer: ${id}`);
+  return { features, layers, columnLayers };
 }
 
 export function serializeLayerQuery(value: ViewerQuery): Record<string, string> {
@@ -115,6 +119,7 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   }
   const units = Object.fromEntries(value.layers.filter(isComputeLayer).filter(layer => layer.unit !== undefined).map(layer => [layer.id, layer.unit]));
   if (Object.keys(units).length) query.units = JSON.stringify(units);
+  if (value.columnLayers?.length) query.columns = [...new Set(value.columnLayers)].join(',');
   parseLayerQuery(query);
   return query;
 }

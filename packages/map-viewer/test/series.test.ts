@@ -40,6 +40,90 @@ it('chooses nice value domains and calendar-aligned UTC ticks', () => {
   expect(new Date(years.ticks[0]!).getUTCFullYear()).toBe(2020);
 });
 
+it('defaults to rounded stepped lines and autozooms to intersecting intervals, including end-labelled samples', () => {
+  const series: RenderLayer = { ...layer(), segments: [{
+    time: new Float64Array([10, 20, 30]), values: [100, 101, 10000],
+    bounds: { start: new Float64Array([0, 10, 20]), end: new Float64Array([10, 20, 30]) },
+  }] };
+  const spec: ChartSpec = { width: 500, height: 260, range: [5, 15], locale: 'en', scales: [{ key: 'mol', label: '' }], layers: [] };
+  const frame = renderChart(spec, [series]);
+  expect(frame.drawingMode).toBe('stepped-line');
+  expect(frame.scales[0]).toMatchObject({ min: 100, max: 101 });
+  expect(frame.svg).not.toContain('series-column');
+  expect(frame.svg).toContain('stroke-linecap="round"');
+  expect(frame.svg).toContain('stroke-linejoin="round"');
+  const path = /class="series"[^>]* d="([^"]+)"/.exec(frame.svg)![1]!;
+  expect(path).toContain('H');
+  expect(path).toContain('V');
+  expect(path).not.toContain('L');
+  expect(frame.columns!.map(column => column.interval)).toEqual([[0, 10], [10, 20]]);
+  expect(frame.columns![0]).toMatchObject({ x: frame.plot.left, width: frame.plot.width / 2, height: 1 });
+  const columns = renderChart({ ...spec, drawingMode: 'columns' }, [series]);
+  expect(columns.svg).toContain('series-column');
+  expect(columns.svg).not.toContain('class="series"');
+  expect(columns.scales[0]!.min).toBe(0);
+  const panned = renderChart({ ...spec, range: [20, 30] }, [series]);
+  expect(panned.scales[0]!.min).toBeGreaterThan(100);
+  expect(panned.scales[0]!.max).toBeGreaterThanOrEqual(10000);
+});
+
+it('autozooms point steps to the plateau in view without treating it as integration support', () => {
+  const series = layer(segment(0, [100000, 100, 1000], 10));
+  const spec: ChartSpec = { width: 500, height: 260, range: [12, 14], locale: 'en', scales: [{ key: 'mol', label: '' }], layers: [] };
+  const frame = renderChart(spec, [series]);
+  expect(frame.scales[0]!.min).toBeGreaterThan(0);
+  expect(frame.scales[0]!.max).toBeLessThan(1000);
+  expect(frame.svg).toContain('class="series"');
+  expect(frame.columns).toEqual([]);
+  expect(series.segments[0]).not.toHaveProperty('bounds');
+  const next = renderChart({ ...spec, range: [16, 18] }, [series]);
+  expect(next.scales[0]!.min).toBeGreaterThan(100);
+  expect(next.scales[0]!.max).toBeGreaterThanOrEqual(1000);
+  expect(renderChart({ ...spec, drawingMode: 'columns', range: [0, 30] }, [series]).svg.match(/class="series-column"/g)).toHaveLength(3);
+});
+
+it('breaks steps at missing intervals and sampling gaps, retaining short plateaus as rounded dots', () => {
+  const bounds = { start: new Float64Array([0, 1, 2, 8]), end: new Float64Array([1, 2, 3, 9]) };
+  const series: RenderLayer = { ...layer(), segments: [{ time: bounds.start, bounds, values: [10, NaN, 11, 12] }] };
+  const path = linePath(series, [0, 10], { ...area, width: 100 }, { min: 10, max: 12 }, true);
+  expect(path.match(/M/g)).toHaveLength(3);
+  const tiny = linePath({ ...layer(), segments: [{ time: new Float64Array([0]), values: [10],
+    bounds: { start: new Float64Array([0]), end: new Float64Array([0.001]) } }] }, [0, 10], area, { min: 9, max: 11 }, true);
+  expect(tiny).toContain('h0');
+  const sparse = linePath(layer(segment(0, [1, 2]), segment(5, [3, 4])), [0, 7], { ...area, width: 100 }, { min: 0, max: 4 }, true);
+  expect(sparse.match(/M/g)).toHaveLength(2);
+});
+
+it('bounds dense stepped paths and columns by pixel width while preserving extrema', () => {
+  const values = Array.from({ length: 10000 }, (_, index) => index === 500 ? 10 : index === 5500 ? -10 : Math.sin(index / 7));
+  const path = linePath(layer(segment(0, values)), [0, 10000], area, { min: -10, max: 10 }, true);
+  expect(path.match(/[MH]/g)!.length).toBeLessThanOrEqual(area.width * 4);
+  expect(path).toContain('V0.0');
+  expect(path).toContain('V100.0');
+  const missing = linePath(layer(segment(0, values.map((value, index) => index % 2 ? NaN : value))), [0, 10000], area, { min: -10, max: 10 }, true);
+  expect(missing.match(/[MH]/g)!.length).toBeLessThanOrEqual(area.width * 4);
+  expect(missing).toContain(' 0.0');
+  expect(missing).toContain(' 100.0');
+  const spec: ChartSpec = { drawingMode: 'columns', width: 78, height: 140, range: [0, 10000], locale: 'en', scales: [{ key: 'mol', label: '' }], layers: [] };
+  const frame = renderChart(spec, [layer(segment(0, values))]);
+  expect(frame.svg.match(/class="series-column"/g)!.length).toBeLessThanOrEqual(frame.plot.width * 2);
+  expect(frame.svg).not.toContain('class="series"');
+});
+
+it('ignores nonfinite values and autozooms each scale independently without annual symmetry', () => {
+  const spec: ChartSpec = { width: 500, height: 260, range: [Date.UTC(2020, 0, 1), Date.UTC(2023, 0, 1)], locale: 'en',
+    scales: [{ key: 'mol', label: '' }, { key: 'kg', label: '' }], layers: [] };
+  const time = Float64Array.from([2020, 2021, 2022].map(year => Date.UTC(year, 0, 1)));
+  const frame = renderChart(spec, [
+    { ...layer(), annual: true, segments: [{ time, values: [100, 101, Infinity] }] },
+    { ...layer(), id: 'b', scale: 'kg', annual: true, segments: [{ time, values: [-2, -1, NaN] }] },
+  ]);
+  expect(frame.scales).toEqual([{ key: 'mol', min: 100, max: 101 }, { key: 'kg', min: -2, max: -1 }]);
+  expect(frame.svg).not.toMatch(/(?:NaN|Infinity)/);
+  const empty = renderChart(spec, [{ ...layer(), segments: [{ time, values: [NaN, Infinity, -Infinity] }] }]);
+  expect(empty.scales[0]).toMatchObject({ min: 0, max: 1 });
+});
+
 it('escapes every text node and rejects unsafe colours', () => {
   const spec: ChartSpec = { width: 400, height: 260, range: [0, 10], locale: 'en', scales: [{ key: 'a', label: '<b>"x"</b>' }, { key: 'b', label: 'mmol' }],
     layers: [{ id: 'one', source: 's', variable: 'v', color: 'red" onload="x', scale: 'a', title: '' }] };
@@ -52,7 +136,7 @@ it('escapes every text node and rejects unsafe colours', () => {
 });
 
 it('renders annual samples as zero-based columns with calendar spacing and no bars for missing years', () => {
-  const spec: ChartSpec = { width: 500, height: 260, range: [Date.UTC(2019, 0, 1), Date.UTC(2023, 0, 1)], locale: 'en', scales: [{ key: 'mol', label: 'mol' }], layers: [] };
+  const spec: ChartSpec = { drawingMode: 'columns', width: 500, height: 260, range: [Date.UTC(2019, 0, 1), Date.UTC(2023, 0, 1)], locale: 'en', scales: [{ key: 'mol', label: 'mol' }], layers: [] };
   const annual: RenderLayer = { ...layer(), annual: true, segments: [{ time: Float64Array.from([2019, 2020, 2021, 2022].map(year => Date.UTC(year, 0, 1))), values: [-4, 3, NaN, 0] }] };
   const frame = renderChart(spec, [annual]);
   expect(frame.columns).toHaveLength(3);
@@ -65,7 +149,7 @@ it('renders annual samples as zero-based columns with calendar spacing and no ba
   expect(frame.scales[0]!.min).toBe(-frame.scales[0]!.max);
   const mixed = renderChart(spec, [annual, { ...layer(segment(Date.UTC(2020, 0, 1), [1, 2], 86400000)), id: 'daily' }]);
   expect(mixed.columns).toHaveLength(3);
-  expect(mixed.svg).toContain('<path class="series"');
+  expect(mixed.svg).not.toContain('<path class="series"');
   expect(mixed.range).toEqual(spec.range);
   const signed = renderChart({ ...spec, columnColors: { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' } }, [annual]);
   expect([...signed.svg.matchAll(/<rect class="series-column"[^>]*fill="([^"]+)"/g)].map(match => match[1])).toEqual(['#0000c8', '#c80000', '#dcdcdc']);
@@ -135,6 +219,10 @@ it('reuses aggregation for view-only changes and invalidates it when data or com
     await update({ range: [hour, 2 * hour] });
     await update({ width: 800, height: 300, locale: 'fi', layers: [{ ...spec.layers[0]!, color: '#abcdef', title: 'New title', scale: 'new' }], scales: [{ key: 'new', label: 'Same unit' }] });
     await update({ range: [0, 6 * hour] });
+    await update({ drawingMode: 'columns' });
+    expect(messages.at(-1)).toMatchObject({ frame: { drawingMode: 'columns' } });
+    await update({ drawingMode: 'stepped-line' });
+    expect(messages.at(-1)).toMatchObject({ frame: { drawingMode: 'stepped-line' } });
     expect(calls()).toEqual([1, 2, 2]);
     engine.handle({ type: 'probe', chart: 'c', id: 1, time: hour });
     expect(messages.at(-1)).toMatchObject({ result: { layers: [{ value: 2 }] } });
@@ -381,7 +469,7 @@ it('aggregates across chunks consistently for rendering, probing and export, the
   const spec: ChartSpec = { width: 500, height: 260, range: [0, 6 * hour], locale: 'en',
     layers: [{ id: 'a', source: 's', variable: 'flux', color: '#123456', scale: 'mol', title: '' }],
     scales: [{ key: 'mol', label: 'mol' }], aggregationSteps: ['PT6H', 'PT3H', 'PT1H'],
-    columnColors: { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' } };
+    drawingMode: 'columns', columnColors: { positive: '#c80000', negative: '#0000c8', zero: '#dcdcdc' } };
   const frameAt = (revision: number) => messages.findLast(message => message.type === 'frame' && message.revision === revision);
   const update = async (revision: number, aggregationStep?: string) => {
     engine.handle({ type: 'chart', chart: 'c', revision, spec: structuredClone({ ...spec, aggregationStep }) });

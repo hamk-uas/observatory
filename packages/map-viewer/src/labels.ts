@@ -72,10 +72,14 @@ export const defaultChartAggregationLabels: ChartAggregationLabels = {
   mean: 'Mean', sum: 'Sum', method: 'Aggregation method', hint: 'Mean or sum of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
 };
 
+export interface ChartDrawingLabels { showColumns: string; showSteppedLine: string }
+export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Show columns', showSteppedLine: 'Show stepped line' };
+
 export interface ViewerLabels {
   editLayers: string;
   customView: { title: string; info: string; disclaimer: string; close?: string };
   aggregation: ChartAggregationLabels;
+  drawing: ChartDrawingLabels;
   time: string;
   source: string;
   variables: string;
@@ -104,6 +108,7 @@ export const defaultViewerLabels: ViewerLabels = {
   customView: { title: 'Custom view with user-defined computation', info: 'About this custom view', close: 'Close', disclaimer: 'The results in this view are not published data products: they result from user-supplied computations. The computations and results are not endorsed or validated by this service. Source licenses and restrictions still apply; this view does not grant permission to publish or redistribute derived data. Check the source data, units, methods and rights before using or sharing results.' },
   layerInfo: defaultLayerInfoLabels,
   aggregation: defaultChartAggregationLabels,
+  drawing: defaultChartDrawingLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
   layers: 'Layers', removeLayer: 'Remove layer',
   addLayer: {

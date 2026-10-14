@@ -176,8 +176,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       const inherited = !Object.hasOwn(feature.ownProperties, 'description');
       return [{ text, baseHref: inherited && collectionHref ? new URL(collectionHref, feature.href).href : feature.href }];
     });
-  const chartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
-    if (hidden().includes(layer.id)) return [];
+  const allChartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
     if (isComputeLayer(layer)) {
       if (!isSeriesLayer(layer, layers()) || !computation.value?.dependenciesReady(layer.id)) return [];
       const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
@@ -190,6 +189,8 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const definition = state?.variables.find(variable => variable.name === layer.variable);
     return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, descriptions: sourceDescriptions(layer.id), order }] : [];
   }));
+  const chartLayers = computed(() => allChartLayers.value.filter(layer => !hidden().includes(layer.id)));
+  const allCharts = computed(() => groupLayerCharts(allChartLayers.value));
   const charts = computed(() => groupLayerCharts(chartLayers.value));
   const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
     if (isDataLayer(layer)) return allRasterLayers.value.filter(candidate => candidate.id === layer.id);
@@ -501,5 +502,5 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     return records;
   });
   onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs };
+  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs };
 }
