@@ -1,29 +1,25 @@
-import { registerBuiltinCatalog, registerSTACMirror } from '@observatory/data';
-
-/** Where the lab is deployed; the static STAC documents under `public/stac/` use absolute hrefs below it. */
-export const siteOrigin = 'https://hamk-uas.github.io/observatory/';
-
-/** Root document of the static best-practices catalog, published from `public/stac/best-practices/`. */
-export const bestPracticesHref = `${siteOrigin}stac/best-practices/catalog.json`;
+import { registerBuiltinCatalog, type BuiltinCatalog } from '@observatory/data';
 
 /**
- * Serves the static STAC documents published below `siteOrigin` from the lab that is actually running, given its
- * root URL (a development server, `vite preview` or another deployment), so local edits show before they are deployed.
- * The documents keep their published hrefs. Returns an unregister function, or `undefined` on the published site.
+ * Sample catalogs the lab adds to the quick picks: STAC published next to its data by the pipelines in
+ * hamk-uas/cards-zarr-optim, each a root Collection of its own that the lab registers without becoming its root.
  */
-export function registerLocalSiteMirror(localRoot: string): (() => void) | undefined {
-  const root = localRoot.endsWith('/') ? localRoot : `${localRoot}/`;
-  if (root === siteOrigin) return undefined;
-  const published = `${siteOrigin}stac/`;
-  return registerSTACMirror(href => href.startsWith(published) ? `${root}${href.slice(siteOrigin.length)}` : undefined);
-}
+export const labCatalogs: readonly BuiltinCatalog[] = [
+  {
+    name: 'arctic-tropomi-ch4',
+    title: 'Arctic TROPOMI CH4 Level 3',
+    href: 'https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/stac/collection.json',
+    description: 'Daily Sentinel-5P TROPOMI methane (XCH4) over 50–90°N as a self-describing Zarr v3 store, following the Observatory STAC and Zarr conventions.',
+  },
+  {
+    name: 'blue-marble',
+    title: 'NASA Blue Marble: Next Generation',
+    href: 'https://cardsmirror.blob.core.windows.net/blue-marble/stac/collection.json',
+    description: 'NASA Blue Marble true-colour mosaic as multiscale Zarr v3 pyramids in EPSG:4326 and ETRS-TM35FIN.',
+  },
+];
 
-/** Registers the lab's built-in quick-pick catalogs. */
+/** Registers the lab's sample catalogs. */
 export function registerLabCatalogs() {
-  registerBuiltinCatalog({
-    name: 'best-practices',
-    title: 'Observatory best-practices',
-    href: bestPracticesHref,
-    description: 'Public datasets described as the Observatory STAC conventions recommend, including what their data stores lack.',
-  });
+  for (const catalog of labCatalogs) registerBuiltinCatalog(catalog);
 }
