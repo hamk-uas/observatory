@@ -3,7 +3,7 @@ import { useRoute, useRouter, type LocationQuery, type Router } from 'vue-router
 import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type LayerReference } from './layer-query';
 import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
-import { mergePathRegistration } from '../catalog/registrations';
+import { canonicalRegistrationQuery, mergePathRegistration } from '../catalog/registrations';
 
 export function createDataWorkspace() {
   const tabs = shallowRef<WorkspaceTabs>();
@@ -52,7 +52,11 @@ export function useWorkspaceRoute(kind: 'catalog' | 'viewer') {
   const workspace = useDataWorkspace();
   const active = computed(() => route.name === kind || route.path.replace(/\/$/, '').endsWith(`/${kind}`));
   watch(() => route.fullPath, () => {
-    if (active.value) workspace[kind].value = { ...route.query };
+    if (!active.value) return;
+    workspace[kind].value = { ...route.query };
+    // Older links name published built-in catalogs as `builtin(<name>)`; the address shows their STAC URL instead.
+    const canonical = canonicalRegistrationQuery(route.query);
+    if (canonical) void router.replace({ query: canonical });
   }, { immediate: true, flush: 'sync' });
   const tabs = createWorkspaceTabs(workspace, router, kind);
   workspace.tabs.value = tabs;

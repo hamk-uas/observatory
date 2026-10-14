@@ -1,7 +1,8 @@
 /**
  * Catalog registrations: several STAC catalogs browsed together under short keys, as in the Observatory STAC Browser.
- * A registration maps a key (the first ID of catalog paths below it) to a root document URL or a built-in catalog
- * (`builtin(<name>)`). Registrations round-trip through URL query parameters `stac.<key>=<source>`, so shared links
+ * A registration maps a key (the first ID of catalog paths below it) to a root document URL or, for a built-in catalog
+ * constructed without published STAC, `builtin(<name>)`. Built-in catalogs that are published STAC are registered by
+ * their root URL. Registrations round-trip through URL query parameters `stac.<key>=<source>`, so shared links
  * carry the catalogs they need. {@link createCatalogRoot} joins them under one virtual root and
  * {@link createCatalogPathResolver} resolves catalog paths (`<key>.<collection id>.<item id>`) against it.
  *
@@ -10,7 +11,7 @@
 import { buildDataFrom, DataCatalog, DataCatalogLike, DataChildNode, DataCollection, type DataComponent } from './data.js';
 import { createTesseraCatalog } from './tessera.js';
 
-/** A catalog under a key; `source` is an absolute HTTP(S) URL of a root STAC document or `builtin(<name>)`. */
+/** A catalog under a key; `source` is an absolute HTTP(S) URL of a root STAC document or, for a built-in catalog not published as STAC, `builtin(<name>)`. */
 export interface CatalogRegistration {
     key: string;
     source: string;
@@ -63,6 +64,31 @@ export const catalogParameterPrefix = 'stac.';
 
 const builtinPattern = /^builtin\(([a-z][a-z0-9-]{0,31})\)$/;
 
+function normalizedHref(href: string): string | undefined {
+    try {
+        const url = new URL(href);
+        return ['http:', 'https:'].includes(url.protocol) ? url.href : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The registration source of a built-in catalog: the URL of its root document when it is published STAC, so links
+ * name the catalog itself, else `builtin(<name>)` for a catalog constructed by `load`.
+ */
+export function builtinCatalogSource(catalog: BuiltinCatalog): string {
+    return (catalog.href && normalizedHref(catalog.href)) ?? `builtin(${catalog.name})`;
+}
+
+/** The built-in catalog a source names: by `builtin(<name>)`, or by the URL of a built-in catalog's root document. */
+export function builtinCatalogFor(source: string): BuiltinCatalog | undefined {
+    const name = builtinPattern.exec(source)?.[1];
+    if (name) return builtins.get(name);
+    const href = normalizedHref(source);
+    return href ? [...builtins.values()].find(catalog => catalog.href && normalizedHref(catalog.href) === href) : undefined;
+}
+
 /** The built-in catalog named by a `builtin(<name>)` source, an absolute HTTP(S) URL, or `undefined` for anything else. */
 export function parseCatalogSource(source: string): { builtin: BuiltinCatalog } | { href: string } | undefined {
     const name = builtinPattern.exec(source)?.[1];
@@ -70,26 +96,35 @@ export function parseCatalogSource(source: string): { builtin: BuiltinCatalog } 
         const builtin = builtins.get(name);
         return builtin ? { builtin } : undefined;
     }
-    try {
-        const url = new URL(source);
-        return ['http:', 'https:'].includes(url.protocol) ? { href: url.href } : undefined;
-    } catch {
-        return undefined;
-    }
+    const href = normalizedHref(source);
+    return href ? { href } : undefined;
 }
 
-/** Display title of a source: the built-in catalog's title or the URL's host and path. */
+/**
+ * The source a registration is stored and shared as: `builtin(<name>)` of a published built-in catalog becomes the URL
+ * of its root document (older links keep working); other sources are returned unchanged. `undefined` for unknown sources.
+ */
+export function canonicalCatalogSource(source: string): string | undefined {
+    const parsed = parseCatalogSource(source);
+    if (!parsed) return undefined;
+    return 'builtin' in parsed ? builtinCatalogSource(parsed.builtin) : source;
+}
+
+/** Display title of a source: the built-in catalog's title (also for its root URL) or the URL's host and path. */
 export function catalogSourceTitle(source: string): string {
     const parsed = parseCatalogSource(source);
     if (!parsed) return source;
     if ('builtin' in parsed) return parsed.builtin.title;
+    const builtin = builtinCatalogFor(parsed.href);
+    if (builtin) return builtin.title;
     const url = new URL(parsed.href);
     return `${url.host}${url.pathname.replace(/\/(?:catalog\.json)?$/, '')}`;
 }
 
 /**
- * Registrations in query parameters `stac.<key>=<source>` (in parameter order). Invalid keys and unknown sources are
- * skipped and reported through `invalid`, so a stale shared link still opens its valid part.
+ * Registrations in query parameters `stac.<key>=<source>` (in parameter order), with sources in their
+ * {@link canonicalCatalogSource} form. Invalid keys and unknown sources are skipped and reported through `invalid`, so
+ * a stale shared link still opens its valid part.
  */
 export function readCatalogRegistrations(query: URLSearchParams | Readonly<Record<string, unknown>>, invalid?: (parameter: string, value: unknown) => void): CatalogRegistration[] {
     const entries = query instanceof URLSearchParams ? [...query.entries()] : Object.entries(query);
@@ -98,30 +133,36 @@ export function readCatalogRegistrations(query: URLSearchParams | Readonly<Recor
         if (!parameter.startsWith(catalogParameterPrefix)) continue;
         const key = parameter.slice(catalogParameterPrefix.length);
         const value = Array.isArray(raw) ? raw[0] : raw;
-        if (!catalogKeyPattern.test(key) || typeof value !== 'string' || !parseCatalogSource(value) || registrations.some(entry => entry.key === key)) {
+        const source = typeof value === 'string' ? canonicalCatalogSource(value) : undefined;
+        if (!catalogKeyPattern.test(key) || !source || registrations.some(entry => entry.key === key)) {
             invalid?.(parameter, raw);
             continue;
         }
-        registrations.push({ key, source: value });
+        registrations.push({ key, source });
     }
     return registrations;
 }
 
-/** Query parameters `stac.<key>=<source>` of registrations. */
+/** Query parameters `stac.<key>=<source>` of registrations, with sources in their {@link canonicalCatalogSource} form. */
 export function writeCatalogRegistrations(registrations: readonly CatalogRegistration[]): Record<string, string> {
     return Object.fromEntries(registrations.map(({ key, source }) => {
-        if (!catalogKeyPattern.test(key) || !parseCatalogSource(source)) throw new Error(`Invalid catalog registration ${key}=${source}`);
-        return [`${catalogParameterPrefix}${key}`, source];
+        const canonical = canonicalCatalogSource(source);
+        if (!catalogKeyPattern.test(key) || !canonical) throw new Error(`Invalid catalog registration ${key}=${source}`);
+        return [`${catalogParameterPrefix}${key}`, canonical];
     }));
 }
 
-/** An unused key for a source: a built-in catalog's name, or a word of the URL's host (`stac.example.org` → `example`). */
+/**
+ * An unused key for a source: a built-in catalog's name (also for its root URL), or a word of the URL's host
+ * (`stac.example.org` → `example`).
+ */
 export function suggestCatalogKey(source: string, used: Iterable<string> = []): string {
     const taken = new Set(used);
     const parsed = parseCatalogSource(source);
+    const builtin = parsed && ('builtin' in parsed ? parsed.builtin : builtinCatalogFor(parsed.href));
     let base = 'catalog';
-    if (parsed && 'builtin' in parsed) base = parsed.builtin.name;
-    else if (parsed) {
+    if (builtin) base = builtin.name;
+    else if (parsed && 'href' in parsed) {
         const words = new URL(parsed.href).hostname.split('.').filter(word => !['www', 'stac', 'api', 'data', 'catalog'].includes(word));
         const word = (words.length > 1 ? words.slice(0, -1) : words).sort((left, right) => right.length - left.length)[0]?.toLowerCase().replace(/[^a-z0-9-]/g, '');
         if (word && /^[a-z]/.test(word)) base = word.slice(0, 28);

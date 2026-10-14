@@ -11,5 +11,6 @@ export * from './asset-href.js';
 export * from './catalogs.js';
 export { createTesseraCatalog, tesseraStores } from './tessera.js';
 export { registerSTACRewriter, type STACDocumentRewriter, type STACMetadataRewrite } from './stac-rewrites.js';
+export { mirroredSTACHref, registerSTACMirror, type STACDocumentMirror } from './stac-mirrors.js';
 export { allowedSchemaHosts, configureSchemaHosts, isAllowedSchemaUri, SCHEMA_HOST_ALLOWLIST } from './schema-registry.js';
 export { geographicCellArea, wgs84AreaPrimitive } from './geodesy.js';

@@ -5,7 +5,9 @@ import { registerUnitConversionPresets } from '@observatory/explorer/presets/uni
 import '@observatory/explorer/style.css';
 
 import App from './App.vue';
+import { registerLabCatalogs, registerLocalSiteMirror } from './catalogs';
 import { router } from './router';
+import { deploymentBase } from './site';
 
 // The lab browses whichever catalogs users register (kept in the page URL, offered with built-in quick picks), and
 // fetches the schemas of any STAC extension or Zarr convention they declare, wherever they are published.
@@ -13,6 +15,9 @@ import { router } from './router';
 configureExplorer({ registration: true, schemaHosts: 'any', viewer: { maxZoom: 22 } });
 registerBuiltinGeometries();
 registerUnitConversionPresets();
+registerLabCatalogs();
+// Off the published site (development server, preview), the built-in STAC is read from this server's public/stac/.
+registerLocalSiteMirror(new URL(deploymentBase(window.location.pathname), window.location.origin).href);
 
 // A tab opened before a deployment may request hashed chunks that no longer exist.
 window.addEventListener('vite:preloadError', (event) => {

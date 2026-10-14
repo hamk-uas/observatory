@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Plus, X } from '@lucide/vue';
-import { catalogSourceTitle, parseCatalogSource, suggestCatalogKey, type CatalogRegistration } from '@observatory/data';
+import { builtinCatalogSource, catalogSourceTitle, parseCatalogSource, suggestCatalogKey, type CatalogRegistration } from '@observatory/data';
 import { quickCatalogs } from '../config';
 import { messages } from '../i18n';
 
@@ -14,12 +14,15 @@ const emit = defineEmits<{ update: [registrations: CatalogRegistration[]] }>();
 const text = messages.registry;
 const url = ref('');
 const error = ref('');
-const builtins = computed(() => quickCatalogs().map(catalog => ({ ...catalog, source: `builtin(${catalog.name})`,
-  key: props.registrations.find(entry => entry.source === `builtin(${catalog.name})`)?.key })));
+// Built-in catalogs published as STAC register by their root URL; only constructed ones (such as TESSERA) by `builtin(<name>)`.
+const builtins = computed(() => quickCatalogs().map(catalog => {
+  const source = builtinCatalogSource(catalog);
+  return { ...catalog, source, key: props.registrations.find(entry => entry.source === source)?.key };
+}));
 
 function register(source: string) {
   const existing = props.registrations.find(entry => entry.source === source);
-  if (existing) { error.value = text.added.replace('{key}', existing.key); return; }
+  if (existing) { error.value = text.added.replace('{title}', catalogSourceTitle(existing.source)); return; }
   const key = suggestCatalogKey(source, props.registrations.map(entry => entry.key));
   emit('update', [...props.registrations, { key, source }]);
   error.value = '';
@@ -32,6 +35,11 @@ function submit() {
 }
 function remove(key: string) {
   emit('update', props.registrations.filter(entry => entry.key !== key));
+}
+/** The root URL of a registered source; constructed built-in catalogs (`builtin(<name>)`) have none. */
+function sourceHref(source: string): string | undefined {
+  const parsed = parseCatalogSource(source);
+  return parsed && 'href' in parsed ? parsed.href : undefined;
 }
 </script>
 
@@ -50,18 +58,17 @@ function remove(key: string) {
     <h4>{{ text.builtin }}</h4>
     <ul class="registry-builtins">
       <li v-for="catalog of builtins" :key="catalog.name">
-        <button type="button" class="registry-chip" :disabled="!!catalog.key" :aria-pressed="!!catalog.key" :title="catalog.description" @click="register(catalog.source)">
-          <Plus v-if="!catalog.key" :size="14" aria-hidden="true" />{{ catalog.title }}<span v-if="catalog.key" class="registry-key">{{ catalog.key }}</span>
+        <button type="button" class="registry-chip" :disabled="!!catalog.key" :aria-pressed="!!catalog.key" :title="catalog.href ? `${catalog.description ?? catalog.title}\n${catalog.source}` : catalog.description" @click="register(catalog.source)">
+          <Plus v-if="!catalog.key" :size="14" aria-hidden="true" />{{ catalog.title }}
         </button>
       </li>
     </ul>
     <h4>{{ text.registered }}</h4>
     <ul v-if="registrations.length" class="registry-list">
       <li v-for="entry of registrations" :key="entry.key">
-        <code class="registry-key">{{ entry.key }}</code>
         <span class="registry-title">{{ catalogSourceTitle(entry.source) }}</span>
-        <span v-if="!entry.source.startsWith('builtin(')" class="registry-source">{{ entry.source }}</span>
-        <button type="button" class="registry-remove" :title="text.remove.replace('{title}', entry.key)" :aria-label="text.remove.replace('{title}', entry.key)" @click="remove(entry.key)"><X :size="16" aria-hidden="true" /></button>
+        <span v-if="sourceHref(entry.source)" class="registry-source">{{ entry.source }}</span>
+        <button type="button" class="registry-remove" :title="text.remove.replace('{title}', catalogSourceTitle(entry.source))" :aria-label="text.remove.replace('{title}', catalogSourceTitle(entry.source))" @click="remove(entry.key)"><X :size="16" aria-hidden="true" /></button>
       </li>
     </ul>
     <p v-else class="registry-empty">{{ text.none }}</p>
@@ -85,9 +92,7 @@ function remove(key: string) {
 .registry-chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.35rem 0.8rem; border: 1px solid var(--green-border); border-radius: var(--radius-pill); background: var(--green-tint); color: var(--green-deep); font: inherit; font-size: var(--font-size-small); font-weight: 600; cursor: pointer; }
 .registry-chip:hover:not(:disabled) { background: var(--green-selected); }
 .registry-chip:disabled { border-color: var(--border); background: var(--surface); color: var(--text-muted); cursor: default; }
-.registry-chip .registry-key { margin-left: 0.25rem; }
 .registry-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; padding: 0.35rem 0.25rem 0.35rem 0.6rem; border: 1px solid var(--border); border-radius: 0.5rem; }
-.registry-key { padding: 0.05rem 0.4rem; border-radius: 0.35rem; background: var(--navy-tint); color: var(--text); font-family: ui-monospace, monospace; font-size: var(--font-size-label); font-weight: 600; }
 .registry-title { font-weight: 600; }
 .registry-source { flex: 1 1 12rem; min-width: 0; color: var(--text-muted); font-size: var(--font-size-label); overflow-wrap: anywhere; }
 .registry-remove { display: grid; place-items: center; width: 2rem; height: 2rem; margin-left: auto; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: pointer; }

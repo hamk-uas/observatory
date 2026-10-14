@@ -33,6 +33,24 @@ export function withRegistrations(query: LocationQuery, registrations: readonly 
 }
 
 /**
+ * The query with registration sources in their shared form (a published built-in catalog by its root URL instead of an
+ * older `builtin(<name>)` link), or `undefined` when it already is. Other parameters, including invalid registrations,
+ * are kept as they are.
+ */
+export function canonicalRegistrationQuery(query: LocationQuery): LocationQueryRaw | undefined {
+  let changed = false;
+  const next: LocationQueryRaw = { ...query };
+  for (const { key, source } of queryRegistrations(query)) {
+    const parameter = `${catalogParameterPrefix}${key}`;
+    const raw = query[parameter];
+    if ((Array.isArray(raw) ? raw[0] : raw) === source) continue;
+    next[parameter] = source;
+    changed = true;
+  }
+  return changed ? next : undefined;
+}
+
+/**
  * Merges the registrations needed by an added path into a page's registrations. A key already naming another source is
  * renamed, and the path's first ID follows it.
  */

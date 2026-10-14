@@ -4,7 +4,7 @@ import type { NdDataset } from './ndarray/types.js';
 import { buildSTACFrom, buildSTACFromJSON, STACCatalog, STACCatalogLike, STACCollection, STACComponent, STACFeature } from './stac.js';
 import { isRecord, isSTACLink, resolveSTACHref } from './document-fields.js';
 import { LazyResource } from './lazy-resource.js';
-import { fetchResource } from './utils.js';
+import { fetchSTACDocument } from './stac-mirrors.js';
 
 type DataProperties = Readonly<Record<string, unknown>>;
 
@@ -171,8 +171,7 @@ async function addApiCollections(catalog: DataCatalog): Promise<void> {
     const seen = new Set<string>();
     for (let page = 0; next && !seen.has(next) && page < maxCollectionPages; page++) {
         seen.add(next);
-        const response = await fetchResource(next);
-        const pageHref = response.url || next;
+        const { response, href: pageHref } = await fetchSTACDocument(next);
         if (!response.ok) throw new Error(`Failed to load STAC API collections from ${pageHref}: ${response.status} ${response.statusText}`);
         const body = await response.json() as unknown;
         if (!isRecord(body) || !Array.isArray(body.collections)) return;
@@ -444,10 +443,10 @@ export class DataCollection extends DataCatalogLike<STACCollection> {
         base.search = '';
         base.hash = '';
         const href = `${base.href.replace(/\/$/, '')}/${encodeURIComponent(id)}`;
-        const response = await fetchResource(href);
+        const { response, href: itemHref } = await fetchSTACDocument(href);
         if (response.status === 404) return undefined;
-        if (!response.ok) throw new Error(`Failed to load STAC item from ${response.url || href}: ${response.status} ${response.statusText}`);
-        return toApiItemNode(await response.json() as unknown, response.url || href, this.#properties);
+        if (!response.ok) throw new Error(`Failed to load STAC item from ${itemHref}: ${response.status} ${response.statusText}`);
+        return toApiItemNode(await response.json() as unknown, itemHref, this.#properties);
     }
 }
 
@@ -506,8 +505,7 @@ function toApiItemNode(raw: unknown, fallbackHref: string, parentProperties: Dat
 }
 
 async function loadItemsPage(href: string, parentProperties: DataProperties): Promise<DataItemsPage> {
-    const response = await fetchResource(href);
-    const pageHref = response.url || href;
+    const { response, href: pageHref } = await fetchSTACDocument(href);
     if (!response.ok) throw new Error(`Failed to load STAC items from ${pageHref}: ${response.status} ${response.statusText}`);
     const page = await response.json() as unknown;
     if (!isRecord(page) || !Array.isArray(page.features)) throw new Error(`STAC items from ${pageHref} are not a FeatureCollection`);

@@ -7,7 +7,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
-import type { DataComponent } from '@observatory/data';
+import { mirroredSTACHref, type DataComponent } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { asViewerFeature, rememberFeature } from '@observatory/map-viewer/viewer/feature-source';
@@ -383,6 +383,11 @@ function updateRegistrations(next: CatalogRegistration[]) {
   void router.replace({ query: withRegistrations(query.value, next) });
 }
 const isWebHref = (href: string) => /^https?:/i.test(href);
+// Off the published site, a registered STAC mirror serves the document from the running server (see registerSTACMirror).
+const selectedMirrorHref = computed(() => {
+  const href = selectedComponent.value?.href;
+  return href && isWebHref(href) ? mirroredSTACHref(href) : undefined;
+});
 const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tree.rootNode.value);
 </script>
 
@@ -499,6 +504,7 @@ const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tre
                 <Folder v-else :size="14" aria-hidden="true" />{{ selectedComponent.type }}
               </span>
               <a v-if="isWebHref(selectedComponent.href)" class="utility-button" :href="selectedComponent.href" rel="noreferrer" target="_blank"><Braces :size="16" aria-hidden="true" />{{ messages.browser.openJson }}<ArrowRight :size="14" class="external-arrow" aria-hidden="true" /></a>
+              <a v-if="selectedMirrorHref" class="utility-button" :href="selectedMirrorHref" :title="messages.browser.openMirroredJsonTitle" rel="noreferrer" target="_blank"><Braces :size="16" aria-hidden="true" />{{ messages.browser.openMirroredJson }}<ArrowRight :size="14" class="external-arrow" aria-hidden="true" /></a>
             </div>
             <div class="detail-title-row">
               <img v-if="selectedComponentIconHref" class="detail-logo" :src="selectedComponentIconHref" alt="" aria-hidden="true" />

@@ -58,6 +58,9 @@ export interface ExplorerMessages {
     scanWarnings: string;
     openTreeNode: string;
     openJson: string;
+    /** Opens the copy of a mirrored STAC document served by the running site (development server). */
+    openMirroredJson: string;
+    openMirroredJsonTitle: string;
     properties: string;
     recursiveResults: string;
     recursiveSearch: string;
@@ -152,6 +155,8 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       scanWarnings: 'Warnings',
       openTreeNode: 'Open STAC node',
       openJson: 'Open JSON',
+    openMirroredJson: 'Open local JSON',
+    openMirroredJsonTitle: 'Open the copy of this document served by this site, which this browser reads instead of the published URL',
       properties: 'Properties',
       recursiveResults: 'Recursive matches',
       recursiveSearch: 'Recursive',
@@ -172,15 +177,15 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
     },
     registry: {
       heading: 'Register STAC catalogs',
-      intro: 'Add a STAC catalog or STAC API by the URL of its root document, or pick a built-in catalog. Registrations are kept in the page address, so a shared link shares them.',
+      intro: 'Add a STAC catalog or STAC API by the URL of its root document, or pick a sample catalog. Registrations are kept in the page address, so a shared link shares them.',
       url: 'Catalog or STAC API URL',
       add: 'Register',
-      builtin: 'Built-in catalogs',
+      builtin: 'Sample catalogs',
       registered: 'Registered',
       remove: 'Remove {title}',
       none: 'No catalogs are registered yet.',
       invalidUrl: 'Enter an absolute http(s) URL of a STAC catalog or STAC API.',
-      added: 'Already registered as {key}.',
+      added: 'Already registered as {title}.',
     },
     resizeMap: 'Resize the map',
     overlay: {
@@ -243,6 +248,8 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       scanWarnings: 'Varoitukset',
       openTreeNode: 'Avaa STAC-solmu',
       openJson: 'Avaa JSON',
+    openMirroredJson: 'Avaa paikallinen JSON',
+    openMirroredJsonTitle: 'Avaa tämän sivuston tarjoama kopio dokumentista, jota selain lukee julkaistun osoitteen sijaan',
       properties: 'Properties',
       recursiveResults: 'Rekursiiviset osumat',
       recursiveSearch: 'Rekursiivinen',
@@ -263,15 +270,15 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
     },
     registry: {
       heading: 'Rekisteröi STAC-katalogeja',
-      intro: 'Lisää STAC-katalogi tai STAC-rajapinta sen juuridokumentin osoitteella tai valitse valmis katalogi. Rekisteröinnit tallentuvat sivun osoitteeseen, joten jaettu linkki jakaa ne.',
+      intro: 'Lisää STAC-katalogi tai STAC-rajapinta sen juuridokumentin osoitteella tai valitse esimerkkikatalogi. Rekisteröinnit tallentuvat sivun osoitteeseen, joten jaettu linkki jakaa ne.',
       url: 'Katalogin tai STAC-rajapinnan osoite',
       add: 'Rekisteröi',
-      builtin: 'Valmiit katalogit',
+      builtin: 'Esimerkkikatalogit',
       registered: 'Rekisteröity',
       remove: 'Poista {title}',
       none: 'Katalogeja ei ole vielä rekisteröity.',
       invalidUrl: 'Anna STAC-katalogin tai STAC-rajapinnan täydellinen http(s)-osoite.',
-      added: 'Rekisteröity jo tunnuksella {key}.',
+      added: 'Rekisteröity jo nimellä {title}.',
     },
     resizeMap: 'Muuta kartan korkeutta',
     overlay: {
@@ -334,6 +341,8 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       scanWarnings: 'Varningar',
       openTreeNode: 'Öppna STAC-nod',
       openJson: 'Öppna JSON',
+    openMirroredJson: 'Öppna lokal JSON',
+    openMirroredJsonTitle: 'Öppna kopian av dokumentet som den här webbplatsen tillhandahåller och som webbläsaren läser i stället för den publicerade adressen',
       properties: 'Properties',
       recursiveResults: 'Rekursiva träffar',
       recursiveSearch: 'Rekursiv',
@@ -354,15 +363,15 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
     },
     registry: {
       heading: 'Registrera STAC-kataloger',
-      intro: 'Lägg till en STAC-katalog eller ett STAC-API med adressen till dess rotdokument, eller välj en inbyggd katalog. Registreringarna sparas i sidans adress, så en delad länk delar dem.',
+      intro: 'Lägg till en STAC-katalog eller ett STAC-API med adressen till dess rotdokument, eller välj en exempelkatalog. Registreringarna sparas i sidans adress, så en delad länk delar dem.',
       url: 'Adress till katalog eller STAC-API',
       add: 'Registrera',
-      builtin: 'Inbyggda kataloger',
+      builtin: 'Exempelkataloger',
       registered: 'Registrerad',
       remove: 'Ta bort {title}',
       none: 'Inga kataloger har registrerats ännu.',
       invalidUrl: 'Ange en fullständig http(s)-adress till en STAC-katalog eller ett STAC-API.',
-      added: 'Redan registrerad som {key}.',
+      added: 'Redan registrerad som {title}.',
     },
     resizeMap: 'Ändra kartans höjd',
     overlay: {

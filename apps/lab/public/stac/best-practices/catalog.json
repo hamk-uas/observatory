@@ -1,0 +1,32 @@
+{
+  "type": "Catalog",
+  "stac_version": "1.1.0",
+  "id": "best-practices",
+  "title": "Observatory best-practices",
+  "description": "Static STAC documents that describe public datasets the way the [Observatory STAC conventions](https://github.com/hamk-uas/observatory/blob/main/docs/stac-conventions.md) recommend. Every link is absolute, so the catalog can be opened from any STAC browser by the URL of this document. Each Collection also records what its data store itself lacks.",
+  "links": [
+    {
+      "rel": "self",
+      "href": "https://hamk-uas.github.io/observatory/stac/best-practices/catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "root",
+      "href": "https://hamk-uas.github.io/observatory/stac/best-practices/catalog.json",
+      "type": "application/json",
+      "title": "Observatory best-practices"
+    },
+    {
+      "rel": "describedby",
+      "href": "https://github.com/hamk-uas/observatory/blob/main/docs/stac-conventions.md",
+      "type": "text/html",
+      "title": "STAC conventions for Observatory STAC providers and dashboards"
+    },
+    {
+      "rel": "child",
+      "href": "https://hamk-uas.github.io/observatory/stac/best-practices/arctic-tropomi-ch4-l3/collection.json",
+      "type": "application/json",
+      "title": "Arctic TROPOMI CH4 Level 3"
+    }
+  ]
+}
