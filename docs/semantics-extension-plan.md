@@ -424,6 +424,134 @@ identifier in `stac_extensions` when the field is used, and walks assets, `item_
 `cube:dimensions` and `table:columns` in Items and Collections. Uniqueness of `uri` + `role` pairs is checked in tests
 and linters, because JSON Schema `uniqueItems` compares whole objects.
 
+## For discussion: search and filtering in STAC APIs
+
+Status: analysis, 2026-10-15; nothing here is decided. Released v0.1.0 is not affected. The Observatory reads static
+catalogs and does not need API search, but the extension should work with STAC APIs if it is to be generally useful.
+
+### How STAC APIs filter
+
+- **Item Search** filters by `collections`, `ids`, `bbox`, `intersects` and `datetime` only.
+- The [Filter extension](https://github.com/stac-api-extensions/filter) adds [CQL2](https://docs.ogc.org/is/21-065r2/21-065r2.html)
+  expressions over **queryables**, which a server advertises as a JSON Schema at `/queryables`. Queryables are Item
+  properties, named without the `properties.` prefix (`eo:cloud_cover`). A server may also define "synthesized"
+  queryables computed from other parts of an Item; the extension's own example is an array of all band common names
+  across assets, and it notes "TBD if this will actually work".
+- CQL2 compares scalars. Its **Array Functions** conformance class (`A_EQUALS`, `A_CONTAINS`, `A_CONTAINED_BY`,
+  `A_OVERLAPS`) compares arrays of values, for example `A_CONTAINS(keywords, ('a', 'b'))`. CQL2 has no way to say "an
+  element of this array of objects has `uri` X and `role` Y". Array Functions is optional; pgstac has implemented it
+  since v0.6.6.
+- **[Collection Search](https://github.com/stac-api-extensions/collection-search)** applies the same Filter mechanism to
+  Collection fields (with its own queryables endpoint) and adds a free-text `q` over titles, descriptions and keywords.
+  Which Collection fields are queryable, and whether `summaries` are, is up to the server.
+
+### Findings
+
+1. **v0.1.0 annotations cannot be filtered in standard STAC APIs.** `sem:concepts` is never in Item properties (D3), only
+   inside assets, bands, `cube:variables` and `table:columns`. No standard queryable reaches it. Filtering there would
+   need synthesized queryables, implemented separately in each server.
+2. **Even in Item properties, an array of objects would not be filterable** with CQL2, for the reason above.
+3. **Collections have the same gap.** `summaries` of an array of objects are awkward ([open question 3](#open-questions)),
+   and `item_assets` are not queryable.
+4. **The Themes extension has the same problem**, and it is unresolved:
+   [stac-extensions/themes#5](https://github.com/stac-extensions/themes/issues/5) (open since 2025-05) asks how to
+   advertise queryables for `themes`, an array of objects. The maintainer suggested defining a server-specific queryable
+   as an array of strings. The follow-up, that the extension should recommend queryable **names** so that catalogs from
+   different organisations offer the same search interface, got no answer. OGC API Records exposes concepts as
+   strings for the same reason.
+
+### What a solution should meet
+
+- R1: a client can find Items and Collections whose variables have concept X, with standard CQL2 and no custom server
+  code.
+- R2: the queryable has the same name and meaning on every server that supports it, and is self-explanatory in a
+  `/queryables` listing (the issue raised in themes#5).
+- R3: no second, independent statement of meaning. D3 rejected dataset-level concepts because two ways to say the same
+  thing would split clients.
+- R4: v0.1.0 documents stay valid; a change is additive (v0.2.0).
+
+### Alternatives
+
+| | Alternative | R1 | R2 | R3 | Notes |
+| --- | --- | --- | --- | --- | --- |
+| A | Do nothing: filter by collection, area and time on the server, then by concept in the client | no | - | yes | Enough for static catalogs and the Observatory. |
+| B | Recommend a synthesized queryable (name and schema) in the README; servers extract the IRIs themselves | partly | yes | yes | Each server needs custom code, which few will write. |
+| C | Add a derived **array of IRI strings** to Item properties, and to Collections (see below) | yes | yes | yes, if derived | Producers write it; every server that indexes Item properties can filter it. |
+| D | Allow `sem:concepts` objects in Item properties | no | no | no | Arrays of objects are not filterable (finding 2). |
+| E | Put concept IRIs in `keywords` | partly | no | no | Free text, no roles, mixes vocabularies with tags. |
+
+B and C combine: C defines the field, and B's recommendation becomes "advertise the field under its own name".
+
+### Alternative C in detail
+
+Working name `sem:concept_uris` (an array of unique strings). The name says what the strings are, which `uri` alone
+would not in a `/queryables` listing (R2). Alternatives: `sem:uris`, `sem:index`. For the CH4 Item of
+[example 1](#1-a-zarr-data-variable-cubevariables-the-arctic-tropomi-ch4-store), with variant C2 below:
+
+```json
+"properties": {
+  "datetime": null,
+  "sem:concept_uris": [
+    "http://vocab.nerc.ac.uk/standard_name/dry_atmosphere_mole_fraction_of_methane/",
+    "http://qudt.org/vocab/quantitykind/MoleFraction",
+    "http://purl.obolibrary.org/obo/CHEBI_16183",
+    "http://qudt.org/vocab/unit/PPB"
+  ]
+}
+```
+
+A filter in CQL2 text, `A_CONTAINS(sem:concept_uris, ('http://purl.obolibrary.org/obo/CHEBI_16183'))`, and in CQL2 JSON:
+
+```json
+{ "op": "a_contains", "args": [{ "property": "sem:concept_uris" }, ["http://purl.obolibrary.org/obo/CHEBI_16183"]] }
+```
+
+Rules that would keep it derived (R3):
+
+- It lists the `uri`s of the selected Concept References (see the variants below) found anywhere in the Item: assets,
+  bands, `cube:variables`, `cube:dimensions` and `table:columns`, in Item properties and in assets. Each IRI appears
+  once; the order has no meaning.
+- It makes no statement of its own: an IRI must not appear in it unless it appears in `sem:concepts` in the same
+  document. A linter can check equality; the JSON Schema cannot.
+- Clients use it to narrow a search and then read `sem:concepts` for roles and match strength.
+
+Which Concept References to include is the main question:
+
+| Variant | Contents | Recall | Precision | Example effect |
+| --- | --- | --- | --- | --- |
+| C1 | all, any role and match | highest | lowest | A search for "air" finds XCH4 (air as a `broad` matrix) and air temperature (air as object of interest). |
+| C2 | `exact` only, any role | high | medium | XCH4 is found by methane and mole fraction, not by air. |
+| C3 | `exact` with role `variable` only | lowest | highest | Only whole-variable concepts (CF names, I-ADOPT variables) are searchable; components are not. |
+| C4 | two fields: C3 for matching plus C1 for discovery | high | high | Two queryables; more to explain and to keep consistent. |
+
+Search usually favours recall, with the client refining by role and match after reading the Items, which suggests C1
+or C2. Actions on meaning (D6, D12) need C3-level precision, but they run in the client on full documents anyway.
+
+At Collection level, two placements are possible:
+
+- `summaries` with the same name, listing the union over Items. A list of strings is the natural form of a summary,
+  and it answers open question 3. Whether Collection Search can filter `summaries` depends on the server.
+- A top-level Collection field with the same name, also counting `item_assets` and Collection assets. More likely to be
+  queryable in Collection Search, but it is a Collection-level field, which D3 excludes for `sem:concepts`. As a
+  derived index it would not conflict with D3's reason.
+
+### Costs and risks of C
+
+- Redundancy: producers must regenerate the list when concepts change. Tools that write STAC (such as the
+  `cards-zarr-optim` scripts) would compute it; the Observatory lint would check it.
+- Size: a large table or data cube can have many concepts. C3 keeps the list short; C1 can be several times longer.
+- Exact string matching keeps the limits of D4 (no equivalence between vocabularies, `http` versus `https`). A search
+  for one CF name does not find data annotated only with an equivalent concept from another vocabulary.
+- The Array Functions conformance class is optional, so some servers cannot run the filter even when the field exists.
+
+### Questions to settle
+
+1. Is API search in scope for v0.2.0, or should it wait for feedback from Phase 1? Raising it in themes#5 and in the
+   STAC community would show whether Themes plans a similar field, which both extensions could align with.
+2. A, B or C (or B + C)?
+3. If C: which variant (C1-C4), which name, and which Collection placement?
+4. Should the README recommend queryable names and a `$ref` to the schema definition, as asked in themes#5?
+
 ## Work plan
 
 ### Phase 0: agree on this plan
@@ -481,7 +609,8 @@ and linters, because JSON Schema `uniqueItems` compares whole objects.
 1. Prefix and field name ([D2](#d2-name-and-prefix)).
 2. Whether to support I-ADOPT systems (numerator/denominator, source/target) in v0.1 or later.
 3. Whether Collection `summaries` of `sem:concepts` are useful for search (`summaries` of an array of objects is
-   awkward; STAC API queryables may be the better route).
+   awkward; STAC API queryables may be the better route). See
+   [search and filtering in STAC APIs](#for-discussion-search-and-filtering-in-stac-apis).
 4. Whether a JSON-LD context should be published so documents can be read as RDF.
 5. Whether `match` also needs to express a concept that is a *component* of a larger annotated system, or whether
    roles cover it.
