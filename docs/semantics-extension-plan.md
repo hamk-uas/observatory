@@ -1,7 +1,8 @@
 # Plan: a STAC extension for variable concepts
 
 Status: draft plan, 2026-10-15. Owner: HAMK (Observatory). Nothing here is released yet; field and prefix names are
-proposals to be confirmed in [Phase 1](#phase-1-community-check).
+proposals to be confirmed in [Phase 1](#phase-1-community-check). [Phase 2](#phase-2-extension-repository-v010-maturity-proposal)
+is in progress in [hamk-uas/stac-semantics](https://github.com/hamk-uas/stac-semantics) (unreleased).
 
 ## Goal
 
@@ -60,8 +61,8 @@ Concepts describe the kind of quantity, never a particular place, object, time o
 STAC and CF fields (see [scope](#scope-what-a-concept-can-and-cannot-say) and [D11](#d11-concepts-are-types-never-particular-things)).
 
 Working names: extension **Semantics**, prefix **`sem`**, field **`sem:concepts`**, identifier
-`https://stac-extensions.github.io/semantics/v0.1.0/schema.json` (or a `hamk-uas.github.io` URL until the repository
-is transferred). See [D2](#d2-name-and-prefix) for alternatives.
+`https://hamk-uas.github.io/stac-semantics/v0.1.0/schema.json` until the repository is transferred (then
+`https://stac-extensions.github.io/semantics/v0.1.0/schema.json`). See [D2](#d2-name-and-prefix) for alternatives.
 
 ## Examples
 
@@ -445,10 +446,14 @@ and linters, because JSON Schema `uniqueItems` compares whole objects.
 - Create the repository from the template (in `hamk-uas` first, or in `stac-extensions` on request).
 - README: fields, placement, roles, match semantics, CF and unit rules, the examples above, and what the schema does
   not check.
-- `json-schema/schema.json`, and `examples/item.json` (Zarr `cube:variables` and `bands`) and `examples/collection.json`
-  (`table:columns` and `item_assets`).
+- `json-schema/schema.json`, and `examples/item.json` (Zarr `cube:variables` and `cube:dimensions`),
+  `examples/item-bands.json` (`bands` sharing asset-level concepts, a single-band asset, a `visual` asset without
+  concepts) and `examples/collection.json` (`table:columns` in `item_assets`).
 - Tests from the template (`npm test`: Markdown lint and example validation), plus negative fixtures for each rule in
-  [D10](#d10-validation-scope).
+  [D10](#d10-validation-scope) (`tests/schema.test.mjs`) and the `uri` + `role` uniqueness check
+  (`tests/duplicates.mjs`, reusable by linters).
+- Done (unreleased): all of the above. Remaining: enable GitHub Pages on the `gh-pages` branch and publish a v0.1.0
+  release, which deploys the schema to its identifier URL.
 - Release v0.1.0 and publish the schema at its identifier URL.
 - Deliverable: validating schema and examples at a stable URL.
 
