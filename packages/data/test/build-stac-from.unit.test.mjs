@@ -1049,6 +1049,44 @@ test('undefined fields name the vendored extensions that define them', async () 
   assert.ok(findExtensionsDefiningField('published').some(candidate => candidate.title === 'Timestamps Extension v1.1.0'));
 });
 
+test('lint follows the STAC Zarr best practices and keeps display configuration out of STAC', async () => {
+  const { lintSTACDocument } = await import('../dist/metadata.js');
+  const store = 'https://example.org/data.zarr';
+  const variables = { xch4: { type: 'data', dimensions: ['time'], unit: 'ppbv', 'viewer:color-range': [1500, 2100] } };
+  const item = validFeature({
+    stac_extensions: ['https://stac-extensions.github.io/zarr/v1.1.0/schema.json'],
+    properties: { datetime: '2020-05-01T00:00:00Z', 'viewer:color-scale': 'sequential' },
+    assets: {
+      data: { href: store, type: 'application/vnd+zarr; profile=multiscales', 'zarr:zarr_format': 2, roles: ['data'], 'cube:variables': variables, bands: [{ name: 'b', 'viewer:color-scale': 'sequential' }] },
+      bare: { href: `${store}/group`, type: 'application/vnd.zarr', roles: ['data'] },
+      array: { href: `${store}/xch4`, type: 'application/vnd.zarr; version=3', 'zarr:node_type': 'array', roles: ['data'] },
+    },
+  });
+  const findings = lintSTACDocument(item);
+  const tested = code => code === 'display-config-in-stac' || code === 'media-type-nonstandard' || code.startsWith('zarr-');
+  const at = path => findings.filter(finding => finding.path === path && tested(finding.code)).map(finding => finding.code);
+  assert.deepEqual(at('/assets/data/type'), ['media-type-nonstandard']);
+  // The version comes from zarr:zarr_format, and other parameters are kept.
+  assert.ok(findings.find(finding => finding.path === '/assets/data/type').recommendation.startsWith('Use `application/vnd.zarr; version=2; profile=multiscales`.'));
+  assert.deepEqual(at('/assets/bare/type'), ['zarr-media-type']);
+  assert.ok(findings.find(finding => finding.path === '/assets/bare/type').recommendation.includes('version=2'));
+  assert.deepEqual(at('/assets/array/type'), []);
+  assert.deepEqual(at('/assets/array/zarr:node_type'), ['zarr-asset-array']);
+  assert.ok(at('/links').includes('zarr-store-link'));
+  for (const path of ['/properties/viewer:color-scale', '/assets/data/cube:variables/xch4/viewer:color-range', '/assets/data/bands/0/viewer:color-scale']) {
+    assert.deepEqual(at(path), ['display-config-in-stac'], path);
+  }
+  assert.ok(findings.filter(finding => finding.code === 'display-config-in-stac' || finding.code.startsWith('zarr-')).every(finding => finding.links?.length));
+
+  const clean = validFeature({
+    assets: { data: { href: store, type: 'application/vnd.zarr; version=3; profile=multiscales', roles: ['data'], 'zarr:node_type': 'group', 'cube:variables': { xch4: { type: 'data', dimensions: ['time'] } } } },
+    links: [{ rel: 'store', href: store, type: 'application/vnd.zarr; version=3' }],
+  });
+  assert.deepEqual(lintSTACDocument(clean).filter(finding => finding.code === 'display-config-in-stac' || finding.code.startsWith('zarr-') || finding.code === 'media-type-nonstandard'), []);
+  // A Collection whose Items hold the stores needs no store link of its own.
+  assert.ok(!lintSTACDocument(validCollection()).some(finding => finding.code === 'zarr-store-link'));
+});
+
 test('lint recommends standard counterparts for orphan fields and hints at better alternatives', async () => {
   const { lintSTACDocument, STAC_LINT_RULES } = await import('../dist/metadata.js');
   const doc = {
@@ -1089,7 +1127,7 @@ test('lint recommends standard counterparts for orphan fields and hints at bette
   assert.deepEqual(codes('/stac_version'), ['stac-version-outdated']);
   assert.ok(findings.every(finding => STAC_LINT_RULES[finding.code].severity === finding.severity));
   const allRules = [...findings, ...lintSTACDocument({ ...doc, links: [] })];
-  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).filter(code => !code.startsWith('variable-metadata') && code !== 'sampling-metadata').sort());
+  assert.deepEqual([...new Set(allRules.map(finding => finding.code))].sort(), Object.keys(STAC_LINT_RULES).filter(code => !code.startsWith('variable-metadata') && !code.startsWith('zarr-') && code !== 'sampling-metadata' && code !== 'display-config-in-stac').sort());
   assert.ok(allRules.every(finding => finding.links?.length));
   assert.ok(byPath['/stac_extensions/0 extension-uri-invalid'].recommendation.includes('/schema.json'));
 

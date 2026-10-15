@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { configureExplorer } from '@observatory/explorer/config';
 import { registerBuiltinGeometries } from '@observatory/explorer/finland/geometries';
+import { registerVariableDisplayPresets } from '@observatory/explorer/presets/display-presets';
 import { registerUnitConversionPresets } from '@observatory/explorer/presets/unit-conversions';
 import '@observatory/explorer/style.css';
 
@@ -14,6 +15,7 @@ import { router } from './router';
 configureExplorer({ registration: true, schemaHosts: 'any', viewer: { maxZoom: 22 } });
 registerBuiltinGeometries();
 registerUnitConversionPresets();
+registerVariableDisplayPresets();
 registerLabCatalogs();
 
 // A tab opened before a deployment may request hashed chunks that no longer exist.

@@ -47,6 +47,7 @@ export const STAC_LINT_RULES = {
     'asset-href-scheme': { severity: 'hint', title: 'Asset href is not an http(s) URL' },
     'asset-type-missing': { severity: 'hint', title: 'Asset without media type' },
     'datacube-variables-array': { severity: 'hint', title: 'cube:variables encoded as an array' },
+    'display-config-in-stac': { severity: 'warning', title: 'Display configuration in STAC' },
     'extension-newer-release': { severity: 'hint', title: 'Newer extension release available' },
     'extension-uri-invalid': { severity: 'hint', title: 'Declared extension is not a schema URL' },
     'file-checksum-not-multihash': { severity: 'hint', title: 'file:checksum is not a multihash' },
@@ -67,6 +68,9 @@ export const STAC_LINT_RULES = {
     'undeclared-extension': { severity: 'warning', title: 'Extension field without declaration' },
     'variable-metadata': { severity: 'hint', title: 'Reviewed variable metadata' },
     'variable-metadata-invalid': { severity: 'warning', title: 'Ambiguous variable metadata' },
+    'zarr-asset-array': { severity: 'hint', title: 'Zarr asset references an array' },
+    'zarr-media-type': { severity: 'hint', title: 'Zarr media type without version' },
+    'zarr-store-link': { severity: 'hint', title: 'Zarr assets without a store link' },
 } as const satisfies Record<string, { severity: STACLintSeverity; title: string }>;
 
 export type STACLintRuleCode = keyof typeof STAC_LINT_RULES;
@@ -123,10 +127,15 @@ const IANA_RELATIONS_LINK: STACLintLink = { title: 'IANA link relations: about, 
 const MULTIHASH_LINK: STACLintLink = { title: 'Multihash: algorithm, digest length and encoding', href: 'https://github.com/multiformats/multihash#format' };
 const DATACUBE_VARIABLES_LINK: STACLintLink = { title: 'Datacube: variables, dimensions and units', href: 'https://github.com/stac-extensions/datacube/blob/v2.3.0/README.md#variable-object' };
 const CF_LINK: STACLintLink = { title: 'CF: standard names for measured quantities', href: 'https://github.com/stac-extensions/cf/blob/v1.0.0/README.md#cfstandard_name' };
+const ZARR_BEST_PRACTICES = 'https://github.com/radiantearth/stac-best-practices/blob/main/best-practices-zarr.md';
+const ZARR_ASSETS_LINK: STACLintLink = { title: 'STAC Zarr best practices: asset organization', href: `${ZARR_BEST_PRACTICES}#asset-organization` };
+const ZARR_MEDIA_TYPE_LINK: STACLintLink = { title: 'STAC Zarr best practices: media type', href: `${ZARR_BEST_PRACTICES}#media-type` };
+const ZARR_STORE_LINK: STACLintLink = { title: 'STAC Zarr best practices: store link relationship', href: `${ZARR_BEST_PRACTICES}#store-link-relationship` };
 
 const RULE_LINKS: Partial<Record<STACLintRuleCode, readonly STACLintLink[]>> = {
     'api-link-relation': [LINK_RELATIONS_LINK, { title: 'STAC API: endpoints and link relations', href: 'https://github.com/radiantearth/stac-api-spec/blob/v1.0.0/overview.md' }],
     'asset-type-missing': [ASSETS_LINK, MEDIA_TYPES_LINK],
+    'display-config-in-stac': [{ title: 'Map viewer: variable display presets', href: 'https://github.com/hamk-uas/observatory/blob/main/packages/map-viewer/README.md#variable-display-presets' }],
     'extension-uri-invalid': [EXTENSIONS_GUIDE_LINK],
     'file-checksum-not-multihash': [MULTIHASH_LINK],
     'license-deprecated': [LICENSE_LINK, SPDX_LINK],
@@ -142,6 +151,9 @@ const RULE_LINKS: Partial<Record<STACLintRuleCode, readonly STACLintLink[]>> = {
     'text-encoding': [{ title: 'JSON text encoding: UTF-8', href: 'https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1' }],
     'timestamp-without-offset': [RFC3339_LINK, DATETIME_LINK],
     'undeclared-extension': [EXTENSIONS_GUIDE_LINK],
+    'zarr-asset-array': [ZARR_ASSETS_LINK],
+    'zarr-media-type': [ZARR_MEDIA_TYPE_LINK],
+    'zarr-store-link': [ZARR_STORE_LINK],
 };
 
 interface FieldRecommendation {
@@ -389,7 +401,6 @@ const MEDIA_TYPE_FIXES: Readonly<Record<string, string>> = {
     'application/html': 'text/html',
     'application/netcdf4': 'application/netcdf',
     'application/x-netcdf': 'application/netcdf',
-    'application/zarr': 'application/vnd+zarr',
     'image/geotiff': 'image/tiff; application=geotiff',
     'image/tif': 'image/tiff',
     'text/json': 'application/json',
@@ -490,6 +501,7 @@ function declaresUnloadedExtension(stacExtensions: unknown, name: string): boole
 function checkField(findings: Findings, context: STACSchemaContext, scope: STACFieldScope, key: string, path: string, value: unknown): void {
     const info = getSTACDocumentFieldSchemaInfo(context, scope, key);
     if (info.defined) return;
+    if (checkDisplayField(findings, key, path)) return;
 
     const curated: FieldRecommendation | undefined = key === 'access_restriction' && value === 'Authentication required via Fairdata services'
         ? {
@@ -530,6 +542,31 @@ function checkField(findings: Findings, context: STACSchemaContext, scope: STACF
     findings.add('non-standard-field', path, `\`${key}\` is an unprefixed custom field not recognised here. Additional properties are permitted, but namespacing avoids collisions.`,
         'Use a standard field if one exists; otherwise prefix the field (`<prefix>:name`) and publish a schema for the prefix. The ESA EOPF STAC is a good reference for standard field choices.',
         [COMMON_METADATA_LINK, EXTENSIONS_GUIDE_LINK, EOPF_EXAMPLE_LINK]);
+}
+
+/** Reports a `viewer:*` display field (colour scale or range); returns whether the key is one. */
+function checkDisplayField(findings: Findings, key: string, path: string): boolean {
+    if (!key.startsWith('viewer:')) return false;
+    findings.add('display-config-in-stac', path, `\`${key}\` is viewer display configuration, which no STAC extension defines.`,
+        'Remove it from the published STAC. Colour scales and display ranges belong to each observatory\'s configuration, with shared defaults for quantities STAC identifies unambiguously (for example `cf:standard_name` with `unit`) and per-view changes saved in the view.');
+    return true;
+}
+
+/** Display fields inside objects that field-level checks do not visit: `cube:variables`, `cube:dimensions` and `bands` entries. */
+function checkNestedDisplayFields(findings: Findings, container: Record<string, unknown>, basePath: string): void {
+    for (const field of ['cube:variables', 'cube:dimensions'] as const) {
+        const entries = container[field];
+        if (!isRecord(entries)) continue;
+        for (const [name, entry] of Object.entries(entries)) {
+            if (!isRecord(entry)) continue;
+            for (const key of Object.keys(entry)) checkDisplayField(findings, key, `${basePath}/${field}/${escapePointerSegment(name)}/${escapePointerSegment(key)}`);
+        }
+    }
+    if (Array.isArray(container.bands)) {
+        container.bands.forEach((band, index) => {
+            if (isRecord(band)) for (const key of Object.keys(band)) checkDisplayField(findings, key, `${basePath}/bands/${index}/${escapePointerSegment(key)}`);
+        });
+    }
 }
 
 function checkText(findings: Findings, value: unknown, path: string): void {
@@ -575,6 +612,7 @@ function isMultihash(value: string): boolean {
 
 function checkAsset(findings: Findings, context: STACSchemaContext, asset: Record<string, unknown>, path: string, sourceHref: string | undefined): void {
     if (context.type === 'Feature' || context.type === 'Collection') checkDatacube(findings, asset, path, context.stacExtensions);
+    checkNestedDisplayFields(findings, asset, path);
     for (const key of Object.keys(asset)) {
         checkField(findings, context, 'asset', key, `${path}/${escapePointerSegment(key)}`, asset[key]);
     }
@@ -589,9 +627,13 @@ function checkAsset(findings: Findings, context: STACSchemaContext, asset: Recor
         }
     }
     if (asset.type === undefined) {
-        findings.add('asset-type-missing', path, 'The asset has no media type.', 'Add `type` so clients can choose a reader without probing the file, e.g. `application/netcdf`, `image/tiff; application=geotiff`, `text/csv`, `application/vnd+zarr`.');
+        findings.add('asset-type-missing', path, 'The asset has no media type.', 'Add `type` so clients can choose a reader without probing the file, e.g. `application/netcdf`, `image/tiff; application=geotiff`, `text/csv`, `application/vnd.zarr; version=3`.');
     } else if (typeof asset.type === 'string') {
-        checkMediaType(findings, asset.type, `${path}/type`);
+        checkMediaType(findings, asset.type, `${path}/type`, asset['zarr:zarr_format']);
+    }
+    if (asset['zarr:node_type'] === 'array') {
+        findings.add('zarr-asset-array', `${path}/zarr:node_type`, 'The Zarr asset references an array; the STAC Zarr best practices have an asset reference a group.',
+            'Point the asset at the group holding the array (equivalent to an xarray Dataset or DataTree) and describe its variables with Datacube `cube:variables`, or with `bands` for multi-channel data, rather than one asset per array.');
     }
     if (typeof asset['file:checksum'] === 'string' && !isMultihash(asset['file:checksum'])) {
         findings.add('file-checksum-not-multihash', `${path}/file:checksum`, '`file:checksum` must be a hex-encoded multihash; an algorithm prefix such as `md5:` is not multihash.',
@@ -601,11 +643,43 @@ function checkAsset(findings: Findings, context: STACSchemaContext, asset: Recor
     checkTimestamp(findings, asset.end_datetime, `${path}/end_datetime`);
 }
 
-function checkMediaType(findings: Findings, type: string, path: string): void {
+const ZARR_MEDIA_TYPE = /^application\/(zarr|x-zarr|vnd\+zarr|vnd\.zarr)\s*(;.*)?$/i;
+
+/** True for an asset that is a Zarr store or group: a Zarr media type or Zarr extension fields. */
+function isZarrAsset(asset: Record<string, unknown>): boolean {
+    return (typeof asset.type === 'string' && ZARR_MEDIA_TYPE.test(asset.type.trim())) || asset['zarr:node_type'] !== undefined || asset['zarr:zarr_format'] !== undefined;
+}
+
+function checkMediaType(findings: Findings, type: string, path: string, zarrFormat?: unknown): void {
+    const zarr = ZARR_MEDIA_TYPE.exec(type.trim());
+    if (zarr) {
+        const parameters = (zarr[2] ?? '').split(';').map(parameter => parameter.trim()).filter(Boolean);
+        const versioned = parameters.some(parameter => /^version\s*=\s*[23]$/i.test(parameter));
+        const standard = zarr[1]!.toLowerCase() === 'vnd.zarr';
+        if (standard && versioned) return;
+        const version = zarrFormat === 2 || zarrFormat === 3 ? `version=${zarrFormat}` : 'version=3';
+        const suggestion = ['application/vnd.zarr', ...(versioned ? [] : [version]), ...parameters].join('; ');
+        const versionNote = versioned || zarrFormat === 2 || zarrFormat === 3 ? '' : ' Use `version=2` for a Zarr v2 store.';
+        findings.add(standard ? 'zarr-media-type' : 'media-type-nonstandard', path, standard
+            ? `\`${type}\` does not state the Zarr format version.`
+            : `\`${type}\` is not the Zarr media type of the STAC Zarr best practices.`,
+            `Use \`${suggestion}\`.${versionNote} A multiscales group can add \`; profile=multiscales\`.`, [ZARR_MEDIA_TYPE_LINK]);
+        return;
+    }
     const fix = MEDIA_TYPE_FIXES[type.trim().toLowerCase()];
     if (fix && fix !== type) {
         findings.add('media-type-nonstandard', path, `\`${type}\` has a more interoperable media-type spelling.`, `Use \`${fix}\`.`);
     }
+}
+
+/** Items and Collections with Zarr assets should link the store root with `rel: "store"`. */
+function checkZarrStoreLink(findings: Findings, doc: Record<string, unknown>): void {
+    const assets = isRecord(doc.assets) ? Object.values(doc.assets).filter(isRecord) : [];
+    if (!assets.some(isZarrAsset)) return;
+    const links = Array.isArray(doc.links) ? doc.links : [];
+    if (links.some(link => isRecord(link) && link.rel === 'store')) return;
+    findings.add('zarr-store-link', '/links', 'The document has Zarr assets but no `store` link to the root of their Zarr store.',
+        'Add `{"rel": "store", "href": "<store root>", "type": "application/vnd.zarr; version=3"}` so clients can find the root of the Zarr hierarchy; for a virtual store, link its entry point (reference file or Icechunk store).');
 }
 
 function checkLinks(findings: Findings, doc: Record<string, unknown>, context: STACLintContext): void {
@@ -744,7 +818,7 @@ export function lintSTACDocument(doc: Record<string, unknown>, context: STACLint
     }
     checkText(findings, doc.title, '/title');
     checkText(findings, doc.description, '/description');
-    if (type === 'Collection') checkDatacube(findings, doc, '', doc.stac_extensions);
+    if (type === 'Collection') { checkDatacube(findings, doc, '', doc.stac_extensions); checkNestedDisplayFields(findings, doc, ''); }
     checkProviders(findings, doc.providers, '/providers');
     if (typeof doc.license === 'string' && ['proprietary', 'various'].includes(doc.license)) {
         findings.add('license-deprecated', '/license', `\`"${doc.license}"\` is a deprecated license value.`, 'Use an SPDX identifier or expression, or `"other"` together with a `license` link to the terms.', [COMMON_METADATA_LINK]);
@@ -758,7 +832,7 @@ export function lintSTACDocument(doc: Record<string, unknown>, context: STACLint
         }
         checkText(findings, properties.title, '/properties/title');
         checkText(findings, properties.description, '/properties/description');
-        if (type === 'Feature') checkDatacube(findings, properties, '/properties', doc.stac_extensions);
+        if (type === 'Feature') { checkDatacube(findings, properties, '/properties', doc.stac_extensions); checkNestedDisplayFields(findings, properties, '/properties'); }
         checkProviders(findings, properties.providers, '/properties/providers');
         checkItemTemporal(findings, properties, isRecord(doc.assets) ? doc.assets : undefined);
     }
@@ -773,6 +847,7 @@ export function lintSTACDocument(doc: Record<string, unknown>, context: STACLint
     }
 
     checkLinks(findings, doc, context);
+    checkZarrStoreLink(findings, doc);
     checkExtensions(findings, doc, prefixedKeys, plainKeys);
     findings.list.push(...lintObservatoryMetadata(doc));
     findings.list.sort((left, right) => left.path.localeCompare(right.path, 'en', { numeric: true }));

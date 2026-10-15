@@ -43,8 +43,8 @@ function fixture({ acknowledgement = 'NASA images by Reto Stöckli', license = '
     assets: {
       thumbnail: { href: '../thumb.png', type: 'image/png', roles: ['thumbnail'] },
       // Relative href and a band order that differs from the array's band_names.
-      zarr: { href: `../../${store.split('/').pop()}`, type: 'application/vnd+zarr; version=3', roles: ['data', 'visual'],
-        bands: [{ name: 'b', 'eo:common_name': 'blue' }, { name: 'g', 'eo:common_name': 'green' }, { name: 'r', 'eo:common_name': 'red' }] },
+      zarr: { href: `../../${store.split('/').pop()}`, type: 'application/vnd.zarr; version=3; profile=multiscales', roles: ['data', 'visual'],
+        bands: [{ name: 'rgb[band=1]', 'eo:common_name': 'blue' }, { name: 'rgb[band=2]', 'eo:common_name': 'green' }, { name: 'rgb[band=3]', 'eo:common_name': 'red' }] },
     },
   });
   const root = (code: string, origin: [number, number], unit: number) => {

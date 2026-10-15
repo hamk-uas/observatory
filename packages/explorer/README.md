@@ -7,7 +7,7 @@ STAC Browser and Data viewer pages for Observatory web apps, such as the Observa
 - **Tab pairing**: opened from each other, the two pages are browser tabs of one data workspace (`viewer/data-workspace.ts`, `workspace-tabs.ts`, `workspace-channel.ts`). The browser adds selections to the paired viewer over a `BroadcastChannel`, and catalog links in the viewer switch to the paired catalog tab.
 - **Browser internals**: `catalog/useCatalogTree.ts` (lazy tree, search, navigation), `useCatalogScan.ts` (the debug scan) and `useResizableTree.ts` (the tree/details splitter); the page's styles are in `views/CatalogBrowserView.css`.
 - **Header actions** (`components/ViewerHeaderActions.vue`): the slot for the viewer's edit toggle and a Share panel, also used on the catalog page to share its registered catalogs.
-- **Optional data**: Finland 2025 administrative boundaries as builtin geometries (`finland/geometries.ts`, `builtin(finland_administrative)`, `builtin(finland_regions,<code>)`, `builtin(finland_mainland)`), bundled as assets, and a CO₂ mol/year → Mt/year unit preset (`presets/unit-conversions.ts`).
+- **Optional data**: Finland 2025 administrative boundaries as builtin geometries (`finland/geometries.ts`, `builtin(finland_administrative)`, `builtin(finland_regions,<code>)`, `builtin(finland_mainland)`), bundled as assets, a CO₂ mol/year → Mt/year unit preset (`presets/unit-conversions.ts`), and default colour scales of quantities identified by CF standard name and unit (`presets/display-presets.ts`, `registerVariableDisplayPresets()`).
 - **Site helpers**: `site.ts` locales (`en`, `fi`, `sv`) and base-path-aware route helpers for static multilingual sites; `tooling/vite.mjs` static per-route pages and workspace source aliases.
 
 ## Use

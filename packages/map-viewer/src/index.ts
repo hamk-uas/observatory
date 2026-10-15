@@ -8,6 +8,7 @@ export * from './viewer/feature-source';
 export * from './viewer/useFeatureViewer';
 export * from './viewer/layers';
 export * from './viewer/unit-conversion';
+export * from './viewer/display-presets';
 export * from './viewer/geometry';
 export * from './viewer/useLayerViewer';
 export * from './viewer/source-adapters';
