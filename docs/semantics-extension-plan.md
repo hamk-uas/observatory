@@ -1,8 +1,8 @@
 # Plan: a STAC extension for variable concepts
 
-Status: draft plan, 2026-10-15. Owner: HAMK (Observatory). Nothing here is released yet; field and prefix names are
+Status: draft plan, 2026-10-15. Owner: HAMK (Observatory). Field and prefix names are
 proposals to be confirmed in [Phase 1](#phase-1-community-check). [Phase 2](#phase-2-extension-repository-v010-maturity-proposal)
-is in progress in [hamk-uas/stac-semantics](https://github.com/hamk-uas/stac-semantics) (unreleased).
+is done: v0.1.0 of [hamk-uas/stac-semantics](https://github.com/hamk-uas/stac-semantics) was released on 2026-10-15.
 
 ## Goal
 
@@ -452,8 +452,8 @@ and linters, because JSON Schema `uniqueItems` compares whole objects.
 - Tests from the template (`npm test`: Markdown lint and example validation), plus negative fixtures for each rule in
   [D10](#d10-validation-scope) (`tests/schema.test.mjs`) and the `uri` + `role` uniqueness check
   (`tests/duplicates.mjs`, reusable by linters).
-- Done (unreleased): all of the above. Remaining: enable GitHub Pages on the `gh-pages` branch and publish a v0.1.0
-  release, which deploys the schema to its identifier URL.
+- Done: all of the above; v0.1.0 released 2026-10-15 and its schema published at
+  `https://hamk-uas.github.io/stac-semantics/v0.1.0/schema.json`.
 - Release v0.1.0 and publish the schema at its identifier URL.
 - Deliverable: validating schema and examples at a stable URL.
 
