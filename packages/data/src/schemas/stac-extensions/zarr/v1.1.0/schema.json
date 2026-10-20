@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/zarr/v1.1.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/zarr/v1.1.0/schema.json",
   "title": "Zarr Extension",
   "description": "STAC Zarr Extension for STAC Assets.",
   "oneOf": [
@@ -88,22 +88,58 @@
     },
     "require_any_field": {
       "anyOf": [
-        {"required": ["zarr:consolidated"]},
-        {"required": ["zarr:node_type"]},
-        {"required": ["zarr:zarr_format"]}
+        {
+          "required": [
+            "zarr:consolidated"
+          ]
+        },
+        {
+          "required": [
+            "zarr:node_type"
+          ]
+        },
+        {
+          "required": [
+            "zarr:zarr_format"
+          ]
+        }
       ]
     },
     "fields": {
       "type": "object",
       "properties": {
         "zarr:consolidated": {
-          "type": "boolean"
+          "type": "boolean",
+          "title": "Consolidated Metadata",
+          "description": "Whether the Zarr store includes consolidated metadata."
         },
         "zarr:node_type": {
-          "enum": ["array", "group"]
+          "oneOf": [
+            {
+              "const": "array",
+              "title": "Array"
+            },
+            {
+              "const": "group",
+              "title": "Group"
+            }
+          ],
+          "title": "Node Type",
+          "description": "Type of Zarr hierarchy node element. Must be `group` or `array`."
         },
         "zarr:zarr_format": {
-          "enum": [2, 3]
+          "oneOf": [
+            {
+              "const": 2,
+              "title": "2"
+            },
+            {
+              "const": 3,
+              "title": "3"
+            }
+          ],
+          "title": "Zarr Version",
+          "description": "Zarr format of the store (currently 2 or 3)."
         }
       },
       "patternProperties": {

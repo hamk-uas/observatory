@@ -117,17 +117,32 @@
       "type": "object",
       "properties": {
         "sat:platform_international_designator": {
-          "type": "string"
+          "type": "string",
+          "title": "Int. Designator",
+          "description": "The International Designator, also known as COSPAR ID, and NSSDCA ID."
         },
         "sat:orbit_state": {
           "title": "Orbit State",
           "type": "string",
-          "enum": [
-            "ascending",
-            "descending",
-            "geostationary",
-            "crossing"
-          ]
+          "oneOf": [
+            {
+              "const": "ascending",
+              "title": "Ascending"
+            },
+            {
+              "const": "descending",
+              "title": "Descending"
+            },
+            {
+              "const": "geostationary",
+              "title": "Geostationary"
+            },
+            {
+              "const": "crossing",
+              "title": "Crossing"
+            }
+          ],
+          "description": "The state of the orbit. Either `ascending` or `descending` for polar orbiting satellites, `geostationary` for geosynchronous satellites, or `crossing` when the acquisition spans a polar crossing."
         },
         "sat:absolute_orbit": {
           "title": "Absolute Orbit",
@@ -143,11 +158,15 @@
         },
         "sat:anx_datetime": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "title": "ANX Time",
+          "description": "The Ascending Node Crossing (ANX) time, in UTC. It is formatted according to RFC 3339, section 5.6."
         },
         "sat:orbit_cycle": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "title": "Orbit Cycle",
+          "description": "The number of repeat cycle done by the satellite at the time of the acquisition. Repeat cycle is the time between two successive identical orbits."
         },
         "sat:orbit_state_vectors": {
           "type": "object",
@@ -162,10 +181,14 @@
               "maxItems": 9
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "title": "Orbit State Vectors",
+          "description": "The state vectors of the satellite at the time of acquisition."
         },
         "sat:acquisition_station": {
-          "type": "string"
+          "type": "string",
+          "title": "Acquisition Station",
+          "description": "The acquisition station (ground station) where the satellite data was downlinked. Equivalent to `eop:acquisition_station` in OGC 10-157r4 and OGC 17-003r2."
         }
       },
       "patternProperties": {

@@ -24,12 +24,15 @@
           "title": "STAC version",
           "type": "string",
           "const": "1.0.0",
+          "description": "The STAC version the Catalog implements.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-versio"
+              "title": "STAC-versio",
+              "description": "STAC-versio, jota katalogi toteuttaa."
             },
             "sv": {
-              "title": "STAC-version"
+              "title": "STAC-version",
+              "description": "Den STAC-version som katalogen implementerar."
             }
           }
         },
@@ -50,12 +53,15 @@
               }
             }
           },
+          "description": "A list of extension identifiers the Catalog implements.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-laajennukset"
+              "title": "STAC-laajennukset",
+              "description": "Luettelo laajennusten tunnisteista, joita katalogi toteuttaa."
             },
             "sv": {
-              "title": "STAC-tillägg"
+              "title": "STAC-tillägg",
+              "description": "En lista över identifierare för de tillägg som katalogen implementerar."
             }
           }
         },
@@ -75,24 +81,30 @@
           "title": "Identifier",
           "type": "string",
           "minLength": 1,
+          "description": "Identifier for the Catalog.",
           "x-i18n": {
             "fi": {
-              "title": "Tunniste"
+              "title": "Tunniste",
+              "description": "Katalogin tunniste."
             },
             "sv": {
-              "title": "Identifierare"
+              "title": "Identifierare",
+              "description": "Katalogens identifierare."
             }
           }
         },
         "title": {
           "title": "Title",
           "type": "string",
+          "description": "A short descriptive one-line title for the Catalog.",
           "x-i18n": {
             "fi": {
-              "title": "Otsikko"
+              "title": "Otsikko",
+              "description": "Lyhyt kuvaava yksirivinen otsikko katalogille."
             },
             "sv": {
-              "title": "Titel"
+              "title": "Titel",
+              "description": "En kort beskrivande titel på en rad för katalogen."
             }
           }
         },
@@ -100,12 +112,15 @@
           "title": "Description",
           "type": "string",
           "minLength": 1,
+          "description": "Detailed multi-line description to fully explain the Catalog. CommonMark 0.29 syntax MAY be used for rich text representation.",
           "x-i18n": {
             "fi": {
-              "title": "Kuvaus"
+              "title": "Kuvaus",
+              "description": "Yksityiskohtainen monirivinen kuvaus, joka selittää katalogin kokonaisuudessaan. Muotoiluun VOI käyttää CommonMark 0.29 -syntaksia."
             },
             "sv": {
-              "title": "Beskrivning"
+              "title": "Beskrivning",
+              "description": "Detaljerad flerradig beskrivning som fullständigt förklarar katalogen. CommonMark 0.29-syntax FÅR användas för formaterad text."
             }
           }
         },
@@ -115,12 +130,15 @@
           "items": {
             "$ref": "#/definitions/link"
           },
+          "description": "A list of references to other documents.",
           "x-i18n": {
             "fi": {
-              "title": "Linkit"
+              "title": "Linkit",
+              "description": "Luettelo viittauksista muihin dokumentteihin."
             },
             "sv": {
-              "title": "Länkar"
+              "title": "Länkar",
+              "description": "En lista över referenser till andra dokument."
             }
           }
         }
@@ -146,12 +164,15 @@
           "type": "string",
           "format": "iri-reference",
           "minLength": 1,
+          "description": "The actual link in the format of an URL. Relative and absolute links are both allowed.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin viite"
+              "title": "Linkin viite",
+              "description": "Varsinainen linkki URL-osoitteena. Sekä suhteelliset että absoluuttiset linkit ovat sallittuja."
             },
             "sv": {
-              "title": "Länkreferens"
+              "title": "Länkreferens",
+              "description": "Själva länken i form av en URL. Både relativa och absoluta länkar är tillåtna."
             }
           }
         },
@@ -159,36 +180,45 @@
           "title": "Link relation type",
           "type": "string",
           "minLength": 1,
+          "description": "Relationship between the current document and the linked document.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin suhdetyyppi"
+              "title": "Linkin suhdetyyppi",
+              "description": "Nykyisen dokumentin ja linkitetyn dokumentin välinen suhde."
             },
             "sv": {
-              "title": "Länkrelationstyp"
+              "title": "Länkrelationstyp",
+              "description": "Relationen mellan det aktuella dokumentet och det länkade dokumentet."
             }
           }
         },
         "type": {
           "title": "Link type",
           "type": "string",
+          "description": "Media type of the referenced entity.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin tyyppi"
+              "title": "Linkin tyyppi",
+              "description": "Viitatun entiteetin mediatyyppi."
             },
             "sv": {
-              "title": "Länktyp"
+              "title": "Länktyp",
+              "description": "Den refererade entitetens medietyp."
             }
           }
         },
         "title": {
           "title": "Link title",
           "type": "string",
+          "description": "A human readable title to be used in rendered displays of the link.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin otsikko"
+              "title": "Linkin otsikko",
+              "description": "Ihmisluettava otsikko, jota käytetään linkkiä näytettäessä."
             },
             "sv": {
-              "title": "Länktitel"
+              "title": "Länktitel",
+              "description": "En läsbar titel som används när länken visas."
             }
           }
         }

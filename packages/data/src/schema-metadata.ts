@@ -238,12 +238,38 @@ export function findExtensionsDefiningField(fieldKey: string): readonly STACExte
     return candidates;
 }
 
+// The definition a pure reference (`{"$ref": …}` or a single-`allOf` reference) points to, so that field help placed on
+// a shared definition is found. References to whole documents are not followed: they are not one field's definition.
+function referenceTarget(node: JSONSchema, baseUri: string): PropertyEntry | undefined {
+    const keys = Object.keys(node).filter((key) => key !== 'title' && key !== 'description' && key !== '$comment' && key !== 'x-i18n');
+    let ref: string | undefined;
+    if (keys.length === 1 && typeof node.$ref === 'string') ref = node.$ref;
+    else if (keys.length === 1 && node.allOf?.length === 1 && isSchemaObject(node.allOf[0])
+        && Object.keys(node.allOf[0]).length === 1 && typeof node.allOf[0].$ref === 'string') {
+        ref = node.allOf[0].$ref;
+    }
+    if (!ref) return undefined;
+    const uri = new URL(ref, baseUri).toString();
+    if (!uri.includes('#') || uri.endsWith('#')) return undefined;
+    const target = resolveNode(uri);
+    return target ? { node: target, baseUri: documentBase(uri) } : undefined;
+}
+
 // Single extraction point for displayable schema text; selects a locale from the vendored `x-i18n`
-// annotation and falls back to the canonical English `title`/`description`.
-function readSchemaInfo(node: JSONSchema, locale?: string): STACSchemaInfo | undefined {
-    const localized = locale ? node['x-i18n']?.[locale] : undefined;
-    const title = localized?.title ?? node.title;
-    const description = localized?.description ?? node.description;
+// annotation and falls back to the canonical English `title`/`description`. The nearest title and description along
+// the field's reference chain win.
+function readSchemaInfo(node: JSONSchema, locale?: string, baseUri?: string): STACSchemaInfo | undefined {
+    const chain = [node];
+    for (let base = baseUri; base && chain.length < 8;) {
+        const target = referenceTarget(chain[chain.length - 1], base);
+        if (!target) break;
+        chain.push(target.node);
+        base = target.baseUri;
+    }
+    const titled = chain.find((link) => link.title);
+    const described = chain.find((link) => link.description);
+    const title = titled && ((locale ? titled['x-i18n']?.[locale]?.title : undefined) ?? titled.title);
+    const description = described && ((locale ? described['x-i18n']?.[locale]?.description : undefined) ?? described.description);
 
     return title || description ? { description, title } : undefined;
 }
@@ -260,14 +286,14 @@ export function getSTACComponentFieldSchemaInfo(
     locale?: string,
 ): STACSchemaInfo | undefined {
     const entry = getComponentFields(type, stacVersion).get(fieldKey);
-    const info = entry ? readSchemaInfo(entry.node, locale) : undefined;
+    const info = entry ? readSchemaInfo(entry.node, locale, entry.baseUri) : undefined;
 
     return info ?? getSTACFieldSchemaInfo(stacVersion, fieldKey, locale);
 }
 
 export function getSTACFieldSchemaInfo(stacVersion: string, fieldKey: string, locale?: string): STACSchemaInfo | undefined {
     const entry = getVersionFields(stacVersion).get(fieldKey);
-    return entry ? readSchemaInfo(entry.node, locale) : undefined;
+    return entry ? readSchemaInfo(entry.node, locale, entry.baseUri) : undefined;
 }
 
 /**
@@ -289,13 +315,13 @@ export function getSTACDocumentFieldSchemaInfo(
             ? getAssetFields(context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
             : getVersionFields(context.stacVersion).get(fieldKey);
     if (core) {
-        return { defined: true, ...readSchemaInfo(core.node, locale) };
+        return { defined: true, ...readSchemaInfo(core.node, locale, core.baseUri) };
     }
 
     for (const uri of getDeclaredExtensionUris(context.stacExtensions)) {
         const entry = getExtensionFields(uri).get(fieldKey);
         if (entry) {
-            return { defined: true, ...readSchemaInfo(entry.node, locale) };
+            return { defined: true, ...readSchemaInfo(entry.node, locale, entry.baseUri) };
         }
     }
 

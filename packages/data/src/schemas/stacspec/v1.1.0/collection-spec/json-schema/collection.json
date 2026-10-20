@@ -31,12 +31,15 @@
           "title": "STAC version",
           "type": "string",
           "const": "1.1.0",
+          "description": "The STAC version the Collection implements.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-versio"
+              "title": "STAC-versio",
+              "description": "STAC-versio, jota kokoelma toteuttaa."
             },
             "sv": {
-              "title": "STAC-version"
+              "title": "STAC-version",
+              "description": "Den STAC-version som samlingen implementerar."
             }
           }
         },
@@ -57,12 +60,15 @@
               }
             }
           },
+          "description": "A list of extension identifiers the Collection implements.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-laajennukset"
+              "title": "STAC-laajennukset",
+              "description": "Luettelo laajennusten tunnisteista, joita kokoelma toteuttaa."
             },
             "sv": {
-              "title": "STAC-tillägg"
+              "title": "STAC-tillägg",
+              "description": "En lista över identifierare för de tillägg som samlingen implementerar."
             }
           }
         },
@@ -82,12 +88,15 @@
           "title": "Identifier",
           "type": "string",
           "minLength": 1,
+          "description": "Identifier for the Collection that is unique across all collections in the root catalog.",
           "x-i18n": {
             "fi": {
-              "title": "Tunniste"
+              "title": "Tunniste",
+              "description": "Kokoelman tunniste, joka on yksilöllinen kaikkien juurikatalogin kokoelmien joukossa."
             },
             "sv": {
-              "title": "Identifierare"
+              "title": "Identifierare",
+              "description": "Samlingens identifierare, unik bland alla samlingar i rotkatalogen."
             }
           }
         },
@@ -143,22 +152,28 @@
                       }
                     }
                   },
+                  "description": "Potential spatial extents covered by the Collection.",
                   "x-i18n": {
                     "fi": {
-                      "title": "Alueelliset ulottuvuudet"
+                      "title": "Alueelliset ulottuvuudet",
+                      "description": "Kokoelman mahdolliset alueelliset ulottuvuudet."
                     },
                     "sv": {
-                      "title": "Spatiala utsträckningar"
+                      "title": "Spatiala utsträckningar",
+                      "description": "Samlingens möjliga spatiala utsträckningar."
                     }
                   }
                 }
               },
+              "description": "Potential spatial extents covered by the Collection.",
               "x-i18n": {
                 "fi": {
-                  "title": "Alueellisen ulottuvuuden objekti"
+                  "title": "Alueellisen ulottuvuuden objekti",
+                  "description": "Kokoelman mahdolliset alueelliset ulottuvuudet."
                 },
                 "sv": {
-                  "title": "Spatialt utsträckningsobjekt"
+                  "title": "Spatialt utsträckningsobjekt",
+                  "description": "Samlingens möjliga spatiala utsträckningar."
                 }
               }
             },
@@ -195,32 +210,41 @@
                       }
                     }
                   },
+                  "description": "Potential temporal extents covered by the Collection.",
                   "x-i18n": {
                     "fi": {
-                      "title": "Ajalliset ulottuvuudet"
+                      "title": "Ajalliset ulottuvuudet",
+                      "description": "Kokoelman mahdolliset ajalliset ulottuvuudet."
                     },
                     "sv": {
-                      "title": "Temporala utsträckningar"
+                      "title": "Temporala utsträckningar",
+                      "description": "Samlingens möjliga temporala utsträckningar."
                     }
                   }
                 }
               },
+              "description": "Potential temporal extents covered by the Collection.",
               "x-i18n": {
                 "fi": {
-                  "title": "Ajallisen ulottuvuuden objekti"
+                  "title": "Ajallisen ulottuvuuden objekti",
+                  "description": "Kokoelman mahdolliset ajalliset ulottuvuudet."
                 },
                 "sv": {
-                  "title": "Temporalt utsträckningsobjekt"
+                  "title": "Temporalt utsträckningsobjekt",
+                  "description": "Samlingens möjliga temporala utsträckningar."
                 }
               }
             }
           },
+          "description": "Spatial and temporal extents.",
           "x-i18n": {
             "fi": {
-              "title": "Ulottuvuudet"
+              "title": "Ulottuvuudet",
+              "description": "Alueelliset ja ajalliset ulottuvuudet."
             },
             "sv": {
-              "title": "Utsträckningar"
+              "title": "Utsträckningar",
+              "description": "Spatiala och temporala utsträckningar."
             }
           }
         },
@@ -236,25 +260,77 @@
                 "properties": {
                   "href": {
                     "title": "Disallow href",
-                    "not": {}
+                    "not": {},
+                    "x-i18n": {
+                      "fi": {
+                        "title": "href ei sallittu"
+                      },
+                      "sv": {
+                        "title": "href ej tillåtet"
+                      }
+                    }
                   },
                   "title": {
                     "title": "Asset title",
-                    "type": "string"
+                    "type": "string",
+                    "description": "The displayed title for clients and users.",
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Resurssin otsikko",
+                        "description": "Asiakasohjelmille ja käyttäjille näytettävä otsikko."
+                      },
+                      "sv": {
+                        "title": "Resurstitel",
+                        "description": "Titeln som visas för klienter och användare."
+                      }
+                    }
                   },
                   "description": {
                     "title": "Asset description",
-                    "type": "string"
+                    "type": "string",
+                    "description": "A description of the Asset providing additional details, such as how it was processed or created. CommonMark 0.29 syntax MAY be used for rich text representation.",
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Resurssin kuvaus",
+                        "description": "Resurssin kuvaus, joka antaa lisätietoja esimerkiksi siitä, miten se on käsitelty tai luotu. Muotoiluun VOI käyttää CommonMark 0.29 -syntaksia."
+                      },
+                      "sv": {
+                        "title": "Resursbeskrivning",
+                        "description": "En beskrivning av resursen med ytterligare detaljer, till exempel hur den har bearbetats eller skapats. CommonMark 0.29-syntax FÅR användas för formaterad text."
+                      }
+                    }
                   },
                   "type": {
                     "title": "Asset type",
-                    "type": "string"
+                    "type": "string",
+                    "description": "Media type of the asset.",
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Resurssin tyyppi",
+                        "description": "Resurssin mediatyyppi."
+                      },
+                      "sv": {
+                        "title": "Resurstyp",
+                        "description": "Resursens medietyp."
+                      }
+                    }
                   },
                   "roles": {
                     "title": "Asset roles",
                     "type": "array",
                     "items": {
                       "type": "string"
+                    },
+                    "description": "The semantic roles of the asset, similar to the use of `rel` in links.",
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Resurssin roolit",
+                        "description": "Resurssin semanttiset roolit, vastaavasti kuin `rel` linkeissä."
+                      },
+                      "sv": {
+                        "title": "Resursroller",
+                        "description": "Resursens semantiska roller, på samma sätt som `rel` i länkar."
+                      }
                     }
                   }
                 }
@@ -263,6 +339,18 @@
                 "$ref": "../../item-spec/json-schema/common.json"
               }
             ]
+          },
+          "title": "Item Assets",
+          "description": "A dictionary of assets that can be found in member Items.",
+          "x-i18n": {
+            "fi": {
+              "title": "Kohteiden resurssit",
+              "description": "Kokoelman kohteista löytyvät resurssit nimettyinä."
+            },
+            "sv": {
+              "title": "Objektens resurser",
+              "description": "En ordlista med resurser som finns i samlingens objekt."
+            }
           }
         },
         "links": {
@@ -274,10 +362,12 @@
       },
       "x-i18n": {
         "fi": {
-          "title": "STAC-kokoelma"
+          "title": "STAC-kokoelma",
+          "description": "Nämä ovat STAC-kokoelmalle ominaiset kentät."
         },
         "sv": {
-          "title": "STAC-samling"
+          "title": "STAC-samling",
+          "description": "Detta är fälten som är specifika för en STAC-samling."
         }
       }
     },
@@ -293,7 +383,15 @@
               {
                 "$ref": "http://json-schema.org/draft-07/schema"
               }
-            ]
+            ],
+            "x-i18n": {
+              "fi": {
+                "title": "JSON-skeema"
+              },
+              "sv": {
+                "title": "JSON-schema"
+              }
+            }
           },
           {
             "title": "Range",
@@ -308,14 +406,44 @@
                 "type": [
                   "number",
                   "string"
-                ]
+                ],
+                "description": "Minimum value.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Vähimmäisarvo",
+                    "description": "Vähimmäisarvo."
+                  },
+                  "sv": {
+                    "title": "Minimivärde",
+                    "description": "Minimivärde."
+                  }
+                }
               },
               "maximum": {
                 "title": "Maximum value",
                 "type": [
                   "number",
                   "string"
-                ]
+                ],
+                "description": "Maximum value.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Enimmäisarvo",
+                    "description": "Enimmäisarvo."
+                  },
+                  "sv": {
+                    "title": "Maximivärde",
+                    "description": "Maximivärde."
+                  }
+                }
+              }
+            },
+            "x-i18n": {
+              "fi": {
+                "title": "Vaihteluväli"
+              },
+              "sv": {
+                "title": "Intervall"
               }
             }
           },
@@ -324,10 +452,38 @@
             "type": "array",
             "minItems": 1,
             "items": {
-              "description": "For each field only the original data type of the property can occur (except for arrays), but we can't validate that in JSON Schema yet. See the sumamry description in the STAC specification for details."
+              "description": "For each field only the original data type of the property can occur (except for arrays), but we can't validate that in JSON Schema yet. See the sumamry description in the STAC specification for details.",
+              "x-i18n": {
+                "fi": {
+                  "description": "Kullekin kentälle voi esiintyä vain ominaisuuden alkuperäinen tietotyyppi (taulukoita lukuun ottamatta), mutta tätä ei vielä voi tarkistaa JSON-skeemalla. Katso yksityiskohdat STAC-määrittelyn yhteenvetojen kuvauksesta."
+                },
+                "sv": {
+                  "description": "För varje fält kan endast egenskapens ursprungliga datatyp förekomma (utom för listor), men det kan ännu inte valideras med JSON Schema. Se beskrivningen av sammanfattningar i STAC-specifikationen för detaljer."
+                }
+              }
+            },
+            "x-i18n": {
+              "fi": {
+                "title": "Arvojoukko"
+              },
+              "sv": {
+                "title": "Värdemängd"
+              }
             }
           }
         ]
+      },
+      "title": "Summaries",
+      "description": "A map of property summaries, either a set of values, a range of values or a JSON Schema.",
+      "x-i18n": {
+        "fi": {
+          "title": "Yhteenvedot",
+          "description": "Ominaisuuksien yhteenvedot: arvojoukko, vaihteluväli tai JSON-skeema."
+        },
+        "sv": {
+          "title": "Sammanfattningar",
+          "description": "Sammanfattningar av egenskaper: en värdemängd, ett värdeintervall eller ett JSON-schema."
+        }
       }
     }
   },

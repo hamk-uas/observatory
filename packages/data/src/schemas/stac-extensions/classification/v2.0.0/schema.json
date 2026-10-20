@@ -1,10 +1,12 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/classification/v2.0.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/classification/v2.0.0/schema.json",
   "title": "Classification Extension",
   "description": "STAC Classification Extension for STAC Items and STAC Collections.",
   "type": "object",
-  "required": ["stac_extensions"],
+  "required": [
+    "stac_extensions"
+  ],
   "properties": {
     "stac_extensions": {
       "type": "array",
@@ -17,7 +19,11 @@
     {
       "$comment": "This is the schema for STAC Items.",
       "type": "object",
-      "required": ["type", "properties", "assets"],
+      "required": [
+        "type",
+        "properties",
+        "assets"
+      ],
       "properties": {
         "type": {
           "const": "Feature"
@@ -55,7 +61,9 @@
     {
       "$comment": "This is the schema for STAC Collections.",
       "type": "object",
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
         "type": {
           "const": "Collection"
@@ -106,10 +114,14 @@
       "$comment": "Please list all fields here so that we can force the existance of one of them in other parts of the schemas.",
       "anyOf": [
         {
-          "required": ["classification:bitfields"]
+          "required": [
+            "classification:bitfields"
+          ]
         },
         {
-          "required": ["classification:classes"]
+          "required": [
+            "classification:classes"
+          ]
         }
       ]
     },
@@ -123,7 +135,9 @@
           "minItems": 1,
           "items": {
             "$ref": "#/definitions/bit_field_object"
-          }
+          },
+          "title": "Bit Mask",
+          "description": "Classes stored in bit fields in the raster."
         },
         "classification:classes": {
           "type": "array",
@@ -131,7 +145,9 @@
           "minItems": 1,
           "items": {
             "$ref": "#/definitions/class_object"
-          }
+          },
+          "title": "Classes",
+          "description": "Classes stored in raster or bands."
         }
       },
       "patternProperties": {
@@ -142,51 +158,78 @@
     "class_object": {
       "$comment": "Object for storing classes",
       "type": "object",
-      "required": ["value", "name"],
+      "required": [
+        "value",
+        "name"
+      ],
       "properties": {
         "value": {
-          "type": "integer"
+          "type": "integer",
+          "title": "Value",
+          "description": "Value of the class."
         },
         "description": {
-          "type": "string"
+          "type": "string",
+          "title": "Description",
+          "description": "Description of the class. CommonMark 0.29 syntax MAY be used for rich text representation."
         },
         "name": {
           "type": "string",
-          "pattern": "^[0-9A-Za-z-_]+$"
+          "pattern": "^[0-9A-Za-z-_]+$",
+          "title": "Name",
+          "description": "Short name of the class for machine readability. Must consist only of letters, numbers, `-`, and `_` characters."
         },
         "title": {
-          "type": "string"
+          "type": "string",
+          "title": "Title",
+          "description": "Human-readable name for use in, e.g., a map legend."
         },
         "color_hint": {
           "type": "string",
-          "pattern": "^([0-9A-Fa-f]{6})$"
+          "pattern": "^([0-9A-Fa-f]{6})$",
+          "title": "Color Hint",
+          "description": "Suggested color for rendering (Hex RGB code in upper-case without leading #)."
         },
         "nodata": {
-          "type": "boolean"
+          "type": "boolean",
+          "title": "No-Data Values",
+          "description": "If set to `true` classifies a value as a no-data value, defaults to `false`."
         },
         "percentage": {
           "type": "number",
           "minimum": 0,
-          "maximum": 100
+          "maximum": 100,
+          "title": "Percentage",
+          "description": "The percentage of data values that belong to this class in comparison to all data values, in percent (0-100)."
         },
         "count": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "title": "Count",
+          "description": "The number of data values that belong to this class."
         }
       }
     },
     "bit_field_object": {
       "$comment": "Object for storing bit fields",
       "type": "object",
-      "required": ["offset", "length", "classes"],
+      "required": [
+        "offset",
+        "length",
+        "classes"
+      ],
       "properties": {
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "title": "Offset",
+          "description": "Offset to first bit in the field."
         },
         "length": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "title": "Length",
+          "description": "Number of bits in the field."
         },
         "classes": {
           "type": "array",
@@ -194,7 +237,9 @@
           "minItems": 1,
           "items": {
             "$ref": "#/definitions/class_object"
-          }
+          },
+          "title": "Classes",
+          "description": "Classes represented by the field values."
         },
         "roles": {
           "type": "array",
@@ -202,14 +247,20 @@
           "minItems": 1,
           "items": {
             "type": "string"
-          }
+          },
+          "title": "Purpose",
+          "description": "Purpose of the bit field, expressed with roles like those of assets (for example `cloud` or `data-mask`)."
         },
         "description": {
-          "type": "string"
+          "type": "string",
+          "title": "Description",
+          "description": "A short description of the classification. CommonMark 0.29 syntax MAY be used for rich text representation."
         },
         "name": {
           "type": "string",
-          "pattern": "^[0-9A-Za-z-_]+$"
+          "pattern": "^[0-9A-Za-z-_]+$",
+          "title": "Name",
+          "description": "Short name of the class for machine readability. Must consist only of letters, numbers, `-`, and `_` characters."
         }
       }
     },

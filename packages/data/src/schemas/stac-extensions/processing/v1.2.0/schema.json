@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/processing/v1.2.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/processing/v1.2.0/schema.json",
   "title": "Processing Extension",
   "description": "STAC Processing Extension for STAC Items and STAC Collections.",
   "type": "object",
@@ -171,8 +171,7 @@
     }
   ],
   "definitions": {
-    "stac_extensions": {
-    },
+    "stac_extensions": {},
     "require_provider_role": {
       "type": "object",
       "required": [
@@ -186,19 +185,56 @@
               "producer",
               "processor"
             ]
-          }
+          },
+          "title": "Provider Roles",
+          "description": "Roles of the provider. In Collections, the processing fields are placed in the Provider Objects of providers with the role `producer` or `processor`."
         }
       }
     },
     "require_any_field": {
       "anyOf": [
-        {"type": "object", "required": ["processing:expression"]},
-        {"type": "object", "required": ["processing:lineage"]},
-        {"type": "object", "required": ["processing:level"]},
-        {"type": "object", "required": ["processing:facility"]},
-        {"type": "object", "required": ["processing:software"]},
-        {"type": "object", "required": ["processing:version"]},
-        {"type": "object", "required": ["processing:datetime"]}
+        {
+          "type": "object",
+          "required": [
+            "processing:expression"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "processing:lineage"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "processing:level"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "processing:facility"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "processing:software"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "processing:version"
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "processing:datetime"
+          ]
+        }
       ]
     },
     "fields": {
@@ -213,19 +249,23 @@
           ],
           "properties": {
             "format": {
-              "type": "string"
+              "type": "string",
+              "title": "Format",
+              "description": "The type of the expression that is specified in the `expression` property."
             },
             "expression": {
               "description": "Any data type, depending on the format chosen."
             }
-          }
+          },
+          "description": "An expression or processing chain that describes how the data has been processed. Alternatively, you can also link to a processing chain with the relation type `processing-expression`."
         },
         "processing:lineage": {
           "title": "Processing Lineage Information",
           "type": "string",
           "examples": [
             "Post Processing GRD"
-          ]
+          ],
+          "description": "Lineage Information provided as free text information about the how observations were processed or models that were used to create the resource being described NASA ISO. For example, `GRD Post Processing` for \"GRD\" product of Sentinel-1 satellites. CommonMark 0.29 syntax MAY be used for rich text representation."
         },
         "processing:level": {
           "title": "Processing Level",
@@ -240,21 +280,24 @@
             "L2A",
             "L3",
             "L4"
-          ]
+          ],
+          "description": "The name commonly used to refer to the processing level to make it easier to search for product level across collections or items. The short name must be used (only `L`, not `Level`)."
         },
         "processing:facility": {
           "title": "Processing Facility",
           "type": "string",
           "examples": [
             "Copernicus S1 Core Ground Segment - DPA"
-          ]
+          ],
+          "description": "The name of the facility that produced the data. For example, `Copernicus S1 Core Ground Segment - DPA` for product of Sentinel-1 satellites."
         },
         "processing:version": {
           "title": "Processing Version",
           "type": "string",
           "examples": [
             "0.2.0"
-          ]
+          ],
+          "description": "The version of the primary processing software or processing chain that produced the data. For example, this could be the processing baseline for the Sentinel missions."
         },
         "processing:datetime": {
           "title": "Processing Datetime",
@@ -263,7 +306,8 @@
           "pattern": "(\\+00:00|Z)$",
           "examples": [
             "2020-01-05T12:34:55Z"
-          ]
+          ],
+          "description": "Processing date and time of the corresponding data formatted according to RFC 3339, section 5.6, in UTC."
         },
         "processing:software": {
           "title": "Processing Software Name / version",
@@ -277,7 +321,8 @@
             {
               "Sentinel-1 IPF": "002.71"
             }
-          ]
+          ],
+          "description": "A dictionary with name/version for key/value describing one or more applications or libraries that were involved during the production of the data for provenance purposes."
         }
       },
       "patternProperties": {

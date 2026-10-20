@@ -7,12 +7,15 @@
     "platform": {
       "title": "Platform",
       "type": "string",
+      "description": "Unique name of the specific platform to which the instrument is attached.",
       "x-i18n": {
         "fi": {
-          "title": "Alusta"
+          "title": "Alusta",
+          "description": "Sen alustan yksilöllinen nimi, johon instrumentti on kiinnitetty."
         },
         "sv": {
-          "title": "Plattform"
+          "title": "Plattform",
+          "description": "Unikt namn på den plattform som instrumentet är monterat på."
         }
       }
     },
@@ -22,36 +25,45 @@
       "items": {
         "type": "string"
       },
+      "description": "Name of instrument or sensor used (e.g., MODIS, ASTER, OLI, Canon F-1).",
       "x-i18n": {
         "fi": {
-          "title": "Instrumentit"
+          "title": "Instrumentit",
+          "description": "Käytetyn instrumentin tai sensorin nimi (esim. MODIS, ASTER, OLI, Canon F-1)."
         },
         "sv": {
-          "title": "Instrument"
+          "title": "Instrument",
+          "description": "Namn på använt instrument eller använd sensor (t.ex. MODIS, ASTER, OLI, Canon F-1)."
         }
       }
     },
     "constellation": {
       "title": "Constellation",
       "type": "string",
+      "description": "Name of the constellation to which the platform belongs.",
       "x-i18n": {
         "fi": {
-          "title": "Konstellaatio"
+          "title": "Konstellaatio",
+          "description": "Sen konstellaation nimi, johon alusta kuuluu."
         },
         "sv": {
-          "title": "Konstellation"
+          "title": "Konstellation",
+          "description": "Namnet på den konstellation som plattformen tillhör."
         }
       }
     },
     "mission": {
       "title": "Mission",
       "type": "string",
+      "description": "Name of the mission for which data is collected.",
       "x-i18n": {
         "fi": {
-          "title": "Missio"
+          "title": "Missio",
+          "description": "Sen mission nimi, jota varten data kerätään."
         },
         "sv": {
-          "title": "Uppdrag"
+          "title": "Uppdrag",
+          "description": "Namnet på det uppdrag för vilket data samlas in."
         }
       }
     },
@@ -59,12 +71,15 @@
       "title": "Ground Sample Distance",
       "type": "number",
       "exclusiveMinimum": 0,
+      "description": "Ground Sample Distance at the sensor, in meters (m), must be greater than 0.",
       "x-i18n": {
         "fi": {
-          "title": "Maastonäytteenottoväli"
+          "title": "Maastonäytteenottoväli",
+          "description": "Maastonäytteenottoväli sensorilla metreinä (m); oltava suurempi kuin 0."
         },
         "sv": {
-          "title": "Marksamplingsavstånd"
+          "title": "Marksamplingsavstånd",
+          "description": "Marksamplingsavstånd vid sensorn i meter (m); måste vara större än 0."
         }
       }
     }

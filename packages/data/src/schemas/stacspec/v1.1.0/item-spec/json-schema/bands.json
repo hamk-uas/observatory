@@ -10,7 +10,19 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "title": "Name",
+            "description": "The name of the band (e.g., \"B01\", \"B8\", \"band2\", \"red\"), which should be unique across all bands defined in the list of bands. This is typically the name the data provider uses for the band.",
+            "x-i18n": {
+              "fi": {
+                "title": "Nimi",
+                "description": "Kanavan nimi (esim. \"B01\", \"B8\", \"band2\", \"red\"), jonka tulisi olla yksilöllinen kanavaluettelossa. Yleensä datan tuottajan kanavalle käyttämä nimi."
+              },
+              "sv": {
+                "title": "Namn",
+                "description": "Bandets namn (t.ex. \"B01\", \"B8\", \"band2\", \"red\"), som bör vara unikt i listan över band. Vanligtvis det namn som dataleverantören använder för bandet."
+              }
+            }
           }
         },
         "allOf": [
@@ -18,6 +30,18 @@
             "$ref": "common.json"
           }
         ]
+      },
+      "title": "Bands",
+      "description": "An array of available bands where each object is a Band Object.",
+      "x-i18n": {
+        "fi": {
+          "title": "Kanavat",
+          "description": "Luettelo käytettävissä olevista kanavista; kukin alkio on kanavaobjekti."
+        },
+        "sv": {
+          "title": "Band",
+          "description": "En lista över tillgängliga band där varje element är ett bandobjekt."
+        }
       }
     }
   },

@@ -24,33 +24,85 @@
         "null"
       ],
       "format": "date-time",
-      "pattern": "(\\+00:00|Z)$"
+      "pattern": "(\\+00:00|Z)$",
+      "x-i18n": {
+        "fi": {
+          "title": "Päivämäärä ja aika",
+          "description": "Resurssien haettava päivämäärä ja aika UTC-ajassa (RFC 3339 -muodossa)"
+        },
+        "sv": {
+          "title": "Datum och tid",
+          "description": "Resursernas sökbara datum och tid i UTC (enligt RFC 3339)"
+        }
+      }
     },
     "start_datetime": {
       "title": "Start Date and Time",
       "description": "The searchable start date/time of the assets, in UTC (Formatted in RFC 3339) ",
       "type": "string",
       "format": "date-time",
-      "pattern": "(\\+00:00|Z)$"
+      "pattern": "(\\+00:00|Z)$",
+      "x-i18n": {
+        "fi": {
+          "title": "Alkupäivämäärä ja -aika",
+          "description": "Resurssien haettava alkupäivämäärä ja -aika UTC-ajassa (RFC 3339 -muodossa)"
+        },
+        "sv": {
+          "title": "Startdatum och starttid",
+          "description": "Resursernas sökbara startdatum och starttid i UTC (enligt RFC 3339)"
+        }
+      }
     },
     "end_datetime": {
       "title": "End Date and Time",
       "description": "The searchable end date/time of the assets, in UTC (Formatted in RFC 3339) ",
       "type": "string",
       "format": "date-time",
-      "pattern": "(\\+00:00|Z)$"
+      "pattern": "(\\+00:00|Z)$",
+      "x-i18n": {
+        "fi": {
+          "title": "Loppupäivämäärä ja -aika",
+          "description": "Resurssien haettava loppupäivämäärä ja -aika UTC-ajassa (RFC 3339 -muodossa)"
+        },
+        "sv": {
+          "title": "Slutdatum och sluttid",
+          "description": "Resursernas sökbara slutdatum och sluttid i UTC (enligt RFC 3339)"
+        }
+      }
     },
     "created": {
       "title": "Creation Time",
       "type": "string",
       "format": "date-time",
-      "pattern": "(\\+00:00|Z)$"
+      "pattern": "(\\+00:00|Z)$",
+      "description": "Creation date and time of the corresponding data, in UTC.",
+      "x-i18n": {
+        "fi": {
+          "title": "Luontiaika",
+          "description": "Vastaavan datan luontiaika UTC-ajassa."
+        },
+        "sv": {
+          "title": "Skapandetid",
+          "description": "Tidpunkt då motsvarande data skapades, i UTC."
+        }
+      }
     },
     "updated": {
       "title": "Last Update Time",
       "type": "string",
       "format": "date-time",
-      "pattern": "(\\+00:00|Z)$"
+      "pattern": "(\\+00:00|Z)$",
+      "description": "Date and time the corresponding data was updated last, in UTC.",
+      "x-i18n": {
+        "fi": {
+          "title": "Viimeisin päivitysaika",
+          "description": "Vastaavan datan viimeisin päivitysaika UTC-ajassa."
+        },
+        "sv": {
+          "title": "Senaste uppdateringstid",
+          "description": "Tidpunkt då motsvarande data senast uppdaterades, i UTC."
+        }
+      }
     }
   },
   "x-i18n": {

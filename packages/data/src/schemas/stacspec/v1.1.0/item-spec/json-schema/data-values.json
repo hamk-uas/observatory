@@ -7,30 +7,89 @@
     "data_type": {
       "title": "Data type of the values",
       "type": "string",
-      "enum": [
-        "int8",
-        "int16",
-        "int32",
-        "int64",
-        "uint8",
-        "uint16",
-        "uint32",
-        "uint64",
-        "float16",
-        "float32",
-        "float64",
-        "cint16",
-        "cint32",
-        "cfloat32",
-        "cfloat64",
-        "other"
+      "oneOf": [
+        {
+          "const": "int8",
+          "title": "int8"
+        },
+        {
+          "const": "int16",
+          "title": "int16"
+        },
+        {
+          "const": "int32",
+          "title": "int32"
+        },
+        {
+          "const": "int64",
+          "title": "int64"
+        },
+        {
+          "const": "uint8",
+          "title": "uint8"
+        },
+        {
+          "const": "uint16",
+          "title": "uint16"
+        },
+        {
+          "const": "uint32",
+          "title": "uint32"
+        },
+        {
+          "const": "uint64",
+          "title": "uint64"
+        },
+        {
+          "const": "float16",
+          "title": "float16"
+        },
+        {
+          "const": "float32",
+          "title": "float32"
+        },
+        {
+          "const": "float64",
+          "title": "float64"
+        },
+        {
+          "const": "cint16",
+          "title": "cint16"
+        },
+        {
+          "const": "cint32",
+          "title": "cint32"
+        },
+        {
+          "const": "cfloat32",
+          "title": "cfloat32"
+        },
+        {
+          "const": "cfloat64",
+          "title": "cfloat64"
+        },
+        {
+          "const": "other",
+          "title": "Other",
+          "x-i18n": {
+            "fi": {
+              "title": "Muu"
+            },
+            "sv": {
+              "title": "Annan"
+            }
+          }
+        }
       ],
+      "description": "The data type of the values.",
       "x-i18n": {
         "fi": {
-          "title": "Arvojen tietotyyppi"
+          "title": "Arvojen tietotyyppi",
+          "description": "Arvojen tietotyyppi."
         },
         "sv": {
-          "title": "Värdenas datatyp"
+          "title": "Värdenas datatyp",
+          "description": "Värdenas datatyp."
         }
       }
     },
@@ -42,13 +101,57 @@
         },
         {
           "type": "string",
-          "enum": [
-            "nan",
-            "inf",
-            "-inf"
+          "oneOf": [
+            {
+              "const": "nan",
+              "title": "NaN (not a number)",
+              "x-i18n": {
+                "fi": {
+                  "title": "NaN (ei luku)"
+                },
+                "sv": {
+                  "title": "NaN (inte ett tal)"
+                }
+              }
+            },
+            {
+              "const": "inf",
+              "title": "Positive infinity",
+              "x-i18n": {
+                "fi": {
+                  "title": "Positiivinen ääretön"
+                },
+                "sv": {
+                  "title": "Positiv oändlighet"
+                }
+              }
+            },
+            {
+              "const": "-inf",
+              "title": "Negative infinity",
+              "x-i18n": {
+                "fi": {
+                  "title": "Negatiivinen ääretön"
+                },
+                "sv": {
+                  "title": "Negativ oändlighet"
+                }
+              }
+            }
           ]
         }
-      ]
+      ],
+      "description": "Value used to identify no-data.",
+      "x-i18n": {
+        "fi": {
+          "title": "Puuttuvan datan arvo",
+          "description": "Arvo, jolla merkitään puuttuva data."
+        },
+        "sv": {
+          "title": "Värde för saknade data",
+          "description": "Värde som anger saknade data."
+        }
+      }
     },
     "statistics": {
       "title": "Statistics",
@@ -57,36 +160,124 @@
       "properties": {
         "minimum": {
           "title": "Minimum value of all the data values",
-          "type": "number"
+          "type": "number",
+          "description": "Minimum value of the values in the band. If not present, the minimum value of the given data type or negative infinity can be assumed.",
+          "x-i18n": {
+            "fi": {
+              "title": "Kaikkien data-arvojen vähimmäisarvo",
+              "description": "Kanavan arvojen vähimmäisarvo. Jos sitä ei ole, voidaan olettaa tietotyypin pienin arvo tai negatiivinen ääretön."
+            },
+            "sv": {
+              "title": "Minsta värdet av alla datavärden",
+              "description": "Det minsta värdet i bandet. Om det saknas kan datatypens minsta värde eller negativ oändlighet antas."
+            }
+          }
         },
         "maximum": {
           "title": "Maximum value of all the data values",
-          "type": "number"
+          "type": "number",
+          "description": "Maximum value of the values in the band. If not present, the maximum value of the given data type or positive infinity can be assumed.",
+          "x-i18n": {
+            "fi": {
+              "title": "Kaikkien data-arvojen enimmäisarvo",
+              "description": "Kanavan arvojen enimmäisarvo. Jos sitä ei ole, voidaan olettaa tietotyypin suurin arvo tai positiivinen ääretön."
+            },
+            "sv": {
+              "title": "Största värdet av alla datavärden",
+              "description": "Det största värdet i bandet. Om det saknas kan datatypens största värde eller positiv oändlighet antas."
+            }
+          }
         },
         "mean": {
           "title": "Mean value of all the data values",
-          "type": "number"
+          "type": "number",
+          "description": "Mean value of all the values in the band.",
+          "x-i18n": {
+            "fi": {
+              "title": "Kaikkien data-arvojen keskiarvo",
+              "description": "Kanavan kaikkien arvojen keskiarvo."
+            },
+            "sv": {
+              "title": "Medelvärdet av alla datavärden",
+              "description": "Medelvärdet av alla värden i bandet."
+            }
+          }
         },
         "stddev": {
           "title": "Standard deviation value of all the data values",
-          "type": "number"
+          "type": "number",
+          "description": "Standard deviation value of the values in the band.",
+          "x-i18n": {
+            "fi": {
+              "title": "Kaikkien data-arvojen keskihajonta",
+              "description": "Kanavan arvojen keskihajonta."
+            },
+            "sv": {
+              "title": "Standardavvikelsen för alla datavärden",
+              "description": "Standardavvikelsen för värdena i bandet."
+            }
+          }
         },
         "count": {
           "title": "Total number of all data values",
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Total number of all data values (>= 0).",
+          "x-i18n": {
+            "fi": {
+              "title": "Kaikkien data-arvojen lukumäärä",
+              "description": "Kaikkien data-arvojen kokonaismäärä (>= 0)."
+            },
+            "sv": {
+              "title": "Totalt antal datavärden",
+              "description": "Totalt antal datavärden (>= 0)."
+            }
+          }
         },
         "valid_percent": {
           "title": "Percentage of valid (not nodata) values",
           "type": "number",
           "minimum": 0,
-          "maximum": 100
+          "maximum": 100,
+          "description": "Percentage of valid (not `nodata`) values (0-100).",
+          "x-i18n": {
+            "fi": {
+              "title": "Kelvollisten (ei puuttuvien) arvojen osuus",
+              "description": "Kelvollisten (ei `nodata`) arvojen prosenttiosuus (0–100)."
+            },
+            "sv": {
+              "title": "Andel giltiga (ej saknade) värden",
+              "description": "Andel giltiga (ej `nodata`) värden i procent (0–100)."
+            }
+          }
+        }
+      },
+      "description": "Statistics of all the values.",
+      "x-i18n": {
+        "fi": {
+          "title": "Tilastot",
+          "description": "Kaikkien arvojen tilastot."
+        },
+        "sv": {
+          "title": "Statistik",
+          "description": "Statistik över alla värden."
         }
       }
     },
     "unit": {
       "title": "Unit denomination of the data value",
-      "type": "string"
+      "type": "string",
+      "description": "Unit of measurement of the value.",
+      "x-i18n": {
+        "fi": {
+          "title": "Data-arvon yksikkö",
+          "description": "Arvon mittayksikkö."
+        },
+        "sv": {
+          "title": "Datavärdets enhet",
+          "description": "Värdets måttenhet."
+        }
+      }
     }
   },
   "x-i18n": {

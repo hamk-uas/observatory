@@ -6,7 +6,19 @@
   "properties": {
     "license": {
       "type": "string",
-      "pattern": "^[\\w\\-\\.\\+]+$"
+      "pattern": "^[\\w\\-\\.\\+]+$",
+      "title": "License",
+      "description": "License(s) of the data as SPDX License identifier, SPDX License expression, or `other`.",
+      "x-i18n": {
+        "fi": {
+          "title": "Lisenssi",
+          "description": "Datan lisenssi(t) SPDX-lisenssitunnisteena, SPDX-lisenssilausekkeena tai `other`."
+        },
+        "sv": {
+          "title": "Licens",
+          "description": "Datans licens(er) som SPDX-licensidentifierare, SPDX-licensuttryck eller `other`."
+        }
+      }
     }
   },
   "x-i18n": {

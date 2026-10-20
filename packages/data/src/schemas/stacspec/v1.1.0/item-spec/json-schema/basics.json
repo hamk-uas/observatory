@@ -59,12 +59,15 @@
       "items": {
         "type": "string"
       },
+      "description": "The semantic roles of the entity, e.g. for assets, links, providers, bands, etc.",
       "x-i18n": {
         "fi": {
-          "title": "Roolit"
+          "title": "Roolit",
+          "description": "Entiteetin semanttiset roolit, esim. resursseille, linkeille, tuottajille ja kanaville."
         },
         "sv": {
-          "title": "Roller"
+          "title": "Roller",
+          "description": "Entitetens semantiska roller, t.ex. för resurser, länkar, leverantörer och band."
         }
       }
     }

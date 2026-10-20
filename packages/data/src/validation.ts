@@ -4,6 +4,7 @@ import { getComponentSchemaUri, getRegisteredSchema, isRegisteredSchemaUri, norm
 import { getAjv } from './validator.js';
 import { isRecord, resolveSTACHref } from './document-fields.js';
 import { getDatacubeDiagnostics } from './datacube-diagnostics.js';
+import { collapseValueListErrors } from './value-lists.js';
 import type { STACComponentType } from './types.js';
 
 type STACDocument = Record<string, unknown> & {
@@ -54,9 +55,10 @@ function extensionErrorMessage(error: ErrorObject, schemaUri: string): string {
     return error.message ?? 'is invalid';
 }
 
-function toValidationWarnings(errors: ErrorObject[], data: STACDocument, schemaUri?: string): readonly STACValidationWarning[] {
+function toValidationWarnings(rawErrors: ErrorObject[], data: STACDocument, schemaUri?: string): readonly STACValidationWarning[] {
     const datacubeWarnings = schemaUri ? getDatacubeDiagnostics(data, schemaUri) : undefined;
     if (datacubeWarnings) return datacubeWarnings;
+    const errors = collapseValueListErrors(rawErrors);
     const selfLinkErrors = new Set(errors.filter(error => {
         const match = /^\/links\/(\d+)\/href$/.exec(error.instancePath);
         const link = match && Array.isArray(data.links) ? data.links[Number(match[1])] : undefined;

@@ -2,6 +2,7 @@ import type { ErrorObject } from 'ajv';
 import { isRecord } from './document-fields.js';
 import { getAjv } from './validator.js';
 import type { STACValidationWarning } from './validation.js';
+import { collapseValueListErrors } from './value-lists.js';
 
 function pointer(key: string): string {
     return key.replaceAll('~', '~0').replaceAll('/', '~1');
@@ -13,7 +14,8 @@ function checkDefinition(uri: string, definition: string, value: unknown): Error
     return validator(value) ? [] : [...validator.errors ?? []];
 }
 
-function describeErrors(errors: ErrorObject[], basePath: string): STACValidationWarning[] {
+function describeErrors(rawErrors: ErrorObject[], basePath: string): STACValidationWarning[] {
+    const errors = collapseValueListErrors(rawErrors);
     const alternatives = errors.filter(error => error.keyword === 'anyOf' || error.keyword === 'oneOf');
     const warnings = errors.flatMap((error): STACValidationWarning[] => {
         if (alternatives.some(other => other !== error

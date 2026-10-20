@@ -6,7 +6,19 @@
   "properties": {
     "license": {
       "type": "string",
-      "pattern": "^[\\w\\-\\.\\+]+$"
+      "pattern": "^[\\w\\-\\.\\+]+$",
+      "title": "License",
+      "description": "Item's license(s), either a SPDX License identifier, `various` if multiple licenses apply or `proprietary` for all other cases. Should be defined at the Collection level if possible.",
+      "x-i18n": {
+        "fi": {
+          "title": "Lisenssi",
+          "description": "Kohteen lisenssi(t): SPDX-lisenssitunniste, `various`, jos sovelletaan useita lisenssejä, tai muissa tapauksissa `proprietary`. Määritellään mieluiten kokoelman tasolla."
+        },
+        "sv": {
+          "title": "Licens",
+          "description": "Objektets licens(er): en SPDX-licensidentifierare, `various` om flera licenser gäller eller `proprietary` i övriga fall. Bör om möjligt anges på samlingsnivå."
+        }
+      }
     }
   },
   "x-i18n": {

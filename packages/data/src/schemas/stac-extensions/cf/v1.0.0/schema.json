@@ -1,10 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/cf/v1.0.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/cf/v1.0.0/schema.json",
   "title": "Climate and Forecasting Convention Extension",
   "description": "STAC CF Extension for STAC Items and STAC Collections.",
   "type": "object",
-  "required": ["stac_extensions", "type"],
+  "required": [
+    "stac_extensions",
+    "type"
+  ],
   "properties": {
     "stac_extensions": {
       "type": "array",
@@ -15,9 +18,15 @@
     "type": {
       "$comment": "List the allowed STAC object types here, any of: Catalog, Collection, Feature (for Items)",
       "type": "string",
-      "enum": [
-        "Collection",
-        "Feature"
+      "oneOf": [
+        {
+          "const": "Collection",
+          "title": "Collection"
+        },
+        {
+          "const": "Feature",
+          "title": "Item (GeoJSON Feature)"
+        }
       ]
     },
     "assets": {
@@ -39,7 +48,10 @@
     {
       "$comment": "This validates the fields in the item properties, remove this if not applicable.",
       "type": "object",
-      "required": ["type", "properties"],
+      "required": [
+        "type",
+        "properties"
+      ],
       "properties": {
         "type": {
           "const": "Feature"
@@ -52,7 +64,9 @@
     {
       "$comment": "This is the schema for top-level fields and item assets in STAC Collections, remove this fully or in parts if not applicable.",
       "type": "object",
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
         "type": {
           "const": "Collection"
@@ -78,20 +92,31 @@
   "definitions": {
     "cf:standard_name": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "title": "Standard Name",
+      "description": "Corresponds to the CF Standard Name."
     },
     "cf:cell_methods": {
       "type": "array",
       "items": {
-        "type": ["string", "null"]
-      }
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "title": "Cell Methods",
+      "description": "A list of string or `null` attributes that describe the \"method\" applied to the data as defined in the CF conventions."
     },
     "description": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "title": "Description",
+      "description": "Corresponds to the CF `long_name`."
     },
     "unit": {
-      "type": "string"
+      "type": "string",
+      "title": "Unit of Values",
+      "description": "Corresponds to the CF `units`."
     },
     "fields": {
       "type": "object",
@@ -156,18 +181,28 @@
       "type": "object",
       "properties": {
         "cf:standard_name": {
-          "type": ["array", "object"],
+          "type": [
+            "array",
+            "object"
+          ],
           "uniqueItems": true,
           "items": {
             "$ref": "#/definitions/cf:standard_name"
-          }
+          },
+          "title": "Standard Name",
+          "description": "Corresponds to the CF Standard Name."
         },
         "cf:cell_methods": {
-          "type": ["array", "object"],
+          "type": [
+            "array",
+            "object"
+          ],
           "uniqueItems": true,
           "items": {
             "$ref": "#/definitions/cf:cell_methods"
-          }
+          },
+          "title": "Cell Methods",
+          "description": "A list of string or `null` attributes that describe the \"method\" applied to the data as defined in the CF conventions."
         }
       },
       "patternProperties": {

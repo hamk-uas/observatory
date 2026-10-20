@@ -1,10 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/raster/v2.0.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/raster/v2.0.0/schema.json",
   "title": "Raster Extension",
   "description": "STAC Raster Extension for STAC Items and STAC Collections.",
   "type": "object",
-  "required": ["stac_extensions", "type"],
+  "required": [
+    "stac_extensions",
+    "type"
+  ],
   "properties": {
     "stac_extensions": {
       "type": "array",
@@ -38,7 +41,9 @@
         ],
         "anyOf": [
           {
-            "required": ["properties"],
+            "required": [
+              "properties"
+            ],
             "properties": {
               "properties": {
                 "$ref": "#/definitions/require_properties"
@@ -89,7 +94,10 @@
                   {
                     "properties": {
                       "raster:bits_per_sample": {
-                        "type": ["array", "object"],
+                        "type": [
+                          "array",
+                          "object"
+                        ],
                         "items": {
                           "$ref": "#/definitions/raster:bits_per_sample"
                         }
@@ -99,7 +107,10 @@
                   {
                     "properties": {
                       "raster:sampling": {
-                        "type": ["array", "object"],
+                        "type": [
+                          "array",
+                          "object"
+                        ],
                         "items": {
                           "$ref": "#/definitions/raster:sampling"
                         }
@@ -109,7 +120,10 @@
                   {
                     "properties": {
                       "raster:scale": {
-                        "type": ["array", "object"],
+                        "type": [
+                          "array",
+                          "object"
+                        ],
                         "items": {
                           "$ref": "#/definitions/raster:scale"
                         }
@@ -119,7 +133,10 @@
                   {
                     "properties": {
                       "raster:offset": {
-                        "type": ["array", "object"],
+                        "type": [
+                          "array",
+                          "object"
+                        ],
                         "items": {
                           "$ref": "#/definitions/raster:offset"
                         }
@@ -129,7 +146,10 @@
                   {
                     "properties": {
                       "raster:spatial_resolution": {
-                        "type": ["array", "object"],
+                        "type": [
+                          "array",
+                          "object"
+                        ],
                         "items": {
                           "$ref": "#/definitions/raster:spatial_resolution"
                         }
@@ -139,7 +159,10 @@
                   {
                     "properties": {
                       "raster:histogram": {
-                        "type": ["array", "object"],
+                        "type": [
+                          "array",
+                          "object"
+                        ],
                         "items": {
                           "$ref": "#/definitions/raster:histogram"
                         }
@@ -159,7 +182,9 @@
             "$ref": "#/definitions/require_assets"
           },
           {
-            "required": ["item_assets"],
+            "required": [
+              "item_assets"
+            ],
             "properties": {
               "item_assets": {
                 "$ref": "#/definitions/asset_contains"
@@ -167,7 +192,9 @@
             }
           },
           {
-            "required": ["summaries"],
+            "required": [
+              "summaries"
+            ],
             "properties": {
               "summaries": {
                 "$ref": "#/definitions/require_properties"
@@ -211,7 +238,9 @@
       ]
     },
     "require_assets": {
-      "required": ["assets"],
+      "required": [
+        "assets"
+      ],
       "properties": {
         "assets": {
           "$ref": "#/definitions/asset_contains"
@@ -238,7 +267,9 @@
       }
     },
     "require_in_bands": {
-      "required": ["bands"],
+      "required": [
+        "bands"
+      ],
       "properties": {
         "bands": {
           "type": "array",
@@ -250,12 +281,36 @@
     },
     "require_fields": {
       "anyOf": [
-        {"required": ["raster:bits_per_sample"]},
-        {"required": ["raster:sampling"]},
-        {"required": ["raster:scale"]},
-        {"required": ["raster:offset"]},
-        {"required": ["raster:spatial_resolution"]},
-        {"required": ["raster:histogram"]}
+        {
+          "required": [
+            "raster:bits_per_sample"
+          ]
+        },
+        {
+          "required": [
+            "raster:sampling"
+          ]
+        },
+        {
+          "required": [
+            "raster:scale"
+          ]
+        },
+        {
+          "required": [
+            "raster:offset"
+          ]
+        },
+        {
+          "required": [
+            "raster:spatial_resolution"
+          ]
+        },
+        {
+          "required": [
+            "raster:histogram"
+          ]
+        }
       ]
     },
     "fields": {
@@ -287,27 +342,38 @@
     },
     "raster:bits_per_sample": {
       "title": "The actual number of bits used for this band",
-      "type": "integer"
+      "type": "integer",
+      "description": "The actual number of bits used for this band. Normally only present when the number of bits is non-standard for the `datatype`, such as when a 1 bit TIFF is represented as byte."
     },
     "raster:sampling": {
       "title": "Pixel sampling in the band",
       "type": "string",
-      "enum": [
-        "area",
-        "point"
-      ]
+      "oneOf": [
+        {
+          "const": "area",
+          "title": "Area"
+        },
+        {
+          "const": "point",
+          "title": "Point (at pixel center)"
+        }
+      ],
+      "description": "One of `area` or `point`. Indicates whether a pixel value should be assumed to represent a sampling over the region of the pixel or a point sample at the center of the pixel."
     },
     "raster:scale": {
       "title": "multiplicator factor of the pixel value to transform into the value",
-      "type": "number"
+      "type": "number",
+      "description": "Multiplicator factor of the pixel value to transform into the value (i.e. translate digital number to reflectance)."
     },
     "raster:offset": {
       "title": "number to be added to the pixel value to transform into the value",
-      "type": "number"
+      "type": "number",
+      "description": "Number to be added to the pixel value (after scaling) to transform into the value (i.e. translate digital number to reflectance)."
     },
     "raster:spatial_resolution": {
       "title": "Average spatial resolution (in meters) of the pixels in the band",
-      "type": "number"
+      "type": "number",
+      "description": "Average spatial resolution (in meters) of the pixels in the band."
     },
     "raster:histogram": {
       "title": "Histogram",
@@ -323,15 +389,18 @@
       "properties": {
         "count": {
           "title": "number of buckets",
-          "type": "number"
+          "type": "number",
+          "description": "Number of buckets of the distribution."
         },
         "min": {
           "title": "Minimum value of the buckets",
-          "type": "number"
+          "type": "number",
+          "description": "Minimum value of the distribution. Also the mean value of the first bucket."
         },
         "max": {
           "title": "Maximum value of the buckets",
-          "type": "number"
+          "type": "number",
+          "description": "Maximum value of the distribution. Also the mean value of the last bucket."
         },
         "buckets": {
           "title": "distribution buckets",
@@ -340,9 +409,11 @@
           "items": {
             "title": "number of pixels in the bucket",
             "type": "integer"
-          }
+          },
+          "description": "Array of integer indicating the number of pixels included in the bucket."
         }
-      }
+      },
+      "description": "Histogram distribution information of the pixels values in the band."
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/version/v1.2.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/version/v1.2.0/schema.json",
   "title": "Versioning Indicators Extension",
   "description": "STAC Versioning Indicators Extension for STAC Items and STAC Collections.",
   "oneOf": [
@@ -126,17 +126,20 @@
       "properties": {
         "version": {
           "type": "string",
-          "title": "Version"
+          "title": "Version",
+          "description": "Version of the context this fields is used in (e.g. Asset or Collection)."
         },
         "deprecated": {
           "type": "boolean",
           "title": "Deprecated",
-          "default": false
+          "default": false,
+          "description": "Specifies that the context this field is used in (e.g. Asset or Collection) is deprecated with the potential to be removed. Defaults to `false`. It should be transitioned out of usage as soon as possible and users should refrain from using it in new projects. A link with relation type `latest-version` SHOULD be added to the links and MUST refer to the resource that can be used instead."
         },
         "experimental": {
           "type": "boolean",
           "title": "Experimental",
-          "default": false
+          "default": false,
+          "description": "Specifies that the context this field is used in (e.g. Asset or Collection) is experimental with the potential to break or be unstable. Defaults to `false`."
         }
       }
     }

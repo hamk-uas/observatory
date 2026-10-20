@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/scientific/v1.0.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
   "title": "Scientific Citation Extension",
   "description": "Scientific Citation Extension for STAC Items and STAC Collections.",
   "oneOf": [
@@ -154,9 +154,21 @@
     "require_any_field": {
       "$comment": "Please list all fields here so that we can force the existance of one of them in other parts of the schemas.",
       "anyOf": [
-        {"required": ["sci:doi"]},
-        {"required": ["sci:citation"]},
-        {"required": ["sci:publications"]}
+        {
+          "required": [
+            "sci:doi"
+          ]
+        },
+        {
+          "required": [
+            "sci:citation"
+          ]
+        },
+        {
+          "required": [
+            "sci:publications"
+          ]
+        }
       ]
     },
     "fields": {
@@ -166,11 +178,13 @@
         "sci:doi": {
           "type": "string",
           "title": "Data DOI",
-          "pattern": "^10\\.[0-9a-zA-Z]{4,}/[^\\s]+$"
-        }, 
+          "pattern": "^10\\.[0-9a-zA-Z]{4,}/[^\\s]+$",
+          "description": "The DOI of the data, e.g. `10.1000/xyz123`. This MUST NOT be a DOIs link. For all DOI names respective DOI links SHOULD be added to the links section."
+        },
         "sci:citation": {
-          "type": "string", 
-          "title": "Proposed Data Citation"
+          "type": "string",
+          "title": "Proposed Data Citation",
+          "description": "The recommended human-readable reference (citation) to be used by publications citing the data. No specific citation style is suggested, but the citation should contain all information required to find the publication distinctively."
         },
         "sci:publications": {
           "type": "array",
@@ -181,14 +195,17 @@
               "doi": {
                 "type": "string",
                 "title": "Publication DOI",
-                "pattern": "^10\\.[0-9a-zA-Z]{4,}/[^\\s]+$"
-              }, 
-              "citation": { 
-                "type": "string", 
-                "title": "Publication Citation"
+                "pattern": "^10\\.[0-9a-zA-Z]{4,}/[^\\s]+$",
+                "description": "The DOI of a publication referencing the data. This MUST NOT be a DOIs link."
+              },
+              "citation": {
+                "type": "string",
+                "title": "Publication Citation",
+                "description": "Citation of a publication referencing the data."
               }
             }
-          }
+          },
+          "description": "List of relevant publications referencing and describing the data."
         }
       },
       "patternProperties": {

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/file/v2.1.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/file/v2.1.0/schema.json",
   "title": "File Info Extension",
   "description": "STAC File Info Extension for STAC Items, STAC Catalogs, and STAC Collections.",
   "oneOf": [
@@ -120,26 +120,36 @@
       "properties": {
         "file:byte_order": {
           "type": "string",
-          "enum": [
-            "big-endian",
-            "little-endian"
+          "oneOf": [
+            {
+              "const": "big-endian",
+              "title": "Big Endian"
+            },
+            {
+              "const": "little-endian",
+              "title": "Little Endian"
+            }
           ],
-          "title": "File Byte Order"
+          "title": "File Byte Order",
+          "description": "The byte order of integer values in the file. One of `big-endian` or `little-endian`."
         },
         "file:checksum": {
           "type": "string",
           "pattern": "^[a-f0-9]+$",
-          "title": "File Checksum (Multihash)"
+          "title": "File Checksum (Multihash)",
+          "description": "Provides a way to specify file checksums (e.g. BLAKE2, MD5, SHA1, SHA2, SHA3). The hashes are self-identifying hashes as described in the Multihash specification and must be encoded as hexadecimal (base 16) string with lowercase letters."
         },
         "file:header_size": {
           "type": "integer",
           "minimum": 0,
-          "title": "File Header Size"
+          "title": "File Header Size",
+          "description": "The header size of the file, specified in bytes."
         },
         "file:size": {
           "type": "integer",
           "minimum": 0,
-          "title": "File Size"
+          "title": "File Size",
+          "description": "The file size, specified in bytes."
         },
         "file:values": {
           "type": "array",
@@ -156,19 +166,26 @@
                 "minItems": 1,
                 "items": {
                   "description": "Any data type is allowed"
-                }
+                },
+                "title": "Values",
+                "description": "The value(s) in the file. At least one array element is required."
               },
               "summary": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "title": "Summary",
+                "description": "A short description of the value(s)."
               }
             }
-          }
+          },
+          "title": "Map of Values",
+          "description": "Lists the value that are in the file and describes their meaning. See the Mapping Object chapter for an example. If given, at least one array element is required."
         },
         "file:local_path": {
           "type": "string",
           "pattern": "^[^\\r\\n\\t\\\\:'\"/]+(/[^\\r\\n\\t\\\\:'\"/]+)*/?$",
-          "title": "Relative File Path"
+          "title": "Relative File Path",
+          "description": "A relative local path for the asset/link."
         }
       },
       "patternProperties": {

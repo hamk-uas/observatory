@@ -85,22 +85,24 @@
     "fields": {
       "type": "object",
       "properties": {
-        "proj:code":{
-          "title":"Projection code",
-          "type":[
+        "proj:code": {
+          "title": "Projection code",
+          "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "Authority and specific code of the data source (e.g., `EPSG:3857`)."
         },
-        "proj:wkt2":{
-          "title":"Coordinate Reference System in WKT2 format",
-          "type":[
+        "proj:wkt2": {
+          "title": "Coordinate Reference System in WKT2 format",
+          "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "WKT2 string representing the Coordinate Reference System (CRS) that the `proj:geometry` and `proj:bbox` fields represent."
         },
         "proj:projjson": {
-          "title":"Coordinate Reference System in PROJJSON format",
+          "title": "Coordinate Reference System in PROJJSON format",
           "oneOf": [
             {
               "$ref": "https://proj.org/schemas/v0.7/projjson.schema.json"
@@ -108,31 +110,35 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "PROJJSON object representing the Coordinate Reference System (CRS) that the `proj:geometry` and `proj:bbox` fields represent."
         },
-        "proj:geometry":{
-          "$ref": "https://geojson.org/schema/Geometry.json"
+        "proj:geometry": {
+          "$ref": "https://geojson.org/schema/Geometry.json",
+          "title": "Footprint",
+          "description": "Defines the footprint of this Item."
         },
-        "proj:bbox":{
-          "title":"Extent",
-          "type":"array",
+        "proj:bbox": {
+          "title": "Extent",
+          "type": "array",
           "oneOf": [
             {
-              "minItems":4,
-              "maxItems":4
+              "minItems": 4,
+              "maxItems": 4
             },
             {
-              "minItems":6,
-              "maxItems":6
+              "minItems": 6,
+              "maxItems": 6
             }
           ],
-          "items":{
-            "type":"number"
-          }
+          "items": {
+            "type": "number"
+          },
+          "description": "Bounding box of the Item in the asset CRS in 2 or 3 dimensions."
         },
-        "proj:centroid":{
-          "title":"Centroid",
-          "type":"object",
+        "proj:centroid": {
+          "title": "Centroid",
+          "type": "object",
           "required": [
             "lat",
             "lon"
@@ -141,40 +147,47 @@
             "lat": {
               "type": "number",
               "minimum": -90,
-              "maximum": 90
+              "maximum": 90,
+              "title": "Latitude",
+              "description": "The latitude of the centroid."
             },
             "lon": {
               "type": "number",
               "minimum": -180,
-              "maximum": 180
+              "maximum": 180,
+              "title": "Longitude",
+              "description": "The longitude of the centroid."
             }
-          }
+          },
+          "description": "Coordinates representing the centroid of the Item (in lat/long)."
         },
-        "proj:shape":{
-          "title":"Shape",
-          "type":"array",
-          "minItems":2,
-          "maxItems":2,
-          "items":{
-            "type":"integer"
-          }
+        "proj:shape": {
+          "title": "Shape",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          },
+          "description": "Number of pixels in Y and X directions for the default grid."
         },
-        "proj:transform":{
-          "title":"Transform",
-          "type":"array",
+        "proj:transform": {
+          "title": "Transform",
+          "type": "array",
           "oneOf": [
             {
-              "minItems":6,
-              "maxItems":6
+              "minItems": 6,
+              "maxItems": 6
             },
             {
-              "minItems":9,
-              "maxItems":9
+              "minItems": 9,
+              "maxItems": 9
             }
           ],
-          "items":{
-            "type":"number"
-          }
+          "items": {
+            "type": "number"
+          },
+          "description": "The affine transformation coefficients for the default grid."
         }
       },
       "patternProperties": {

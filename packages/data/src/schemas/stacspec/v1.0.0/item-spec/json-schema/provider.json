@@ -16,38 +16,129 @@
           "name": {
             "title": "Organization name",
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "The name of the organization or the individual.",
+            "x-i18n": {
+              "fi": {
+                "title": "Organisaation nimi",
+                "description": "Organisaation tai henkilön nimi."
+              },
+              "sv": {
+                "title": "Organisationens namn",
+                "description": "Organisationens eller personens namn."
+              }
+            }
           },
           "description": {
             "title": "Organization description",
-            "type": "string"
+            "type": "string",
+            "description": "Multi-line description to add further provider information such as processing details for processors and producers, hosting details for hosts or basic contact information. CommonMark 0.29 syntax MAY be used for rich text representation.",
+            "x-i18n": {
+              "fi": {
+                "title": "Organisaation kuvaus",
+                "description": "Monirivinen kuvaus tuottajan lisätiedoista, kuten käsittelijöiden ja tuottajien käsittelytiedot, ylläpitäjän ylläpitotiedot tai perusyhteystiedot. Muotoiluun VOI käyttää CommonMark 0.29 -syntaksia."
+              },
+              "sv": {
+                "title": "Organisationsbeskrivning",
+                "description": "Flerradig beskrivning med ytterligare information om leverantören, till exempel bearbetningsdetaljer för bearbetare och producenter, värddetaljer för värdar eller grundläggande kontaktuppgifter. CommonMark 0.29-syntax FÅR användas för formaterad text."
+              }
+            }
           },
           "roles": {
             "title": "Organization roles",
             "type": "array",
             "items": {
               "type": "string",
-              "enum": [
-                "producer",
-                "licensor",
-                "processor",
-                "host"
+              "oneOf": [
+                {
+                  "const": "producer",
+                  "title": "Producer",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Alkuperäinen tuottaja"
+                    },
+                    "sv": {
+                      "title": "Producent"
+                    }
+                  }
+                },
+                {
+                  "const": "licensor",
+                  "title": "Licensor",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Lisenssinantaja"
+                    },
+                    "sv": {
+                      "title": "Licensgivare"
+                    }
+                  }
+                },
+                {
+                  "const": "processor",
+                  "title": "Processor",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Käsittelijä"
+                    },
+                    "sv": {
+                      "title": "Bearbetare"
+                    }
+                  }
+                },
+                {
+                  "const": "host",
+                  "title": "Host",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Ylläpitäjä"
+                    },
+                    "sv": {
+                      "title": "Värd"
+                    }
+                  }
+                }
               ]
+            },
+            "description": "Roles of the provider. Any of `licensor`, `producer`, `processor` or `host`.",
+            "x-i18n": {
+              "fi": {
+                "title": "Organisaation roolit",
+                "description": "Tuottajan roolit: mikä tahansa arvoista `licensor`, `producer`, `processor` tai `host`."
+              },
+              "sv": {
+                "title": "Organisationens roller",
+                "description": "Leverantörens roller: något av `licensor`, `producer`, `processor` eller `host`."
+              }
             }
           },
           "url": {
             "title": "Organization homepage",
             "type": "string",
-            "format": "iri"
+            "format": "iri",
+            "description": "Homepage on which the provider describes the dataset and publishes contact information.",
+            "x-i18n": {
+              "fi": {
+                "title": "Organisaation kotisivu",
+                "description": "Kotisivu, jolla tuottaja kuvaa aineiston ja julkaisee yhteystietonsa."
+              },
+              "sv": {
+                "title": "Organisationens webbplats",
+                "description": "Webbplats där leverantören beskriver datamängden och publicerar kontaktuppgifter."
+              }
+            }
           }
         }
       },
+      "description": "A list of providers, which may include all organizations capturing or processing the data or the hosting provider. Providers should be listed in chronological order with the most recent provider being the last element of the list.",
       "x-i18n": {
         "fi": {
-          "title": "Tuottajat"
+          "title": "Tuottajat",
+          "description": "Luettelo tuottajista, joihin voivat kuulua kaikki dataa keränneet tai käsitelleet organisaatiot sekä ylläpitäjä. Tuottajat luetellaan aikajärjestyksessä niin, että viimeisin tuottaja on luettelon viimeinen."
         },
         "sv": {
-          "title": "Leverantörer"
+          "title": "Leverantörer",
+          "description": "En lista över leverantörer, som kan omfatta alla organisationer som samlat in eller bearbetat data samt värden. Leverantörerna listas i kronologisk ordning med den senaste leverantören sist."
         }
       }
     }

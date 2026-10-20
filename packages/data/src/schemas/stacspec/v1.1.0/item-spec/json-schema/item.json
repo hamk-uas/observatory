@@ -25,7 +25,19 @@
               ],
               "properties": {
                 "geometry": {
-                  "$ref": "https://geojson.org/schema/Geometry.json"
+                  "$ref": "https://geojson.org/schema/Geometry.json",
+                  "title": "Geometry",
+                  "description": "Defines the full footprint of the asset represented by this item, formatted according to RFC 7946, section 3.1 if a geometry is provided or section 3.2 if no geometry is provided.",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Geometria",
+                      "description": "Määrittää kohteen kuvaaman resurssin koko jalanjäljen RFC 7946:n kohdan 3.1 mukaisesti tai, jos geometriaa ei ole, kohdan 3.2 mukaisesti."
+                    },
+                    "sv": {
+                      "title": "Geometri",
+                      "description": "Definierar hela fotavtrycket för resursen som objektet representerar, enligt RFC 7946 avsnitt 3.1 om en geometri anges eller avsnitt 3.2 om ingen geometri anges."
+                    }
+                  }
                 },
                 "bbox": {
                   "type": "array",
@@ -41,6 +53,18 @@
                   ],
                   "items": {
                     "type": "number"
+                  },
+                  "title": "Bounding Box",
+                  "description": "REQUIRED if `geometry` is not `null`, prohibited if `geometry` is `null`. Bounding Box of the asset represented by this Item, formatted according to RFC 7946, section 5.",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Rajaava suorakulmio",
+                      "description": "PAKOLLINEN, jos `geometry` ei ole `null`, ja kielletty, jos `geometry` on `null`. Kohteen kuvaaman resurssin rajaava suorakulmio RFC 7946:n kohdan 5 mukaisesti."
+                    },
+                    "sv": {
+                      "title": "Avgränsande rektangel",
+                      "description": "OBLIGATORISK om `geometry` inte är `null` och förbjuden om `geometry` är `null`. Avgränsande rektangel för resursen som objektet representerar, enligt RFC 7946 avsnitt 5."
+                    }
                   }
                 }
               }
@@ -52,7 +76,19 @@
               ],
               "properties": {
                 "geometry": {
-                  "type": "null"
+                  "type": "null",
+                  "title": "Geometry",
+                  "description": "Defines the full footprint of the asset represented by this item, formatted according to RFC 7946, section 3.1 if a geometry is provided or section 3.2 if no geometry is provided.",
+                  "x-i18n": {
+                    "fi": {
+                      "title": "Geometria",
+                      "description": "Määrittää kohteen kuvaaman resurssin koko jalanjäljen RFC 7946:n kohdan 3.1 mukaisesti tai, jos geometriaa ei ole, kohdan 3.2 mukaisesti."
+                    },
+                    "sv": {
+                      "title": "Geometri",
+                      "description": "Definierar hela fotavtrycket för resursen som objektet representerar, enligt RFC 7946 avsnitt 3.1 om en geometri anges eller avsnitt 3.2 om ingen geometri anges."
+                    }
+                  }
                 },
                 "bbox": {
                   "not": {}
@@ -75,12 +111,15 @@
               "title": "STAC version",
               "type": "string",
               "const": "1.1.0",
+              "description": "The STAC version the Item implements.",
               "x-i18n": {
                 "fi": {
-                  "title": "STAC-versio"
+                  "title": "STAC-versio",
+                  "description": "STAC-versio, jota kohde toteuttaa."
                 },
                 "sv": {
-                  "title": "STAC-version"
+                  "title": "STAC-version",
+                  "description": "Den STAC-version som objektet implementerar."
                 }
               }
             },
@@ -101,12 +140,15 @@
                   }
                 }
               },
+              "description": "A list of extensions the Item implements.",
               "x-i18n": {
                 "fi": {
-                  "title": "STAC-laajennukset"
+                  "title": "STAC-laajennukset",
+                  "description": "Luettelo laajennuksista, joita kohde toteuttaa."
                 },
                 "sv": {
-                  "title": "STAC-tillägg"
+                  "title": "STAC-tillägg",
+                  "description": "En lista över tillägg som objektet implementerar."
                 }
               }
             },
@@ -160,7 +202,19 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "title": "Properties",
+              "description": "A dictionary of additional metadata for the Item.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Ominaisuudet",
+                  "description": "Kohteen lisämetatiedot nimettyinä kenttinä."
+                },
+                "sv": {
+                  "title": "Egenskaper",
+                  "description": "En ordlista med ytterligare metadata för objektet."
+                }
+              }
             }
           },
           "$comment": "Rules enforcement for STAC Item",
@@ -237,6 +291,18 @@
                   "properties": {
                     "properties": {
                       "bands": false
+                    },
+                    "title": "Properties",
+                    "description": "A dictionary of additional metadata for the Item.",
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Ominaisuudet",
+                        "description": "Kohteen lisämetatiedot nimettyinä kenttinä."
+                      },
+                      "sv": {
+                        "title": "Egenskaper",
+                        "description": "En ordlista med ytterligare metadata för objektet."
+                      }
                     }
                   }
                 }
@@ -245,7 +311,19 @@
                 "$comment": "... otherwise bands are allowed in properties.",
                 "properties": {
                   "properties": {
-                    "$ref": "bands.json"
+                    "$ref": "bands.json",
+                    "title": "Properties",
+                    "description": "A dictionary of additional metadata for the Item.",
+                    "x-i18n": {
+                      "fi": {
+                        "title": "Ominaisuudet",
+                        "description": "Kohteen lisämetatiedot nimettyinä kenttinä."
+                      },
+                      "sv": {
+                        "title": "Egenskaper",
+                        "description": "En ordlista med ytterligare metadata för objektet."
+                      }
+                    }
                   }
                 }
               }
@@ -263,10 +341,12 @@
       },
       "x-i18n": {
         "fi": {
-          "title": "Kohteen linkit"
+          "title": "Kohteen linkit",
+          "description": "Linkit kohteen suhteisiin"
         },
         "sv": {
-          "title": "Objektets länkar"
+          "title": "Objektets länkar",
+          "description": "Länkar till objektets relationer"
         }
       }
     },
@@ -284,12 +364,15 @@
               "type": "string",
               "format": "iri-reference",
               "minLength": 1,
+              "description": "The actual link in the format of an URL. Relative and absolute links are both allowed. Trailing slashes are significant.",
               "x-i18n": {
                 "fi": {
-                  "title": "Linkin viite"
+                  "title": "Linkin viite",
+                  "description": "Varsinainen linkki URL-osoitteena. Sekä suhteelliset että absoluuttiset linkit ovat sallittuja. Loppukauttaviivalla on merkitystä."
                 },
                 "sv": {
-                  "title": "Länkreferens"
+                  "title": "Länkreferens",
+                  "description": "Själva länken i form av en URL. Både relativa och absoluta länkar är tillåtna. Avslutande snedstreck är betydelsefulla."
                 }
               }
             },
@@ -297,36 +380,45 @@
               "title": "Link relation type",
               "type": "string",
               "minLength": 1,
+              "description": "Relationship between the current document and the linked document.",
               "x-i18n": {
                 "fi": {
-                  "title": "Linkin suhdetyyppi"
+                  "title": "Linkin suhdetyyppi",
+                  "description": "Nykyisen dokumentin ja linkitetyn dokumentin välinen suhde."
                 },
                 "sv": {
-                  "title": "Länkrelationstyp"
+                  "title": "Länkrelationstyp",
+                  "description": "Relationen mellan det aktuella dokumentet och det länkade dokumentet."
                 }
               }
             },
             "type": {
               "title": "Link type",
               "type": "string",
+              "description": "Media type of the referenced entity.",
               "x-i18n": {
                 "fi": {
-                  "title": "Linkin tyyppi"
+                  "title": "Linkin tyyppi",
+                  "description": "Viitatun entiteetin mediatyyppi."
                 },
                 "sv": {
-                  "title": "Länktyp"
+                  "title": "Länktyp",
+                  "description": "Den refererade entitetens medietyp."
                 }
               }
             },
             "title": {
               "title": "Link title",
               "type": "string",
+              "description": "A human readable title to be used in rendered displays of the link.",
               "x-i18n": {
                 "fi": {
-                  "title": "Linkin otsikko"
+                  "title": "Linkin otsikko",
+                  "description": "Ihmisluettava otsikko, jota käytetään linkkiä näytettäessä."
                 },
                 "sv": {
-                  "title": "Länktitel"
+                  "title": "Länktitel",
+                  "description": "En läsbar titel som används när länken visas."
                 }
               }
             },
@@ -334,7 +426,18 @@
               "title": "Link method",
               "type": "string",
               "pattern": "^[A-Z]+$",
-              "default": "GET"
+              "default": "GET",
+              "description": "The HTTP method that shall be used for the request to the target resource, in uppercase. `GET` by default.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Linkin HTTP-metodi",
+                  "description": "Kohderesurssiin tehtävässä pyynnössä käytettävä HTTP-metodi isoin kirjaimin. Oletus on `GET`."
+                },
+                "sv": {
+                  "title": "Länkens HTTP-metod",
+                  "description": "HTTP-metoden som ska användas för begäran till målresursen, med versaler. Standard är `GET`."
+                }
+              }
             },
             "headers": {
               "title": "Link headers",
@@ -351,11 +454,30 @@
                     }
                   }
                 ]
+              },
+              "description": "The HTTP headers to be sent for the request to the target resource.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Linkin HTTP-otsakkeet",
+                  "description": "Kohderesurssiin tehtävän pyynnön mukana lähetettävät HTTP-otsakkeet."
+                },
+                "sv": {
+                  "title": "Länkens HTTP-huvuden",
+                  "description": "HTTP-huvuden som skickas med begäran till målresursen."
+                }
               }
             },
             "body": {
               "title": "Link body",
-              "$comment": "Any type is allowed."
+              "$comment": "Any type is allowed.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Linkin pyynnön runko"
+                },
+                "sv": {
+                  "title": "Länkens begärandeinnehåll"
+                }
+              }
             }
           },
           "$comment": "Link with relationship `self` must be absolute URI",
@@ -369,7 +491,19 @@
           "then": {
             "properties": {
               "href": {
-                "format": "iri"
+                "format": "iri",
+                "title": "Link reference",
+                "description": "The actual link in the format of an URL. Relative and absolute links are both allowed. Trailing slashes are significant.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Linkin viite",
+                    "description": "Varsinainen linkki URL-osoitteena. Sekä suhteelliset että absoluuttiset linkit ovat sallittuja. Loppukauttaviivalla on merkitystä."
+                  },
+                  "sv": {
+                    "title": "Länkreferens",
+                    "description": "Själva länken i form av en URL. Både relativa och absoluta länkar är tillåtna. Avslutande snedstreck är betydelsefulla."
+                  }
+                }
               }
             }
           }
@@ -385,6 +519,16 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/definitions/asset"
+      },
+      "x-i18n": {
+        "fi": {
+          "title": "Resurssilinkit",
+          "description": "Linkit resursseihin"
+        },
+        "sv": {
+          "title": "Resurslänkar",
+          "description": "Länkar till resurser"
+        }
       }
     },
     "asset": {
@@ -399,25 +543,80 @@
               "title": "Asset reference",
               "type": "string",
               "format": "iri-reference",
-              "minLength": 1
+              "minLength": 1,
+              "description": "URI to the asset object. Relative and absolute URI are both allowed. Trailing slashes are significant.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Resurssin viite",
+                  "description": "Resurssin URI. Sekä suhteelliset että absoluuttiset URI:t ovat sallittuja. Loppukauttaviivalla on merkitystä."
+                },
+                "sv": {
+                  "title": "Resursreferens",
+                  "description": "URI till resursen. Både relativa och absoluta URI:er är tillåtna. Avslutande snedstreck är betydelsefulla."
+                }
+              }
             },
             "title": {
               "title": "Asset title",
-              "type": "string"
+              "type": "string",
+              "description": "The displayed title for clients and users.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Resurssin otsikko",
+                  "description": "Asiakasohjelmille ja käyttäjille näytettävä otsikko."
+                },
+                "sv": {
+                  "title": "Resurstitel",
+                  "description": "Titeln som visas för klienter och användare."
+                }
+              }
             },
             "description": {
               "title": "Asset description",
-              "type": "string"
+              "type": "string",
+              "description": "A description of the Asset providing additional details, such as how it was processed or created. CommonMark 0.29 syntax MAY be used for rich text representation.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Resurssin kuvaus",
+                  "description": "Resurssin kuvaus, joka antaa lisätietoja esimerkiksi siitä, miten se on käsitelty tai luotu. Muotoiluun VOI käyttää CommonMark 0.29 -syntaksia."
+                },
+                "sv": {
+                  "title": "Resursbeskrivning",
+                  "description": "En beskrivning av resursen med ytterligare detaljer, till exempel hur den har bearbetats eller skapats. CommonMark 0.29-syntax FÅR användas för formaterad text."
+                }
+              }
             },
             "type": {
               "title": "Asset type",
-              "type": "string"
+              "type": "string",
+              "description": "Media type of the asset.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Resurssin tyyppi",
+                  "description": "Resurssin mediatyyppi."
+                },
+                "sv": {
+                  "title": "Resurstyp",
+                  "description": "Resursens medietyp."
+                }
+              }
             },
             "roles": {
               "title": "Asset roles",
               "type": "array",
               "items": {
                 "type": "string"
+              },
+              "description": "The semantic roles of the asset, similar to the use of `rel` in links.",
+              "x-i18n": {
+                "fi": {
+                  "title": "Resurssin roolit",
+                  "description": "Resurssin semanttiset roolit, vastaavasti kuin `rel` linkeissä."
+                },
+                "sv": {
+                  "title": "Resursroller",
+                  "description": "Resursens semantiska roller, på samma sätt som `rel` i länkar."
+                }
               }
             }
           }

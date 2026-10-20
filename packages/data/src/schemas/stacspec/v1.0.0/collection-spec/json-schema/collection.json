@@ -27,12 +27,15 @@
           "title": "STAC version",
           "type": "string",
           "const": "1.0.0",
+          "description": "The STAC version the Collection implements.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-versio"
+              "title": "STAC-versio",
+              "description": "STAC-versio, jota kokoelma toteuttaa."
             },
             "sv": {
-              "title": "STAC-version"
+              "title": "STAC-version",
+              "description": "Den STAC-version som samlingen implementerar."
             }
           }
         },
@@ -53,12 +56,15 @@
               }
             }
           },
+          "description": "A list of extension identifiers the Collection implements.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-laajennukset"
+              "title": "STAC-laajennukset",
+              "description": "Luettelo laajennusten tunnisteista, joita kokoelma toteuttaa."
             },
             "sv": {
-              "title": "STAC-tillägg"
+              "title": "STAC-tillägg",
+              "description": "En lista över identifierare för de tillägg som samlingen implementerar."
             }
           }
         },
@@ -78,24 +84,30 @@
           "title": "Identifier",
           "type": "string",
           "minLength": 1,
+          "description": "Identifier for the Collection that is unique across the provider.",
           "x-i18n": {
             "fi": {
-              "title": "Tunniste"
+              "title": "Tunniste",
+              "description": "Kokoelman tunniste, joka on yksilöllinen tuottajan kokoelmien joukossa."
             },
             "sv": {
-              "title": "Identifierare"
+              "title": "Identifierare",
+              "description": "Samlingens identifierare, unik hos leverantören."
             }
           }
         },
         "title": {
           "title": "Title",
           "type": "string",
+          "description": "A short descriptive one-line title for the Collection.",
           "x-i18n": {
             "fi": {
-              "title": "Otsikko"
+              "title": "Otsikko",
+              "description": "Lyhyt kuvaava yksirivinen otsikko kokoelmalle."
             },
             "sv": {
-              "title": "Titel"
+              "title": "Titel",
+              "description": "En kort beskrivande titel på en rad för samlingen."
             }
           }
         },
@@ -103,12 +115,15 @@
           "title": "Description",
           "type": "string",
           "minLength": 1,
+          "description": "Detailed multi-line description to fully explain the Collection. CommonMark 0.29 syntax MAY be used for rich text representation.",
           "x-i18n": {
             "fi": {
-              "title": "Kuvaus"
+              "title": "Kuvaus",
+              "description": "Yksityiskohtainen monirivinen kuvaus, joka selittää kokoelman kokonaisuudessaan. Muotoiluun VOI käyttää CommonMark 0.29 -syntaksia."
             },
             "sv": {
-              "title": "Beskrivning"
+              "title": "Beskrivning",
+              "description": "Detaljerad flerradig beskrivning som fullständigt förklarar samlingen. CommonMark 0.29-syntax FÅR användas för formaterad text."
             }
           }
         },
@@ -118,19 +133,33 @@
           "items": {
             "type": "string"
           },
+          "description": "List of keywords describing the Collection.",
           "x-i18n": {
             "fi": {
-              "title": "Avainsanat"
+              "title": "Avainsanat",
+              "description": "Luettelo kokoelmaa kuvaavista avainsanoista."
             },
             "sv": {
-              "title": "Nyckelord"
+              "title": "Nyckelord",
+              "description": "Lista över nyckelord som beskriver samlingen."
             }
           }
         },
         "license": {
           "title": "Collection License Name",
           "type": "string",
-          "pattern": "^[\\w\\-\\.\\+]+$"
+          "pattern": "^[\\w\\-\\.\\+]+$",
+          "description": "Collection's license(s), either a SPDX License identifier, `various` if multiple licenses apply or `proprietary` for all other cases.",
+          "x-i18n": {
+            "fi": {
+              "title": "Kokoelman lisenssin nimi",
+              "description": "Kokoelman lisenssi(t): SPDX-lisenssitunniste, `various`, jos sovelletaan useita lisenssejä, tai muissa tapauksissa `proprietary`."
+            },
+            "sv": {
+              "title": "Samlingens licensnamn",
+              "description": "Samlingens licens(er): en SPDX-licensidentifierare, `various` om flera licenser gäller eller `proprietary` i övriga fall."
+            }
+          }
         },
         "providers": {
           "type": "array",
@@ -142,30 +171,130 @@
             "properties": {
               "name": {
                 "title": "Organization name",
-                "type": "string"
+                "type": "string",
+                "description": "The name of the organization or the individual.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Organisaation nimi",
+                    "description": "Organisaation tai henkilön nimi."
+                  },
+                  "sv": {
+                    "title": "Organisationens namn",
+                    "description": "Organisationens eller personens namn."
+                  }
+                }
               },
               "description": {
                 "title": "Organization description",
-                "type": "string"
+                "type": "string",
+                "description": "Multi-line description to add further provider information such as processing details for processors and producers, hosting details for hosts or basic contact information. CommonMark 0.29 syntax MAY be used for rich text representation.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Organisaation kuvaus",
+                    "description": "Monirivinen kuvaus tuottajan lisätiedoista, kuten käsittelijöiden ja tuottajien käsittelytiedot, ylläpitäjän ylläpitotiedot tai perusyhteystiedot. Muotoiluun VOI käyttää CommonMark 0.29 -syntaksia."
+                  },
+                  "sv": {
+                    "title": "Organisationsbeskrivning",
+                    "description": "Flerradig beskrivning med ytterligare information om leverantören, till exempel bearbetningsdetaljer för bearbetare och producenter, värddetaljer för värdar eller grundläggande kontaktuppgifter. CommonMark 0.29-syntax FÅR användas för formaterad text."
+                  }
+                }
               },
               "roles": {
                 "title": "Organization roles",
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "enum": [
-                    "producer",
-                    "licensor",
-                    "processor",
-                    "host"
+                  "oneOf": [
+                    {
+                      "const": "producer",
+                      "title": "Producer",
+                      "x-i18n": {
+                        "fi": {
+                          "title": "Alkuperäinen tuottaja"
+                        },
+                        "sv": {
+                          "title": "Producent"
+                        }
+                      }
+                    },
+                    {
+                      "const": "licensor",
+                      "title": "Licensor",
+                      "x-i18n": {
+                        "fi": {
+                          "title": "Lisenssinantaja"
+                        },
+                        "sv": {
+                          "title": "Licensgivare"
+                        }
+                      }
+                    },
+                    {
+                      "const": "processor",
+                      "title": "Processor",
+                      "x-i18n": {
+                        "fi": {
+                          "title": "Käsittelijä"
+                        },
+                        "sv": {
+                          "title": "Bearbetare"
+                        }
+                      }
+                    },
+                    {
+                      "const": "host",
+                      "title": "Host",
+                      "x-i18n": {
+                        "fi": {
+                          "title": "Ylläpitäjä"
+                        },
+                        "sv": {
+                          "title": "Värd"
+                        }
+                      }
+                    }
                   ]
+                },
+                "description": "Roles of the provider. Any of `licensor`, `producer`, `processor` or `host`.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Organisaation roolit",
+                    "description": "Tuottajan roolit: mikä tahansa arvoista `licensor`, `producer`, `processor` tai `host`."
+                  },
+                  "sv": {
+                    "title": "Organisationens roller",
+                    "description": "Leverantörens roller: något av `licensor`, `producer`, `processor` eller `host`."
+                  }
                 }
               },
               "url": {
                 "title": "Organization homepage",
                 "type": "string",
-                "format": "iri"
+                "format": "iri",
+                "description": "Homepage on which the provider describes the dataset and publishes contact information.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Organisaation kotisivu",
+                    "description": "Kotisivu, jolla tuottaja kuvaa aineiston ja julkaisee yhteystietonsa."
+                  },
+                  "sv": {
+                    "title": "Organisationens webbplats",
+                    "description": "Webbplats där leverantören beskriver datamängden och publicerar kontaktuppgifter."
+                  }
+                }
               }
+            }
+          },
+          "title": "Providers",
+          "description": "A list of providers, which may include all organizations capturing or processing the data or the hosting provider. Providers should be listed in chronological order with the most recent provider being the last element of the list.",
+          "x-i18n": {
+            "fi": {
+              "title": "Tuottajat",
+              "description": "Luettelo tuottajista, joihin voivat kuulua kaikki dataa keränneet tai käsitelleet organisaatiot sekä ylläpitäjä. Tuottajat luetellaan aikajärjestyksessä niin, että viimeisin tuottaja on luettelon viimeinen."
+            },
+            "sv": {
+              "title": "Leverantörer",
+              "description": "En lista över leverantörer, som kan omfatta alla organisationer som samlat in eller bearbetat data samt värden. Leverantörerna listas i kronologisk ordning med den senaste leverantören sist."
             }
           }
         },
@@ -213,22 +342,28 @@
                       }
                     }
                   },
+                  "description": "Potential spatial extents covered by the Collection.",
                   "x-i18n": {
                     "fi": {
-                      "title": "Alueelliset ulottuvuudet"
+                      "title": "Alueelliset ulottuvuudet",
+                      "description": "Kokoelman mahdolliset alueelliset ulottuvuudet."
                     },
                     "sv": {
-                      "title": "Spatiala utsträckningar"
+                      "title": "Spatiala utsträckningar",
+                      "description": "Samlingens möjliga spatiala utsträckningar."
                     }
                   }
                 }
               },
+              "description": "Potential spatial extents covered by the Collection.",
               "x-i18n": {
                 "fi": {
-                  "title": "Alueellisen ulottuvuuden objekti"
+                  "title": "Alueellisen ulottuvuuden objekti",
+                  "description": "Kokoelman mahdolliset alueelliset ulottuvuudet."
                 },
                 "sv": {
-                  "title": "Spatialt utsträckningsobjekt"
+                  "title": "Spatialt utsträckningsobjekt",
+                  "description": "Samlingens möjliga spatiala utsträckningar."
                 }
               }
             },
@@ -265,32 +400,41 @@
                       }
                     }
                   },
+                  "description": "Potential temporal extents covered by the Collection.",
                   "x-i18n": {
                     "fi": {
-                      "title": "Ajalliset ulottuvuudet"
+                      "title": "Ajalliset ulottuvuudet",
+                      "description": "Kokoelman mahdolliset ajalliset ulottuvuudet."
                     },
                     "sv": {
-                      "title": "Temporala utsträckningar"
+                      "title": "Temporala utsträckningar",
+                      "description": "Samlingens möjliga temporala utsträckningar."
                     }
                   }
                 }
               },
+              "description": "Potential temporal extents covered by the Collection.",
               "x-i18n": {
                 "fi": {
-                  "title": "Ajallisen ulottuvuuden objekti"
+                  "title": "Ajallisen ulottuvuuden objekti",
+                  "description": "Kokoelman mahdolliset ajalliset ulottuvuudet."
                 },
                 "sv": {
-                  "title": "Temporalt utsträckningsobjekt"
+                  "title": "Temporalt utsträckningsobjekt",
+                  "description": "Samlingens möjliga temporala utsträckningar."
                 }
               }
             }
           },
+          "description": "Spatial and temporal extents.",
           "x-i18n": {
             "fi": {
-              "title": "Ulottuvuudet"
+              "title": "Ulottuvuudet",
+              "description": "Alueelliset ja ajalliset ulottuvuudet."
             },
             "sv": {
-              "title": "Utsträckningar"
+              "title": "Utsträckningar",
+              "description": "Spatiala och temporala utsträckningar."
             }
           }
         },
@@ -303,12 +447,15 @@
           "items": {
             "$ref": "#/definitions/link"
           },
+          "description": "A list of references to other documents.",
           "x-i18n": {
             "fi": {
-              "title": "Linkit"
+              "title": "Linkit",
+              "description": "Luettelo viittauksista muihin dokumentteihin."
             },
             "sv": {
-              "title": "Länkar"
+              "title": "Länkar",
+              "description": "En lista över referenser till andra dokument."
             }
           }
         },
@@ -318,10 +465,12 @@
       },
       "x-i18n": {
         "fi": {
-          "title": "STAC-kokoelma"
+          "title": "STAC-kokoelma",
+          "description": "Nämä ovat STAC-kokoelmalle ominaiset kentät. Kaikki muut kentät periytyvät STAC-katalogista."
         },
         "sv": {
-          "title": "STAC-samling"
+          "title": "STAC-samling",
+          "description": "Detta är fälten som är specifika för en STAC-samling. Alla andra fält ärvs från STAC-katalogen."
         }
       }
     },
@@ -337,12 +486,15 @@
           "type": "string",
           "format": "iri-reference",
           "minLength": 1,
+          "description": "The actual link in the format of an URL. Relative and absolute links are both allowed.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin viite"
+              "title": "Linkin viite",
+              "description": "Varsinainen linkki URL-osoitteena. Sekä suhteelliset että absoluuttiset linkit ovat sallittuja."
             },
             "sv": {
-              "title": "Länkreferens"
+              "title": "Länkreferens",
+              "description": "Själva länken i form av en URL. Både relativa och absoluta länkar är tillåtna."
             }
           }
         },
@@ -350,36 +502,45 @@
           "title": "Link relation type",
           "type": "string",
           "minLength": 1,
+          "description": "Relationship between the current document and the linked document.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin suhdetyyppi"
+              "title": "Linkin suhdetyyppi",
+              "description": "Nykyisen dokumentin ja linkitetyn dokumentin välinen suhde."
             },
             "sv": {
-              "title": "Länkrelationstyp"
+              "title": "Länkrelationstyp",
+              "description": "Relationen mellan det aktuella dokumentet och det länkade dokumentet."
             }
           }
         },
         "type": {
           "title": "Link type",
           "type": "string",
+          "description": "Media type of the referenced entity.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin tyyppi"
+              "title": "Linkin tyyppi",
+              "description": "Viitatun entiteetin mediatyyppi."
             },
             "sv": {
-              "title": "Länktyp"
+              "title": "Länktyp",
+              "description": "Den refererade entitetens medietyp."
             }
           }
         },
         "title": {
           "title": "Link title",
           "type": "string",
+          "description": "A human readable title to be used in rendered displays of the link.",
           "x-i18n": {
             "fi": {
-              "title": "Linkin otsikko"
+              "title": "Linkin otsikko",
+              "description": "Ihmisluettava otsikko, jota käytetään linkkiä näytettäessä."
             },
             "sv": {
-              "title": "Länktitel"
+              "title": "Länktitel",
+              "description": "En läsbar titel som används när länken visas."
             }
           }
         }
@@ -397,7 +558,15 @@
               {
                 "$ref": "http://json-schema.org/draft-07/schema"
               }
-            ]
+            ],
+            "x-i18n": {
+              "fi": {
+                "title": "JSON-skeema"
+              },
+              "sv": {
+                "title": "JSON-schema"
+              }
+            }
           },
           {
             "title": "Range",
@@ -412,14 +581,44 @@
                 "type": [
                   "number",
                   "string"
-                ]
+                ],
+                "description": "Minimum value.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Vähimmäisarvo",
+                    "description": "Vähimmäisarvo."
+                  },
+                  "sv": {
+                    "title": "Minimivärde",
+                    "description": "Minimivärde."
+                  }
+                }
               },
               "maximum": {
                 "title": "Maximum value",
                 "type": [
                   "number",
                   "string"
-                ]
+                ],
+                "description": "Maximum value.",
+                "x-i18n": {
+                  "fi": {
+                    "title": "Enimmäisarvo",
+                    "description": "Enimmäisarvo."
+                  },
+                  "sv": {
+                    "title": "Maximivärde",
+                    "description": "Maximivärde."
+                  }
+                }
+              }
+            },
+            "x-i18n": {
+              "fi": {
+                "title": "Vaihteluväli"
+              },
+              "sv": {
+                "title": "Intervall"
               }
             }
           },
@@ -428,10 +627,38 @@
             "type": "array",
             "minItems": 1,
             "items": {
-              "description": "For each field only the original data type of the property can occur (except for arrays), but we can't validate that in JSON Schema yet. See the sumamry description in the STAC specification for details."
+              "description": "For each field only the original data type of the property can occur (except for arrays), but we can't validate that in JSON Schema yet. See the sumamry description in the STAC specification for details.",
+              "x-i18n": {
+                "fi": {
+                  "description": "Kullekin kentälle voi esiintyä vain ominaisuuden alkuperäinen tietotyyppi (taulukoita lukuun ottamatta), mutta tätä ei vielä voi tarkistaa JSON-skeemalla. Katso yksityiskohdat STAC-määrittelyn yhteenvetojen kuvauksesta."
+                },
+                "sv": {
+                  "description": "För varje fält kan endast egenskapens ursprungliga datatyp förekomma (utom för listor), men det kan ännu inte valideras med JSON Schema. Se beskrivningen av sammanfattningar i STAC-specifikationen för detaljer."
+                }
+              }
+            },
+            "x-i18n": {
+              "fi": {
+                "title": "Arvojoukko"
+              },
+              "sv": {
+                "title": "Värdemängd"
+              }
             }
           }
         ]
+      },
+      "title": "Summaries",
+      "description": "A map of property summaries, either a set of values, a range of values or a JSON Schema.",
+      "x-i18n": {
+        "fi": {
+          "title": "Yhteenvedot",
+          "description": "Ominaisuuksien yhteenvedot: arvojoukko, vaihteluväli tai JSON-skeema."
+        },
+        "sv": {
+          "title": "Sammanfattningar",
+          "description": "Sammanfattningar av egenskaper: en värdemängd, ett värdeintervall eller ett JSON-schema."
+        }
       }
     }
   },

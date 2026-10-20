@@ -312,6 +312,19 @@ initialization uses the pinned commit; `git submodule update --remote schemas/ob
 explicitly advances to the configured branch. The standalone in-situ schema is
 retired; its fields are part of the combined Observatory extension.
 
+STAC core and the supported STAC extensions come from the
+[schemas/stac-schema-explorer](schemas/stac-schema-explorer) submodule of
+[stac-schema-explorer](https://github.com/hamk-uas/stac-schema-explorer), whose copies
+give every field a title and a description and list allowed values as `oneOf` of titled
+constants; its tests prove they validate exactly like the published schemas.
+`schemas:generate` ([sync-schemas.mjs](packages/data/scripts/sync-schemas.mjs)) copies the
+schemas listed there into `packages/data/src/schemas/` and adds the Finnish and Swedish
+translations of STAC core from [schema-i18n.mjs](packages/data/scripts/schema-i18n.mjs);
+`schemas:check` fails if a STAC core title or description has no translation. To take
+newer documentation, run `git submodule update --remote schemas/stac-schema-explorer`,
+then `schemas:generate`, translate any new STAC core texts it lists, and commit the
+submodule pointer with the generated copies.
+
 ### STAC scan audits
 
 Dataset-specific CF reviews and scan suggestions for a catalog are not part of the Observatory extension. `packages/data/scripts/audit-observatory.mjs --name <catalog>` reviews a local mirror under `temp/<catalog>-stac/` and writes `docs/audits/<catalog>-stac/`: `variable-audit.md` is the human-readable review, `variable-audit.json` retains source occurrences and reviewed CF definitions, and `scan-hints.json` contains validated patch suggestions. They are not public web assets or schema files, and belong with the deployment that publishes the catalog. The browser consumes the compact generated [observatory-variable-hints.json](packages/data/src/observatory-variable-hints.json) through the metadata linter; these reviews currently affect scan hints only.

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://stac-extensions.github.io/language/v1.0.0/schema.json#",
+  "$id": "https://stac-extensions.github.io/language/v1.0.0/schema.json",
   "title": "Language (I18N) Extension",
   "description": "STAC Language (I18N) Extension for STAC.",
   "type": "object",
@@ -91,8 +91,16 @@
           "properties": {
             "summaries": {
               "anyOf": [
-                {"required": ["language"]},
-                {"required": ["languages"]}
+                {
+                  "required": [
+                    "language"
+                  ]
+                },
+                {
+                  "required": [
+                    "languages"
+                  ]
+                }
               ]
             }
           }
@@ -120,7 +128,7 @@
   ],
   "definitions": {
     "assets": {
-      "type" : "object",
+      "type": "object",
       "additionalProperties": {
         "$ref": "#/definitions/href_fields"
       }
@@ -137,25 +145,41 @@
       ],
       "properties": {
         "code": {
-          "$ref": "#/definitions/language_code"
+          "$ref": "#/definitions/language_code",
+          "title": "Code",
+          "description": "This MUST be the valid `Language-Tag` for the language as specified in RFC 5646."
         },
         "name": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "title": "Name",
+          "description": "The name of the language in the language itself (e.g. \"Deutsch\" for German). This MUST NOT be translated."
         },
         "alternate": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "title": "Alternate Name",
+          "description": "The name of the language in another well-understood language, usually English (e.g. \"German\" for German)."
         },
         "dir": {
           "type": "string",
-          "enum": [
-            "ltr",
-            "rtl"
+          "oneOf": [
+            {
+              "const": "ltr",
+              "title": "Left to right"
+            },
+            {
+              "const": "rtl",
+              "title": "Right to left"
+            }
           ],
-          "default": "ltr"
+          "default": "ltr",
+          "title": "Text Direction",
+          "description": "The direction for text in this language. Either `ltr` (left-to-right) or `rtl` (right-to-left). Defaults to `ltr`."
         }
-      }
+      },
+      "title": "Current Language",
+      "description": "The language of the document."
     },
     "lang_fields": {
       "type": "object",
@@ -171,7 +195,9 @@
           "uniqueItems": true,
           "items": {
             "$ref": "#/definitions/language_object"
-          }
+          },
+          "title": "Available Languages",
+          "description": "Other languages the document is available in. This list MUST NOT contain the language of the document."
         }
       }
     },
@@ -179,7 +205,9 @@
       "type": "object",
       "properties": {
         "hreflang": {
-          "$ref": "#/definitions/language_code"
+          "$ref": "#/definitions/language_code",
+          "title": "Hreflang",
+          "description": "The language to be expected for the `href` in the link or asset. The language MUST BE a valid `Language-Tag` as specified in RFC 5646."
         }
       }
     }

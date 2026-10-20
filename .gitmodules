@@ -2,3 +2,7 @@
 	path = schemas/observatory
 	url = https://github.com/sklvarjo/observatory-stac-extension.git
 	branch = main
+[submodule "schemas/stac-schema-explorer"]
+	path = schemas/stac-schema-explorer
+	url = https://github.com/hamk-uas/stac-schema-explorer.git
+	branch = main
