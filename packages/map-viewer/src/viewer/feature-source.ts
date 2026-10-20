@@ -32,14 +32,25 @@ export function asViewerFeature(component: DataComponent | null | undefined): Da
 export function createFeatureSource() {
 const remembered = new Map<string, { feature: DataFeature; inspection?: Promise<InspectedCSV>; raster?: Promise<NetCDFSource>; client?: NetCDFClient; controller: AbortController }>();
 const pendingFeatures = new Map<string, Promise<DataFeature>>();
+// Viewers sharing this source retain the features they show; a feature's clients are disposed when its last holder lets go.
+const holders = new Map<string, number>();
 
 function rememberFeature(feature: DataFeature) {
   if (remembered.has(feature.href)) return;
   remembered.set(feature.href, { feature, controller: new AbortController() });
 }
 
+/** Keeps `href` (and its inspection and raster clients) alive until a matching `forgetFeature`. */
+function retainFeature(href: string) {
+  holders.set(href, (holders.get(href) ?? 0) + 1);
+}
+
+/** Releases one hold on `href`; the last release, or a release without holds, aborts its loads and disposes its clients. */
 function forgetFeature(href: string) {
-  pendingFeatures.delete(href);
+  const held = holders.get(href) ?? 0;
+  if (held > 1) { holders.set(href, held - 1); return; }
+  holders.delete(href);
+  for (const key of [...pendingFeatures.keys()]) if (key.startsWith(`${href}\n`)) pendingFeatures.delete(key);
   remembered.get(href)?.controller.abort();
   remembered.get(href)?.client?.dispose();
   remembered.delete(href);
@@ -73,7 +84,8 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
         const collection = await loadCollection(new URL(parent, feature.href).href);
         if (collection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
       }
-      rememberFeature(feature);
+      // A feature forgotten while loading is not resurrected; callers still holding it remember it when inspecting.
+      if (pendingFeatures.get(key) === pending) rememberFeature(feature);
       return feature;
     })().finally(() => { if (pendingFeatures.get(key) === pending) pendingFeatures.delete(key); });
     pendingFeatures.set(key, pending);
@@ -175,12 +187,12 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: HrefResolver = hre
   return entry.inspection;
 }
 
-return { rememberFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV, inspectFeatureNetCDF };
+return { rememberFeature, retainFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV, inspectFeatureNetCDF };
 }
 
 export type FeatureSource = ReturnType<typeof createFeatureSource>;
 export const featureSource = createFeatureSource();
-export const { rememberFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV } = featureSource;
+export const { rememberFeature, retainFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV } = featureSource;
 
 export function assetMetadata(feature: DataFeature, key: string) {
   const templates = feature.effectiveProperties.item_assets as Record<string, Record<string, unknown>> | undefined;

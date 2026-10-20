@@ -286,7 +286,8 @@ export function useCatalogTree(root: CatalogTreeRoot | (() => CatalogTreeRoot), 
       if (cancelled()) break;
       const entry = queue[index]!;
       const href = entry.node.component?.href ?? entry.node.href;
-      if (entry.ancestors.has(href) || (scan && seen.has(href))) continue;
+      // Each document is visited once, through its breadth-first (shortest) path; shared subcatalogs are not crawled again.
+      if (entry.ancestors.has(href) || seen.has(href)) continue;
       seen.add(href);
       await entry.node.load();
       if (cancelled()) continue;
@@ -296,7 +297,7 @@ export function useCatalogTree(root: CatalogTreeRoot | (() => CatalogTreeRoot), 
         continue;
       }
       const resolvedHref = entry.node.component.href;
-      if (entry.ancestors.has(resolvedHref) || (scan && resolvedHref !== href && seen.has(resolvedHref))) continue;
+      if (entry.ancestors.has(resolvedHref) || (resolvedHref !== href && seen.has(resolvedHref))) continue;
       seen.add(resolvedHref);
       const nextAncestors = new Set(entry.ancestors);
       nextAncestors.add(entry.node.component.href);

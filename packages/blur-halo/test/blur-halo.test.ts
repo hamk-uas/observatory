@@ -33,27 +33,34 @@ it('leaves wrappers that only move a nested halo to that halo', async () => {
   } finally { stop(); }
 });
 
-it('refreshes when scripts change text-input values without DOM mutations', async () => {
+it('refreshes when scripts change text-input values without DOM mutations, without polling while idle', async () => {
   stubObservers();
-  const frames: FrameRequestCallback[] = [];
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
-  const cancel = vi.fn();
-  vi.stubGlobal('cancelAnimationFrame', cancel);
+  const frame = vi.fn();
+  vi.stubGlobal('requestAnimationFrame', frame);
   document.body.innerHTML = '<div id="source"><input type="text" value="2020-01-01"><input type="range"></div>';
   const source = document.getElementById('source')!;
   const input = source.querySelector('input')!;
   const refresh = vi.fn();
+  const nestedRefresh = vi.fn();
   const stop = observeHalo(source, null, refresh);
-  const tick = () => frames.splice(0).forEach(callback => callback(0));
-  tick();
-  expect(refresh).not.toHaveBeenCalled();
+  const stopNested = observeHalo(source, null, nestedRefresh);
+  expect(frame).not.toHaveBeenCalled();
   input.value = '2021-01-01';
-  tick();
+  expect(input.value).toBe('2021-01-01');
   expect(refresh).toHaveBeenCalledOnce();
-  tick();
+  expect(nestedRefresh).toHaveBeenCalledOnce();
+  input.value = '2021-01-01';
   expect(refresh).toHaveBeenCalledOnce();
+  stopNested();
+  input.value = '2022-01-01';
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(nestedRefresh).toHaveBeenCalledOnce();
   stop();
-  expect(cancel).toHaveBeenCalled();
+  expect(Object.getOwnPropertyDescriptor(input, 'value')).toBeUndefined();
+  input.value = '2023-01-01';
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(input.value).toBe('2023-01-01');
+  expect(frame).not.toHaveBeenCalled();
 });
 
 it('only moves the layers when the shapes move unchanged, and rebuilds the masks when they change', () => {

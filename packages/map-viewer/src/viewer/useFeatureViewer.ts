@@ -13,8 +13,11 @@ let sessions = 0;
 
 /** One feature's CSV session. Data lives in the series engine; pass a shared client so charts can combine features. */
 export function useFeatureViewer(href: () => string, requested: () => readonly string[] | undefined, collection: () => string | undefined, resolveHref: HrefResolver = href => href, source = createFeatureSource(), series?: SeriesClient) {
-  const { forgetFeature, inspectFeatureCSV, loadViewerFeature } = source;
+  const { forgetFeature, inspectFeatureCSV, loadViewerFeature, retainFeature } = source;
   const sourceId = `feature-${++sessions}`;
+  // The feature href this viewer holds in the shared source; released when the viewer moves on or is disposed.
+  let held: string | undefined;
+  const release = () => { if (held !== undefined) { forgetFeature(held); held = undefined; } };
   let ownedClient: SeriesClient | undefined;
   const client = () => series ?? (ownedClient ??= createSeriesClient());
   let unlisten: (() => void) | undefined;
@@ -171,7 +174,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     const signal = (preparation = new AbortController()).signal;
     close(); inspection = undefined; raster.value = undefined; rewrites.value = [];
     rangeInitialized = false;
-    if (feature.value && feature.value.href !== value) forgetFeature(feature.value.href);
+    if (held !== undefined && held !== value) release();
     feature.value = undefined; loaded.value = 0; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
     for (const name of Object.keys(quality)) delete quality[name];
     status.value = 'preparing';
@@ -179,6 +182,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       if (!value) throw new Error('Open an Item from the STAC Browser.');
       const item = await loadViewerFeature(value, collection(), signal);
       if (disposed || current !== featureGeneration) return;
+      if (held !== item.href) { release(); retainFeature(item.href); held = item.href; }
       feature.value = item;
       rewrites.value = [...item.metadataRewrites];
       if (hasRasterAssets(item)) {
@@ -229,7 +233,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   onScopeDispose(() => {
     disposed = true; featureGeneration++; clearTimeout(rangeTimer); preparation?.abort(); close(); unlisten?.();
     ownedClient?.dispose();
-    if (feature.value) forgetFeature(feature.value.href);
+    release();
   });
   return { sourceId, feature, variables, selected, loaded, warnings, rewrites, raster, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
 }

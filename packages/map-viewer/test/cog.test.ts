@@ -41,6 +41,15 @@ it('reads only a requested overview tile, applies native packing and nodata, and
   const declared = await openCOGRaster('https://example.org/data.tif', [10]);
   expect((await declared.readChunk('band_1', [0, 0], 1)).values).toEqual(new Float64Array([1, NaN, NaN, 41]));
   declared.dispose();
+  // An overview without GDAL metadata inherits the full-resolution packing; one declaring its own uses it.
+  images[1] = { ...image(2, true), getGDALMetadata: async () => null } as typeof images[1];
+  const inherited = await openCOGRaster('https://example.org/data.tif');
+  expect((await inherited.readChunk('band_1', [0, 0], 1)).values).toEqual(new Float64Array([1, 21, NaN, 41]));
+  inherited.dispose();
+  images[1] = { ...image(2, true), getGDALMetadata: async () => ({ SCALE: '3' }) } as typeof images[1];
+  const own = await openCOGRaster('https://example.org/data.tif');
+  expect((await own.readChunk('band_1', [0, 0], 1)).values).toEqual(new Float64Array([1, 31, NaN, 61]));
+  own.dispose();
   // Float32 nodata values follow GDAL's GDALAdjustNoDataCloseToFloatMax + static_cast<float> round-trip.
   const float32Image = {
     ...image(2),

@@ -64,10 +64,9 @@ watch(() => props.editable, editable => {
   if (!editable) excluded.value = new Set(props.hidden);
   adding.value = false; inspecting.value = undefined; finish(true);
 });
-watch(() => props.hidden, hidden => {
-  if (props.editable) return;
-  for (const id of [...excluded.value]) if (!hidden.includes(id)) excluded.value.delete(id);
-});
+// A new layer set in view mode (history navigation, host updates) resets visibility from the layers, as the viewer does;
+// hiding a layer in view mode keeps the same layers, so it stays listed to be shown again.
+watch(() => props.layers, () => { if (!props.editable) excluded.value = new Set(props.hidden); });
 const infoRow = computed(() => rows.value.find(row => row.id === inspecting.value));
 watch(infoRow, row => { if (!row) inspecting.value = undefined; });
 const targetAfter = computed(() => moving.value !== undefined && target.value !== undefined

@@ -228,6 +228,35 @@ function scheduleHalo(prepare: () => (() => void) | undefined) {
   queuedHalos.add(prepare);
 }
 
+// Nested halos may watch the same input; one instance-level `value` accessor serves all of their listeners.
+const inputListeners = new WeakMap<HTMLInputElement, Set<() => void>>();
+function watchInputValue(input: HTMLInputElement, listener: () => void) {
+  let listeners = inputListeners.get(input);
+  if (!listeners) {
+    const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+    const current = listeners = new Set();
+    inputListeners.set(input, current);
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      enumerable: native.enumerable,
+      get() { return native.get!.call(this); },
+      set(value) {
+        const before = native.get!.call(this);
+        native.set!.call(this, value);
+        if (native.get!.call(this) !== before) current.forEach(notify => notify());
+      },
+    });
+  }
+  listeners.add(listener);
+}
+function unwatchInputValue(input: HTMLInputElement, listener: () => void) {
+  const listeners = inputListeners.get(input);
+  if (!listeners?.delete(listener) || listeners.size) return;
+  inputListeners.delete(input);
+  // Removing the instance accessor restores the prototype's.
+  delete (input as { value?: string }).value;
+}
+
 /** Wrappers holding only a nested halo move it without changing this halo's shapes. */
 function delegated(element: Element) {
   let nested = false;
@@ -247,21 +276,13 @@ export function observeHalo(source: Element, surface: Element | null, refresh: (
     const boundary = element?.closest(`[${HALO_ATTRIBUTE}], [${HALO_SOURCE_ATTRIBUTE}]`);
     return (!boundary || boundary === source) && !(element && element !== source && delegated(element));
   };
-  // Scripts set input values as properties, which no observer reports; compare them each frame.
-  let inputs: [HTMLInputElement, string][] = [];
-  let frame = 0;
+  // Scripts set input values as properties, which no observer or event reports; the value setter is watched instead.
+  let inputs: HTMLInputElement[] = [];
   const watchInputs = () => {
-    inputs = Array.from(source.querySelectorAll('input')).filter(isTextInput).map(input => [input, input.value]);
-    if (inputs.length && !frame) frame = requestAnimationFrame(compareInputs);
-  };
-  const compareInputs = () => {
-    frame = 0;
-    if (!inputs.length) return;
-    if (inputs.some(([input, value]) => input.value !== value)) {
-      for (const entry of inputs) entry[1] = entry[0].value;
-      refresh();
-    }
-    frame = requestAnimationFrame(compareInputs);
+    const next = Array.from(source.querySelectorAll('input')).filter(isTextInput);
+    for (const input of inputs) if (!next.includes(input)) unwatchInputValue(input, refresh);
+    for (const input of next) if (!inputs.includes(input)) watchInputValue(input, refresh);
+    inputs = next;
   };
   const mutations = new MutationObserver(records => {
     if (records.some(record => record.type === 'childList')) watchInputs();
@@ -286,8 +307,8 @@ export function observeHalo(source: Element, surface: Element | null, refresh: (
   const events = ['scroll', 'input', 'change', 'transitionend', 'animationend'];
   for (const type of events) source.addEventListener(type, refresh, { capture: true, passive: true });
   return () => {
+    for (const input of inputs) unwatchInputValue(input, refresh);
     inputs = [];
-    cancelAnimationFrame(frame);
     mutations.disconnect();
     ancestors.disconnect();
     sizes.disconnect();

@@ -415,6 +415,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 import { geographicCellArea, resolveS3Href } from '../dist/index.js';
+import { regularAxisStep } from '../dist/utils.js';
 import { alignGrid, cellAreaRaster, co2MassRaster, createDataArray, createDataset, gridGeometry, loadGeoTIFF, loadNetCDF, MOLAR_MASS_CO2, selectDisplayVariable, sumMasked } from '../dist/ndarray.js';
 import { writeArrayBuffer } from 'geotiff';
 
@@ -834,6 +835,12 @@ test('cellAreaRaster integrates WGS84 cells from either latitude orientation', a
   assert.throws(() => gridGeometry(irregular), /irregular/);
   await assert.rejects(cellAreaRaster(irregular), /irregular/);
   irregular.dispose();
+  // One regularity rule everywhere: a thousandth of a step, or float32 rounding of large projected coordinates.
+  assert.equal(regularAxisStep(Float64Array.from([0, 1.0009, 2]), 'x'), 1);
+  assert.throws(() => regularAxisStep(Float64Array.from([0, 1.002, 2]), 'x'), /x: irregular/);
+  const utm = Float64Array.from({ length: 4 }, (_, index) => Math.fround(7_000_005.3 + index * 10.3));
+  assert.equal(regularAxisStep(utm, 'y'), (utm[3] - utm[0]) / 3);
+  assert.throws(() => regularAxisStep(Float64Array.from([1]), 'x'), /at least two/);
 });
 
 test('co2MassRaster and sumMasked derive ellipsoidal cell areas and align them with the ascending-latitude flux', async () => {

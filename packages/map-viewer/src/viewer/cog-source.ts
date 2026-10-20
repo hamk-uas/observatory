@@ -2,7 +2,11 @@ import { fromUrl, type GeoTIFFImage } from 'geotiff';
 import { cfValueType, normalizeGeoTIFFNoData } from '@observatory/data/ndarray';
 import type { NetCDFInfo } from './netcdf-client';
 
-/** Tiled, north-up, single-band GeoTIFFs. Full-file fallback is deliberately disabled. `missing` adds declared missing values to the native nodata. */
+/**
+ * Tiled, north-up, single-band GeoTIFFs. Full-file fallback is deliberately disabled. `missing` adds declared missing
+ * values to the native nodata; like CF `missing_value` and GDAL nodata they are stored (packed) values, compared before
+ * `SCALE`/`OFFSET` are applied.
+ */
 export async function openCOGRaster(href: string, missing: readonly number[] = []) {
   const controller = new AbortController();
   const options = { allowFullFile: false, blockSize: 65536, cacheSize: 128 };
@@ -19,9 +23,16 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
       throw new Error('GeoTIFF requires a north-up, unrotated grid');
     }
     const metadata = await base.getGDALMetadata(0);
-    const scale = Number(metadata?.SCALE ?? 1), offset = Number(metadata?.OFFSET ?? 0);
-    if (!Number.isFinite(scale) || !Number.isFinite(offset)) throw new Error('Invalid GeoTIFF scale or offset');
+    const packing = (values: Record<string, unknown> | null | undefined, inherited = { scale: 1, offset: 0 }) => {
+      const scale = values?.SCALE === undefined ? inherited.scale : Number(values.SCALE);
+      const offset = values?.OFFSET === undefined ? inherited.offset : Number(values.OFFSET);
+      if (!Number.isFinite(scale) || !Number.isFinite(offset)) throw new Error('Invalid GeoTIFF scale or offset');
+      return { scale, offset };
+    };
+    const basePacking = packing(metadata);
     const images: GeoTIFFImage[] = [];
+    // GDAL writes SCALE/OFFSET on the full-resolution image; an overview declaring its own takes precedence.
+    const packings: { scale: number; offset: number }[] = [];
     const levels: NetCDFInfo[] = [];
     const count = await tiff.getImageCount();
     for (let index = 0; index < count; index++) {
@@ -42,6 +53,7 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
         attrs: { ...(typeof metadata?.UNITTYPE === 'string' ? { units: metadata.UNITTYPE } : {}),
           ...(typeof metadata?.DESCRIPTION === 'string' ? { long_name: metadata.DESCRIPTION } : {}) } }] });
       images.push(image);
+      packings.push(index ? packing(await image.getGDALMetadata(0), basePacking) : basePacking);
     }
     const info: NetCDFInfo = { ...levels[0]!, overviews: levels.slice(1) };
     return {
@@ -58,6 +70,7 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
         const rawNodata = image.getGDALNoData() ?? base.getGDALNoData();
         const nodata = rawNodata !== null && rawNodata !== undefined ? normalizeGeoTIFFNoData(rawNodata, isFloat32) : undefined;
         const missingSentinels = missing.map(sentinel => normalizeGeoTIFFNoData(sentinel, isFloat32));
+        const { scale, offset } = packings[level]!;
         // Unscaled float32 and small-integer tiles stay float32; scaled values are computed in float64.
         const decode = (value: number) => value === nodata || missingSentinels.includes(value) ? NaN : value * scale + offset;
         const values = scale === 1 && offset === 0 && cfValueType(raw as unknown as ArrayLike<number>, {}) === 'float32' ? Float32Array.from(raw as unknown as ArrayLike<number>, decode) : Float64Array.from(raw as unknown as ArrayLike<number>, decode);

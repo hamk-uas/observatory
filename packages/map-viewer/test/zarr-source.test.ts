@@ -183,4 +183,25 @@ describe('Zarr raster adapter', () => {
     expect((await file.readChunk('flux', [0, 0, 0])).shape).toEqual([2, 2, 3]);
     file.dispose();
   });
+
+  it('aborts its requests when an open fails or the session is disposed', async () => {
+    const fetch = fixture();
+    const opened = await openZarrRaster('https://example.org/store', { variables: ['flux'] });
+    const signals: AbortSignal[] = [];
+    const respond = fetch.getMockImplementation()!;
+    fetch.mockImplementation(request => {
+      signals.push(request.signal);
+      // Chunk reads stay pending until aborted, like a slow download.
+      return request.url.includes('/c/') ? new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason))) : respond(request);
+    });
+    const reading = opened.readChunk('flux', [0, 0, 0]);
+    await vi.waitFor(() => expect(signals.length).toBeGreaterThan(0));
+    opened.dispose();
+    await expect(reading).rejects.toThrow();
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+    signals.length = 0;
+    await expect(openZarrRaster('https://example.org/store', { variables: ['missing'] })).rejects.toThrow();
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+  });
 });

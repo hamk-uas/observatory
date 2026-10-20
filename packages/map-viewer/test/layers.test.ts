@@ -472,3 +472,18 @@ it('re-lays out a list that shows a scrollbar so a stale one is dropped once the
     expect(overflowAtMeasure).toHaveLength(1);
   } finally { wrapper.unmount(); vi.unstubAllGlobals(); }
 });
+it('lists the layers visible after history navigation in view mode, while view-mode hiding keeps a layer listed', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const props = { rasters: ['a', 'b'], sources: [], label: 'Layers', removeLabel: 'Remove layer', editable: false };
+  const before = [layer('a', 'f'), { ...layer('b', 'g'), hidden: true }];
+  const wrapper = mount(ViewerLayers, { props: { ...props, layers: before, hidden: ['b'] } });
+  const listed = () => wrapper.findAll('[data-layer-id]').map(row => row.attributes('data-layer-id'));
+  try {
+    await wrapper.get('.selector-toggle').trigger('click');
+    expect(listed()).toEqual(['a']);
+    await wrapper.setProps({ hidden: ['a', 'b'] });
+    expect(listed()).toEqual(['a']);
+    await wrapper.setProps({ layers: [{ ...layer('a', 'f'), hidden: true }, layer('b', 'g')], hidden: ['a'] });
+    expect(listed()).toEqual(['b']);
+  } finally { wrapper.unmount(); }
+});

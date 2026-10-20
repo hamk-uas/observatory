@@ -179,7 +179,14 @@ interface Layout { paths: string[]; channel?: Channel }
  */
 export async function openZarrRaster(href: string, options: RasterOpenOptions = {}, cachedInfo?: NetCDFInfo) {
   if (cachedInfo) return reopen(href, cachedInfo);
-  const store = await openZarrStore(href);
+  // Like GeoTIFF sessions, a failed open or a disposed session aborts its outstanding metadata, coordinate and chunk reads.
+  const controller = new AbortController();
+  try { return await openZarrSession(href, options, controller); }
+  catch (error) { controller.abort(); throw error; }
+}
+
+async function openZarrSession(href: string, options: RasterOpenOptions, controller: AbortController) {
+  const store = await openZarrStore(href, { signal: controller.signal });
   const rewriteSession = new MetadataRewriteSession(href, 'Zarr');
   const rewrites = rewriteSession.rewrites;
   const rewrite = options.zarrRewrite;
@@ -347,7 +354,7 @@ export async function openZarrRaster(href: string, options: RasterOpenOptions = 
     const path = layout.paths[level];
     if (!path) throw new Error(`Unknown Zarr overview level ${level} of ${name}`);
     return { array: await arrayAt(path), channel: layout.channel };
-  }, () => { arrays.clear(); levelArrays.clear(); });
+  }, () => { controller.abort(); arrays.clear(); levelArrays.clear(); });
 }
 
 /**
@@ -378,9 +385,10 @@ async function unitlessTime(store: ZarrStore, prefix: string, dim: string, coord
 
 /** A session from cached (rewritten) metadata: arrays reopen by layout without reading coordinates again. */
 function reopen(href: string, info: NetCDFInfo) {
+  const controller = new AbortController();
   let pending: Promise<ZarrStore> | undefined;
   let levels: Promise<string[]> | undefined;
-  const store = () => pending ??= openZarrStore(href).catch(error => { pending = undefined; throw error; });
+  const store = () => pending ??= openZarrStore(href, { signal: controller.signal }).catch(error => { pending = undefined; throw error; });
   return raster(info, async (name, level) => {
     const variable = (level ? info.overviews?.[level - 1] : info)?.variables.find(variable => variable.name === name);
     if (!variable) throw new Error(`Unknown Zarr variable: ${name}`);
@@ -403,7 +411,7 @@ function reopen(href: string, info: NetCDFInfo) {
     const spatial = parentDims.flatMap((dim, index) => { const coord = info.coords.find(candidate => candidate.dim === dim); return coord && isSpatialCoordinate(coord) ? [index] : []; });
     if (JSON.stringify(array.shape.filter(keep)) !== JSON.stringify(variable.shape) || JSON.stringify(readWindow(array, spatial).filter(keep)) !== JSON.stringify(variable.chunks)) throw new Error(`${name}: Zarr layout changed since inspection; reload the source`);
     return { array, channel: channel ? { axis, index: channel.index } : undefined };
-  });
+  }, () => controller.abort());
 }
 
 function raster(info: NetCDFInfo, source: (name: string, level: number) => Promise<{ array: ZarrArray; channel?: Channel }>, release = () => {}) {

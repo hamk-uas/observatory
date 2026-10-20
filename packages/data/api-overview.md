@@ -390,7 +390,8 @@ stride }`; chunks missing from a shard come back filled with the array's `fill_v
 
 Each store has a bounded byte cache (default 96 responses, 24 MiB; `cache: false` disables it) that shares concurrent
 downloads of the same object or range and does not keep failures. Shared downloads ignore the callers' abort signals.
-`options.fetch` replaces the fetch implementation, e.g. for signed URLs.
+`options.fetch` replaces the fetch implementation, e.g. for signed URLs. `options.signal` aborts every request of the
+store, including the metadata reads while opening, so a session can cancel its store when it is closed.
 
 Sharded arrays whose index is at the start of the shard (`index_location: "start"`) are read with ordinary range
 requests, which Azure Blob Storage needs because it ignores suffix ranges; this relies on the workspace's zarrita patch
@@ -515,7 +516,7 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 	<dt style="margin:0;">{@link ndarray.alignGrid}</dt><dd style="margin:0;">Re-orients one grid to broadcast against another by comparing coordinates.</dd>
 	<dt style="margin:0;">{@link ndarray.co2MassRaster}</dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using WGS84 ellipsoidal cell areas derived from the flux's grid.</dd>
 	<dt style="margin:0;">{@link ndarray.sumMasked}</dt><dd style="margin:0;">Multiplies by a mask and sums over its dimensions, treating NaN as 0.</dd>
-	<dt style="margin:0;">{@link ndarray.gridGeometry}</dt><dd style="margin:0;">Derives the cell-edge extent and row order of a 2-D array from its coordinate variables.</dd>
+	<dt style="margin:0;">{@link ndarray.gridGeometry}</dt><dd style="margin:0;">Derives the cell-edge extent and row order of a 2-D array from its coordinate variables; irregular coordinates are rejected with the same rule as <code>regularAxisStep</code> in <code>@observatory/data/utils</code> (a thousandth of a step, or float32 rounding of the value).</dd>
 	<dt style="margin:0;">{@link ndarray.selectDisplayVariable}</dt><dd style="margin:0;">Picks the first variable with exactly two non-trivial dimensions.</dd>
 	<dt style="margin:0;">{@link ndarray.ensureArrayBackend}</dt><dd style="margin:0;">Initialises the jax-js wasm device once.</dd>
 	<dt style="margin:0;">{@link ndarray.NdDataset}</dt><dd style="margin:0;">In-memory collection of variables sharing dimensions and coordinates.</dd>

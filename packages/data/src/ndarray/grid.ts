@@ -1,4 +1,5 @@
 import type { NdDataArray, NdDataset } from './types.js';
+import { regularAxisStep } from '../utils.js';
 
 /** Placement of a 2-D array on a regular grid, expressed as cell edges in coordinate units. */
 export interface GridGeometry {
@@ -64,11 +65,7 @@ function axisEdges(array: NdDataArray, dim: string, length: number): { first: nu
     }
     const start = coord.values[0]!;
     const end = coord.values[length - 1]!;
-    const step = (end - start) / (length - 1);
-    const tolerance = Math.max(Math.abs(step) * 1e-3, Math.abs(end) * 2 ** -22);
-    if (!Number.isFinite(step) || !step || coord.values.some((value, index) => !Number.isFinite(value) || Math.abs(value - start - index * step) > tolerance)) {
-        throw new Error(`${dim}: irregular coordinates`);
-    }
+    const step = regularAxisStep(coord.values, dim);
     return { first: start - step / 2, last: end + step / 2, ascending: step > 0 };
 }
 

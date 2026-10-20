@@ -5,6 +5,7 @@ import { ensureArrayBackend } from './backend.js';
 import { wrapBackendArray, createDataArray } from './data-array.js';
 import { geographicCellArea } from '../geodesy.js';
 import { multiplyUnitExpressions } from '../units.js';
+import { REGULAR_AXIS_TOLERANCE, regularAxisStep, regularAxisTolerance } from '../utils.js';
 
 /** Molar mass of CO2 in g/mol. */
 export const MOLAR_MASS_CO2 = 44.0095;
@@ -29,9 +30,9 @@ function derivedAttributes(attrs: NdAttributes, overrides: Record<string, NdAttr
 function orientation(source: NdCoordinate | undefined, target: NdCoordinate | undefined, dim: string): 'same' | 'reversed' {
     if (!source || !target) return 'same';
     const length = source.values.length;
-    const span = Math.abs(source.values[length - 1]! - source.values[0]!);
-    const tolerance = (length > 1 ? span / (length - 1) : Math.max(1, Math.abs(source.values[0]!))) * 1e-3;
-    const matches = (index: (i: number) => number) => source.values.every((value, i) => Math.abs(value - target.values[index(i)]!) <= tolerance);
+    const step = length > 1 ? (source.values[length - 1]! - source.values[0]!) / (length - 1) : 0;
+    const tolerance = (value: number) => length > 1 ? regularAxisTolerance(step, value) : Math.max(1, Math.abs(value)) * REGULAR_AXIS_TOLERANCE;
+    const matches = (index: (i: number) => number) => source.values.every((value, i) => Math.abs(value - target.values[index(i)]!) <= tolerance(value));
     if (matches(i => i)) return 'same';
     if (matches(i => length - 1 - i)) return 'reversed';
     throw new Error(`Coordinates of ${dim} differ between grids`);
@@ -113,14 +114,7 @@ async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArra
     const latitude = latDim && template.coords.get(latDim);
     const longitude = lonDim && template.coords.get(lonDim);
     if (!latDim || !lonDim || !latitude || !longitude) throw new Error('Cell area requires latitude and longitude coordinates');
-    const step = (coord: NdCoordinate) => {
-        const { values } = coord;
-        if (values.length < 2) throw new Error(`${coord.dim}: at least two cell centres are required`);
-        const spacing = (values[values.length - 1]! - values[0]!) / (values.length - 1);
-        const tolerance = Math.abs(spacing) * 1e-3;
-        if (!spacing || values.some((value, index) => Math.abs(value - values[0]! - index * spacing) > tolerance)) throw new Error(`${coord.dim}: irregular coordinates`);
-        return Math.abs(spacing);
-    };
+    const step = (coord: NdCoordinate) => Math.abs(regularAxisStep(coord.values, coord.dim));
     const halfLat = step(latitude) / 2, halfLon = step(longitude) / 2;
     const values = dtype === 'float64' ? new Float64Array(latitude.values.length * longitude.values.length) : new Float32Array(latitude.values.length * longitude.values.length);
     for (const [row, centre] of latitude.values.entries()) {

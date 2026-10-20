@@ -154,6 +154,8 @@ export interface ZarrStoreOptions {
    * failures (rejections with a `TypeError`) are retried up to twice, with `cache: 'no-store'` on the retries.
    */
   fetch?: (request: Request) => Promise<Response>;
+  /** Aborts every request of the store, including metadata reads while opening; later reads reject. */
+  signal?: AbortSignal;
 }
 
 /** A node listed in the store's consolidated metadata. */
@@ -254,9 +256,15 @@ const absolute = (path: string): AbsolutePath => `/${path.replace(/^\/+|\/+$/g, 
 export async function openZarrStore(url: string, options: ZarrStoreOptions = {}): Promise<ZarrStore> {
   registerZstdDecoder();
   registerJpegCodec();
+  const { signal } = options;
+  signal?.throwIfAborted();
   const base = url.replace(/\/+$/, '');
+  const retrying = withRetry(options.fetch ?? (request => fetch(request)));
+  const fetchImpl = signal
+    ? (request: Request) => retrying(new Request(request, { signal: AbortSignal.any([request.signal, signal]) }))
+    : retrying;
   // Concurrent range reads of one object (inner chunks of a shard) that are adjacent or nearly so share one request.
-  const fetchStore: Required<AsyncReadable> = withRangeCoalescing(new FetchStore(base, { fetch: withRetry(options.fetch ?? (request => fetch(request))) }));
+  const fetchStore: Required<AsyncReadable> = withRangeCoalescing(new FetchStore(base, { fetch: fetchImpl }));
   const reader = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
   const store = await withMaybeConsolidatedMetadata(reader, { format: 'v3' });
   const nodes = 'contents' in store

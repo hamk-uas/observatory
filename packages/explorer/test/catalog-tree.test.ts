@@ -239,4 +239,27 @@ describe('catalog navigation', () => {
       expect(results.map(result => result.node.component?.id)).toEqual(['branch-a', 'branch-b', 'leaf-a', 'leaf-b']);
     } finally { scope.stop(); }
   });
+
+  it('visits a subcatalog shared by several parents once in a text search', async () => {
+    const scope = effectScope();
+    try {
+      const root = catalog('root', [{ href: './branch-a.json', rel: 'child' }, { href: './branch-b.json', rel: 'child' }]);
+      const branchA = catalog('branch-a', [{ href: './shared.json', rel: 'child' }]);
+      const branchB = catalog('branch-b', [{ href: './shared.json', rel: 'child' }]);
+      const shared = catalog('shared', [{ href: './leaf.json', rel: 'child' }]);
+      const loads = vi.fn(async () => catalog('leaf'));
+      root.childNodes[0]!.get = async () => branchA;
+      root.childNodes[1]!.get = async () => branchB;
+      branchA.childNodes[0]!.get = async () => shared;
+      branchB.childNodes[0]!.get = async () => { throw new Error('shared subcatalog fetched twice'); };
+      shared.childNodes[0]!.get = loads;
+      const tree = scope.run(() => useCatalogTree(root.href, { fetchRoot: async () => root, prefetchLimit: 0 }))!;
+      await tree.loadRoot();
+
+      const results = await tree.search(node => ['shared', 'leaf'].includes(node.component?.id ?? ''));
+
+      expect(results.map(result => result.path.map(node => node.component?.id))).toEqual([['root', 'branch-a', 'shared'], ['root', 'branch-a', 'shared', 'leaf']]);
+      expect(loads).toHaveBeenCalledOnce();
+    } finally { scope.stop(); }
+  });
 });

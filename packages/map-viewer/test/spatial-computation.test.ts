@@ -1420,3 +1420,18 @@ it('feeds reduced chunks to existing charts, probes and CSV export without a CSV
     expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('total') });
   } finally { graph.dispose(); engine.dispose(); }
 });
+
+it('renders no computed raster, rather than an error, when an input has no frame at the requested time', async () => {
+  const data = fixture();
+  const covered = data.source.frame;
+  data.source.frame = async (selection, instant) => instant < 35 ? covered(selection, instant) : undefined;
+  const graph = runtime(data);
+  try {
+    expect(await graph.frame('a', 40)).toBeUndefined();
+    expect(await graph.frame('m', 40)).toBeUndefined();
+    expect(await graph.frame('p', 40)).toBeUndefined();
+    expect((await graph.frame('p', 10))?.timeIndex).toBe(0);
+    data.source.frames = async () => [data.frame, data.frame];
+    await expect(graph.frame('b', 20)).rejects.toThrow('mosaics are not supported');
+  } finally { graph.dispose(); }
+});

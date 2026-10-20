@@ -8,6 +8,7 @@ import { equivalent, get as getProjection, transform, transformExtent, type Proj
 import { getArea, getHeight, getIntersection, getWidth, isEmpty, type Extent } from 'ol/extent';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { createForProjection, extentFromProjection } from 'ol/tilegrid';
+import { regularAxisStep } from '@observatory/data/utils';
 import type { NetCDFFrame } from './netcdf-source';
 
 export const rasterColors = { below: [0, 0, 200], centre: [220, 220, 220], above: [200, 0, 0], clipBelow: [0, 224, 224], clipAbove: [255, 214, 0] } as const;
@@ -177,9 +178,7 @@ const regularSteps = new WeakMap<Float64Array, number>();
 function regular(values: Float64Array, name: string) {
   const known = regularSteps.get(values);
   if (known !== undefined) return known;
-  if (values.length < 2) throw new Error(`${name}: at least two cell centres are required`);
-  const step = (values.at(-1)! - values[0]!) / (values.length - 1);
-  if (!Number.isFinite(step) || !step || values.some((value, index) => !Number.isFinite(value) || Math.abs(value - values[0]! - index * step) > Math.max(Math.abs(step) * 1e-4, Math.abs(value) * 2 ** -22))) throw new Error(`${name}: irregular coordinates cannot be rendered as a regular raster`);
+  const step = regularAxisStep(values, name, 'irregular coordinates cannot be rendered as a regular raster');
   regularSteps.set(values, step);
   return step;
 }

@@ -198,7 +198,7 @@ export class SpatialComputation {
   readonly #controller = new AbortController();
   readonly #display: BlockCache;
   readonly #geometry = new Map<string, Promise<Geometry[]>>();
-  readonly #frames = new Map<string, Promise<NetCDFFrame>>();
+  readonly #frames = new Map<string, Promise<NetCDFFrame | undefined>>();
   readonly #footprints = new Map<string, Promise<number[] | null>>();
   #active = 0;
   readonly #waiting: (() => void)[] = [];
@@ -400,7 +400,8 @@ export class SpatialComputation {
       return { values, fill: !selected ? 'empty' : selected === values.length ? 'full' : 'partial' } satisfies MaskBlock;
     });
   }
-  frame(id: string, instant: number): Promise<NetCDFFrame> {
+  /** The raster of `id` at `instant`, or `undefined` when an input has no frame covering it (no data, like a plain layer). */
+  frame(id: string, instant: number): Promise<NetCDFFrame | undefined> {
     const key = JSON.stringify([id, instant]);
     let pending = this.#frames.get(key);
     if (!pending) {
@@ -411,7 +412,7 @@ export class SpatialComputation {
     }
     return pending;
   }
-  async #frame(id: string, instant: number): Promise<NetCDFFrame> {
+  async #frame(id: string, instant: number): Promise<NetCDFFrame | undefined> {
     this.#controller.signal.throwIfAborted();
     const layer = this.#layers.get(id);
     if (!layer) throw new Error(`Unknown layer: ${id}`);
@@ -419,7 +420,7 @@ export class SpatialComputation {
       const { source, variable, bbox } = this.source(id);
       const frames = source.frames ? await source.frames(variable, instant) : [await source.frame(variable, instant)].filter((candidate): candidate is NetCDFFrame => !!candidate);
       if (frames.length > 1) throw new Error(`Layer ${id}: computation requires one grid covering the requested time (mosaics are not supported)`);
-      if (!frames[0]) throw new Error(`Layer ${id}: no raster frame covers the requested time`);
+      if (!frames[0]) return undefined;
       const frame: NetCDFFrame = frames[0];
       rasterLayout(frame);
       const metadata = source.variables.find(value => value.name === variable)?.metadata;
@@ -445,7 +446,9 @@ export class SpatialComputation {
     if (!isComputeLayer(layer) || isSpatialReduction(layer.compute.kind)) throw new Error(`Layer ${id} is not a raster`);
     const op = layer.compute;
     const left = await this.frame(op.kind === 'multiply' ? op.left : op.input, instant);
+    if (!left) return undefined;
     const right = op.kind === 'multiply' ? await this.frame(op.right, instant) : undefined;
+    if (op.kind === 'multiply' && !right) return undefined;
     if (right) assertMatchingGrids(left, right);
     const geometry = op.kind === 'mask' ? this.#layers.get(op.geometry) : undefined;
     const cellAreas = op.kind === 'area' ? await this.#areaGrid(left) : undefined;
@@ -663,6 +666,8 @@ export class SpatialComputation {
       const instant = times && first !== undefined ? times[first]! : Math.max(range[0], Number.isFinite(asset.start) ? asset.start : range[0]);
       const frame = await this.frame(input, instant);
       const dataFrame = fused?.data ? await this.frame(fused.data, instant) : undefined;
+      // The instant lies inside this asset's coverage, so a missing frame means the input disagrees with its own metadata.
+      if (!frame || (fused?.data && !dataFrame)) throw new Error(`${id}: no raster frame covers ${new Date(instant).toISOString()} although the asset declares it`);
       const axis = frame.timeAxis ?? createTimeAxis([frame.asset.start]);
       const annual = groups.some(group => isAnnualRasterGroup(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
       const nominal = annual ? Float64Array.from(axis.values, time => Date.UTC(new Date(time).getUTCFullYear(), 0, 1)) : axis.nominalValues;
