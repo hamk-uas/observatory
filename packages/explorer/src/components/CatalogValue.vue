@@ -92,10 +92,10 @@ const keyInfo = computed(() => {
   </ol>
   <div v-else-if="kind === 'table'" class="value-table-wrap">
     <table class="value-table">
-      <thead><tr><th v-for="column of columns" :key="column" scope="col"><CatalogFieldLabel :label="keyInfo[column]?.title ?? column" :field-key="column" :description="keyInfo[column]?.description" /></th></tr></thead>
+      <thead><tr><th v-for="column of columns" :key="column" scope="col"><CatalogFieldLabel :label="keyInfo[column]?.title ?? column" :field-key="column" :description="keyInfo[column]?.description" :titled="Boolean(keyInfo[column]?.title)" /></th></tr></thead>
       <tbody>
         <tr v-for="(row, index) of visibleRows" :key="index">
-          <td v-for="column of columns" :key="column" :data-key="column">
+          <td v-for="column of columns" :key="column" :data-key="column" :data-label="keyInfo[column]?.title ?? column" :class="{ 'raw-column': !keyInfo[column]?.title }">
             <CatalogValue v-if="column in row" :value="row[column]" :depth="depth + 1" :markdown="column === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" :describe="describe" :path="[...path, index, column]" />
             <span v-else class="value-empty">–</span>
           </td>
@@ -110,7 +110,7 @@ const keyInfo = computed(() => {
   </ol>
   <dl v-else class="value-object" :class="{ nested: depth > 0 }">
     <div v-for="(item, key) of (value as Record<string, unknown>)" :key="key" class="value-entry">
-      <dt><CatalogFieldLabel :label="keyInfo[key]?.title ?? key" :field-key="key" :description="keyInfo[key]?.description" /></dt>
+      <dt><CatalogFieldLabel :label="keyInfo[key]?.title ?? key" :field-key="key" :description="keyInfo[key]?.description" :titled="Boolean(keyInfo[key]?.title)" /></dt>
       <dd><CatalogValue :value="item" :depth="depth + 1" :markdown="key === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" :describe="describe" :path="[...path, key]" /></dd>
     </div>
   </dl>
@@ -146,14 +146,16 @@ a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
 
 .value-object { margin: 0; display: grid; gap: 0.4rem; }
 .value-object.nested { padding-left: 0.85rem; border-left: 2px solid var(--line); }
-.value-entry { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: 0.25rem 1rem; align-items: baseline; }
-.value-entry dt { color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-small); font-weight: 500; overflow-wrap: anywhere; }
+.value-entry { display: grid; grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr); gap: 0.25rem 1rem; align-items: baseline; }
+.value-entry dt { color: var(--muted); font-size: var(--font-size-small); font-weight: 500; overflow-wrap: break-word; }
 .value-entry dd { margin: 0; min-width: 0; }
 
 .value-table-wrap { max-width: 100%; overflow-x: auto; }
 .value-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-ui); }
 .value-table th, .value-table td { padding: 0.45rem 0.75rem 0.45rem 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
-.value-table th { color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-small); font-weight: 500; white-space: nowrap; }
+.value-table th { color: var(--muted); font-size: var(--font-size-small); font-weight: 500; overflow-wrap: normal; }
+.value-table th :deep(summary), .value-table th > :deep(.field-label) { white-space: nowrap; }
+.value-table th :deep(.field-description) { max-width: 16rem; white-space: normal; }
 .value-table tr:last-child td { border-bottom: 0; }
 .value-table td { min-width: 5rem; }
 
@@ -185,6 +187,7 @@ a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
   .value-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
   .value-table tr:last-child { border-bottom: 0; }
   .value-table td { display: grid; grid-template-columns: minmax(4.5rem, max-content) minmax(0, 1fr); gap: 0.15rem 0.75rem; align-items: baseline; padding: 0.15rem 0; border: 0; min-width: 0; }
-  .value-table td::before { content: attr(data-key); color: var(--muted); font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-label); overflow-wrap: anywhere; }
+  .value-table td::before { content: attr(data-label); color: var(--muted); font-size: var(--font-size-label); overflow-wrap: anywhere; }
+  .value-table td.raw-column::before { font-family: ui-monospace, 'Cascadia Code', monospace; }
 }
 </style>

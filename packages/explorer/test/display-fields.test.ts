@@ -187,10 +187,12 @@ describe('raw metadata rendering', () => {
       global: { provide: { [showFieldNamesKey as symbol]: showFieldNames } } });
     try {
       const terms = () => wrapper.findAll('dl.value-object > .value-entry > dt .field-label').map(term => term.text());
-      // The dimension name is the author's, the keys inside it are the extension's (those of a temporal dimension).
+      // The dimension name is the author's (raw key), the keys inside it are the extension's (titled, not monospace).
       expect(terms()).toEqual(['time', 'Dimension type', 'Extent']);
+      expect(wrapper.findAll('dl.value-object > .value-entry > dt .field-label').map(term => term.classes('raw-key'))).toEqual([true, false, false]);
       expect(wrapper.find('dl.value-object .field-description').text()).toContain('always temporal');
       expect(wrapper.findAll('thead th .field-label').map(header => header.text())).toEqual(['Organization name', 'Organization roles']);
+      expect(wrapper.findAll('thead th .field-label').every(header => !header.classes('raw-key'))).toBe(true);
       expect(wrapper.find('.field-key').exists()).toBe(false);
       showFieldNames.value = true;
       await nextTick();
@@ -199,6 +201,7 @@ describe('raw metadata rendering', () => {
       // Without the declaration the extension's field stays raw, inside and out.
       const raw = mount(CatalogFieldList, { props: { fields: fields([]) } });
       expect(raw.findAll('dl.value-object > .value-entry > dt .field-label').map(term => term.text())).toEqual(['time', 'type', 'extent']);
+      expect(raw.findAll('dl.value-object > .value-entry > dt .field-label').every(term => term.classes('raw-key'))).toBe(true);
     } finally { wrapper.unmount(); }
   });
 

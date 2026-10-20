@@ -89,14 +89,14 @@ function resolveNode(uri: string): JSONSchema | undefined {
     return isSchemaObject(node) ? node : undefined;
 }
 
-function hasReadableText(node: JSONSchema): boolean {
-    return Boolean(node.title || node.description);
+function hasReadableText(node: JSONSchema, baseUri?: string): boolean {
+    return Boolean(readSchemaInfo(node, undefined, baseUri));
 }
 
 function setProperty(out: Map<string, PropertyEntry>, key: string, entry: PropertyEntry): void {
     const existing = out.get(key);
     // First occurrence wins, but prefer a later one that actually carries displayable text.
-    if (!existing || (!hasReadableText(existing.node) && hasReadableText(entry.node))) {
+    if (!existing || (!hasReadableText(existing.node, existing.baseUri) && hasReadableText(entry.node, entry.baseUri))) {
         out.set(key, entry);
     }
 }
@@ -205,8 +205,10 @@ function getExtensionFields(extensionUri: string): Map<string, PropertyEntry> {
     const definitions = resolveNode(extensionUri)?.definitions ?? {};
     const sources = isSchemaObject(definitions.fields) ? [definitions.fields] : Object.values(definitions);
     for (const definition of sources) {
-        if (isSchemaObject(definition)) {
-            gatherProperties(definition, extensionUri, new Set<string>(), out);
+        if (!isSchemaObject(definition)) continue;
+        gatherProperties(definition, extensionUri, new Set<string>(), out);
+        if (isSchemaObject(definition.additionalProperties) && !hasReadableText(definition, extensionUri)) {
+            gatherProperties(definition.additionalProperties, extensionUri, new Set<string>(), out);
         }
     }
 
@@ -238,7 +240,10 @@ export function findExtensionsDefiningField(fieldKey: string): readonly STACExte
     }
 
     const candidates = getVendoredExtensionUris()
-        .filter((uri) => getExtensionFields(uri).has(fieldKey))
+        .filter((uri) => {
+            const entry = getExtensionFields(uri).get(fieldKey);
+            return Boolean(entry && hasReadableText(entry.node, entry.baseUri));
+        })
         .map((uri) => ({ uri, title: extensionTitle(uri) }));
     candidateCache.set(fieldKey, candidates);
     return candidates;
@@ -315,20 +320,9 @@ export function getSTACDocumentFieldSchemaInfo(
     fieldKey: string,
     locale?: string,
 ): STACFieldSchemaInfo {
-    const core = scope === 'component'
-        ? getComponentFields(context.type, context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
-        : scope === 'asset'
-            ? getAssetFields(context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
-            : getVersionFields(context.stacVersion).get(fieldKey);
-    if (core) {
-        return { defined: true, ...readSchemaInfo(core.node, locale, core.baseUri) };
-    }
-
-    for (const uri of getDeclaredExtensionUris(context.stacExtensions)) {
-        const entry = getExtensionFields(uri).get(fieldKey);
-        if (entry) {
-            return { defined: true, ...readSchemaInfo(entry.node, locale, entry.baseUri) };
-        }
+    const entries = fieldEntries(context, scope, fieldKey);
+    if (entries.length) {
+        return { defined: true, ...firstInfo(entries, locale) };
     }
 
     const candidates = findExtensionsDefiningField(fieldKey);
@@ -446,13 +440,22 @@ function firstInfo(entries: readonly PropertyEntry[], locale?: string): STACSche
 
 function walkPath(context: STACSchemaContext, entries: PropertyEntry[], path: readonly STACValuePathSegment[], value: unknown, locale?: string): STACSchemaInfo | undefined {
     let named = true;
-    for (const segment of path) {
+    for (const [index, segment] of path.entries()) {
+        // Author-named maps (`cube:dimensions`, `cube:variables`) match any key via `additionalProperties`; do not confuse
+        // a dimension or variable name that happens to equal a core field name with a field of its own.
+        const authorMap = entries.some(({ node }) => isSchemaObject(node.additionalProperties) && !node.properties);
         ({ entries, named } = stepInto(entries, segment, value));
-        // Extensions also place their prefixed fields inside other extensions' objects (CF fields in Datacube variables),
-        // wiring them from their own schema; such a field is defined by the declared extension's field list.
-        if (!named && typeof segment === 'string' && segment.includes(':')) {
+        // Extensions also place fields inside other extensions' or Common Metadata's objects (CF in Datacube variables,
+        // Common Metadata `unit`/`nodata`/`data_type` in Table columns); such a field is defined by a declared extension or core.
+        if (!named && (!authorMap || segment.toString().includes(':')) && typeof segment === 'string') {
             const defined = getDeclaredExtensionUris(context.stacExtensions).flatMap((uri) => getExtensionFields(uri).get(segment) ?? []);
-            if (defined.length) ({ entries, named } = { entries: defined, named: true });
+            const core = getVersionFields(context.stacVersion).get(segment);
+            const fallback = [...defined, ...(core ? [core] : [])];
+            if (fallback.length) {
+                const sub = path.slice(index + 1);
+                const resolved = sub.length ? walkPath(context, fallback, sub, child(value, segment), locale) : firstInfo(fallback, locale);
+                if (resolved) return resolved;
+            }
         }
         if (!entries.length) return undefined;
         value = child(value, segment);

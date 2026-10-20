@@ -1065,6 +1065,20 @@ test('keys inside field values resolve to schema titles and descriptions', async
   const withCF = { ...collection, stacExtensions: [...collection.stacExtensions, 'https://stac-extensions.github.io/cf/v1.0.0/schema.json'] };
   assert.equal(info(withCF, 'properties', ['cube:variables', 'ch4', 'cf:standard_name'])?.title, 'Standard Name');
   assert.equal(info(collection, 'properties', ['cube:variables', 'ch4', 'cf:standard_name']), undefined);
+  // Table columns resolve both when Table is declared and when both Table and Observatory are declared; Common Metadata fields in columns resolve too.
+  const table12 = 'https://stac-extensions.github.io/table/v1.2.0/schema.json';
+  const table13 = 'https://stac-extensions.github.io/table/v1.3.0/schema.json';
+  const obs = 'https://sklvarjo.github.io/observatory-stac-extension/schema.json';
+  for (const table of [table12, table13]) {
+    const withTable = { type: 'Collection', stacVersion: '1.1.0', stacExtensions: [obs, table] };
+    assert.equal(info(withTable, 'component', ['table:columns'])?.title, 'Columns');
+    assert.match(info(withTable, 'component', ['table:columns'])?.description ?? '', /Column Objects/);
+    assert.equal(info(withTable, 'component', ['table:columns', 0, 'name'])?.title, 'Column name');
+    assert.equal(info(withTable, 'component', ['table:columns', 0, 'type'])?.title, 'Data Type');
+    assert.equal(info(withTable, 'component', ['table:columns', 0, 'unit'])?.title, 'Unit denomination of the data value');
+    assert.equal(info(withTable, 'component', ['table:columns', 0, 'obs:role'])?.title, 'Column role');
+    assert.equal(info(withTable, 'component', ['table:columns', 0, 'obs:related', 0, 'column'])?.title, 'Companion column');
+  }
   assert.equal(info(collection, 'component', ['providers', 0]), undefined);
   // Undeclared extensions describe nothing.
   assert.equal(info({ ...collection, stacExtensions: [] }, 'properties', ['cube:dimensions', 'x', 'axis']), undefined);

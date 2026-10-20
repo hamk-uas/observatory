@@ -13,7 +13,7 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
   <dl class="field-list">
     <div v-for="field of fields" :key="field.key" class="field-row" :class="{ 'non-standard': showDiagnostics && !field.standard }">
       <dt>
-        <CatalogFieldLabel :label="field.label" :field-key="field.derived ? undefined : field.key" :description="field.description" />
+        <CatalogFieldLabel :label="field.label" :field-key="field.derived ? undefined : field.key" :description="field.description" :titled="field.derived || (field.standard && field.label !== field.key)" />
         <span v-if="showDiagnostics && !field.standard" class="non-standard-badge" :title="messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.nonStandard }}</span>
         <ul v-if="showDiagnostics && field.warnings.length" class="warning-list">
           <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
@@ -54,7 +54,6 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
 }
 .warning-list li { display: flex; align-items: flex-start; gap: 0.35rem; overflow-wrap: anywhere; }
 .warning-path { font-family: ui-monospace, 'Cascadia Code', monospace; font-weight: 600; }
-.non-standard dt > .field-label { font-family: ui-monospace, 'Cascadia Code', monospace; }
 .non-standard-badge {
   display: inline-flex;
   align-items: center;

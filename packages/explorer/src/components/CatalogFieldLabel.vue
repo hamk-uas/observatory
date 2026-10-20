@@ -3,17 +3,18 @@ import { Info } from '@lucide/vue';
 import { useShowFieldNames } from '../catalog/field-names';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 
-/** A field's schema title, with its description behind a disclosure and, when field names are shown, its JSON key. */
-defineProps<{ label: string; fieldKey?: string; description?: string }>();
+/** A field's schema title, with its description behind a disclosure and, when field names are shown, its JSON key.
+ * When `titled` is false, `label` is a raw JSON key (an author-chosen name or an unrecognised field) and is set in monospace. */
+withDefaults(defineProps<{ label: string; fieldKey?: string; description?: string; titled?: boolean }>(), { titled: true });
 const showFieldNames = useShowFieldNames();
 </script>
 
 <template>
   <details v-if="description" class="field-definition">
-    <summary><span class="field-label">{{ label }}<code v-if="showFieldNames && fieldKey && label !== fieldKey" class="field-key">{{ fieldKey }}</code></span><Info :size="13" aria-hidden="true" /></summary>
+    <summary><span class="field-label" :class="{ 'raw-key': !titled }">{{ label }}<code v-if="showFieldNames && fieldKey && label !== fieldKey" class="field-key">{{ fieldKey }}</code></span><Info :size="13" aria-hidden="true" /></summary>
     <CatalogMarkdown :text="description" class="field-description" />
   </details>
-  <span v-else class="field-label">{{ label }}<code v-if="showFieldNames && fieldKey && label !== fieldKey" class="field-key">{{ fieldKey }}</code></span>
+  <span v-else class="field-label" :class="{ 'raw-key': !titled }">{{ label }}<code v-if="showFieldNames && fieldKey && label !== fieldKey" class="field-key">{{ fieldKey }}</code></span>
 </template>
 
 <style scoped>
@@ -31,6 +32,9 @@ const showFieldNames = useShowFieldNames();
   font-size: var(--font-size-ui);
   font-weight: 400;
   line-height: 1.7;
+}
+.raw-key {
+  font-family: ui-monospace, 'Cascadia Code', monospace;
 }
 .field-key {
   display: block;

@@ -36,7 +36,8 @@ const SCHEMAS = [
   ].map((path) => `schemas.stacspec.org/${version}/${path}`)),
   ...['attribution/v0.1.0', 'cf/v1.0.0', 'classification/v2.0.0', 'datacube/v2.3.0', 'eo/v2.0.0', 'file/v2.1.0', 'grid/v1.1.0', 'language/v1.0.0',
     'mgrs/v1.0.0', 'processing/v1.2.0', 'product/v1.0.0', 'projection/v2.0.0', 'raster/v2.0.0', 'sat/v1.2.0', 'scientific/v1.0.0',
-    'timestamps/v1.1.0', 'version/v1.2.0', 'view/v1.1.0', 'zarr/v1.1.0'].map((extension) => `stac-extensions.github.io/${extension}/schema.json`),
+    'table/v1.2.0', 'table/v1.3.0', 'timestamps/v1.1.0', 'version/v1.2.0', 'view/v1.1.0', 'zarr/v1.1.0']
+    .map((extension) => `stac-extensions.github.io/${extension}/schema.json`),
   'geojson.org/schema/Feature.json',
   'geojson.org/schema/Geometry.json',
   'proj.org/schemas/v0.7/projjson.schema.json',
