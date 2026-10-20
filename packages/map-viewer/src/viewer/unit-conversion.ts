@@ -1,8 +1,8 @@
 import { parseUnit, serializeUnit } from '@observatory/data/units';
 
 export interface UnitConversion { fromUnit: string; toValue: string; toUnit: string }
+/** A named conversion offered in the compute panel (see `createViewerContext`); URLs store the values, not the preset ID. */
 export interface UnitConversionPreset extends UnitConversion { id: string; title: string }
-const presets = new Map<string, UnitConversionPreset>();
 
 export function validateUnitConversion(value: UnitConversion): number {
   parseUnit(value.fromUnit);
@@ -27,10 +27,8 @@ export function conversionFactor(value: UnitConversion, inputUnit: unknown): num
   return factor;
 }
 
-/** Apps register domain-specific equivalences; URLs store the values, not the preset ID. */
-export function registerUnitConversionPreset(preset: UnitConversionPreset): void {
+/** Checks a conversion preset: an ID, a title and a valid conversion. */
+export function validateUnitConversionPreset(preset: UnitConversionPreset): void {
   if (!preset.id.trim() || !preset.title.trim()) throw new Error('Conversion presets require an ID and title.');
   validateUnitConversion(preset);
-  presets.set(preset.id, { ...preset });
 }
-export function unitConversionPresets(): UnitConversionPreset[] { return [...presets.values()].map(preset => ({ ...preset })); }

@@ -6,9 +6,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import WKB from 'ol/format/WKB';
 import GeoJSON from 'ol/format/GeoJSON';
 import SimpleGeometry from 'ol/geom/SimpleGeometry';
-import { geometrySource, listBuiltinLayers, loadGeometry } from '@observatory/map-viewer/viewer/geometry';
+import { GeometryLibrary } from '@observatory/map-viewer/viewer/geometry';
 import { rightsFields } from '@observatory/map-viewer/viewer/layer-info.ts';
-import { boundaryName, registerBuiltinGeometries } from '../src/finland/geometries';
+import { boundaryName, finlandGeometries } from '../src/finland/geometries';
 import boundaries from '../src/finland/boundaries-2025/metadata.json';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -61,16 +61,16 @@ it('ships 19 regions and one country as lossless projected WKB with checksums, s
 it('loads only selected assets, reprojects correctly, retains Unicode names and exposes source rights', async () => {
   const fetcher = vi.fn(async (href: string) => new Response(Uint8Array.from(await bytes(href))));
   vi.stubGlobal('fetch', fetcher);
-  registerBuiltinGeometries();
-  const regions = listBuiltinLayers().find(option => option.name === 'finland_regions')!;
+  const library = new GeometryLibrary(finlandGeometries);
+  const regions = library.list().find(option => option.name === 'finland_regions')!;
   expect(regions.selector?.label).toBe('Region');
   expect(regions.selector?.options).toHaveLength(19);
   expect(regions.selector?.options).toContainEqual({ value: '21', title: 'Åland' });
   expect(regions.selector?.options).toContainEqual({ value: '02', title: 'Southwest Finland' });
   expect(regions.selector?.options).toContainEqual({ value: '19', title: 'Lapland' });
   const [country, uusimaa, again, aland] = await Promise.all([
-    loadGeometry('builtin(finland_administrative)'), loadGeometry('builtin(finland_regions,01)'),
-    loadGeometry('builtin(finland_regions,01)'), loadGeometry('builtin(finland_regions,21)'),
+    library.load('builtin(finland_administrative)'), library.load('builtin(finland_regions,01)'),
+    library.load('builtin(finland_regions,01)'), library.load('builtin(finland_regions,21)'),
   ]);
   expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fetcher.mock.calls.map(([href]) => href.slice(href.indexOf('/boundaries-2025/'))).sort()).toEqual([
@@ -91,7 +91,7 @@ it('loads only selected assets, reprojects correctly, retains Unicode names and 
   expect(read(uusimaa).intersectsCoordinate([22.267, 60.452])).toBe(false);
   expect(read(aland).intersectsCoordinate([19.938, 60.097])).toBe(true);
   for (const definition of ['builtin(finland_administrative)', 'builtin(finland_regions,01)']) {
-    const source = geometrySource(definition)!;
+    const source = library.source(definition)!;
     expect(source.href).toBe(boundaries.source);
     expect(source.metadata?.english_names_source).toBe(boundaries.englishNamesSource);
     expect(rightsFields(source.metadata!)).toEqual(expect.arrayContaining([
@@ -104,8 +104,8 @@ it('loads only selected assets, reprojects correctly, retains Unicode names and 
 
 it('derives mainland Finland by removing Åland from the national boundary, keeping Turku and Helsinki', async () => {
   vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(Uint8Array.from(await bytes(href.replace(/^\//, ''))))));
-  registerBuiltinGeometries();
-  const [country, mainland] = await Promise.all([loadGeometry('builtin(finland_administrative)'), loadGeometry('builtin(finland_mainland)')]);
+  const library = new GeometryLibrary(finlandGeometries);
+  const [country, mainland] = await Promise.all([library.load('builtin(finland_administrative)'), library.load('builtin(finland_mainland)')]);
   const read = (value: typeof country) => new GeoJSON().readGeometry(value.features[0]!.geometry);
   expect(mainland.title).toBe('Mainland Finland (administrative area without Åland, 2025)');
   expect(mainland.features[0]!.properties).toMatchObject({ 'name:en': 'Mainland Finland', 'name:fi': 'Manner-Suomi', 'name:sv': 'Fastlandsfinland' });
@@ -119,24 +119,24 @@ it('derives mainland Finland by removing Åland from the national boundary, keep
 });
 
 it('reports invalid selections and failed or corrupt assets, allowing a failed selection to retry', async () => {
-  registerBuiltinGeometries();
+  const library = new GeometryLibrary(finlandGeometries);
   const fetcher = vi.fn().mockResolvedValueOnce(new Response('missing', { status: 404 }))
     .mockResolvedValueOnce(new Response('not gzip'))
     .mockImplementation(async () => new Response(Uint8Array.from(await bytes('data/boundaries-2025/region-01.wkb.gz'))));
   vi.stubGlobal('fetch', fetcher);
-  await expect(loadGeometry('builtin(finland_regions,99)')).rejects.toThrow('Invalid selection');
-  await expect(loadGeometry('builtin(finland_regions)')).rejects.toThrow('Invalid selection');
+  await expect(library.load('builtin(finland_regions,99)')).rejects.toThrow('Invalid selection');
+  await expect(library.load('builtin(finland_regions)')).rejects.toThrow('Invalid selection');
   expect(fetcher).not.toHaveBeenCalled();
-  await expect(loadGeometry('builtin(finland_regions,01)')).rejects.toThrow('HTTP 404');
-  await expect(loadGeometry('builtin(finland_regions,01)')).rejects.toThrow();
-  await expect(loadGeometry('builtin(finland_regions,01)')).resolves.toMatchObject({ title: 'Uusimaa' });
+  await expect(library.load('builtin(finland_regions,01)')).rejects.toThrow('HTTP 404');
+  await expect(library.load('builtin(finland_regions,01)')).rejects.toThrow();
+  await expect(library.load('builtin(finland_regions,01)')).resolves.toMatchObject({ title: 'Uusimaa' });
 });
 
 it('accepts WKB already decompressed by Fetch on hosts that send Content-Encoding: gzip', async () => {
-  registerBuiltinGeometries();
+  const library = new GeometryLibrary(finlandGeometries);
   const decoded = Uint8Array.from(gunzipSync(await bytes('data/boundaries-2025/country-FI.wkb.gz')));
   vi.stubGlobal('fetch', vi.fn(async () => new Response(decoded, { headers: { 'Content-Encoding': 'gzip' } })));
-  await expect(loadGeometry('builtin(finland_administrative)')).resolves.toMatchObject({
+  await expect(library.load('builtin(finland_administrative)')).resolves.toMatchObject({
     features: [{ properties: { NATCODE: 'FI' } }],
   });
 });

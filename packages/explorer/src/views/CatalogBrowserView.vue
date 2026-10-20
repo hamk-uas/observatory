@@ -10,18 +10,18 @@ import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
 import { mirroredSTACHref, type DataComponent } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
-import { asViewerFeature, rememberFeature } from '@observatory/map-viewer/viewer/feature-source';
+import { asViewerFeature } from '@observatory/map-viewer/viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
 import CatalogFindingList from '../components/CatalogFindingList.vue';
 import CatalogMarkdown from '../components/CatalogMarkdown.vue';
 import CatalogMap from '@observatory/map-viewer/components/CatalogMap.vue';
 import { componentTitle as getComponentTitle, getNodePath, useCatalogTree, type BrowserNode } from '../catalog/useCatalogTree';
-import { explorerConfig } from '../config';
+import { useExplorer } from '../explorer';
 import { browserHref, createDisplayFields, getComponentDescription, getComponentIconHref, getComponentRecord,
   getWarningsForPointer, isRecord, toDisplayWarnings, type DisplayAsset, type DisplayField, type DisplayWarning } from '../catalog/display-fields';
 import { useClampedText } from '@observatory/map-viewer/clamped-text';
 import { markdownText } from '../catalog/markdown';
-import { locale, messages } from '../i18n';
+import { locale } from '../i18n';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { useCatalogScan } from '../catalog/useCatalogScan';
@@ -44,6 +44,8 @@ interface DisplayLink {
   warningCount: number;
 }
 
+const explorer = useExplorer();
+const { messages, config } = explorer;
 const contentFilter = ref('');
 const mobileTreeOpen = ref(false);
 const activeTab = ref<'variables' | 'contents' | 'metadata' | 'assets' | 'scan'>('contents');
@@ -63,11 +65,12 @@ const showFieldNames = computed({
 provideShowFieldNames(showFieldNames);
 let internallyNavigatedPath: string | undefined;
 // Without a configured catalog the tree's root lists the catalogs registered in the URL (`stac.<key>=<source>`).
-const registrations = computed(() => queryRegistrations(query.value));
+const registrations = computed(() => queryRegistrations(query.value, explorer));
 const registrationKey = computed(() => JSON.stringify(registrations.value));
-const registering = computed(() => !explorerConfig.catalogHref && explorerConfig.registration);
-const tree = useCatalogTree(() => explorerConfig.catalogHref
-  ?? { href: `urn:observatory:catalogs:${encodeURIComponent(registrationKey.value)}`, load: catalogRootLoader(registrations.value) }, {
+const registering = computed(() => !config.catalogHref && config.registration);
+const tree = useCatalogTree(() => config.catalogHref
+  ?? { href: `urn:observatory:catalogs:${encodeURIComponent(registrationKey.value)}`, load: catalogRootLoader(registrations.value, explorer) }, {
+  context: explorer.context.data,
   onNavigate: async node => {
     if (!active.value || query.value.node === node) return;
     internallyNavigatedPath = node;
@@ -80,13 +83,13 @@ const { browserState, browserError, pathWarning, selectedNode, selectedNodeKey, 
 const { toDisplayField, toDisplayFields, toDisplayAssets } = createDisplayFields(locale);
 const pickerVariables = ref<readonly ChunkVariable[]>([]);
 const pickerWarnings = ref<string[]>([]);
-const previewFeature = computed(() => asViewerFeature(selectedComponent.value));
+const previewFeature = computed(() => asViewerFeature(selectedComponent.value, explorer.context.sourceAdapters));
 const previewPath = computed(() => selectedNode.value ? getNodePath(selectedNode.value) : []);
 const variablesLabel = { en: 'Variables', fi: 'Muuttujat', sv: 'Variabler' }[locale];
 watch(previewFeature, async feature => {
   pickerVariables.value = []; pickerWarnings.value = [];
   if (!feature) return;
-  rememberFeature(feature);
+  explorer.featureSource.rememberFeature(feature);
   try {
     const api = await ndarray();
     if (previewFeature.value === feature) pickerVariables.value = api.listFeatureVariables(feature);
@@ -393,13 +396,13 @@ watch(() => query.value.node, value => {
 watch(registrationKey, (current, previous) => { if (current !== previous) void loadRoot(); });
 
 function updateRegistrations(next: CatalogRegistration[]) {
-  void router.replace({ query: withRegistrations(query.value, next) });
+  void router.replace({ query: withRegistrations(query.value, next, explorer) });
 }
 const isWebHref = (href: string) => /^https?:/i.test(href);
-// Off the published site, a registered STAC mirror serves the document from the running server (see registerSTACMirror).
+// Off the published site, a STAC mirror of the data context serves the document from the running server.
 const selectedMirrorHref = computed(() => {
-  const href = selectedComponent.value?.href;
-  return href && isWebHref(href) ? mirroredSTACHref(href) : undefined;
+  const component = selectedComponent.value;
+  return component && isWebHref(component.href) ? mirroredSTACHref(component.href, component.context) : undefined;
 });
 const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tree.rootNode.value);
 </script>

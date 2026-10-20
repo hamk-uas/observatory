@@ -8,6 +8,7 @@
  */
 import { DataCatalog, DataChildNode, DataCollection, DataFeature, DataItemNode, type DataComponent } from './data.js';
 import { buildSTACFromJSON, STACCatalog, STACCollection, STACFeature } from './stac.js';
+import { defaultDataContext, type DataContext } from './context.js';
 import { resolveS3Href } from './asset-href.js';
 import { fetchResource } from './utils.js';
 
@@ -50,8 +51,8 @@ function decodeXml(text: string): string {
   return text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[name]!);
 }
 
-async function component<T>(raw: Record<string, unknown>, href: string, type: abstract new (...args: never[]) => T): Promise<T> {
-  const stac = await buildSTACFromJSON(raw, href);
+async function component<T>(raw: Record<string, unknown>, href: string, type: abstract new (...args: never[]) => T, context: DataContext): Promise<T> {
+  const stac = await buildSTACFromJSON(raw, href, { context });
   if (!(stac instanceof type)) throw new Error(`Constructed TESSERA document ${href} is not a ${type.name}`);
   return stac;
 }
@@ -133,7 +134,7 @@ async function globalItem(version: string): Promise<Record<string, unknown>> {
   };
 }
 
-async function versionCollection(version: string): Promise<DataCollection> {
+async function versionCollection(version: string, context: DataContext): Promise<DataCollection> {
   const href = urn(version);
   const groups = await listPrefixes(`${version}/`);
   const raw = {
@@ -145,25 +146,26 @@ async function versionCollection(version: string): Promise<DataCollection> {
       { rel: 'describedby', href: httpsHref(`${version}/zarr.json`), type: 'application/json', title: 'Zarr store metadata (several MB)' },
     ],
   };
-  const collection = new DataCollection(await component(raw, href, STACCollection));
+  const collection = new DataCollection(await component(raw, href, STACCollection, context));
   for (const group of groups.filter(name => /^utm\d{2}$/.test(name) || name === 'global_rgb').sort((left, right) => (left === 'global_rgb' ? -1 : right === 'global_rgb' ? 1 : left.localeCompare(right)))) {
     const itemHref = urn(version, group);
     const title = group === 'global_rgb' ? `Global RGB preview` : `UTM zone ${group.replace(/^utm0?/, '')}`;
     collection.addItemNode(new DataItemNode({ rel: 'item', href: itemHref, title }, itemHref, collection.properties, {
-      feature: async () => new DataFeature(await component(group === 'global_rgb' ? await globalItem(version) : await zoneItem(version, group), itemHref, STACFeature), collection.properties),
+      context,
+      feature: async () => new DataFeature(await component(group === 'global_rgb' ? await globalItem(version) : await zoneItem(version, group), itemHref, STACFeature, context), collection.properties),
     }));
   }
   return collection;
 }
 
-/** Builds the TESSERA catalog, listing the published store versions; versions and their items load lazily. */
-export async function createTesseraCatalog(): Promise<DataComponent> {
+/** Builds the TESSERA catalog, listing the published store versions; versions and their items load lazily with `context`. */
+export async function createTesseraCatalog(context: DataContext = defaultDataContext): Promise<DataComponent> {
   const versions = await listPrefixes('');
   const href = urn();
   const catalog = new DataCatalog(await component({
     type: 'Catalog', stac_version: '1.1.0', id: 'tessera', title: 'TESSERA embeddings', description,
     links: [{ rel: 'about', href: homepage, type: 'text/html', title: 'TESSERA on Source Cooperative' }],
-  }, href, STACCatalog));
-  for (const version of versions) catalog.addChildNode(DataChildNode.create(urn(version), { title: `TESSERA ${version}`, load: () => versionCollection(version) }));
+  }, href, STACCatalog, context));
+  for (const version of versions) catalog.addChildNode(DataChildNode.create(urn(version), { title: `TESSERA ${version}`, context, load: () => versionCollection(version, context) }));
   return catalog;
 }

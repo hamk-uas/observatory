@@ -2,21 +2,21 @@ import { mount } from '@vue/test-utils';
 import { expect, it } from 'vitest';
 import CatalogRegistry from '../src/components/CatalogRegistry.vue';
 import { canonicalRegistrationQuery, queryRegistrations } from '../src/catalog/registrations';
-import { configureExplorer } from '../src/config';
+import { createExplorer, explorerKey } from '../src/explorer';
 
-configureExplorer({ registration: true });
+const explorer = createExplorer({ registration: true });
 
 const eopf = 'https://stac.core.eopf.eodc.eu/';
 
 it('rewrites older builtin(<name>) links of published catalogs to their STAC URL and keeps everything else', () => {
   const query = { 'stac.eopf': 'builtin(eopf)', 'stac.tessera': 'builtin(tessera)', 'stac.bad': 'builtin(none)', node: 'eopf' };
-  expect(queryRegistrations(query)).toEqual([{ key: 'eopf', source: eopf }, { key: 'tessera', source: 'builtin(tessera)' }]);
-  expect(canonicalRegistrationQuery(query)).toEqual({ ...query, 'stac.eopf': eopf });
-  expect(canonicalRegistrationQuery({ 'stac.eopf': eopf, 'stac.tessera': 'builtin(tessera)', node: 'eopf' })).toBeUndefined();
+  expect(queryRegistrations(query, explorer)).toEqual([{ key: 'eopf', source: eopf }, { key: 'tessera', source: 'builtin(tessera)' }]);
+  expect(canonicalRegistrationQuery(query, explorer)).toEqual({ ...query, 'stac.eopf': eopf });
+  expect(canonicalRegistrationQuery({ 'stac.eopf': eopf, 'stac.tessera': 'builtin(tessera)', node: 'eopf' }, explorer)).toBeUndefined();
 });
 
 it('registers sample catalogs by their STAC URL and lists the URL of every registered STAC', async () => {
-  const wrapper = mount(CatalogRegistry, { props: { registrations: [{ key: 'tessera', source: 'builtin(tessera)' }] } });
+  const wrapper = mount(CatalogRegistry, { props: { registrations: [{ key: 'tessera', source: 'builtin(tessera)' }] }, global: { provide: { [explorerKey as symbol]: explorer } } });
   expect(wrapper.find('h4').text()).toBe('Sample catalogs');
   const chip = wrapper.findAll('.registry-chip').find(button => button.text().includes('EOPF'))!;
   await chip.trigger('click');

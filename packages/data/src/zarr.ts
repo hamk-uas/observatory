@@ -66,7 +66,7 @@ export type JpegDecoder = (bytes: Uint8Array, channels: 1 | 3) => Promise<Decode
 
 /** Browser-native JPEG decoding: `createImageBitmap`, then pixel readback from a canvas (also works in workers). */
 const decodeJpegNatively: JpegDecoder = async (bytes, channels) => {
-  if (typeof createImageBitmap !== 'function') throw new Error('Decoding JPEG Zarr chunks needs a browser (createImageBitmap); call setJpegDecoder() to provide a decoder');
+  if (typeof createImageBitmap !== 'function') throw new Error('Decoding JPEG Zarr chunks needs a browser (createImageBitmap); pass a decoder as openZarrStore(url, { jpegDecoder })');
   // No colour conversion and no alpha premultiplication, so samples stay as stored.
   const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/jpeg' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   try {
@@ -86,14 +86,48 @@ const decodeJpegNatively: JpegDecoder = async (bytes, channels) => {
   }
 };
 
-let jpegDecoder: JpegDecoder = decodeJpegNatively;
+// zarrita builds codecs from array metadata alone, through its global codec registry. A store opened with its own JPEG
+// decoder therefore tags the `jpeg` codec configuration in its metadata with the decoder's ID, which the codec looks up.
+const jpegDecoderKey = 'observatory:decoder';
+const jpegDecoders = new Map<string, JpegDecoder>();
+const jpegDecoderIds = new Map<JpegDecoder, string>();
 
-/**
- * Replaces the JPEG decoder used by the `jpeg` Zarr codec, e.g. in Node, which has no native JPEG decoding. Call with
- * no argument to restore browser-native decoding.
- */
-export function setJpegDecoder(decoder?: JpegDecoder) {
-  jpegDecoder = decoder ?? decodeJpegNatively;
+function jpegDecoderId(decoder: JpegDecoder): string {
+  let id = jpegDecoderIds.get(decoder);
+  if (id === undefined) {
+    id = String(jpegDecoderIds.size + 1);
+    jpegDecoderIds.set(decoder, id);
+    jpegDecoders.set(id, decoder);
+  }
+  return id;
+}
+
+function tagJpegCodecs(value: unknown, id: string): boolean {
+  if (Array.isArray(value)) return value.map(item => tagJpegCodecs(item, id)).some(Boolean);
+  if (typeof value !== 'object' || value === null) return false;
+  const node = value as Record<string, unknown>;
+  let tagged = false;
+  if (node.name === 'jpeg' && (node.configuration === undefined || (typeof node.configuration === 'object' && node.configuration !== null && !Array.isArray(node.configuration)))) {
+    node.configuration = { ...node.configuration as Record<string, unknown> | undefined, [jpegDecoderKey]: id };
+    tagged = true;
+  }
+  for (const child of Object.values(node)) tagged = tagJpegCodecs(child, id) || tagged;
+  return tagged;
+}
+
+/** A reader whose `zarr.json` documents (consolidated metadata included) name `decoder` for their `jpeg` codecs. */
+function withJpegDecoder(reader: Required<AsyncReadable>, decoder: JpegDecoder): Required<AsyncReadable> {
+  const id = jpegDecoderId(decoder);
+  return {
+    async get(key) {
+      const bytes = await reader.get(key);
+      if (!bytes || !key.endsWith('zarr.json')) return bytes;
+      let metadata: unknown;
+      try { metadata = JSON.parse(new TextDecoder().decode(bytes)); } catch { return bytes; }
+      return tagJpegCodecs(metadata, id) ? new TextEncoder().encode(JSON.stringify(metadata)) : bytes;
+    },
+    getRange: (key, range) => reader.getRange(key, range),
+  };
 }
 
 const sortedNumbers = (values: readonly number[]) => [...values].sort((a, b) => a - b).join();
@@ -106,12 +140,14 @@ const sortedNumbers = (values: readonly number[]) => [...values].sort((a, b) => 
  * Only uint8 chunks with 1 or 3 channels are supported.
  */
 const jpegCodec = {
-  fromConfig(_configuration: unknown, meta: { dataType: string; shape: number[] }) {
+  fromConfig(configuration: unknown, meta: { dataType: string; shape: number[] }) {
     const { dataType, shape } = meta;
     const channels = Math.min(...shape);
     if (dataType !== 'uint8' || shape.length !== 3 || (channels !== 1 && channels !== 3)) {
       throw new Error(`The jpeg codec supports uint8 chunks with 3 axes and 1 or 3 channels, not ${dataType} ${JSON.stringify(shape)}`);
     }
+    const id = typeof configuration === 'object' && configuration !== null ? (configuration as Record<string, unknown>)[jpegDecoderKey] : undefined;
+    const jpegDecoder = (typeof id === 'string' ? jpegDecoders.get(id) : undefined) ?? decodeJpegNatively;
     return {
       kind: 'array_to_bytes' as const,
       async decode(bytes: Uint8Array) {
@@ -156,6 +192,11 @@ export interface ZarrStoreOptions {
   fetch?: (request: Request) => Promise<Response>;
   /** Aborts every request of the store, including metadata reads while opening; later reads reject. */
   signal?: AbortSignal;
+  /**
+   * Decoder of the store's `jpeg` chunks, for example in Node, which has no native JPEG decoding; browser-native
+   * decoding by default.
+   */
+  jpegDecoder?: JpegDecoder;
 }
 
 /** A node listed in the store's consolidated metadata. */
@@ -265,7 +306,8 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
     : retrying;
   // Concurrent range reads of one object (inner chunks of a shard) that are adjacent or nearly so share one request.
   const fetchStore: Required<AsyncReadable> = withRangeCoalescing(new FetchStore(base, { fetch: fetchImpl }));
-  const reader = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
+  const cached = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
+  const reader = options.jpegDecoder ? withJpegDecoder(cached, options.jpegDecoder) : cached;
   const store = await withMaybeConsolidatedMetadata(reader, { format: 'v3' });
   const nodes = 'contents' in store
     ? store.contents().map(({ path, kind }) => ({ path: path.replace(/^\//, ''), kind })).filter(node => node.path !== '')

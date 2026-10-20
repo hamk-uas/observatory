@@ -2,7 +2,7 @@ import { useRouter, type LocationQuery } from 'vue-router';
 import type { CatalogLink } from '@observatory/map-viewer/viewer/layers';
 import { encodeNodePath } from '../catalog/node-path';
 import { pathRegistrationQuery } from '../catalog/registrations';
-import { explorerConfig } from '../config';
+import { useExplorer } from '../explorer';
 
 /**
  * STAC Browser (catalog view) links by catalog path, optionally within a data workspace. With `registrations` (a query
@@ -10,5 +10,6 @@ import { explorerConfig } from '../config';
  */
 export function useCatalogLink(workspace: () => string | undefined = () => undefined, registrations: () => LocationQuery = () => ({})): CatalogLink {
   const router = useRouter();
-  return path => router.resolve({ path: explorerConfig.routes.catalog, query: { node: encodeNodePath(path), ...pathRegistrationQuery(path, registrations()), ...(workspace() ? { workspace: workspace() } : {}) } }).href;
+  const explorer = useExplorer();
+  return path => router.resolve({ path: explorer.config.routes.catalog, query: { node: encodeNodePath(path), ...pathRegistrationQuery(path, registrations(), explorer), ...(workspace() ? { workspace: workspace() } : {}) } }).href;
 }

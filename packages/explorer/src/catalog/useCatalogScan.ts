@@ -5,8 +5,8 @@ import { createFeatureSource, csvAssets } from '@observatory/map-viewer/viewer/f
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import { getAncestorHrefs, type BrowserNode, type useCatalogTree } from './useCatalogTree';
 import { getLintFindings, type DisplayFinding } from './display-fields';
-import { resolveViewerHref } from '../viewer/asset-href';
-import { locale, messages } from '../i18n';
+import { locale } from '../i18n';
+import { useExplorer } from '../explorer';
 
 export interface ScanEntry<Link> {
   findings: DisplayFinding[];
@@ -45,6 +45,8 @@ export function useCatalogScan<Link>(options: {
   toLink: (node: BrowserNode, path?: BrowserNode[]) => Link;
 }) {
   const { tree, enabled, toLink } = options;
+  const explorer = useExplorer();
+  const { messages } = explorer;
   const scanState = ref<'idle' | 'running' | 'done'>('idle');
   const scanVisited = ref(0);
   const scanTotal = ref(0);
@@ -78,11 +80,11 @@ export function useCatalogScan<Link>(options: {
       for (const { node } of queue) {
         if (signal.aborted) return;
         const feature = node.component as DataFeature;
-        const source = createFeatureSource();
+        const source = createFeatureSource(explorer.context);
         const release = () => source.forgetFeature(feature.href);
         signal.addEventListener('abort', release, { once: true });
         try {
-          const inspected = await source.inspectFeatureCSV(feature, resolveViewerHref);
+          const inspected = await source.inspectFeatureCSV(feature, explorer.resolveHref);
           csvFindings.set(node.key, inspected.warnings.map(message => ({ code: 'csv-inspection', severity: 'warning', path: '/assets', message })));
         } catch (error) {
           if (!signal.aborted) csvFindings.set(node.key, [{ code: 'csv-inspection', severity: 'warning', path: '/assets', message: `${csvInspectionLabel}: ${error instanceof Error ? error.message : String(error)}` }]);

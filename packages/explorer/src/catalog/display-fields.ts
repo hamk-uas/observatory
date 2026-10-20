@@ -49,7 +49,7 @@ export function getLintFindings(component: DataComponent, position: LintPosition
   if (!findings) {
     // Typed components always know their type/version even when the raw copy was built without them.
     const doc = { ...component.stac.raw, type: component.type, stac_version: component.stac_version };
-    findings = lintSTACDocument(doc, { ...position, sourceHref: component.href, validationWarnings: component.validationWarnings })
+    findings = lintSTACDocument(doc, { ...position, sourceHref: component.href, validationWarnings: component.validationWarnings, schemas: component.context.schemas })
       .map(finding => previewFinding(finding, doc)).map(finding =>
       finding.code === 'non-standard-field' && ['/properties/in_situ:station_altitude', '/properties/in_situ:sensor_height_above_ground'].includes(finding.path)
         ? { ...finding, links: [{ title: 'Observatory schema (local copy, not a declaration URL)', href: observatorySchemaHref }, ...finding.links ?? []] }
@@ -101,7 +101,7 @@ export function getWarningsForPointer(component: DataComponent, pointer: string)
 export function createDisplayFields(locale: string, getPosition: (component: DataComponent) => LintPosition = () => ({}), lintEnabled: () => boolean = () => true) {
   function toDisplayField(component: DataComponent, key: string, value: unknown, scope: STACFieldScope, pointer = `/${escapeJsonPointerSegment(key)}`): DisplayField {
     const warnings = getWarningsForPointer(component, pointer);
-    const context = { type: component.type, stacVersion: component.stac_version, stacExtensions: component.stac.raw.stac_extensions };
+    const context = { type: component.type, stacVersion: component.stac_version, stacExtensions: component.stac.raw.stac_extensions, schemas: component.context.schemas };
     const info = getSTACDocumentFieldSchemaInfo(context, scope, key, locale);
     const findings = lintEnabled() ? getLintFindings(component, getPosition(component)).filter(finding => isUnderPointer(finding.path, pointer)) : [];
     // A field with a validation warning is shown raw, without schema help, even when it is defined.

@@ -1,6 +1,6 @@
+import type Ajv from 'ajv';
 import type { ErrorObject } from 'ajv';
 import { isRecord } from './document-fields.js';
-import { getAjv } from './validator.js';
 import type { STACValidationWarning } from './validation.js';
 import { collapseValueListErrors } from './value-lists.js';
 
@@ -8,8 +8,8 @@ function pointer(key: string): string {
     return key.replaceAll('~', '~0').replaceAll('/', '~1');
 }
 
-function checkDefinition(uri: string, definition: string, value: unknown): ErrorObject[] {
-    const validator = getAjv().getSchema(`${uri}#/definitions/${definition}`);
+function checkDefinition(ajv: Ajv, uri: string, definition: string, value: unknown): ErrorObject[] {
+    const validator = ajv.getSchema(`${uri}#/definitions/${definition}`);
     if (!validator) throw new Error(`Missing Datacube definition: ${definition}`);
     return validator(value) ? [] : [...validator.errors ?? []];
 }
@@ -69,10 +69,10 @@ function describeErrors(rawErrors: ErrorObject[], basePath: string): STACValidat
     return warnings;
 }
 
-function dimensionWarnings(uri: string, dimensions: Record<string, unknown>, basePath: string): STACValidationWarning[] {
+function dimensionWarnings(ajv: Ajv, uri: string, dimensions: Record<string, unknown>, basePath: string): STACValidationWarning[] {
     const definitions = ['vector_dimension', 'horizontal_spatial_dimension', 'vertical_spatial_dimension', 'temporal_dimension', 'additional_dimension'];
     return Object.entries(dimensions).flatMap(([name, dimension]) => {
-        if (definitions.some(definition => checkDefinition(uri, definition, dimension).length === 0)) return [];
+        if (definitions.some(definition => checkDefinition(ajv, uri, definition, dimension).length === 0)) return [];
         const path = `${basePath}/${pointer(name)}`;
         if (!isRecord(dimension)) return [{ path, message: 'Each Datacube dimension must be an object.' }];
         if (dimension.type === 'spatial' && !['x', 'y', 'z'].includes(String(dimension.axis))) {
@@ -84,12 +84,12 @@ function dimensionWarnings(uri: string, dimensions: Record<string, unknown>, bas
                 : dimension.type === 'temporal' && Array.isArray(dimension.extent)
                     && (dimension.extent.some(value => typeof value === 'string') || dimension.extent.every(value => value === null))
                     ? 'temporal_dimension' : 'additional_dimension';
-        return describeErrors(checkDefinition(uri, definition, dimension), path);
+        return describeErrors(checkDefinition(ajv, uri, definition, dimension), path);
     });
 }
 
 /** Explains a failed Datacube placement union without changing the published schema's pass/fail result. */
-export function getDatacubeDiagnostics(data: Record<string, unknown>, uri: string): readonly STACValidationWarning[] | undefined {
+export function getDatacubeDiagnostics(data: Record<string, unknown>, uri: string, ajv: Ajv): readonly STACValidationWarning[] | undefined {
     uri = uri.replace(/#$/, '');
     if (!/^https:\/\/stac-extensions\.github\.io\/datacube\/v2\.[23]\.0\/schema\.json$/.test(uri)) return undefined;
     const declarationIndex = Array.isArray(data.stac_extensions)
@@ -120,11 +120,11 @@ export function getDatacubeDiagnostics(data: Record<string, unknown>, uri: strin
         }
         const dimensions = value['cube:dimensions'];
         const variables = value['cube:variables'];
-        const errors = checkDefinition(uri, 'fields', value).filter(error =>
+        const errors = checkDefinition(ajv, uri, 'fields', value).filter(error =>
             !(isRecord(dimensions) && (error.instancePath === '/cube:dimensions' || error.instancePath.startsWith('/cube:dimensions/')))
             && !(Array.isArray(variables) && error.instancePath === '/cube:variables'));
         warnings.push(...describeErrors(errors, path));
-        if (isRecord(dimensions)) warnings.push(...dimensionWarnings(uri, dimensions, `${path}/cube:dimensions`));
+        if (isRecord(dimensions)) warnings.push(...dimensionWarnings(ajv, uri, dimensions, `${path}/cube:dimensions`));
         if (Array.isArray(variables)) warnings.push({ path: `${path}/cube:variables`, message: 'Datacube variables must be an object keyed by variable name, not an array. Preserve each variable\'s metadata and include its dimensions.' });
     }
     if (!warnings.length) {

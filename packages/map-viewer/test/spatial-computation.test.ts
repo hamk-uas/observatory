@@ -1,10 +1,11 @@
 import { expect, it, vi } from 'vitest';
 import { createTimeAxis } from '@observatory/data/temporal';
-import { BlockCache, SpatialComputation, assertMatchingGrids, clearSharedComputationCaches, computationStats, resetComputationStats } from '../src/viewer/spatial-computation';
-import { registerBuiltinGeometry } from '../src/viewer/geometry';
+import { BlockCache, SpatialComputation as ContextComputation, assertMatchingGrids, clearSharedComputationCaches, computationStats, resetComputationStats } from '../src/viewer/spatial-computation';
+import type { BuiltinGeometry } from '../src/viewer/geometry';
+import { createViewerContext } from '../src/viewer/context';
 import { isSeriesLayer, validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
-import { registerRasterSourceAdapter } from '../src/viewer/source-adapters';
+import type { RasterSourceAdapter } from '../src/viewer/source-adapters';
 import { createRasterProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
 import { SeriesEngine } from '../src/viewer/series-engine';
 import type { SeriesResponse } from '../src/viewer/series-protocol';
@@ -16,7 +17,7 @@ import GeoJSON from 'ol/format/GeoJSON';
 import Geometry from 'ol/geom/Geometry';
 import { effectScope, ref } from 'vue';
 import { DataFeature, STACFeature } from '@observatory/data';
-import { createFeatureSource } from '../src/viewer/feature-source';
+import { createFeatureSource as createContextFeatureSource } from '../src/viewer/feature-source';
 import { aggregationPeriodRange, computedSeriesPreview, useLayerViewer, type ComputedSeriesTransform } from '../src/viewer/useLayerViewer';
 import { transform } from 'ol/proj';
 import { createDataArray, multiplyArrays, sumSpatial } from '@observatory/data/ndarray';
@@ -26,6 +27,22 @@ import RasterLegend from '../src/components/RasterLegend.vue';
 import { geographicCellArea } from '../src/viewer/raster-cell-area';
 import * as cellArea from '../src/viewer/raster-cell-area';
 import * as maskRaster from '../src/viewer/mask-raster';
+
+// The tests define geometries as they go. Each definition creates a new viewer context, whose geometry library is told
+// apart from earlier ones in shared cache keys, as a changed geometry must be.
+const geometryDefinitions: Record<string, BuiltinGeometry> = {};
+let viewerContext = createViewerContext();
+function registerBuiltinGeometry(name: string, geometry: BuiltinGeometry) {
+  geometryDefinitions[name] = geometry;
+  viewerContext = createViewerContext({ geometries: { ...geometryDefinitions } });
+}
+class SpatialComputation extends ContextComputation {
+  constructor(layers: readonly ViewerLayer[], rasters: ConstructorParameters<typeof ContextComputation>[1], options: ConstructorParameters<typeof ContextComputation>[2] = {}) {
+    super(layers, rasters, { geometries: viewerContext.geometries, ...options });
+  }
+}
+const createFeatureSource = (sourceAdapters: readonly RasterSourceAdapter[] = []) =>
+  createContextFeatureSource(createViewerContext({ geometries: { ...geometryDefinitions }, sourceAdapters }));
 
 function fixture(chunks = [2, 2, 2], values = Array.from({ length: 36 }, (_, i) => i + 1)) {
   const timeAxis = createTimeAxis([10, 20, 30], { bounds: { start: Float64Array.from([5, 15, 25]), end: Float64Array.from([15, 25, 35]) } });
@@ -67,7 +84,7 @@ function runtime(left = fixture(), right = left, maxBytes?: number) {
   return new SpatialComputation(layers, new Map([
     ['a', { source: left.source, variable: 'data::v', sourceTitle: 'Left' }],
     ['b', { source: right.source, variable: 'data::v', sourceTitle: 'Right' }],
-  ]), maxBytes);
+  ]), { maxBytes });
 }
 async function collect(graph: SpatialComputation, range: readonly [number, number] = [5, 35], signal = new AbortController().signal) {
   const parts = [];
@@ -932,7 +949,7 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     expect(viewer.mapRecords.value.filter(record => ['m', 'p', 's'].includes(record.key)).map(record => record.record)).toEqual(
       Array(3).fill({ type: 'Feature', geometry: null, bbox: [23.5, 59.5, 26.5, 62.5], properties: {} }));
     // Toggling a raster layer or republishing equal definitions keeps the reduced chart's series running.
-    const restarts = vi.spyOn(SpatialComputation.prototype, 'series');
+    const restarts = vi.spyOn(ContextComputation.prototype, 'series');
     hidden.value = ['a', 'b', 'g', 'm'];
     await vi.waitFor(() => expect(viewer.rasters.value.map(raster => raster.id)).toEqual(['p']));
     hidden.value = ['a', 'b', 'g'];
@@ -947,7 +964,7 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideFootprint)).toBe(true));
     expect(viewer.rasters.value.map(raster => raster.frame.asset.href)).toEqual(rendered);
     expect(viewer.charts.value).toHaveLength(1);
-    const dispose = vi.spyOn(SpatialComputation.prototype, 'dispose');
+    const dispose = vi.spyOn(ContextComputation.prototype, 'dispose');
     definitions.value = layers.map(layer => ({ ...layer, hideFootprint: true, hideLabel: true }));
     await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideLabel)).toBe(true));
     expect(dispose).not.toHaveBeenCalled();
@@ -1027,10 +1044,10 @@ it('keeps computed series across chart range changes and computes only uncovered
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
   vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
   const gate = Promise.withResolvers<void>();
-  const original = SpatialComputation.prototype.series;
+  const original = ContextComputation.prototype.series;
   const ranges: number[][] = [];
   // The first job emits the first native time chunk, then stalls until a range change aborts it.
-  vi.spyOn(SpatialComputation.prototype, 'series').mockImplementation(async function* (this: SpatialComputation, id, range, signal) {
+  vi.spyOn(ContextComputation.prototype, 'series').mockImplementation(async function* (this: SpatialComputation, id, range, signal) {
     ranges.push([...range]);
     let emitted = 0;
     for await (const part of original.call(this, id, range, signal)) {
@@ -1074,9 +1091,9 @@ it('extends computed requests to whole periods of the selected chart aggregation
   const source = createFeatureSource();
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
   vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
-  const original = SpatialComputation.prototype.series;
+  const original = ContextComputation.prototype.series;
   const ranges: number[][] = [];
-  vi.spyOn(SpatialComputation.prototype, 'series').mockImplementation(function (this: SpatialComputation, id, range, signal) {
+  vi.spyOn(ContextComputation.prototype, 'series').mockImplementation(function (this: SpatialComputation, id, range, signal) {
     ranges.push([...range]);
     return original.call(this, id, range, signal);
   });
@@ -1108,15 +1125,15 @@ it.each([
   { id: 'adapted-model', variable: 'monthly::flux', units: 'gC m-2 hr-1', maximum: 0.05, stored: [-0.05, 0.05] },
 ])('defaults $id ($units) to $maximum without changing data or overriding edits', async ({ id, variable, units, maximum, stored }) => {
   // A source adapter supplies a dataset-specific default scale; the stored range and other datasets keep their defaults.
-  const unregister = registerRasterSourceAdapter({ name: 'test:default-scale', appliesTo: feature => feature.id === 'adapted-model',
-    defaultColorRange: ({ selection, units, sequential }) => !sequential && selection === 'monthly::flux' && units === 'gC m-2 hr-1' ? { maximum: 0.25 } : undefined });
+  const adapter: RasterSourceAdapter = { name: 'test:default-scale', appliesTo: feature => feature.id === 'adapted-model',
+    defaultColorRange: ({ selection, units, sequential }) => !sequential && selection === 'monthly::flux' && units === 'gC m-2 hr-1' ? { maximum: 0.25 } : undefined };
   const data = fixture();
   data.frame.variable.attrs.units = units;
   data.source.variables[0]!.name = variable;
   if (stored) Object.assign(data.source.variables[0]!.metadata!, { 'viewer:color-range': stored });
   const feature = new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/item.json',
     properties: {}, assets: { data: { href: 'https://example.org/data.nc', type: 'application/netcdf', roles: ['data'] } } }));
-  const source = createFeatureSource();
+  const source = createFeatureSource([adapter]);
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
   vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(data.source);
   const scope = effectScope();
@@ -1135,7 +1152,7 @@ it.each([
     expect(viewer.rasters.value[0]!.maximum).toBe(0.03);
     expect(data.client.chunk).not.toHaveBeenCalled();
     expect(viewer.rasterErrors.value).toEqual({});
-  } finally { scope.stop(); vi.restoreAllMocks(); unregister(); }
+  } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 
 it('gives area an independent useful sequential scale and shares it with area masks, not flux', async () => {

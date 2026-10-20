@@ -6,7 +6,7 @@ export const locale = resolveLocale(window.location.pathname);
 // en-CA keeps English wording but formats numeric dates as YYYY-MM-DD.
 export const formatLocale = locale === 'en' ? 'en-CA' : locale;
 
-/** Texts of the STAC Browser and Data viewer pages. Apps override catalog-specific ones with `configureExplorer`. */
+/** Texts of the STAC Browser and Data viewer pages. Apps override catalog-specific ones with `createExplorer({ messages })`. */
 export interface ExplorerMessages {
   browser: {
     rewriteAddition: string;
@@ -392,16 +392,17 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
 type DeepPartial<T> = { [K in keyof T]?: T[K] extends string ? T[K] : DeepPartial<T[K]> };
 export type ExplorerMessageOverrides = Partial<Record<Locale, DeepPartial<ExplorerMessages>>>;
 
-/** Messages of the current locale; `configureExplorer` merges app overrides into this object before pages mount. */
-export const messages: ExplorerMessages = structuredClone(explorerMessages[locale]);
-
 function merge(target: Record<string, unknown>, source: Record<string, unknown>) {
   for (const [key, value] of Object.entries(source)) {
     if (value && typeof value === 'object' && !Array.isArray(value)) merge(target[key] as Record<string, unknown>, value as Record<string, unknown>);
     else if (value !== undefined) target[key] = value;
   }
 }
-export function overrideMessages(overrides: ExplorerMessageOverrides) {
+
+/** Messages of the current locale with an app's overrides merged in; a new object each call (see `createExplorer`). */
+export function createExplorerMessages(overrides: ExplorerMessageOverrides = {}): ExplorerMessages {
+  const messages = structuredClone(explorerMessages[locale]);
   const own = overrides[locale];
   if (own) merge(messages as unknown as Record<string, unknown>, own as Record<string, unknown>);
+  return messages;
 }

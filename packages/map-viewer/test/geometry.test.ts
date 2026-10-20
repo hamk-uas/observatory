@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
-import { geometrySource, geometryTitle, listBuiltinLayers, loadGeometry, parseGeometryDefinition, registerBuiltinGeometry } from '../src/viewer/geometry';
+import { GeometryLibrary, parseGeometryDefinition } from '../src/viewer/geometry';
+import { createViewerContext } from '../src/viewer/context';
 import { groupLayerRows, reorderLayerRows, type ViewerLayer } from '../src/viewer/layers';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
@@ -23,50 +24,51 @@ it('parses builtin geometry definitions only', () => {
   expect(parseGeometryDefinition('builtin(finland_administrative)')).toEqual({ type: 'builtin', name: 'finland_administrative' });
   expect(parseGeometryDefinition('builtin(finland_regions,01)')).toEqual({ type: 'builtin', name: 'finland_regions', selection: '01' });
   for (const value of ['builtin()', 'builtin(a b)', 'builtin(a)(b)', 'other(finland)', 'a.flux', 'builtin(a', 'builtin(a,)', 'builtin(a,01,02)', 'builtin(a,../01)']) expect(parseGeometryDefinition(value)).toBeUndefined();
-  expect(() => registerBuiltinGeometry('bad name', { load: () => square })).toThrow();
+  expect(() => new GeometryLibrary({ 'bad name': { load: () => square } })).toThrow();
 });
 
-it('validates selections, caches each separately and invalidates all variants on re-registration', async () => {
+it('validates selections, caches each separately per library, and identifies its libraries in cache keys', async () => {
   const selector = { label: 'Region', options: [{ value: '01', title: 'First' }, { value: '02', title: 'Second' }] };
   const load = vi.fn(async (selection?: string) => ({ type: 'Feature', geometry: square, properties: { code: selection } }));
   const builtin = { selector, title: 'Regions', load, metadata: { license: 'CC-BY-4.0' }, href: 'https://example.org/regions' };
-  registerBuiltinGeometry('test_regions', builtin);
-  expect(listBuiltinLayers().find(option => option.name === 'test_regions')?.selector).toEqual(selector);
-  expect(geometryTitle('builtin(test_regions,01)')).toBe('First');
-  expect(geometrySource('builtin(test_regions,02)')).toMatchObject({ href: builtin.href, metadata: builtin.metadata });
-  await Promise.all([loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,02)')]);
+  const library = new GeometryLibrary({ test_regions: builtin, test_unselected: { load: () => square } });
+  expect(library.list().find(option => option.name === 'test_regions')?.selector).toEqual(selector);
+  expect(library.title('builtin(test_regions,01)')).toBe('First');
+  expect(library.source('builtin(test_regions,02)')).toMatchObject({ href: builtin.href, metadata: builtin.metadata });
+  await Promise.all([library.load('builtin(test_regions,01)'), library.load('builtin(test_regions,01)'), library.load('builtin(test_regions,02)')]);
   expect(load.mock.calls).toEqual([['01'], ['02']]);
-  for (const definition of ['builtin(test_regions)', 'builtin(test_regions,99)']) await expect(loadGeometry(definition)).rejects.toThrow('Invalid selection');
-  registerBuiltinGeometry('test_unselected', { load: () => square });
-  await expect(loadGeometry('builtin(test_unselected,01)')).rejects.toThrow('Invalid selection');
-  registerBuiltinGeometry('test_regions', builtin);
-  await Promise.all([loadGeometry('builtin(test_regions,01)'), loadGeometry('builtin(test_regions,02)')]);
+  for (const definition of ['builtin(test_regions)', 'builtin(test_regions,99)']) await expect(library.load(definition)).rejects.toThrow('Invalid selection');
+  await expect(library.load('builtin(test_unselected,01)')).rejects.toThrow('Invalid selection');
+  // Another library with the same names loads its own features and is told apart in derived-result keys.
+  const other = new GeometryLibrary({ test_regions: builtin });
+  await Promise.all([other.load('builtin(test_regions,01)'), other.load('builtin(test_regions,02)')]);
   expect(load).toHaveBeenCalledTimes(4);
+  expect(other.revision('builtin(test_regions,01)')).not.toBe(library.revision('builtin(test_regions,01)'));
+  expect(library.revision('builtin(missing)')).toBe(0);
   for (const options of [[], [{ value: 'x,y', title: 'Bad' }], [{ value: '01', title: '' }], [selector.options[0]!, selector.options[0]!]]) {
-    expect(() => registerBuiltinGeometry('bad_selector', { load, selector: { label: 'Region', options } })).toThrow('Invalid built-in geometry selector');
+    expect(() => new GeometryLibrary({ bad_selector: { load, selector: { label: 'Region', options } } })).toThrow('Invalid built-in geometry selector');
   }
 });
 
-it('loads registered GeoJSON once, normalizing collections, features and bare geometries', async () => {
+it('loads GeoJSON once, normalizing collections, features and bare geometries', async () => {
   const load = vi.fn(async () => collection);
-  registerBuiltinGeometry('test_collection', { title: 'Test area', load });
-  const [first, second] = await Promise.all([loadGeometry('builtin(test_collection)'), loadGeometry('builtin(test_collection)')]);
+  const library = new GeometryLibrary({ test_collection: { title: 'Test area', load }, test_geometry: { load: () => square } });
+  const [first, second] = await Promise.all([library.load('builtin(test_collection)'), library.load('builtin(test_collection)')]);
   expect(load).toHaveBeenCalledTimes(1);
   expect(first.title).toBe('Test area');
   expect(first.features.map(feature => feature.geometry.type)).toEqual(['MultiPolygon', 'Polygon']);
   expect(second.features).toBe(first.features);
-  registerBuiltinGeometry('test_geometry', { load: () => square });
-  expect((await loadGeometry('builtin(test_geometry)')).features).toEqual([{ type: 'Feature', geometry: square, properties: null }]);
-  expect(geometryTitle('builtin(test_geometry)')).toBe('test_geometry');
-  await expect(loadGeometry('builtin(missing)')).rejects.toThrow('Unknown built-in geometry: missing');
-  await expect(loadGeometry('other(x)')).rejects.toThrow('Invalid geometry definition');
+  expect((await library.load('builtin(test_geometry)')).features).toEqual([{ type: 'Feature', geometry: square, properties: null }]);
+  expect(library.title('builtin(test_geometry)')).toBe('test_geometry');
+  await expect(library.load('builtin(missing)')).rejects.toThrow('Unknown built-in geometry: missing');
+  await expect(library.load('other(x)')).rejects.toThrow('Invalid geometry definition');
 });
 
 it('retries a builtin load after failure', async () => {
   const load = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(square);
-  registerBuiltinGeometry('test_retry', { load });
-  await expect(loadGeometry('builtin(test_retry)')).rejects.toThrow('offline');
-  await expect(loadGeometry('builtin(test_retry)')).resolves.toMatchObject({ features: [{ geometry: square }] });
+  const library = new GeometryLibrary({ test_retry: { load } });
+  await expect(library.load('builtin(test_retry)')).rejects.toThrow('offline');
+  await expect(library.load('builtin(test_retry)')).resolves.toMatchObject({ features: [{ geometry: square }] });
   expect(load).toHaveBeenCalledTimes(2);
 });
 
@@ -79,8 +81,8 @@ it('keeps each geometry layer in its own Layers row', () => {
 
 it('draws a geometry-only view in layer color, listed with its title and hidden without removal', async () => {
   let resolve!: (value: unknown) => void;
-  registerBuiltinGeometry('test_viewer', { title: 'Region', load: () => new Promise(done => { resolve = done; }) });
-  const wrapper = mount(MapDataViewer, { props: { features: [], layers: [{ id: 'g', geometry: 'builtin(test_viewer)' }] }, global: { stubs: { CatalogMap: true } } });
+  const context = createViewerContext({ geometries: { test_viewer: { title: 'Region', load: () => new Promise(done => { resolve = done; }) } } });
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: [{ id: 'g', geometry: 'builtin(test_viewer)' }], context }, global: { stubs: { CatalogMap: true } } });
   try {
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await flushPromises();
@@ -122,9 +124,9 @@ it('reports geometry load errors in Layers', async () => {
 
 it('opens an empty viewer with Layers expanded and adds a named builtin on top through the plus panel', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  registerBuiltinGeometry('test_panel', { title: 'Panel area', load: () => square });
+  const context = createViewerContext({ geometries: { test_panel: { title: 'Panel area', load: () => square } } });
   const openCatalog = vi.fn((event: MouseEvent) => event.preventDefault());
-  const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [], catalogHref: '/catalog/', onOpenCatalog: openCatalog }, global: { stubs: { CatalogMap: true } } });
+  const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [], catalogHref: '/catalog/', onOpenCatalog: openCatalog, context }, global: { stubs: { CatalogMap: true } } });
   try {
     await flushPromises();
     expect(wrapper.getComponent({ name: 'CatalogMap' }).attributes('fit-ready')).toBe('true');

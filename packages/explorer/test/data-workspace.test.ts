@@ -3,9 +3,12 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { createDataWorkspace } from '../src/viewer/data-workspace';
 import { createWorkspaceTabs } from '../src/viewer/workspace-tabs';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
+import { createExplorer } from '../src/explorer';
+
+const explorer = createExplorer();
 
 it('preserves saved visibility and listing preferences when catalog variables are added', () => {
-  const workspace = createDataWorkspace();
+  const workspace = createDataWorkspace(explorer);
   workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b', noLabels: 'b', columns: 'b' };
   workspace.add(['observations', 'first'], ['CO2']);
   expect(workspace.viewer.value).toEqual({ a: 'observations.first', c: 'a.CO2', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b', noLabels: 'b', columns: 'b' });
@@ -14,7 +17,7 @@ it('preserves saved visibility and listing preferences when catalog variables ar
 });
 
 it('adds multiple features with stable aliases and deduplicates repeated additions', () => {
-  const workspace = createDataWorkspace();
+  const workspace = createDataWorkspace(explorer);
   workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', debug: 'true' };
   workspace.catalog.value = { node: 'observations.second' };
   workspace.add(['observations', 'second'], ['CO2', 'CO2']);
@@ -34,9 +37,9 @@ it('adds multiple features with stable aliases and deduplicates repeated additio
 it('reports a blocked popup without adding a feature or changing the browser route', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
   await router.push('/catalog/?node=station');
-  const workspace = createDataWorkspace();
+  const workspace = createDataWorkspace(explorer);
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
-  const tabs = createWorkspaceTabs(workspace, router, 'catalog');
+  const tabs = createWorkspaceTabs(workspace, router, 'catalog', explorer);
   try {
     await expect(tabs.add(['station'], ['NEE'])).rejects.toThrow('Allow this site');
     expect(workspace.selection.value.features).toEqual([]);
@@ -48,13 +51,13 @@ it('reports a blocked popup without adding a feature or changing the browser rou
 it('clears a closed viewer even without a departure message and opens it without old layers', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
   await router.push('/catalog/');
-  const workspace = createDataWorkspace();
+  const workspace = createDataWorkspace(explorer);
   const peer = { closed: false, location: { href: 'https://example.org/viewer/' }, focus: vi.fn() };
   const open = vi.spyOn(window, 'open').mockReturnValue(peer as unknown as Window);
   let checkPeer = () => {};
   const interval = vi.spyOn(window, 'setInterval').mockImplementation(callback => { checkPeer = callback as () => void; return 42; });
   const clear = vi.spyOn(window, 'clearInterval');
-  const tabs = createWorkspaceTabs(workspace, router, 'catalog');
+  const tabs = createWorkspaceTabs(workspace, router, 'catalog', explorer);
   const oldId = sessionStorage.getItem('observatory-workspace');
   const oldAdd = vi.fn(async () => {});
   let replacement: ReturnType<typeof connectWorkspaceChannel> | undefined;
@@ -120,8 +123,8 @@ it('does not restore a closed viewer from an older saved query', async () => {
   await router.push('/catalog/?workspace=closed-viewer');
   const key = 'observatory-workspace:closed-viewer:viewer';
   sessionStorage.setItem(key, JSON.stringify({ a: 'station', b: 'a.NEE' }));
-  const workspace = createDataWorkspace();
-  const tabs = createWorkspaceTabs(workspace, router, 'catalog');
+  const workspace = createDataWorkspace(explorer);
+  const tabs = createWorkspaceTabs(workspace, router, 'catalog', explorer);
   try {
     expect(workspace.viewer.value).toEqual({});
     expect(workspace.selection.value.layers).toEqual([]);
@@ -134,7 +137,7 @@ it('drops a stale handoff workspace from the catalog URL when starting a new vie
   await router.push('/catalog/?node=station&workspace=old-handoff');
   const blank = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
   const open = vi.spyOn(window, 'open').mockReturnValue(blank as unknown as Window);
-  const tabs = createWorkspaceTabs(createDataWorkspace(), router, 'catalog');
+  const tabs = createWorkspaceTabs(createDataWorkspace(explorer), router, 'catalog', explorer);
   try {
     tabs.open('viewer');
     const newId = new URL(blank.location.href).searchParams.get('workspace');
@@ -147,8 +150,8 @@ it('drops a stale handoff workspace from the catalog URL when starting a new vie
 it('opens the catalog in a new tab instead of taking over a demo tab that left the catalog role', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
   await router.push('/viewer/');
-  const workspace = createDataWorkspace();
-  const tabs = createWorkspaceTabs(workspace, router, 'viewer');
+  const workspace = createDataWorkspace(explorer);
+  const tabs = createWorkspaceTabs(workspace, router, 'viewer', explorer);
   const id = sessionStorage.getItem('observatory-workspace');
   const catalogName = `observatory-${id}-catalog`;
   const stale = { closed: false, name: catalogName, location: { href: 'https://example.org/en/data/' }, focus: vi.fn() };
@@ -185,7 +188,7 @@ it('switches from a catalog tab to the viewer that opened it through a user-acti
   const viewer = { closed: false, name: 'observatory-opener-test-viewer', location: { href: 'https://example.org/en/viewer/' }, focus: vi.fn() };
   Object.defineProperty(window, 'opener', { configurable: true, value: viewer });
   const open = vi.spyOn(window, 'open').mockImplementation((_url, target) => (target === viewer.name ? viewer : null) as unknown as Window);
-  const tabs = createWorkspaceTabs(createDataWorkspace(), router, 'catalog');
+  const tabs = createWorkspaceTabs(createDataWorkspace(explorer), router, 'catalog', explorer);
   try {
     tabs.open('viewer');
     expect(open).toHaveBeenCalledExactlyOnceWith('', 'observatory-opener-test-viewer');
@@ -198,10 +201,10 @@ it('switches from a catalog tab to the viewer that opened it through a user-acti
 it('keeps the workspace when the connected peer is in a tab it cannot reach, closing the blank tab the lookup created', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: {} }, { path: '/viewer/', component: {} }] });
   await router.push('/catalog/?node=station&workspace=unreachable-viewer');
-  const workspace = createDataWorkspace();
+  const workspace = createDataWorkspace(explorer);
   const blank = { closed: false, name: 'observatory-unreachable-viewer-viewer', location: { href: 'about:blank' }, focus: vi.fn(), close: vi.fn() };
   const open = vi.spyOn(window, 'open').mockReturnValue(blank as unknown as Window);
-  const tabs = createWorkspaceTabs(workspace, router, 'catalog');
+  const tabs = createWorkspaceTabs(workspace, router, 'catalog', explorer);
   const focus = vi.fn();
   // The viewer answers on the channel (it opened this catalog through a plain link, without an opener).
   const viewer = connectWorkspaceChannel({

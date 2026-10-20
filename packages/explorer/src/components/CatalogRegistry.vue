@@ -2,8 +2,7 @@
 import { computed, ref } from 'vue';
 import { Plus, X } from '@lucide/vue';
 import { builtinCatalogSource, catalogSourceTitle, parseCatalogSource, suggestCatalogKey, type CatalogRegistration } from '@observatory/data';
-import { quickCatalogs } from '../config';
-import { messages } from '../i18n';
+import { useExplorer } from '../explorer';
 
 /**
  * Registering STAC catalogs in the STAC Browser: by URL or from the built-in quick-select list, and removing them.
@@ -11,24 +10,26 @@ import { messages } from '../i18n';
  */
 const props = defineProps<{ registrations: readonly CatalogRegistration[] }>();
 const emit = defineEmits<{ update: [registrations: CatalogRegistration[]] }>();
-const text = messages.registry;
+const explorer = useExplorer();
+const context = explorer.context.data;
+const text = explorer.messages.registry;
 const url = ref('');
 const error = ref('');
 // Built-in catalogs published as STAC register by their root URL; only constructed ones (such as TESSERA) by `builtin(<name>)`.
-const builtins = computed(() => quickCatalogs().map(catalog => {
+const builtins = computed(() => explorer.quickCatalogs().map(catalog => {
   const source = builtinCatalogSource(catalog);
   return { ...catalog, source, key: props.registrations.find(entry => entry.source === source)?.key };
 }));
 
 function register(source: string) {
   const existing = props.registrations.find(entry => entry.source === source);
-  if (existing) { error.value = text.added.replace('{title}', catalogSourceTitle(existing.source)); return; }
-  const key = suggestCatalogKey(source, props.registrations.map(entry => entry.key));
+  if (existing) { error.value = text.added.replace('{title}', catalogSourceTitle(existing.source, context)); return; }
+  const key = suggestCatalogKey(source, props.registrations.map(entry => entry.key), context);
   emit('update', [...props.registrations, { key, source }]);
   error.value = '';
 }
 function submit() {
-  const parsed = parseCatalogSource(url.value.trim());
+  const parsed = parseCatalogSource(url.value.trim(), context);
   if (!parsed || !('href' in parsed)) { error.value = text.invalidUrl; return; }
   register(parsed.href);
   if (!error.value) url.value = '';
@@ -38,7 +39,7 @@ function remove(key: string) {
 }
 /** The root URL of a registered source; constructed built-in catalogs (`builtin(<name>)`) have none. */
 function sourceHref(source: string): string | undefined {
-  const parsed = parseCatalogSource(source);
+  const parsed = parseCatalogSource(source, context);
   return parsed && 'href' in parsed ? parsed.href : undefined;
 }
 </script>
@@ -66,9 +67,9 @@ function sourceHref(source: string): string | undefined {
     <h4>{{ text.registered }}</h4>
     <ul v-if="registrations.length" class="registry-list">
       <li v-for="entry of registrations" :key="entry.key">
-        <span class="registry-title">{{ catalogSourceTitle(entry.source) }}</span>
+        <span class="registry-title">{{ catalogSourceTitle(entry.source, context) }}</span>
         <span v-if="sourceHref(entry.source)" class="registry-source">{{ entry.source }}</span>
-        <button type="button" class="registry-remove" :title="text.remove.replace('{title}', catalogSourceTitle(entry.source))" :aria-label="text.remove.replace('{title}', catalogSourceTitle(entry.source))" @click="remove(entry.key)"><X :size="16" aria-hidden="true" /></button>
+        <button type="button" class="registry-remove" :title="text.remove.replace('{title}', catalogSourceTitle(entry.source, context))" :aria-label="text.remove.replace('{title}', catalogSourceTitle(entry.source, context))" @click="remove(entry.key)"><X :size="16" aria-hidden="true" /></button>
       </li>
     </ul>
     <p v-else class="registry-empty">{{ text.none }}</p>

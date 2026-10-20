@@ -6,6 +6,8 @@ import { createNetCDFClient, inspectNetCDFFeature, rasterAssets, type MetadataRe
 import type { NetCDFClient } from './netcdf-client';
 import { asCollectionRasterFeature, CollectionRasterFeature, inspectCollectionRasters } from './collection-source';
 import { loadCollection } from './collection-metadata';
+import { defaultViewerContext, type ViewerContext } from './context';
+import type { RasterSourceAdapter } from './source-adapters';
 
 /** Maps an asset href to the URL to request. `report` receives a warning when the mapping is a temporary fix for the published STAC. */
 export type HrefResolver = (href: string, report?: (message: string) => void) => string;
@@ -20,16 +22,21 @@ export interface InspectedCSV {
   warnings: string[];
 }
 
-export function asViewerFeature(component: DataComponent | null | undefined): DataFeature | undefined {
+/** The feature the viewer shows for a component, judged with `adapters` (a viewer context's `sourceAdapters`). */
+export function asViewerFeature(component: DataComponent | null | undefined, adapters: readonly RasterSourceAdapter[] = []): DataFeature | undefined {
   if (component instanceof DataFeature) return component;
   if (!(component instanceof DataCollection)) return undefined;
-  const collection = asCollectionRasterFeature(component);
+  const collection = asCollectionRasterFeature(component, adapters);
   if (collection) return collection;
-  const feature = new DataFeature(new STACFeature({ ...component.stac.raw, sourceHref: component.href }), component.effectiveProperties);
-  return rasterAssets(feature).length ? feature : undefined;
+  const feature = new DataFeature(new STACFeature({ ...component.stac.raw, sourceHref: component.href }, component.context), component.effectiveProperties);
+  return rasterAssets(feature, adapters).length ? feature : undefined;
 }
 
-export function createFeatureSource() {
+/**
+ * Loads and inspects the features of viewers sharing it, with `context`: its data context loads the STAC documents and
+ * its raster source adapters inspect the rasters. Features stay cached while a viewer holds them.
+ */
+export function createFeatureSource(context: ViewerContext = defaultViewerContext) {
 const remembered = new Map<string, { feature: DataFeature; inspection?: Promise<InspectedCSV>; raster?: Promise<NetCDFSource>; client?: NetCDFClient; controller: AbortController }>();
 const pendingFeatures = new Map<string, Promise<DataFeature>>();
 // Viewers sharing this source retain the features they show; a feature's clients are disposed when its last holder lets go.
@@ -61,8 +68,8 @@ function inspectFeatureNetCDF(feature: DataFeature, resolveHref: (href: string) 
   const entry = remembered.get(feature.href)!;
   entry.client ??= createNetCDFClient();
   entry.raster ??= (feature instanceof CollectionRasterFeature
-    ? inspectCollectionRasters(feature, resolveHref, entry.client, report, entry.controller.signal)
-    : inspectNetCDFFeature(feature, resolveHref, entry.client, report)).catch(error => { entry.raster = undefined; throw error; });
+    ? inspectCollectionRasters(feature, resolveHref, entry.client, report, entry.controller.signal, context.sourceAdapters)
+    : inspectNetCDFFeature(feature, resolveHref, entry.client, report, context.sourceAdapters)).catch(error => { entry.raster = undefined; throw error; });
   return entry.raster;
 }
 
@@ -74,14 +81,14 @@ async function loadViewerFeature(href: string, collectionHref?: string, signal?:
   let pending = pendingFeatures.get(key);
   if (!pending) {
     pending = (async () => {
-      const component = await buildDataFrom(href);
-      let feature = asViewerFeature(component);
+      const component = await buildDataFrom(href, { context: context.data });
+      let feature = asViewerFeature(component, context.sourceAdapters);
       if (!feature) throw new Error('Select a STAC Item or a Collection with CSV, GeoTIFF, NetCDF or Zarr data assets to open the data viewer.');
       const links = feature.stac.raw.links;
       const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
       const parent = collectionHref ?? parentLink?.href;
       if (parent) {
-        const collection = await loadCollection(new URL(parent, feature.href).href);
+        const collection = await loadCollection(new URL(parent, feature.href).href, context.data);
         if (collection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
       }
       // A feature forgotten while loading is not resurrected; callers still holding it remember it when inspecting.
@@ -187,12 +194,10 @@ function inspectFeatureCSV(feature: DataFeature, resolveHref: HrefResolver = hre
   return entry.inspection;
 }
 
-return { rememberFeature, retainFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV, inspectFeatureNetCDF };
+return { context, rememberFeature, retainFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV, inspectFeatureNetCDF };
 }
 
 export type FeatureSource = ReturnType<typeof createFeatureSource>;
-export const featureSource = createFeatureSource();
-export const { rememberFeature, retainFeature, forgetFeature, loadViewerFeature, inspectFeatureCSV } = featureSource;
 
 export function assetMetadata(feature: DataFeature, key: string) {
   const templates = feature.effectiveProperties.item_assets as Record<string, Record<string, unknown>> | undefined;
@@ -220,10 +225,10 @@ export function unsupportedDataMessage(feature: DataFeature): string {
 }
 
 /** True when the Item has a CSV table or a GeoTIFF, NetCDF or Zarr raster asset the viewer can open. */
-export function hasViewerAssets(feature: DataFeature): boolean {
-  return hasRasterAssets(feature) || csvAssets(feature).length > 0;
+export function hasViewerAssets(feature: DataFeature, adapters: readonly RasterSourceAdapter[] = []): boolean {
+  return hasRasterAssets(feature, adapters) || csvAssets(feature).length > 0;
 }
 
-export function hasRasterAssets(feature: DataFeature): boolean {
-  return feature instanceof CollectionRasterFeature || rasterAssets(feature).length > 0;
+export function hasRasterAssets(feature: DataFeature, adapters: readonly RasterSourceAdapter[] = []): boolean {
+  return feature instanceof CollectionRasterFeature || rasterAssets(feature, adapters).length > 0;
 }

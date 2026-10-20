@@ -7,35 +7,41 @@ STAC Browser and Data viewer pages for Observatory web apps, such as the Observa
 - **Tab pairing**: opened from each other, the two pages are browser tabs of one data workspace (`viewer/data-workspace.ts`, `workspace-tabs.ts`, `workspace-channel.ts`). The browser adds selections to the paired viewer over a `BroadcastChannel`, and catalog links in the viewer switch to the paired catalog tab.
 - **Browser internals**: `catalog/useCatalogTree.ts` (lazy tree, search, navigation), `useCatalogScan.ts` (the debug scan) and `useResizableTree.ts` (the tree/details splitter); the page's styles are in `views/CatalogBrowserView.css`.
 - **Header actions** (`components/ViewerHeaderActions.vue`): the slot for the viewer's edit toggle and a Share panel, also used on the catalog page to share its registered catalogs.
-- **Optional data**: Finland 2025 administrative boundaries as builtin geometries (`finland/geometries.ts`, `builtin(finland_administrative)`, `builtin(finland_regions,<code>)`, `builtin(finland_mainland)`), bundled as assets, a CO₂ mol/year → Mt/year unit preset (`presets/unit-conversions.ts`), and default colour scales of quantities identified by CF standard name and unit (`presets/display-presets.ts`, `registerVariableDisplayPresets()`).
+- **Optional data**: Finland 2025 administrative boundaries as builtin geometries (`finland/geometries.ts`, `finlandGeometries`: `builtin(finland_administrative)`, `builtin(finland_regions,<code>)`, `builtin(finland_mainland)`), bundled as assets, a CO₂ mol/year → Mt/year unit preset (`presets/unit-conversions.ts`, `unitConversionPresets`), and default colour scales of quantities identified by CF standard name and unit (`presets/display-presets.ts`, `variableDisplayPresets`), all for a viewer context.
 - **Site helpers**: `site.ts` locales (`en`, `fi`, `sv`) and base-path-aware route helpers for static multilingual sites; `tooling/vite.mjs` static per-route pages and workspace source aliases.
 
 ## Use
 
 ```ts
-import { configureExplorer } from '@observatory/explorer/config';
-import { registerBuiltinGeometries } from '@observatory/explorer/finland/geometries';
+import { createApp } from 'vue';
+import { createDataContext } from '@observatory/data';
+import { createViewerContext } from '@observatory/map-viewer/viewer/context';
+import { createExplorer } from '@observatory/explorer/explorer';
+import { finlandGeometries } from '@observatory/explorer/finland/geometries';
+import { unitConversionPresets } from '@observatory/explorer/presets/unit-conversions';
 import '@observatory/explorer/style.css';
 
-// Users register catalogs in the STAC Browser (the default), with all built-in catalogs as quick picks:
-configureExplorer({
+// Users register catalogs in the STAC Browser (the default), with the data context's built-in catalogs as quick picks:
+const lab = createExplorer({
   registration: true,
   quickCatalogs: ['eopf', 'tessera'],                          // optional subset and order of the quick picks
-  schemaHosts: 'any',                                          // fetch extension/convention schemas from any host
   viewer: { projection: 'EPSG:3857', maxZoom: 22 },            // the default projection; deeper zoom for fine rasters
+  context: createViewerContext({ data: createDataContext({ schemaHosts: 'any' }) }), // fetch extension schemas from any host
 });
 
 // Or one fixed catalog, without registration:
-configureExplorer({
+const site = createExplorer({
   catalogHref: 'https://example.org/stac/catalog.json',
   registration: false,
   viewer: { projection: 'EPSG:3067', roi: 'builtin(finland_administrative)' },
   messages: { en: { browser: { title: 'My data catalog' } } }, // per-locale text overrides
+  context: createViewerContext({ geometries: finlandGeometries, unitConversions: unitConversionPresets }),
 });
-registerBuiltinGeometries();
+
+createApp(App).use(router).use(site).mount('#app');
 ```
 
-Route `@observatory/explorer/views/CatalogBrowserView.vue` as `catalog` and `FeatureViewerView.vue` as `viewer`, and render `ViewerHeaderActions` in the site header on the viewer route. The pages read the locale from the URL path (`/fi/…`, `/sv/…`, English otherwise). Texts are in `i18n.ts` (`explorerMessages`); `configureExplorer({ messages })` merges app overrides, and apps may add their own keys to the same `messages` object.
+Route `@observatory/explorer/views/CatalogBrowserView.vue` as `catalog` and `FeatureViewerView.vue` as `viewer`, and render `ViewerHeaderActions` in the site header on the viewer route. The installed explorer is immutable; pages and components read it with `useExplorer()` (configuration, texts, viewer context, the shared feature source, `resolveHref` for assets and `resolveFeature` for catalog paths), and it provides its viewer context to the map-viewer components. The pages read the locale from the URL path (`/fi/…`, `/sv/…`, English otherwise). Texts are in `i18n.ts` (`explorerMessages`); `createExplorer({ messages })` merges app overrides, and `createExplorerMessages(overrides)` gives an app the same merged texts to extend with its own keys.
 
 The package exports TypeScript and Vue sources (no build step), so apps bundle it with Vite. During development, `workspaceSourceAliases` resolves the other Observatory packages to their sources as well.
 
@@ -43,7 +49,7 @@ The package exports TypeScript and Vue sources (no build step), so apps bundle i
 
 Without `catalogHref`, the STAC Browser's root lists the catalogs registered in its URL (`stac.<key>=<https URL or builtin(name)>`, read and written by `@observatory/data`'s `readCatalogRegistrations`/`writeCatalogRegistrations`); its panel registers any STAC catalog or STAC API URL or a built-in catalog, and removes registrations. Node paths then begin with the registration key (`node=eopf.sentinel-2-l2a.<item>`), and links between the pages carry the registrations they need (`catalog/registrations.ts`). With `catalogHref`, registrations are ignored and paths are IDs below that root.
 
-Known metadata problems of a catalog are repaired for the session (never in the published STAC) by the deployment: it registers STAC rewriters (`registerSTACRewriter`), asset href resolvers (`registerHrefResolver`, used by `viewer/asset-href.ts`) and raster source adapters (`registerRasterSourceAdapter` in `@observatory/map-viewer`) before the app mounts. The pages list every applied repair to users as a warning with its diff.
+Known metadata problems of a catalog are repaired for the session (never in the published STAC) by the deployment, in the explorer's viewer context: STAC rewriters and asset href resolvers in its data context (`createDataContext({ rewriters, hrefResolvers })`) and raster source adapters (`createViewerContext({ sourceAdapters })` in `@observatory/map-viewer`). The pages list every applied repair to users as a warning with its diff.
 
 ## Checks
 

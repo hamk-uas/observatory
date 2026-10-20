@@ -1,15 +1,17 @@
 import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFeatureViewer } from '@observatory/map-viewer/viewer/useFeatureViewer';
-import { createFeatureSource, forgetFeature } from '@observatory/map-viewer/viewer/feature-source';
-import { resolveViewerHref } from '../src/viewer/asset-href';
+import { createFeatureSource } from '@observatory/map-viewer/viewer/feature-source';
+import { createExplorer } from '../src/explorer';
+
+const resolveViewerHref = createExplorer().resolveHref;
 import { useLayerViewer } from '../../map-viewer/src/viewer/useLayerViewer';
 import { createSeriesClient, type SeriesClient } from '../../map-viewer/src/viewer/series-client';
 import type { TimeRange } from '../../map-viewer/src/time-range';
 import type { ViewerFeature, ViewerLayer } from '../../map-viewer/src/viewer/layers';
 
 const href = 'https://example.org/item.json';
-afterEach(() => { forgetFeature(href); vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); });
 
 it.each([
   { format: 'yyyy', step: 'P1Y', offset: 120, origin: '2020-01-01T00:40:00+02:00',

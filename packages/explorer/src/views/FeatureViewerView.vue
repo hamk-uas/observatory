@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { resolveViewerHref } from '../viewer/asset-href';
 import MapDataViewer from '@observatory/map-viewer/MapDataViewer.vue';
-import { featureSource } from '@observatory/map-viewer/viewer/feature-source';
 import { isComputeLayer, isDataLayer, type CatalogLink, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type ViewerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { catalogRootLoader, pathRegistrationQuery, queryRegistrations } from '../catalog/registrations';
-import { explorerConfig } from '../config';
+import { useExplorer } from '../explorer';
 import { encodeNodePath } from '../catalog/node-path';
 import { chartAggregationLevels } from '../site';
-import { formatLocale, locale, messages } from '../i18n';
+import { formatLocale, locale } from '../i18n';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { viewerTimeLabels } from '../viewer/time-labels';
 import { addLayerLabels, layerInfoLabels } from '../viewer/viewer-labels';
@@ -19,6 +17,8 @@ import { useCatalogLink } from '../viewer/catalog-link';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
 
 const router = useRouter();
+const explorer = useExplorer();
+const { messages, config, featureSource } = explorer;
 const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
 const { query, active, workspace } = useWorkspaceRoute('viewer');
 const previousTitle = document.title;
@@ -44,17 +44,17 @@ const features = shallowRef<ViewerFeature[]>([]);
 const loading = ref(false);
 const errors = ref<string[]>([]);
 // Registered catalogs (`stac.<key>`) form the root that feature paths start in; a new set needs a new resolver.
-const registrations = computed(() => JSON.stringify(queryRegistrations(query.value)));
+const registrations = computed(() => JSON.stringify(queryRegistrations(query.value, explorer)));
 let resolverRegistrations = '';
-let resolveFeature = createFeaturePathResolver(catalogRootLoader([]));
+let resolveFeature = createFeaturePathResolver(catalogRootLoader([], explorer), explorer.context.sourceAdapters);
 const standaloneCatalogLink = useCatalogLink(() => undefined, () => query.value);
 // Catalog links carry this tab's workspace, so even a catalog opened by a modified click pairs with this viewer.
-const catalogLink: CatalogLink = path => workspace.tabs.value?.href('catalog', { node: encodeNodePath(path), ...pathRegistrationQuery(path, query.value) }) ?? standaloneCatalogLink(path);
+const catalogLink: CatalogLink = path => workspace.tabs.value?.href('catalog', { node: encodeNodePath(path), ...pathRegistrationQuery(path, query.value, explorer) }) ?? standaloneCatalogLink(path);
 let request: AbortController | undefined;
 watch(() => `${JSON.stringify(parsed.value.features)}|${registrations.value}`, async () => {
   if (resolverRegistrations !== registrations.value) {
     resolverRegistrations = registrations.value;
-    resolveFeature = createFeaturePathResolver(catalogRootLoader(JSON.parse(registrations.value)));
+    resolveFeature = createFeaturePathResolver(catalogRootLoader(JSON.parse(registrations.value), explorer), explorer.context.sourceAdapters);
   }
   request?.abort();
   const signal = (request = new AbortController()).signal;
@@ -86,7 +86,7 @@ const localized = {
 const labels = { ...localized[locale], layerInfo: layerInfoLabels[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints, back: messages.browser.title,
   resize: messages.resizeMap, attribution: messages.overlay.attribution, overlay: messages.overlay };
-const resolveHref = resolveViewerHref;
+const resolveHref = explorer.resolveHref;
 function choose(layers: ViewerLayer[]) {
   if (!active.value) return;
   const used = new Set([...parsed.value.features, ...parsed.value.layers].map(entry => entry.id));
@@ -122,7 +122,7 @@ function chooseColumns(ids: string[]) {
 }
 function back(featureId?: string) {
   const feature = parsed.value.features.find(feature => feature.id === featureId) ?? parsed.value.features[0];
-  try { workspace.tabs.value?.open('catalog', feature ? { node: encodeNodePath(feature.path), ...pathRegistrationQuery(feature.path, query.value) } : undefined); }
+  try { workspace.tabs.value?.open('catalog', feature ? { node: encodeNodePath(feature.path), ...pathRegistrationQuery(feature.path, query.value, explorer) } : undefined); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 const catalogHref = computed(() => workspace.tabs.value?.href('catalog'));
@@ -140,7 +140,7 @@ const viewer = ref<InstanceType<typeof MapDataViewer>>();
 watch(() => workspace.additions.value, () => viewer.value?.startEditing());
 provide(catalogNavigationKey, path => {
   if (!workspace.tabs.value) { window.open(standaloneCatalogLink(path), '_blank', 'noopener'); return; }
-  try { workspace.tabs.value.open('catalog', { node: encodeNodePath(path), ...pathRegistrationQuery(path, query.value) }); }
+  try { workspace.tabs.value.open('catalog', { node: encodeNodePath(path), ...pathRegistrationQuery(path, query.value, explorer) }); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 });
 </script>
@@ -148,7 +148,7 @@ provide(catalogNavigationKey, path => {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="explorerConfig.viewer.projection" :roi="explorerConfig.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(explorerConfig.viewer.maxZoom ? { maxZoom: explorerConfig.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

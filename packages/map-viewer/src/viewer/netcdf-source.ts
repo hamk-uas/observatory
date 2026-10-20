@@ -3,7 +3,7 @@ import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/d
 import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import { MetadataRewriteSession } from '@observatory/data/metadata';
 import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite, type RasterOpenOptions } from './netcdf-client';
-import { rasterSourceAdaptersFor, type NativeMetadataPolicy, type RasterGroupAssignment, type RasterInspectionContext } from './source-adapters';
+import { rasterSourceAdaptersFor, type NativeMetadataPolicy, type RasterGroupAssignment, type RasterInspectionContext, type RasterSourceAdapter } from './source-adapters';
 import { asRecord as record } from '@observatory/data/utils';
 
 export type MetadataRewrite = RasterMetadataRewrite;
@@ -46,10 +46,11 @@ export function isCOGAsset(asset: Pick<RasterAsset, 'href' | 'metadata'>): boole
   return /^image\/tiff(?:;|$)/i.test(String(asset.metadata.type ?? '')) || /\.tiff?(?:[?#]|$)/i.test(asset.href);
 }
 
-export function rasterAssets(feature: DataFeature, session = new MetadataRewriteSession(feature.href, 'STAC')): RasterAsset[] {
+/** The feature's raster data assets, after the `filterAssets` hooks of `adapters` (a viewer context's `sourceAdapters`). */
+export function rasterAssets(feature: DataFeature, adapters: readonly RasterSourceAdapter[] = [], session = new MetadataRewriteSession(feature.href, 'STAC')): RasterAsset[] {
   const templates = record(feature.effectiveProperties.item_assets);
   let retained = record(feature.stac.raw.assets) ?? {};
-  for (const adapter of rasterSourceAdaptersFor(feature)) if (adapter.filterAssets) retained = adapter.filterAssets(retained, { feature, session });
+  for (const adapter of rasterSourceAdaptersFor(adapters, feature)) if (adapter.filterAssets) retained = adapter.filterAssets(retained, { feature, session });
   return feature.dataAssets.flatMap(asset => {
     if (!Object.hasOwn(retained, asset.key)) return [];
     const metadata = { ...feature.effectiveProperties, ...record(templates?.[asset.key]), ...asset.ownProperties };
@@ -141,12 +142,13 @@ export function cubeMetadata(info: NetCDFInfo) {
   return { 'cube:dimensions': dimensions, 'cube:variables': variables };
 }
 
+/** Inspects a feature's raster assets with the hooks of `sourceAdapters` (a viewer context's `sourceAdapters`). */
 export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (href: string) => string, client: NetCDFClient,
-  report: (rewrite: MetadataRewrite) => void) {
+  report: (rewrite: MetadataRewrite) => void, sourceAdapters: readonly RasterSourceAdapter[] = []) {
   const groups = new Map<string, RasterGroup>();
   const rewriteSession = new MetadataRewriteSession(feature.href, 'STAC', report);
-  const assets = rasterAssets(feature, rewriteSession);
-  const adapters = rasterSourceAdaptersFor(feature);
+  const assets = rasterAssets(feature, sourceAdapters, rewriteSession);
+  const adapters = rasterSourceAdaptersFor(sourceAdapters, feature);
   const rewrittenAssets: Record<string, unknown> = {};
   const rewrites: MetadataRewrite[] = rewriteSession.rewrites;
   const originalAssets = record(feature.stac.raw.assets) ?? {};

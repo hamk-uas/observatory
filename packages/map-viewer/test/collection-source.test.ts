@@ -7,7 +7,7 @@ import { useLayerViewer } from '../src/viewer/useLayerViewer';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
 import type { ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFSource } from '../src/viewer/netcdf-source';
-import { registerRasterSourceAdapter } from '../src/viewer/source-adapters';
+import type { RasterSourceAdapter } from '../src/viewer/source-adapters';
 
 afterEach(() => vi.restoreAllMocks());
 const key = 'stock_tiff';
@@ -16,7 +16,7 @@ const template = {
   type: 'image/tiff; application=geotiff; profile=cloud-optimized', roles: ['data'], title: 'Tree carbon stock',
   'cube:variables': { band_1: { type: 'data', unit: '10 kg C ha-1', missing_value: [32766], 'viewer:color-scale': 'sequential', 'viewer:color-range': [0, 15000] } },
 };
-function fixture(itemAssets: Record<string, unknown> | null = { [key]: template }, id = 'stock-mosaic') {
+function fixture(itemAssets: Record<string, unknown> | null = { [key]: template }, id = 'stock-mosaic', adapters: readonly RasterSourceAdapter[] = []) {
   const collection = new DataCollection(new STACCollection({
     id, type: 'Collection', sourceHref: 'https://example.org/collection.json',
     title: 'Tree carbon stock', links: [{ rel: 'items', href: 'https://example.org/items', type: 'application/geo+json' }],
@@ -40,7 +40,7 @@ function fixture(itemAssets: Record<string, unknown> | null = { [key]: template 
   const client = { open: vi.fn(async (href: string) => info(href.includes('south'))), dispose: vi.fn(),
     chunk: vi.fn(async (href: string, _variable: string, _indices: number[], _level?: number) => ({ values: new Float64Array(href.includes('south') ? [5, 6, 7, 8] : [1, 2, 3, 4]), shape: [2, 2], origin: [0, 0] })) };
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const feature = asViewerFeature(collection);
+  const feature = asViewerFeature(collection, adapters);
   if (feature && !(feature instanceof CollectionRasterFeature)) throw new Error('Unexpected collection adapter');
   return { collection, feature, client, pages, info };
 }
@@ -119,24 +119,23 @@ it('selects no Collection rasters without COG data templates', () => {
 });
 
 it('applies adapter-described item_assets with a reported notice, without changing published STAC', async () => {
-  const unregister = registerRasterSourceAdapter({ name: 'test:collection-templates', describeCollection: (collection, templates) =>
-    collection.id === 'undescribed' && !templates[key] ? { templates: { ...templates, [key]: template }, message: 'Collection item_assets now describe the shared COG.' } : undefined });
-  try {
-    const { collection, feature, client } = fixture(null, 'undescribed');
-    if (!feature) throw new Error('Missing collection feature');
-    const before = JSON.stringify(collection.stac.raw);
-    expect(feature.assetKeys).toEqual([key]);
-    expect(feature.templatesMessage).toBe('Collection item_assets now describe the shared COG.');
-    const report = vi.fn();
-    const source = await inspectCollectionRasters(feature, href => href, client, report, new AbortController().signal);
-    expect(source.variables.map(variable => variable.name)).toEqual([selection]);
-    expect(source.variables[0]?.metadata).toMatchObject({ unit: '10 kg C ha-1', 'viewer:color-range': [0, 15000] });
-    expect(report).toHaveBeenCalledWith(expect.objectContaining({ asset: 'collection:item_assets', message: 'Collection item_assets now describe the shared COG.' }));
-    expect(source.rewrites[0]?.diff).toContain('"item_assets"');
-    expect(source.rewrites[0]?.diff).not.toContain('"assets"');
-    expect(JSON.stringify(collection.stac.raw)).toBe(before);
-    expect(fixture(null, 'other').feature).toBeUndefined();
-  } finally { unregister(); }
+  const adapters: RasterSourceAdapter[] = [{ name: 'test:collection-templates', describeCollection: (collection, templates) =>
+    collection.id === 'undescribed' && !templates[key] ? { templates: { ...templates, [key]: template }, message: 'Collection item_assets now describe the shared COG.' } : undefined }];
+  const { collection, feature, client } = fixture(null, 'undescribed', adapters);
+  if (!feature) throw new Error('Missing collection feature');
+  const before = JSON.stringify(collection.stac.raw);
+  expect(feature.assetKeys).toEqual([key]);
+  expect(feature.templatesMessage).toBe('Collection item_assets now describe the shared COG.');
+  const report = vi.fn();
+  const source = await inspectCollectionRasters(feature, href => href, client, report, new AbortController().signal, adapters);
+  expect(source.variables.map(variable => variable.name)).toEqual([selection]);
+  expect(source.variables[0]?.metadata).toMatchObject({ unit: '10 kg C ha-1', 'viewer:color-range': [0, 15000] });
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({ asset: 'collection:item_assets', message: 'Collection item_assets now describe the shared COG.' }));
+  expect(source.rewrites[0]?.diff).toContain('"item_assets"');
+  expect(source.rewrites[0]?.diff).not.toContain('"assets"');
+  expect(JSON.stringify(collection.stac.raw)).toBe(before);
+  expect(fixture(null, 'other', adapters).feature).toBeUndefined();
+  expect(fixture(null, 'undescribed').feature).toBeUndefined();
 });
 
 it('delegates a Collection to the first adapter that inspects it', async () => {
@@ -145,22 +144,21 @@ it('delegates a Collection to the first adapter that inspects it', async () => {
   const items = vi.fn();
   const custom = { groups: [], variables: [], client, rewrites: [], rewrittenAssets: {}, compatibility: false,
     resolveSelection: (value: string) => value, open: vi.fn(), frame: vi.fn() } as unknown as NetCDFSource;
-  const unregister = [
-    registerRasterSourceAdapter({ name: 'test:ignores', inspectCollection: () => undefined }),
-    registerRasterSourceAdapter({ name: 'test:inspects', inspectCollection: async (_feature, context) => {
+  const adapters: RasterSourceAdapter[] = [
+    { name: 'test:ignores', inspectCollection: () => undefined },
+    { name: 'test:inspects', inspectCollection: async (_feature, context) => {
+      expect(context.adapters).toBe(adapters);
       items(await context.items());
       let active = 0; let peak = 0;
       await context.forEachConcurrent([1, 2, 3, 4, 5, 6], async () => { peak = Math.max(peak, ++active); await Promise.resolve(); active--; });
       expect(peak).toBeLessThanOrEqual(4);
       return custom;
-    } }),
-    registerRasterSourceAdapter({ name: 'test:later', inspectCollection: () => { throw new Error('not reached'); } }),
+    } },
+    { name: 'test:later', inspectCollection: () => { throw new Error('not reached'); } },
   ];
-  try {
-    expect(await inspectCollectionRasters(feature, href => href, client, vi.fn(), new AbortController().signal)).toBe(custom);
-    expect(items.mock.calls[0]?.[0].map((item: DataFeature) => item.id)).toEqual(['north', 'south']);
-    expect(client.open).not.toHaveBeenCalled();
-  } finally { unregister.forEach(dispose => dispose()); }
+  expect(await inspectCollectionRasters(feature, href => href, client, vi.fn(), new AbortController().signal, adapters)).toBe(custom);
+  expect(items.mock.calls[0]?.[0].map((item: DataFeature) => item.id)).toEqual(['north', 'south']);
+  expect(client.open).not.toHaveBeenCalled();
 });
 
 it.each([[1, 1], [2, 1], [0, NaN], ['0', 1]])('reports invalid stored color bounds %j without fetching samples', async (...range) => {

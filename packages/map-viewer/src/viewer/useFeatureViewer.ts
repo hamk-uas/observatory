@@ -185,7 +185,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       if (held !== item.href) { release(); retainFeature(item.href); held = item.href; }
       feature.value = item;
       rewrites.value = [...item.metadataRewrites];
-      if (hasRasterAssets(item)) {
+      if (hasRasterAssets(item, source.context.sourceAdapters)) {
         const inspected = await source.inspectFeatureNetCDF(item, resolve, rewrite => {
           if (!disposed && current === featureGeneration) rewrites.value = [...rewrites.value.filter(value => value.asset !== rewrite.asset), rewrite];
         });

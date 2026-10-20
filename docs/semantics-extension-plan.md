@@ -153,13 +153,13 @@ covers any vocabulary a provider chooses, while catalogs that only have `cf:stan
 without a modifier maps deterministically to `http://vocab.nerc.ac.uk/standard_name/<name>/`):
 
 ```ts
-registerVariableDisplayPreset({
+createViewerContext({ displayPresets: [{
   id: 'xch4-ppbv',
   concept: 'http://vocab.nerc.ac.uk/standard_name/dry_atmosphere_mole_fraction_of_methane/',
   unit: 'ppbv',
   colorScale: 'sequential',
   colorRange: [1500, 2100],
-});
+}] });
 ```
 
 Only `exact` concepts with role `variable` select presets; `broad`, `close` and component concepts serve search and

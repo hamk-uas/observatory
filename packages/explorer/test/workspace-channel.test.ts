@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
 import { createDataWorkspace } from '../src/viewer/data-workspace';
+import { createExplorer } from '../src/explorer';
 
 const ports = new Set<Port>();
 class Port {
@@ -14,7 +15,7 @@ class Port {
 const connections: ReturnType<typeof connectWorkspaceChannel>[] = [];
 afterEach(() => { connections.splice(0).forEach(connection => connection.close()); ports.clear(); vi.useRealTimers(); });
 function connect(role: 'viewer' | 'catalog') {
-  const workspace = createDataWorkspace();
+  const workspace = createDataWorkspace(createExplorer());
   const notify = vi.fn();
   const peerClosed = vi.fn();
   const add = vi.fn(async (path: string[], variables: string[]) => { workspace.add(path, variables); });

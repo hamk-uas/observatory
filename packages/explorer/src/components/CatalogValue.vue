@@ -2,12 +2,14 @@
 import { ChevronDown } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { browserHref, isRecord } from '../catalog/display-fields';
-import { locale, messages } from '../i18n';
+import { locale } from '../i18n';
+import { useExplorer } from '../explorer';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import type { STACSchemaInfo, STACValuePathSegment } from '@observatory/data/metadata';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 import CatalogFieldLabel from './CatalogFieldLabel.vue';
 
+const { messages } = useExplorer();
 const props = withDefaults(defineProps<{ value: unknown; depth?: number; markdown?: boolean; allowMarkdown?: boolean; baseHref?: string;
   /** Schema help for keys inside the field's value (see DisplayField.describe); `path` locates this value within the field. */
   describe?: (path: readonly STACValuePathSegment[]) => STACSchemaInfo | undefined; path?: readonly STACValuePathSegment[] }>(),

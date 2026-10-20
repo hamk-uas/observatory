@@ -4,7 +4,7 @@ import MapDataViewer from '../src/MapDataViewer.vue';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
 import { defaultViewerLabels } from '../src/labels';
-import { registerBuiltinGeometry } from '../src/viewer/geometry';
+import { createViewerContext } from '../src/viewer/context';
 import type { ViewerLayer } from '../src/viewer/layers';
 
 const layers: ViewerLayer[] = [
@@ -13,7 +13,10 @@ const layers: ViewerLayer[] = [
   { id: 'g', geometry: 'builtin(edit_mode_test)', hidden: true },
   { id: 's', name: 'Total', compute: { kind: 'sum', input: 'a' }, unit: 'mol' },
 ];
-const global = { stubs: { CatalogMap: true } };
+const context = createViewerContext({ geometries: { edit_mode_test: { load: () => ({ type: 'Polygon', coordinates: [
+  [[24, 60], [25, 60], [25, 61], [24, 60]],
+] }) } } });
+const global = { stubs: { CatalogMap: true }, provide: { [Symbol.for('@observatory/map-viewer/viewer-context')]: context } };
 
 function media(desktop: boolean) {
   vi.stubGlobal('matchMedia', () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} }));
@@ -21,9 +24,6 @@ function media(desktop: boolean) {
 beforeEach(() => {
   media(true);
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  registerBuiltinGeometry('edit_mode_test', { load: () => ({ type: 'Polygon', coordinates: [
-    [[24, 60], [25, 60], [25, 61], [24, 60]],
-  ] }) });
 });
 afterEach(() => vi.unstubAllGlobals());
 

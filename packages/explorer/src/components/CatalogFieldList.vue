@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { CircleAlert, TriangleAlert } from '@lucide/vue';
 import type { DisplayField } from '../catalog/display-fields';
-import { messages } from '../i18n';
+import { useExplorer } from '../explorer';
 import CatalogFindingList from './CatalogFindingList.vue';
 import CatalogValue from './CatalogValue.vue';
 import CatalogFieldLabel from './CatalogFieldLabel.vue';
 
+const { messages } = useExplorer();
 withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; showDiagnostics?: boolean }>(), { showDiagnostics: true });
 </script>
 

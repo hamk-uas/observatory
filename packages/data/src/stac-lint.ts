@@ -1,7 +1,8 @@
 import { isRecord, resolveSTACHref } from './document-fields.js';
 import { lintObservatoryMetadata, observatoryDeclarationNote } from './observatory-metadata.js';
 import { getSTACDocumentFieldSchemaInfo, type STACFieldScope, type STACSchemaContext } from './schema-metadata.js';
-import { getVendoredExtensionUris, isRegisteredSchemaUri } from './schema-registry.js';
+import { getVendoredExtensionUris, type SchemaRegistry } from './schema-registry.js';
+import { defaultDataContext } from './context.js';
 import type { STACComponentType } from './types.js';
 import { escapeJsonPointerSegment as escapePointerSegment } from './utils.js';
 
@@ -40,6 +41,8 @@ export interface STACLintContext {
     readonly sourceHref?: string;
     /** Schema-validation warnings already attached to the document; rules skip paths they cover. */
     readonly validationWarnings?: readonly { readonly message: string; readonly path: string }[];
+    /** The registry the document was validated with (its data context's `schemas`); by default that of `defaultDataContext`. */
+    readonly schemas?: SchemaRegistry;
 }
 
 export const STAC_LINT_RULES = {
@@ -487,9 +490,11 @@ function recommendationLinks(recommendation: FieldRecommendation): STACLintLink[
     ].map(documentationLink);
 }
 
-function declaresUnloadedExtension(stacExtensions: unknown, name: string): boolean {
+function declaresUnloadedExtension(context: STACSchemaContext, name: string): boolean {
+    const { stacExtensions } = context;
+    const schemas = context.schemas ?? defaultDataContext.schemas;
     return Array.isArray(stacExtensions) && stacExtensions.some((uri) => {
-        if (typeof uri !== 'string' || isRegisteredSchemaUri(uri)) return false;
+        if (typeof uri !== 'string' || schemas.has(uri)) return false;
         try {
             const url = new URL(uri);
             return url.protocol === 'https:' && ['stac-extensions.github.io', 'cs-si.github.io'].includes(url.hostname)
@@ -514,8 +519,8 @@ function checkField(findings: Findings, context: STACSchemaContext, scope: STACF
     // Declared but unloaded (offline, fetch failed): the `/stac_extensions/<i>` validation warning already explains it.
     const known = prefix ? (Object.hasOwn(KNOWN_PREFIXES, prefix) ? KNOWN_PREFIXES[prefix] : undefined)
         : (Object.hasOwn(KNOWN_EXTENSION_KEYS, key) ? KNOWN_EXTENSION_KEYS[key] : undefined);
-    const declaredCandidate = info.candidates?.some((candidate) => { const name = parseVersion(candidate.uri)?.name; return name ? declaresUnloadedExtension(context.stacExtensions, name) : false; });
-    if ((applies && curated.declaredBy && declaresUnloadedExtension(context.stacExtensions, curated.declaredBy)) || (known && declaresUnloadedExtension(context.stacExtensions, known.name)) || declaredCandidate) return;
+    const declaredCandidate = info.candidates?.some((candidate) => { const name = parseVersion(candidate.uri)?.name; return name ? declaresUnloadedExtension(context, name) : false; });
+    if ((applies && curated.declaredBy && declaresUnloadedExtension(context, curated.declaredBy)) || (known && declaresUnloadedExtension(context, known.name)) || declaredCandidate) return;
 
     if (applies) {
         findings.add(curated.legacy ? 'legacy-field' : 'non-standard-field', path,
@@ -809,7 +814,7 @@ export function lintSTACDocument(doc: Record<string, unknown>, context: STACLint
     const type = doc.type;
     if ((type !== 'Catalog' && type !== 'Collection' && type !== 'Feature') || typeof doc.stac_version !== 'string') return [];
     const findings = new Findings(context.validationWarnings);
-    const schemaContext: STACSchemaContext = { type, stacVersion: doc.stac_version, stacExtensions: doc.stac_extensions };
+    const schemaContext: STACSchemaContext = { type, stacVersion: doc.stac_version, stacExtensions: doc.stac_extensions, schemas: context.schemas };
     const prefixedKeys: string[] = [];
     const plainKeys: string[] = [];
     const note = (key: string) => { (key.includes(':') ? prefixedKeys : plainKeys).push(key); };

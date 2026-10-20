@@ -21,7 +21,7 @@ import {
   STACCatalog,
   STACCollection,
   STACFeature,
-  registerSTACRewriter,
+  createDataContext,
 } from '../dist/index.js';
 
 const realFetch = globalThis.fetch;
@@ -73,29 +73,48 @@ function omitKey(object, key) {
   return rest;
 }
 
-test('registered STAC rewriters repair matching documents before validation, without mutating published input', async () => {
+test('a data context\'s STAC rewriters repair matching documents before validation, without mutating published input', async () => {
   const href = 'https://example.org/stac/item.json';
   const original = validFeature({ id: 'item', links: [{ rel: 'collection', href: './collection.json' }] });
   const snapshot = structuredClone(original);
-  const unregister = registerSTACRewriter((document, source) => source === href ? [{
+  const context = createDataContext({ rewriters: [(document, source) => source === href ? [{
     asset: '/collection', reason: 'The linked Collection declares id "verified".',
     matches: data => data.collection === undefined, transform: data => { data.collection = 'verified'; return data; },
-  }] : undefined);
-  try {
-    stubFetch({ [href]: original });
-    const result = await buildSTACFrom(href);
-    assert.equal(result.raw.collection, 'verified');
-    assert.deepEqual(original, snapshot);
-    assert.deepEqual(result.metadataRewrites.map(rewrite => rewrite.asset), ['/collection']);
-    assert.match(result.metadataRewrites[0].diff, /^\+.*"collection": "verified"/m);
-    assert.ok(result.validationWarnings.some(warning => warning.path === '/collection' && warning.message.includes('Published STAC')));
-    stubFetch({ [href]: result.raw });
-    assert.deepEqual((await buildSTACFrom(href)).metadataRewrites, []);
-    stubFetch({ ['https://example.org/other.json']: original });
-    await assert.rejects(buildSTACFrom('https://example.org/other.json'), /collection/);
-  } finally { unregister(); }
+  }] : undefined] });
+  stubFetch({ [href]: original });
+  const result = await buildSTACFrom(href, { context });
+  assert.equal(result.raw.collection, 'verified');
+  assert.equal(result.context, context);
+  assert.deepEqual(original, snapshot);
+  assert.deepEqual(result.metadataRewrites.map(rewrite => rewrite.asset), ['/collection']);
+  assert.match(result.metadataRewrites[0].diff, /^\+.*"collection": "verified"/m);
+  assert.ok(result.validationWarnings.some(warning => warning.path === '/collection' && warning.message.includes('Published STAC')));
+  stubFetch({ [href]: result.raw });
+  assert.deepEqual((await buildSTACFrom(href, { context })).metadataRewrites, []);
+  stubFetch({ ['https://example.org/other.json']: original });
+  await assert.rejects(buildSTACFrom('https://example.org/other.json', { context }), /collection/);
+  // Other contexts, the default one included, do not see the repair.
   stubFetch({ [href]: original });
   await assert.rejects(buildSTACFrom(href), /collection/);
+  await assert.rejects(buildSTACFrom(href, { context: createDataContext() }), /collection/);
+});
+
+test('extension schemas a permissive context fetches stay invisible to other contexts', async () => {
+  const extension = 'https://schemas.example.org/demo/v1.0.0/schema.json';
+  const schema = { $schema: 'http://json-schema.org/draft-07/schema#', $id: `${extension}#`, title: 'Demo Extension',
+    type: 'object', properties: { properties: { type: 'object', properties: { 'demo:value': { title: 'Demo value', type: 'number' } } } } };
+  const href = 'https://example.org/stac/demo.json';
+  const document = validFeature({ id: 'demo', stac_extensions: [extension], properties: { datetime: '2020-05-01T00:00:00Z', 'demo:value': 'text' } });
+  const calls = stubFetch({ [href]: document, [extension]: schema });
+  const any = createDataContext({ schemaHosts: 'any' });
+  const permissive = await buildSTACFrom(href, { context: any });
+  assert.ok(any.schemas.has(extension));
+  assert.ok(permissive.validationWarnings.some(warning => warning.path === '/properties/demo:value'));
+  const strict = await buildSTACFrom(href);
+  assert.equal(strict.context.schemas.has(extension), false);
+  assert.ok(strict.validationWarnings.some(warning => warning.path === '/stac_extensions/0' && /allowlist/.test(warning.message)));
+  assert.ok(!strict.validationWarnings.some(warning => warning.path === '/properties/demo:value'));
+  assert.equal(calls.urls.filter(url => url === extension).length, 1);
 });
 
 /**
@@ -439,6 +458,21 @@ test('Datacube variable arrays produce an actionable warning without alternative
   const component = await buildSTACFrom(href);
   assert.deepEqual(component.validationWarnings, [
     { path: '/links/0/href', message: 'The self link must use an absolute URL.' },
+    { path: '/cube:variables', message: 'Datacube variables must be an object keyed by variable name, not an array. Preserve each variable\'s metadata and include its dimensions.' },
+  ]);
+});
+
+test('Datacube diagnostics use the context\'s fetched schema for unvendored Datacube versions', async () => {
+  const uri = 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json';
+  const vendored = readFileSync(new URL('../src/schemas/stac-extensions/datacube/v2.3.0/schema.json', import.meta.url), 'utf8');
+  const href = 'https://example.com/datacube-v2.2.0.json';
+  stubFetch({ [uri]: JSON.parse(vendored.replaceAll('/datacube/v2.3.0/', '/datacube/v2.2.0/')), [href]: validCollection({
+    stac_extensions: [uri],
+    'cube:dimensions': { time: { type: 'temporal', extent: [null, null] } },
+    'cube:variables': [{ name: 'CO2_flux_net', unit: 'mol m-2 s-1' }],
+  }) });
+  const component = await buildSTACFrom(href, { context: createDataContext() });
+  assert.deepEqual(component.validationWarnings, [
     { path: '/cube:variables', message: 'Datacube variables must be an object keyed by variable name, not an array. Preserve each variable\'s metadata and include its dimensions.' },
   ]);
 });

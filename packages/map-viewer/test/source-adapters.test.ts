@@ -2,11 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { cubeMetadata, inspectNetCDFFeature, rasterAssets } from '../src/viewer/netcdf-source';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
-import { metadataRewriteNotice, rasterSourceAdapters, rasterSourceAdaptersFor, registerRasterSourceAdapter, type RasterSourceAdapter } from '../src/viewer/source-adapters';
+import { metadataRewriteNotice, rasterSourceAdaptersFor, type RasterSourceAdapter } from '../src/viewer/source-adapters';
+import { createViewerContext } from '../src/viewer/context';
 
-const disposers: (() => void)[] = [];
-const register = (adapter: RasterSourceAdapter) => { disposers.push(registerRasterSourceAdapter(adapter)); };
-afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 const info: NetCDFInfo = {
   coords: [
@@ -16,30 +15,23 @@ const info: NetCDFInfo = {
   ], variables: [{ name: 'flux', dims: ['time', 'lat', 'lon'], shape: [2, 2, 2], chunks: [1, 2, 2], nativeChunks: true, attrs: { units: 'K' } }],
 };
 
-describe('raster source adapter registry', () => {
-  it('keeps registration order, replaces adapters by name and unregisters them', () => {
+describe('raster source adapters of a viewer context', () => {
+  it('keep their order and require unique names', () => {
     const first = { name: 'test:first' };
     const second = { name: 'test:second' };
-    register(first);
-    register(second);
-    expect(rasterSourceAdapters().slice(-2)).toEqual([first, second]);
-    const replacement = { name: 'test:first', appliesTo: () => false };
-    register(replacement);
-    expect(rasterSourceAdapters().slice(-2)).toEqual([replacement, second]);
-    disposers.pop()!();
-    expect(rasterSourceAdapters()).not.toContain(replacement);
-    expect(() => registerRasterSourceAdapter({ name: ' ' })).toThrow('require a name');
+    const context = createViewerContext({ sourceAdapters: [first, second] });
+    expect(context.sourceAdapters).toEqual([first, second]);
+    expect(Object.isFrozen(context.sourceAdapters)).toBe(true);
+    expect(() => createViewerContext({ sourceAdapters: [first, { name: 'test:first' }] })).toThrow('Duplicate raster source adapter');
+    expect(() => createViewerContext({ sourceAdapters: [{ name: ' ' }] })).toThrow('require a name');
   });
 
-  it('shares adapters between copies of the package and filters feature-level hooks with appliesTo', () => {
-    const adapter = { name: 'test:filtered', appliesTo: (feature: DataFeature) => feature.id === 'adapted' };
-    register(adapter);
-    const shared = (globalThis as Record<symbol, unknown>)[Symbol.for('@observatory/map-viewer/raster-source-adapters')];
-    expect(shared).toContain(adapter);
+  it('filters feature-level hooks with appliesTo', () => {
+    const adapter: RasterSourceAdapter = { name: 'test:filtered', appliesTo: (feature: DataFeature) => feature.id === 'adapted' };
     const feature = (id: string) => new DataFeature(new STACFeature({ id, sourceHref: 'https://example.org/item.json', properties: {}, assets: {} }));
-    expect(rasterSourceAdaptersFor(feature('adapted'))).toContain(adapter);
-    expect(rasterSourceAdaptersFor(feature('other'))).not.toContain(adapter);
-    expect(rasterSourceAdaptersFor(undefined)).not.toContain(adapter);
+    expect(rasterSourceAdaptersFor([adapter], feature('adapted'))).toContain(adapter);
+    expect(rasterSourceAdaptersFor([adapter], feature('other'))).not.toContain(adapter);
+    expect(rasterSourceAdaptersFor([adapter], undefined)).not.toContain(adapter);
   });
 
   it('creates reportable notices with JSON diffs', () => {
@@ -61,7 +53,7 @@ describe('raster source adapter hooks', () => {
     const native = (year: number): NetCDFInfo => ({ coords: info.coords.slice(1), variables: [{ ...info.variables[0]!, shape: [1, 2, 2] },
       ...['interval_start', 'interval_end'].map(name => ({ name, dims: ['time'], shape: [1], chunks: [1], nativeChunks: false, attrs: { units: `days since ${year}-03-01` } }))] });
     const groups: string[] = [];
-    register({
+    const adapters: RasterSourceAdapter[] = [{
       name: 'test:adapted', appliesTo: feature => feature.id === 'adapted',
       filterAssets: (assets, { session }) => session.apply({ asset: 'private', reason: 'The private asset is not public.' }, assets, draft => { delete draft.private; return draft; }),
       repairAssetHref: (asset, { feature }) => feature.id === 'adapted' && /\{year\}|%7Byear%7D/i.test(asset.href)
@@ -83,13 +75,13 @@ describe('raster source adapter hooks', () => {
       variableMetadata: () => ({ 'viewer:color-scale': 'sequential' }),
       notice: () => 'Example stores keep their measurement interval in auxiliary variables.',
       resolveSelection: selection => selection.startsWith('part-2020::') ? `series::${selection.slice(11)}` : undefined,
-    });
+    }];
     const feature = new DataFeature(new STACFeature(raw('adapted')), { 'cube:variables': { flux: { type: 'data', dimensions: ['time', 'lat', 'lon'], unit: 'K' } } });
     const client = { open: vi.fn(async (href: string) => native(Number(/\/(\d{4})\//.exec(href)![1]))), dispose: vi.fn(),
       chunk: vi.fn(async (_href: string, name: string) => ({ values: new Float64Array([name === 'interval_start' ? 0 : 31]), shape: [1], origin: [0] })) };
     const report = vi.fn();
-    expect(rasterAssets(feature).map(asset => asset.key)).toEqual(['part-2020', 'part-2021']);
-    const source = await inspectNetCDFFeature(feature, href => href, client, report);
+    expect(rasterAssets(feature, adapters).map(asset => asset.key)).toEqual(['part-2020', 'part-2021']);
+    const source = await inspectNetCDFFeature(feature, href => href, client, report, adapters);
     expect(groups).toEqual(['series']);
     expect(source.groups.map(group => [group.id, group.label, group.assets.length])).toEqual([['series', 'SERIES (all years)', 2]]);
     expect(client.open).toHaveBeenCalledWith('https://data.example.org/2020/data.nc', { missing: [-1] });
@@ -106,8 +98,8 @@ describe('raster source adapter hooks', () => {
     expect((await source.frame('part-2020::flux', Date.UTC(2021, 2, 15)))?.asset.key).toBe('part-2021');
 
     const plain = new DataFeature(new STACFeature(raw('plain')), { 'cube:variables': { flux: { type: 'data', dimensions: ['time', 'lat', 'lon'], unit: 'K' } } });
-    expect(rasterAssets(plain).map(asset => asset.key)).toEqual(['part-2020', 'part-2021', 'private']);
-    const untouched = await inspectNetCDFFeature(plain, href => href, { ...client, open: vi.fn(async () => info) }, vi.fn());
+    expect(rasterAssets(plain, adapters).map(asset => asset.key)).toEqual(['part-2020', 'part-2021', 'private']);
+    const untouched = await inspectNetCDFFeature(plain, href => href, { ...client, open: vi.fn(async () => info) }, vi.fn(), adapters);
     expect(untouched.groups.map(group => group.id)).toEqual(['part-2020', 'part-2021', 'private']);
     expect(untouched.rewrites).toEqual([]);
     expect(untouched.variables[0]!.metadata?.['viewer:color-scale']).toBeUndefined();
@@ -115,28 +107,28 @@ describe('raster source adapter hooks', () => {
 
   it('verifies declared variables against native ones when native metadata is authoritative', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    register({ name: 'test:verify', nativeMetadata: () => ({ variables: true, label: 'Example' }) });
+    const adapters: RasterSourceAdapter[] = [{ name: 'test:verify', nativeMetadata: () => ({ variables: true, label: 'Example' }) }];
     const feature = new DataFeature(new STACFeature({ id: 'declared', sourceHref: 'https://example.org/item.json', properties: {}, assets: {
       data: { href: 'data.nc', type: 'application/netcdf', roles: ['data'], start_datetime: '2020-01-01T00:00:00Z', end_datetime: '2020-12-31T23:59:59Z',
         'cube:variables': { missing: { type: 'data', dimensions: ['time', 'lat', 'lon'] } } } } }));
     const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
-    await expect(inspectNetCDFFeature(feature, href => href, client, vi.fn())).rejects.toThrow('Declared Example variable missing does not match a native band');
+    await expect(inspectNetCDFFeature(feature, href => href, client, vi.fn(), adapters)).rejects.toThrow('Declared Example variable missing does not match a native band');
   });
 
   it('infers availability last, with access to the grouped assets and their reported rewrites', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    register({ name: 'test:availability', async inferAvailability({ groups, open, session, originalAssets, rewrittenAssets }) {
+    const adapters: RasterSourceAdapter[] = [{ name: 'test:availability', async inferAvailability({ groups, open, session, originalAssets, rewrittenAssets }) {
       const [first, second] = groups.get('hourly')!.assets;
       await open(first!);
       const metadata = session.apply({ asset: 'hourly', reason: 'Availability follows the first file.' }, originalAssets[second!.key], draft => ({ ...(draft as object), step: 'PT1H' }));
       second!.times = first!.times!.map(time => time + 366 * 86400000);
       rewrittenAssets[second!.key] = metadata;
-    } });
+    } }];
     const feature = new DataFeature(new STACFeature({ id: 'hourly-model', sourceHref: 'https://example.org/item.json', properties: {}, assets: Object.fromEntries([2020, 2021].map(year => [`${year}-hourly`, {
       href: `${year}.nc`, type: 'application/netcdf', roles: ['data'], start_datetime: `${year}-01-01T00:00:00Z`, end_datetime: `${year}-12-31T23:59:59Z`, ...cubeMetadata(info),
     }])) }));
     const client = { open: vi.fn(async () => info), chunk: vi.fn(), dispose: vi.fn() };
-    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn());
+    const source = await inspectNetCDFFeature(feature, href => href, client, vi.fn(), adapters);
     expect(client.open).toHaveBeenCalledOnce();
     expect(source.groups[0]!.assets[1]!.times).toEqual([Date.UTC(2021, 0, 1), Date.UTC(2021, 0, 1, 1)]);
     expect(source.rewrittenAssets['2021-hourly']).toMatchObject({ step: 'PT1H' });

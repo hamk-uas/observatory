@@ -1,10 +1,9 @@
 import { watch } from 'vue';
 import type { LocationQuery, Router } from 'vue-router';
-import { explorerConfig } from '../config';
 import type { createDataWorkspace } from './data-workspace';
 import { connectWorkspaceChannel, type WorkspaceRole } from './workspace-channel';
 import { createTabNotification } from './tab-notification';
-import { pathRegistrationQuery } from '../catalog/registrations';
+import { pathRegistrationQuery, type RegistrationContext } from '../catalog/registrations';
 
 export interface WorkspaceTabs {
   href(target: WorkspaceRole, query?: LocationQuery): string;
@@ -13,7 +12,8 @@ export interface WorkspaceTabs {
   close(): void;
 }
 
-export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorkspace>, router: Router, role: WorkspaceRole): WorkspaceTabs {
+/** Pairs this tab with its peer page; `explorer` gives the pages' routes and the registrations links carry. */
+export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorkspace>, router: Router, role: WorkspaceRole, explorer: RegistrationContext): WorkspaceTabs {
   const supplied = router.currentRoute.value.query.workspace;
   let saved: string | null = null;
   try { saved = sessionStorage.getItem('observatory-workspace'); } catch {}
@@ -74,7 +74,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
   window.addEventListener('pagehide', disconnect);
   window.addEventListener('pageshow', reconnect);
   const stop = watch(workspace[role], () => channel?.publish());
-  const href = (target: WorkspaceRole, query?: LocationQuery) => router.resolve({ path: explorerConfig.routes[target], query: { ...workspace[target].value, ...query, workspace: id } }).href;
+  const href = (target: WorkspaceRole, query?: LocationQuery) => router.resolve({ path: explorer.config.routes[target], query: { ...workspace[target].value, ...query, workspace: id } }).href;
   function open(target: WorkspaceRole, query?: LocationQuery, focus = true) {
     checkPeer();
     // A remembered tab that has since taken another role is no longer the peer.
@@ -137,7 +137,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       if (!channel) throw new Error('This browser does not support communication between tabs.');
       checkPeer();
       if (!workspace.peerConnected.value) open('viewer', undefined, false);
-      await channel.add(path, variables, pathRegistrationQuery(path, workspace.catalog.value));
+      await channel.add(path, variables, pathRegistrationQuery(path, workspace.catalog.value, explorer));
     },
     close() {
       stop();

@@ -8,9 +8,9 @@ import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { isAnnualRasterGroup } from './netcdf-source';
-import { rasterSourceAdaptersFor, type RasterColorRange } from './source-adapters';
+import { rasterSourceAdaptersFor, type RasterColorRange, type RasterSourceAdapter } from './source-adapters';
 import type { DataFeature } from '@observatory/data';
-import { geometryTitle, loadGeometry, type GeometryFeature } from './geometry';
+import type { GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
 import type { MarkdownSource } from '../markdown';
@@ -21,9 +21,9 @@ export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: s
 export type ComputedSeriesTransform = (range: TimeRange, read: (range: TimeRange) => AsyncIterable<TemporalSeries>) => AsyncIterable<TemporalSeries>;
 const annualMolarFluxMaximum = 15;
 
-/** The first registered adapter default color scale for a layer, if any. */
-function defaultColorRange(feature: DataFeature | undefined, selection: string, units: string, sequential: boolean): RasterColorRange | undefined {
-  for (const adapter of rasterSourceAdaptersFor(feature)) {
+/** The first adapter default color scale for a layer, if any. */
+function defaultColorRange(adapters: readonly RasterSourceAdapter[], feature: DataFeature | undefined, selection: string, units: string, sequential: boolean): RasterColorRange | undefined {
+  for (const adapter of rasterSourceAdaptersFor(adapters, feature)) {
     const range = adapter.defaultColorRange?.({ feature, selection, units, sequential });
     if (range) return range;
   }
@@ -119,7 +119,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     computationErrors.value = {};
     computedMetadata.value = {};
     if (!computeLayers.value.length) return;
-    try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer]))); }
+    try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer])), { geometries: source.context.geometries }); }
     catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
   }, { immediate: true });
   // Visibility edits elsewhere (and republished layer objects) keep the same selection, so running series are not restarted.
@@ -273,7 +273,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
               || stored[0] >= stored[1] || (!sequential && stored[0] !== -stored[1])) throw new Error('Invalid stored viewer:color-range: expected ordered finite bounds (symmetric for a divergent scale).');
             if (sequential) colorMinimum[scaleId] = stored[0];
             colorMaximum[scaleId] = stored[1];
-          } else if ((adapted = defaultColorRange(feature, original?.variable ?? layer.variable, String(frame.variable.attrs.units), sequential))) {
+          } else if ((adapted = defaultColorRange(source.context.sourceAdapters, feature, original?.variable ?? layer.variable, String(frame.variable.attrs.units), sequential))) {
             if (sequential) colorMinimum[scaleId] = adapted.minimum ?? 0;
             colorMaximum[scaleId] = adapted.maximum;
           } else if (!sequential && ['mol m-2 year-1', 'mol m^-2 year^-1'].includes(String(frame.variable.attrs.units))) colorMaximum[scaleId] = annualMolarFluxMaximum;
@@ -347,9 +347,9 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     for (const definition of definitions) {
       const existing = geometries.value[definition];
       if (existing) { next[definition] = existing; continue; }
-      const loading: GeometryState = { status: 'loading', title: geometryTitle(definition), features: [] };
+      const loading: GeometryState = { status: 'loading', title: source.context.geometries.title(definition), features: [] };
       next[definition] = loading;
-      loadGeometry(definition).then(
+      source.context.geometries.load(definition).then(
         result => ({ status: 'ready' as const, title: result.title, features: markRaw(result.features) }),
         error => ({ status: 'error' as const, title: loading.title, features: [], error: `${loading.title}: ${error instanceof Error ? error.message : String(error)}` }),
       ).then(state => {
@@ -474,7 +474,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       if (hidden().includes(layer.id)) return;
       const appearance = { hideFootprint: layer.hideFootprint, hideLabel: layer.hideLabel, labelOrder: order };
       if (isGeometryLayer(layer)) {
-        const label = layer.name ?? geometryTitle(layer.geometry);
+        const label = layer.name ?? source.context.geometries.title(layer.geometry);
         for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id, label, ...appearance });
         return;
       }

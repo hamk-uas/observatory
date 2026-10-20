@@ -1,4 +1,4 @@
-import { openZarrStore, readZarrMultiscales, type ZarrArray, type ZarrStore } from '@observatory/data/zarr';
+import { openZarrStore, readZarrMultiscales, type JpegDecoder, type ZarrArray, type ZarrStore } from '@observatory/data/zarr';
 import { get as getProjection } from 'ol/proj';
 import DataTileSource from 'ol/source/DataTile';
 import TileGrid from 'ol/tilegrid/TileGrid';
@@ -166,10 +166,10 @@ function parseLevel(array: ZarrArray<'uint8'>, group: string, transform: number[
   };
 }
 
-async function openPyramid(itemUrl: string): Promise<BlueMarblePyramid> {
+async function openPyramid(itemUrl: string, jpegDecoder?: JpegDecoder): Promise<BlueMarblePyramid> {
   const item = await readJson<StacItem>(itemUrl);
   const asset = zarrAsset(item);
-  const store = await openZarrStore(new URL(asset.href!, itemUrl).href, { cache: byteCache });
+  const store = await openZarrStore(new URL(asset.href!, itemUrl).href, { cache: byteCache, ...(jpegDecoder ? { jpegDecoder } : {}) });
   const multiscales = await readZarrMultiscales(store);
   const projection = multiscales.crs;
   if (!projection || !getProjection(projection)) throw new Error(`Blue Marble: unsupported CRS ${projection ?? '(missing)'}, not registered with OpenLayers`);
@@ -190,11 +190,16 @@ async function openPyramid(itemUrl: string): Promise<BlueMarblePyramid> {
   };
 }
 
-const pyramids = new Map<string, Promise<BlueMarblePyramid>>();
+const pyramids = new Map<JpegDecoder | undefined, Map<string, Promise<BlueMarblePyramid>>>();
 
-/** Opens the pyramid described by a STAC Item; failures are not cached. */
-export function loadBlueMarble(itemUrl: string): Promise<BlueMarblePyramid> {
-  return memo(pyramids, itemUrl, () => openPyramid(itemUrl));
+/**
+ * Opens the pyramid described by a STAC Item; failures are not cached. `jpegDecoder` decodes its chunks instead of the
+ * browser (for example in Node).
+ */
+export function loadBlueMarble(itemUrl: string, options: { jpegDecoder?: JpegDecoder } = {}): Promise<BlueMarblePyramid> {
+  let opened = pyramids.get(options.jpegDecoder);
+  if (!opened) pyramids.set(options.jpegDecoder, opened = new Map());
+  return memo(opened, itemUrl, () => openPyramid(itemUrl, options.jpegDecoder));
 }
 
 /**

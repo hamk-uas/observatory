@@ -9,7 +9,7 @@
  * @module
  */
 import { buildDataFrom, DataCatalog, DataCatalogLike, DataChildNode, DataCollection, type DataComponent } from './data.js';
-import { createTesseraCatalog } from './tessera.js';
+import { catalogKeyPattern, defaultDataContext, type BuiltinCatalog, type DataContext } from './context.js';
 
 /** A catalog under a key; `source` is an absolute HTTP(S) URL of a root STAC document or, for a built-in catalog not published as STAC, `builtin(<name>)`. */
 export interface CatalogRegistration {
@@ -17,48 +17,15 @@ export interface CatalogRegistration {
     source: string;
 }
 
-/** A catalog offered by name: a published root document (`href`) or one constructed by `load`. */
-export interface BuiltinCatalog {
-    /** Name used in `builtin(<name>)` and as the default registration key. */
-    name: string;
-    title: string;
-    description?: string;
-    /** Root STAC document of a published catalog. */
-    href?: string;
-    /** Builds a catalog that is not published as STAC. */
-    load?: () => Promise<DataComponent>;
+/** Whose built-in catalogs a source may name: a data context, by default {@link defaultDataContext}. */
+/** The part of a {@link DataContext} the catalog functions read. */
+export type CatalogContext = Pick<DataContext, 'catalogs'>;
+
+/** The built-in catalogs of a data context, in order. */
+export function builtinCatalogs(context: CatalogContext = defaultDataContext): BuiltinCatalog[] {
+    return [...context.catalogs];
 }
 
-/** Built-in catalogs available by default; apps can add more with {@link registerBuiltinCatalog}. */
-export const defaultBuiltinCatalogs: readonly BuiltinCatalog[] = [
-    { name: 'earthgenome', title: 'Earth Genome', href: 'https://stac.earthgenome.org/', description: 'Earth Genome Sentinel-2 mosaics and embeddings.' },
-    { name: 'eopf', title: 'EOPF Sentinel Zarr Samples', href: 'https://stac.core.eopf.eodc.eu/', description: 'ESA Earth Observation Processing Framework sample products of the Sentinel missions in Zarr.' },
-    { name: 'tessera', title: 'TESSERA embeddings', load: createTesseraCatalog, description: 'TESSERA foundation-model embeddings on Source Cooperative, constructed as STAC from the public Zarr stores.' },
-    { name: 'hiket', title: 'HIKET', href: 'https://lake.fmi.fi/hiket-stac/catalog.json', description: 'Finnish greenhouse gas, carbon and ecosystem data of the HIKET project.' },
-];
-
-const builtins = new Map<string, BuiltinCatalog>(defaultBuiltinCatalogs.map(catalog => [catalog.name, catalog]));
-
-/** Adds or replaces a built-in catalog. Returns a function restoring the previous state. */
-export function registerBuiltinCatalog(catalog: BuiltinCatalog): () => void {
-    if (!catalogKeyPattern.test(catalog.name)) throw new Error(`Invalid built-in catalog name: ${catalog.name}`);
-    if (!catalog.href === !catalog.load) throw new Error(`Built-in catalog ${catalog.name} needs exactly one of href and load`);
-    const previous = builtins.get(catalog.name);
-    builtins.set(catalog.name, catalog);
-    return () => {
-        if (builtins.get(catalog.name) !== catalog) return;
-        if (previous) builtins.set(catalog.name, previous);
-        else builtins.delete(catalog.name);
-    };
-}
-
-/** The built-in catalogs in registration order. */
-export function builtinCatalogs(): BuiltinCatalog[] {
-    return [...builtins.values()];
-}
-
-/** Keys of registrations: a lowercase letter, then up to 31 lowercase letters, digits or hyphens. */
-export const catalogKeyPattern = /^[a-z][a-z0-9-]{0,31}$/;
 /** Query parameter prefix of registrations: `stac.<key>=<source>`. */
 export const catalogParameterPrefix = 'stac.';
 
@@ -82,18 +49,18 @@ export function builtinCatalogSource(catalog: BuiltinCatalog): string {
 }
 
 /** The built-in catalog a source names: by `builtin(<name>)`, or by the URL of a built-in catalog's root document. */
-export function builtinCatalogFor(source: string): BuiltinCatalog | undefined {
+export function builtinCatalogFor(source: string, context: CatalogContext = defaultDataContext): BuiltinCatalog | undefined {
     const name = builtinPattern.exec(source)?.[1];
-    if (name) return builtins.get(name);
+    if (name) return context.catalogs.find(catalog => catalog.name === name);
     const href = normalizedHref(source);
-    return href ? [...builtins.values()].find(catalog => catalog.href && normalizedHref(catalog.href) === href) : undefined;
+    return href ? context.catalogs.find(catalog => catalog.href && normalizedHref(catalog.href) === href) : undefined;
 }
 
 /** The built-in catalog named by a `builtin(<name>)` source, an absolute HTTP(S) URL, or `undefined` for anything else. */
-export function parseCatalogSource(source: string): { builtin: BuiltinCatalog } | { href: string } | undefined {
+export function parseCatalogSource(source: string, context: CatalogContext = defaultDataContext): { builtin: BuiltinCatalog } | { href: string } | undefined {
     const name = builtinPattern.exec(source)?.[1];
     if (name) {
-        const builtin = builtins.get(name);
+        const builtin = context.catalogs.find(catalog => catalog.name === name);
         return builtin ? { builtin } : undefined;
     }
     const href = normalizedHref(source);
@@ -104,18 +71,18 @@ export function parseCatalogSource(source: string): { builtin: BuiltinCatalog } 
  * The source a registration is stored and shared as: `builtin(<name>)` of a published built-in catalog becomes the URL
  * of its root document (older links keep working); other sources are returned unchanged. `undefined` for unknown sources.
  */
-export function canonicalCatalogSource(source: string): string | undefined {
-    const parsed = parseCatalogSource(source);
+export function canonicalCatalogSource(source: string, context: CatalogContext = defaultDataContext): string | undefined {
+    const parsed = parseCatalogSource(source, context);
     if (!parsed) return undefined;
     return 'builtin' in parsed ? builtinCatalogSource(parsed.builtin) : source;
 }
 
 /** Display title of a source: the built-in catalog's title (also for its root URL) or the URL's host and path. */
-export function catalogSourceTitle(source: string): string {
-    const parsed = parseCatalogSource(source);
+export function catalogSourceTitle(source: string, context: CatalogContext = defaultDataContext): string {
+    const parsed = parseCatalogSource(source, context);
     if (!parsed) return source;
     if ('builtin' in parsed) return parsed.builtin.title;
-    const builtin = builtinCatalogFor(parsed.href);
+    const builtin = builtinCatalogFor(parsed.href, context);
     if (builtin) return builtin.title;
     const url = new URL(parsed.href);
     return `${url.host}${url.pathname.replace(/\/(?:catalog\.json)?$/, '')}`;
@@ -124,16 +91,17 @@ export function catalogSourceTitle(source: string): string {
 /**
  * Registrations in query parameters `stac.<key>=<source>` (in parameter order), with sources in their
  * {@link canonicalCatalogSource} form. Invalid keys and unknown sources are skipped and reported through `invalid`, so
- * a stale shared link still opens its valid part.
+ * a stale shared link still opens its valid part. Built-in sources are those of `options.context`.
  */
-export function readCatalogRegistrations(query: URLSearchParams | Readonly<Record<string, unknown>>, invalid?: (parameter: string, value: unknown) => void): CatalogRegistration[] {
+export function readCatalogRegistrations(query: URLSearchParams | Readonly<Record<string, unknown>>, options: { context?: CatalogContext; invalid?: (parameter: string, value: unknown) => void } = {}): CatalogRegistration[] {
+    const { context = defaultDataContext, invalid } = options;
     const entries = query instanceof URLSearchParams ? [...query.entries()] : Object.entries(query);
     const registrations: CatalogRegistration[] = [];
     for (const [parameter, raw] of entries) {
         if (!parameter.startsWith(catalogParameterPrefix)) continue;
         const key = parameter.slice(catalogParameterPrefix.length);
         const value = Array.isArray(raw) ? raw[0] : raw;
-        const source = typeof value === 'string' ? canonicalCatalogSource(value) : undefined;
+        const source = typeof value === 'string' ? canonicalCatalogSource(value, context) : undefined;
         if (!catalogKeyPattern.test(key) || !source || registrations.some(entry => entry.key === key)) {
             invalid?.(parameter, raw);
             continue;
@@ -144,9 +112,9 @@ export function readCatalogRegistrations(query: URLSearchParams | Readonly<Recor
 }
 
 /** Query parameters `stac.<key>=<source>` of registrations, with sources in their {@link canonicalCatalogSource} form. */
-export function writeCatalogRegistrations(registrations: readonly CatalogRegistration[]): Record<string, string> {
+export function writeCatalogRegistrations(registrations: readonly CatalogRegistration[], context: CatalogContext = defaultDataContext): Record<string, string> {
     return Object.fromEntries(registrations.map(({ key, source }) => {
-        const canonical = canonicalCatalogSource(source);
+        const canonical = canonicalCatalogSource(source, context);
         if (!catalogKeyPattern.test(key) || !canonical) throw new Error(`Invalid catalog registration ${key}=${source}`);
         return [`${catalogParameterPrefix}${key}`, canonical];
     }));
@@ -156,10 +124,10 @@ export function writeCatalogRegistrations(registrations: readonly CatalogRegistr
  * An unused key for a source: a built-in catalog's name (also for its root URL), or a word of the URL's host
  * (`stac.example.org` → `example`).
  */
-export function suggestCatalogKey(source: string, used: Iterable<string> = []): string {
+export function suggestCatalogKey(source: string, used: Iterable<string> = [], context: CatalogContext = defaultDataContext): string {
     const taken = new Set(used);
-    const parsed = parseCatalogSource(source);
-    const builtin = parsed && ('builtin' in parsed ? parsed.builtin : builtinCatalogFor(parsed.href));
+    const parsed = parseCatalogSource(source, context);
+    const builtin = parsed && ('builtin' in parsed ? parsed.builtin : builtinCatalogFor(parsed.href, context));
     let base = 'catalog';
     if (builtin) base = builtin.name;
     else if (parsed && 'href' in parsed) {
@@ -171,27 +139,29 @@ export function suggestCatalogKey(source: string, used: Iterable<string> = []): 
     for (let index = 2; ; index++) if (!taken.has(`${base}${index}`)) return `${base}${index}`;
 }
 
-/** Loads the root of a registration source. */
-export async function loadCatalogSource(source: string): Promise<DataComponent> {
-    const parsed = parseCatalogSource(source);
+/** Loads the root of a registration source with `context`. */
+export async function loadCatalogSource(source: string, context: DataContext = defaultDataContext): Promise<DataComponent> {
+    const parsed = parseCatalogSource(source, context);
     if (!parsed) throw new Error(`Unknown catalog source: ${source}`);
-    if ('href' in parsed) return buildDataFrom(parsed.href);
-    return parsed.builtin.load ? parsed.builtin.load() : buildDataFrom(parsed.builtin.href!);
+    if ('href' in parsed) return buildDataFrom(parsed.href, { context });
+    return parsed.builtin.load ? parsed.builtin.load(context) : buildDataFrom(parsed.builtin.href!, { context });
 }
 
 /**
- * A virtual catalog whose children are the registered catalogs, each loading lazily and addressed in catalog paths by
- * its key ({@link DataChildNode.pathId}).
+ * A virtual catalog whose children are the registered catalogs, each loading lazily with `options.context` and
+ * addressed in catalog paths by its key ({@link DataChildNode.pathId}).
  */
-export function createCatalogRoot(registrations: readonly CatalogRegistration[], options: { id?: string; title?: string; description?: string } = {}): DataCatalog {
+export function createCatalogRoot(registrations: readonly CatalogRegistration[], options: { id?: string; title?: string; description?: string; context?: DataContext } = {}): DataCatalog {
+    const context = options.context ?? defaultDataContext;
     return DataCatalog.local({
         id: options.id ?? 'catalogs',
         title: options.title ?? 'Catalogs',
         ...(options.description ? { description: options.description } : {}),
+        context,
         childNodes: registrations.map(({ key, source }) => {
-            const parsed = parseCatalogSource(source);
+            const parsed = parseCatalogSource(source, context);
             const href = parsed && 'href' in parsed ? parsed.href : parsed?.builtin.href ?? `urn:observatory:builtin:${parsed?.builtin.name ?? key}`;
-            return DataChildNode.create(href, { title: catalogSourceTitle(source), pathId: key, load: () => loadCatalogSource(source) });
+            return DataChildNode.create(href, { title: catalogSourceTitle(source, context), pathId: key, context, load: () => loadCatalogSource(source, context) });
         }),
     });
 }

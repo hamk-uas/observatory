@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest';
-import { registerHrefResolver } from '@observatory/data';
-import { resolveViewerHref } from '../src/viewer/asset-href';
+import { createDataContext, resolveAssetHref, type DataContext } from '@observatory/data';
+import { createViewerContext } from '@observatory/map-viewer/viewer/context';
+import { createExplorer } from '../src/explorer';
+
+const resolveViewerHref = (href: string, report?: (message: string) => void, development = false, context?: DataContext) => resolveAssetHref(href, { context, report, development });
 
 it.each([
   ['https://zenodo.org/records/7850309/files/NBEave.xlsx?download=1', 'https://zenodo.org/api/records/7850309/files/NBEave.xlsx/content'],
@@ -37,17 +40,22 @@ it('resolves s3 hrefs on AWS, inferring region prefixes of bucket names', () => 
   expect(resolveViewerHref('https://example.org/a.tif', undefined, false)).toBe('https://example.org/a.tif');
 });
 
-it('consults registered resolvers first, in order, with the development flag and optional notices', () => {
+it("consults a data context's resolvers first, in order, with the development flag and optional notices", () => {
   const report = vi.fn();
-  const removeProxy = registerHrefResolver((href, { development }) => href.startsWith('https://nocors.example.org/')
-    ? href.replace('https://nocors.example.org', development ? '/proxy' : 'https://proxy.example.org') : undefined);
-  const removeFix = registerHrefResolver(href => href === 's3://lake/a.nc' ? { href: 'https://lake.example.org/lake/a.nc', notice: 'fixed' } : undefined);
-  try {
-    expect(resolveViewerHref('https://nocors.example.org/a.tif', report, false)).toBe('https://proxy.example.org/a.tif');
-    expect(resolveViewerHref('https://nocors.example.org/a.tif', report, true)).toBe('/proxy/a.tif');
-    expect(report).not.toHaveBeenCalled();
-    expect(resolveViewerHref('s3://lake/a.nc', report, false)).toBe('https://lake.example.org/lake/a.nc');
-    expect(report).toHaveBeenCalledWith('fixed');
-  } finally { removeProxy(); removeFix(); }
+  const context = createDataContext({ hrefResolvers: [
+    (href, { development }) => href.startsWith('https://nocors.example.org/')
+      ? href.replace('https://nocors.example.org', development ? '/proxy' : 'https://proxy.example.org') : undefined,
+    href => href === 's3://lake/a.nc' ? { href: 'https://lake.example.org/lake/a.nc', notice: 'fixed' } : undefined,
+  ] });
+  expect(resolveViewerHref('https://nocors.example.org/a.tif', report, false, context)).toBe('https://proxy.example.org/a.tif');
+  expect(resolveViewerHref('https://nocors.example.org/a.tif', report, true, context)).toBe('/proxy/a.tif');
+  expect(report).not.toHaveBeenCalled();
+  expect(resolveViewerHref('s3://lake/a.nc', report, false, context)).toBe('https://lake.example.org/lake/a.nc');
+  expect(report).toHaveBeenCalledWith('fixed');
+  // Other contexts do not see the resolvers.
   expect(resolveViewerHref('https://nocors.example.org/a.tif', undefined, false)).toBe('https://nocors.example.org/a.tif');
+  // An explorer resolves through its viewer context's data context, flagging development builds.
+  const explorer = createExplorer({ context: createViewerContext({ data: context }) });
+  expect(explorer.resolveHref('https://nocors.example.org/a.tif')).toBe(import.meta.env.DEV ? '/proxy/a.tif' : 'https://proxy.example.org/a.tif');
+  expect(createExplorer().resolveHref('https://nocors.example.org/a.tif')).toBe('https://nocors.example.org/a.tif');
 });

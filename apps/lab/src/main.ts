@@ -1,22 +1,23 @@
 import { createApp } from 'vue';
-import { configureExplorer } from '@observatory/explorer/config';
-import { registerBuiltinGeometries } from '@observatory/explorer/finland/geometries';
-import { registerVariableDisplayPresets } from '@observatory/explorer/presets/display-presets';
-import { registerUnitConversionPresets } from '@observatory/explorer/presets/unit-conversions';
+import { createExplorer } from '@observatory/explorer/explorer';
+import { finlandGeometries } from '@observatory/explorer/finland/geometries';
+import { variableDisplayPresets } from '@observatory/explorer/presets/display-presets';
+import { unitConversionPresets } from '@observatory/explorer/presets/unit-conversions';
+import { createViewerContext } from '@observatory/map-viewer/viewer/context';
 import '@observatory/explorer/style.css';
 
 import App from './App.vue';
-import { registerLabCatalogs } from './catalogs';
+import { labDataContext } from './catalogs';
 import { router } from './router';
 
 // The lab browses whichever catalogs users register (kept in the page URL, offered with built-in quick picks), and
 // fetches the schemas of any STAC extension or Zarr convention they declare, wherever they are published.
 // Its map zooms from the whole world down to sub-metre pixels, for 10 m Sentinel-2 and TESSERA data alike.
-configureExplorer({ registration: true, schemaHosts: 'any', viewer: { maxZoom: 22 } });
-registerBuiltinGeometries();
-registerUnitConversionPresets();
-registerVariableDisplayPresets();
-registerLabCatalogs();
+const explorer = createExplorer({
+  registration: true,
+  viewer: { maxZoom: 22 },
+  context: createViewerContext({ data: labDataContext, geometries: finlandGeometries, unitConversions: unitConversionPresets, displayPresets: variableDisplayPresets }),
+});
 
 // A tab opened before a deployment may request hashed chunks that no longer exist.
 window.addEventListener('vite:preloadError', (event) => {
@@ -29,4 +30,4 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 
-createApp(App).use(router).mount('#app');
+createApp(App).use(router).use(explorer).mount('#app');

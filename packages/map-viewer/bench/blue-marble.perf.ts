@@ -59,12 +59,9 @@ async function pool<T>(items: T[], worker: (item: T) => Promise<void>) {
 async function openReader(url = itemUrl) {
   vi.resetModules();
   // Node has no native JPEG decoding; jpeg-js (pure JavaScript) stands in, so decode times here are far above a
-  // browser's native decoder. Network requests and bytes are unaffected. Import order matters: the same fresh
-  // zarr module instance must register the codec that the basemap reader then uses.
-  const { setJpegDecoder } = await import('@observatory/data/zarr');
-  setJpegDecoder(async (bytes) => jpeg.decode(bytes, { useTArray: true, formatAsRGBA: false }));
+  // browser's native decoder. Network requests and bytes are unaffected.
   const module = await import('../src/components/blue-marble');
-  const pyramid = await module.loadBlueMarble(url);
+  const pyramid = await module.loadBlueMarble(url, { jpegDecoder: async (bytes) => jpeg.decode(bytes, { useTArray: true, formatAsRGBA: false }) });
   return (zoom: number, column: number, row: number) => module.blueMarbleTilePixels(pyramid, zoom, column, row);
 }
 

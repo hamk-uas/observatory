@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { conversionFactor, registerUnitConversionPreset, unitConversionPresets, validateUnitConversion } from '../src/viewer/unit-conversion';
+import { conversionFactor, validateUnitConversion } from '../src/viewer/unit-conversion';
+import { createViewerContext } from '../src/viewer/context';
 import { groupLayerRows, isSeriesLayer, validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import { computationExpression, layerRights } from '../src/viewer/layer-info';
 
@@ -21,15 +22,15 @@ it('rejects invalid syntax and nonpositive or nonfinite numeric factors', () => 
   expect(validateUnitConversion({ ...conversion, toValue: '+.5e+2' })).toBe(50);
 });
 
-it('registers independent editable copies of presets and validates registrations', () => {
+it('keeps frozen copies of a viewer context\'s presets and validates them', () => {
   const preset = { id: 'test-co2', title: 'CO2 equivalence', ...conversion };
-  registerUnitConversionPreset(preset);
+  const context = createViewerContext({ unitConversions: [preset] });
   preset.toValue = '999';
-  const read = unitConversionPresets().find(value => value.id === preset.id)!;
+  const read = context.unitConversions.find(value => value.id === preset.id)!;
   expect(read.toValue).toBe(conversion.toValue);
-  read.toValue = '888';
-  expect(unitConversionPresets().find(value => value.id === preset.id)!.toValue).toBe(conversion.toValue);
-  expect(() => registerUnitConversionPreset({ ...preset, fromUnit: '' })).toThrow();
+  expect(Object.isFrozen(read) && Object.isFrozen(context.unitConversions)).toBe(true);
+  expect(() => createViewerContext({ unitConversions: [{ ...preset, fromUnit: '' }] })).toThrow();
+  expect(() => createViewerContext({ unitConversions: [preset, preset] })).toThrow('Duplicate');
 });
 
 it('inherits raster/series type, variable lineage and rights through nested conversions', () => {

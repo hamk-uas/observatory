@@ -2,6 +2,34 @@
 
 This package exposes the normalized STAC data model, the schema metadata helpers used by the UI, and the validation utilities that turn raw STAC JSON into typed objects. The {@link ndarray | @observatory/data/ndarray} subpath adds N-dimensional array loading and lazy, time-chunked CSV cubes backed by jax-js-nonconsuming wasm buffers.
 
+## Data contexts
+
+What an application configures about loading is one immutable {@link index.DataContext}, created with
+{@link index.createDataContext} and passed to the loaders; there are no global registries. A context holds asset href
+resolvers (access routes such as a data lake's S3 endpoint or a CORS proxy, and verified corrections), STAC document
+mirrors (for example a development server's local copies), verified session-only STAC repairs, the built-in catalogs
+offered by name, and a schema registry with the origins runtime extension schemas may be fetched from.
+
+```ts
+import { buildDataFrom, createDataContext, defaultBuiltinCatalogs, resolveAssetHref, resolveS3Href } from '@observatory/data';
+
+const context = createDataContext({
+    hrefResolvers: [href => href.startsWith('s3://') ? resolveS3Href(href, 'https://lake.example.org') : undefined],
+    mirrors: [href => import.meta.env.DEV && href.startsWith('https://example.org/stac/') ? href.replace('https://example.org', '') : undefined],
+    rewriters: [(document, href) => /* verified repairs of known published defects */ undefined],
+    schemaHosts: 'any',
+    catalogs: [...defaultBuiltinCatalogs, { name: 'local', title: 'Local catalog', href: 'https://example.org/stac/catalog.json' }],
+});
+const root = await buildDataFrom('https://example.org/stac/catalog.json', { context });
+const url = resolveAssetHref('s3://bucket/data.nc', { context });
+```
+
+Loaded components keep their context (`component.context`): child and item links, STAC API pages and Collections
+load with it, and field descriptions use its schema registry, which fetched extension schemas only this context
+sees. Loaders called without a context use {@link index.defaultDataContext}: the built-in rules, the default schema
+host allowlist and {@link index.defaultBuiltinCatalogs}. Several contexts coexist in one page without affecting each
+other.
+
 ## Computation graphs
 
 `@observatory/data/computation` adds a backend-free, browser/worker/Node.js temporal
@@ -141,7 +169,7 @@ async function readSeries(
 ) {
 	const cube = createCSVFeatureCube(feature, {
 		...reviewedOptions,
-		resolveHref: href => resolveAssetHref(href),
+		resolveHref: href => resolveAssetHref(href, { context: feature.context }),
 	});
 	try {
 		for await (const event of cube.stream({ variables: names, signal })) {
@@ -402,9 +430,9 @@ Lossy image chunks use the non-standard `jpeg` codec of the Blue Marble stores (
 configures `quality` and `subsampling`). It expects uint8 chunks with 1 or 3 channels, in image order (rows, columns,
 channels), so a `[band, y, x]` array puts a `transpose` codec with `order: [1, 2, 0]` before it. Browsers decode the
 JPEGs natively (`createImageBitmap` plus a canvas readback, unconverted and without premultiplication, also in workers),
-which needs no extra library. Node has no native decoder: call `setJpegDecoder(decoder)` to supply one, e.g. jpeg-js;
-calling it with no argument restores native decoding. Codec failures surface as zarrita's `CodecPipelineError`, whose
-`cause` carries the message.
+which needs no extra library. Node has no native decoder: open the store with `openZarrStore(url, { jpegDecoder })` to
+supply one, e.g. jpeg-js; other stores keep decoding natively. Codec failures surface as zarrita's `CodecPipelineError`,
+whose `cause` carries the message.
 
 `readZarrMultiscales(store, path?)` reads a pyramid described by the
 [zarr-conventions](https://github.com/zarr-conventions) `multiscales`, `proj` and `spatial` attributes and returns
@@ -448,10 +476,10 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
 	<dt style="margin:0;">{@link index.buildDataFrom}</dt><dd style="margin:0;">Loads a STAC document and wraps it in the lazy data hierarchy used by the web app.</dd>
-	<dt style="margin:0;">{@link index.builtinCatalogs}</dt><dd style="margin:0;">Lists the built-in catalogs offered for quick registration; <code>registerBuiltinCatalog</code> adds more.</dd>
+	<dt style="margin:0;">{@link index.builtinCatalogs}</dt><dd style="margin:0;">Lists the built-in catalogs a data context offers for quick registration.</dd>
 	<dt style="margin:0;">{@link index.builtinCatalogSource}</dt><dd style="margin:0;">The registration source of a built-in catalog: its root STAC URL when published, else <code>builtin(&lt;name&gt;)</code>.</dd>
 	<dt style="margin:0;">{@link index.buildSTACFrom}</dt><dd style="margin:0;">Fetches a STAC Catalog, Collection, or Feature and returns the matching normalized subclass.</dd>
-	<dt style="margin:0;">{@link index.configureSchemaHosts}</dt><dd style="margin:0;">Sets the hosts runtime STAC extension and Zarr convention schemas may be fetched from, or <code>'any'</code>.</dd>
+	<dt style="margin:0;">{@link index.createDataContext}</dt><dd style="margin:0;">Creates an immutable loading configuration: href resolvers, STAC mirrors, STAC repairs, built-in catalogs and the hosts runtime extension schemas may be fetched from (or <code>'any'</code>).</dd>
 	<dt style="margin:0;">{@link index.createCatalogPathResolver}</dt><dd style="margin:0;">Resolves a catalog path of IDs (registration key first) to its component, loading only the documents on the way.</dd>
 	<dt style="margin:0;">{@link index.createCatalogRoot}</dt><dd style="margin:0;">Builds a virtual root catalog whose keyed children are the registered catalogs.</dd>
 	<dt style="margin:0;">{@link index.createTesseraCatalog}</dt><dd style="margin:0;">Constructs the TESSERA embeddings catalog from the public Zarr store listing.</dd>
@@ -462,11 +490,8 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 	<dt style="margin:0;">{@link index.isSTACLink}</dt><dd style="margin:0;">Narrows unknown values to valid STAC link objects.</dd>
 	<dt style="margin:0;">{@link index.materializeProperties}</dt><dd style="margin:0;">Flattens inherited property objects into a plain serializable record.</dd>
 	<dt style="margin:0;">{@link index.readCatalogRegistrations}</dt><dd style="margin:0;">Reads catalog registrations from <code>stac.&lt;key&gt;=&lt;source&gt;</code> URL query parameters; <code>writeCatalogRegistrations</code> writes them.</dd>
-	<dt style="margin:0;">{@link index.registerHrefResolver}</dt><dd style="margin:0;">Registers an asset href resolver (access route or correction) consulted before the built-in rules.</dd>
-	<dt style="margin:0;">{@link index.registerSTACRewriter}</dt><dd style="margin:0;">Registers verified session-only repairs of loaded STAC documents, reported with diffs.</dd>
-	<dt style="margin:0;">{@link index.registerSTACMirror}</dt><dd style="margin:0;">Registers a mirror that fetches STAC documents from another URL (for example a development server's copy) while they keep their published hrefs.</dd>
-	<dt style="margin:0;">{@link index.mirroredSTACHref}</dt><dd style="margin:0;">The URL a registered mirror fetches a STAC document from, if any (for "open local copy" links).</dd>
-	<dt style="margin:0;">{@link index.resolveAssetHref}</dt><dd style="margin:0;">Maps an asset href to the URL to request: registered resolvers, then <code>s3://</code> and Zenodo rules.</dd>
+	<dt style="margin:0;">{@link index.mirroredSTACHref}</dt><dd style="margin:0;">The URL a data context's mirror fetches a STAC document from, if any (for "open local copy" links).</dd>
+	<dt style="margin:0;">{@link index.resolveAssetHref}</dt><dd style="margin:0;">Maps an asset href to the URL to request: the data context's resolvers, then <code>s3://</code> and Zenodo rules.</dd>
 	<dt style="margin:0;">{@link index.resolveS3Href}</dt><dd style="margin:0;">Rewrites an <code>s3://bucket/key</code> asset href to an HTTPS URL on AWS (region inferred from the bucket name) or a given S3-compatible endpoint.</dd>
 	<dt style="margin:0;">{@link index.resolveSTACHref}</dt><dd style="margin:0;">Resolves a possibly relative STAC href against a base document URL.</dd>
 	<dt style="margin:0;">{@link index.validateLoadedSTACDocument}</dt><dd style="margin:0;">Validates loaded STAC JSON and returns non-fatal warnings for recoverable issues.</dd>

@@ -6,11 +6,13 @@ import CatalogSourcePreview from '../src/components/CatalogSourcePreview.vue';
 import { connectWorkspaceChannel } from '../src/viewer/workspace-channel';
 import { createDataWorkspace } from '../src/viewer/data-workspace';
 import type { NetCDFRequest, NetCDFResponse } from '@observatory/map-viewer/viewer/netcdf-client';
-import { configureExplorer } from '../src/config';
-import { isRecord, registerSTACRewriter } from '@observatory/data';
+import { createExplorer, type ExplorerOptions } from '../src/explorer';
+import { createViewerContext } from '@observatory/map-viewer/viewer/context';
+import { createDataContext, isRecord, type STACDocumentRewriter } from '@observatory/data';
 
 // A single-catalog deployment, as the catalog pages run without registrations.
-configureExplorer({ catalogHref: 'https://stac.example.org/catalog.json', registration: false });
+const options: ExplorerOptions = { catalogHref: 'https://stac.example.org/catalog.json', registration: false };
+const explorer = createExplorer(options);
 
 vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: { name: 'CatalogMapStub', props: ['record', 'records', 'selectedKeys', 'inherited', 'label'], template: '<div class="map-stub" />' } }));
 
@@ -28,7 +30,7 @@ it('maps catalog children beyond the prefetch limit and clears them when selecti
     : items.find(item => input.endsWith(`/${item.id}.json`))), { headers: { 'Content-Type': 'application/json' } })));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   try {
     expect(wrapper.get('h1').text()).toBe('STAC Browser');
     expect(document.title).toBe('STAC Browser');
@@ -77,7 +79,7 @@ it('shows registered STAC rewrite warnings and diffs outside tabs for Collection
   const itemHref = new URL('./prebas-nbe/prebas-nbe.json', collectionHref).href;
   // Session repairs of the kind a deployment registers for verified catalog defects.
   const targets: Record<string, string> = { parent: '../../catalog.json', root: '../../../catalog.json', self: collectionHref };
-  const unregister = registerSTACRewriter((document, href) => href === collectionHref
+  const rewriter: STACDocumentRewriter = (document, href) => href === collectionHref
     ? Object.entries(targets).map(([rel, target]) => ({ asset: `/links/${rel}`, reason: `Repair the ${rel} link.`, matches: () => true,
       transform: data => { for (const link of data.links as unknown[]) if (isRecord(link) && link.rel === rel) link.href = target; return data; } }))
     : href === itemHref ? [
@@ -86,7 +88,8 @@ it('shows registered STAC rewrite warnings and diffs outside tabs for Collection
       { asset: '/assets/areas', reason: 'Add the companion areas.xlsx from the same Zenodo record.', matches: data => isRecord(data.assets) && !Object.hasOwn(data.assets, 'areas'),
         transform: data => { (data.assets as Record<string, unknown>).areas = { href: 'https://zenodo.org/records/7850309/files/areas.xlsx?download=1',
           type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', title: 'Forest areas', roles: ['data'] }; return data; } },
-    ] : undefined);
+    ] : undefined;
+  const repairing = createExplorer({ ...options, context: createViewerContext({ data: createDataContext({ rewriters: [rewriter] }) }) });
   const documents: Record<string, unknown> = {
     [rootHref]: { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root',
       links: [{ rel: 'child', href: collectionHref }] },
@@ -101,7 +104,7 @@ it('shows registered STAC rewrite warnings and diffs outside tabs for Collection
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(documents[input]))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/?node=uh-prebas-data');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, repairing] } });
   try {
     await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('uh-prebas-data'));
     const notice = wrapper.get('.netcdf-notice');
@@ -124,7 +127,7 @@ it('shows registered STAC rewrite warnings and diffs outside tabs for Collection
     expect(area.get('a.utility-button').attributes('href')).toBe('https://zenodo.org/records/7850309/files/areas.xlsx?download=1');
     expect(wrapper.findAll('.asset-entry .rewrite-addition')).toHaveLength(1);
     expect(wrapper.findAll('.netcdf-notice .rewrite-diff').some(diff => /^\+.*"areas": \{/m.test(diff.text()))).toBe(true);
-  } finally { wrapper.unmount(); unregister(); }
+  } finally { wrapper.unmount(); }
 });
 
 it('exposes scans only in debug mode and supports stopping, restarting and opening report nodes', async () => {
@@ -137,7 +140,7 @@ it('exposes scans only in debug mode and supports stopping, restarting and openi
   vi.stubGlobal('fetch', vi.fn(async (input: string) => input === rootHref ? new Response(JSON.stringify(root)) : pending.promise));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   const response = () => new Response(JSON.stringify(child));
   try {
     await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('scan-root'));
@@ -191,7 +194,7 @@ it('inspects CSV columns during Scan and cancels in-flight inspection requests',
   }));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/?debug=true');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   try {
     await vi.waitFor(() => expect(wrapper.find('.detail-header h2').text()).toBe('root'));
     await wrapper.get('#tab-scan').trigger('click');
@@ -228,8 +231,8 @@ it.each([['flux'], ['flux', 'other']])('opens an item with columns %j, defaults 
     : new Response(JSON.stringify(input === href ? item : root), { headers: { 'Content-Type': 'application/json' } })));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
-  const viewer = createDataWorkspace();
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
+  const viewer = createDataWorkspace(explorer);
   const connection = connectWorkspaceChannel({
     channel: new BroadcastChannel(`observatory:${sessionStorage.getItem('observatory-workspace')}`), role: 'viewer', query: () => viewer.viewer.value,
     peer: () => {}, notify: () => {}, navigate: async () => {},
@@ -319,7 +322,7 @@ it.each([
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === href ? item : root))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   try {
     await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(1));
     await wrapper.find('.link-button').trigger('click');
@@ -355,8 +358,8 @@ it.each(['hourly', 'yearly'])('hands off only %s and restores its aggregation wh
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(JSON.stringify(input === rootHref ? root : item))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/?node=grouped');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
-  const viewer = createDataWorkspace();
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
+  const viewer = createDataWorkspace(explorer);
   const connection = connectWorkspaceChannel({
     channel: new BroadcastChannel(`observatory:${sessionStorage.getItem('observatory-workspace')}`), role: 'viewer', query: () => viewer.viewer.value,
     peer: () => {}, notify: () => {}, navigate: async () => {},
@@ -417,7 +420,7 @@ it('warns when a compact bookmark matches duplicate IDs', async () => {
   })));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/?node=duplicate');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   try {
     await vi.waitFor(() => expect(wrapper.find('.path-warning').text()).toContain('multiple entries have the ID "duplicate"'));
     expect(wrapper.find('.detail-header h2').text()).toBe('root');
@@ -440,7 +443,7 @@ it('opens the exact duplicate-ID entry selected by the user', async () => {
   })));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   try {
     await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(2));
     await wrapper.findAll('.link-button')[1]!.trigger('click');
@@ -512,7 +515,7 @@ it('searches the whole catalog recursively from the browser and resolves circula
   }));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/catalog/');
-  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router] } });
+  const wrapper = mount(CatalogBrowserView, { global: { plugins: [router, explorer] } });
   try {
     await vi.waitFor(() => expect(wrapper.findAll('.link-button')).toHaveLength(2));
     await wrapper.findAll('.link-button')[0]!.trigger('click');

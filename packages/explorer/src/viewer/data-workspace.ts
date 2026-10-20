@@ -3,9 +3,11 @@ import { useRoute, useRouter, type LocationQuery, type Router } from 'vue-router
 import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type LayerReference } from './layer-query';
 import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
-import { canonicalRegistrationQuery, mergePathRegistration } from '../catalog/registrations';
+import { canonicalRegistrationQuery, mergePathRegistration, type RegistrationContext } from '../catalog/registrations';
+import { useExplorer } from '../explorer';
 
-export function createDataWorkspace() {
+/** The shared state of a data workspace; `explorer` decides which catalog registrations added paths may carry. */
+export function createDataWorkspace(explorer: RegistrationContext) {
   const tabs = shallowRef<WorkspaceTabs>();
   const peerConnected = shallowRef(false);
   /** Counts additions from the catalog applied in this (viewer) tab. */
@@ -18,7 +20,7 @@ export function createDataWorkspace() {
   });
   /** Adds variables of the source at `path`; `catalogs` holds the `stac.<key>` registration the path starts in. */
   function add(requestedPath: string[], variables: readonly string[], catalogs: Readonly<Record<string, string>> = {}) {
-    const { path, registrations } = mergePathRegistration(requestedPath, catalogs, viewer.value);
+    const { path, registrations } = mergePathRegistration(requestedPath, catalogs, viewer.value, explorer);
     const current = parseLayerQuery(viewer.value);
     const used = new Set([...current.features, ...current.layers].map(entry => entry.id));
     const allocate = () => { const id = nextViewerAlias(used); used.add(id); return id; };
@@ -42,7 +44,7 @@ const workspaces = new WeakMap<Router, ReturnType<typeof createDataWorkspace>>()
 export function useDataWorkspace() {
   const router = useRouter();
   let workspace = workspaces.get(router);
-  if (!workspace) { workspace = createDataWorkspace(); workspaces.set(router, workspace); }
+  if (!workspace) { workspace = createDataWorkspace(useExplorer()); workspaces.set(router, workspace); }
   return workspace;
 }
 
@@ -50,15 +52,16 @@ export function useWorkspaceRoute(kind: 'catalog' | 'viewer') {
   const route = useRoute();
   const router = useRouter();
   const workspace = useDataWorkspace();
+  const explorer = useExplorer();
   const active = computed(() => route.name === kind || route.path.replace(/\/$/, '').endsWith(`/${kind}`));
   watch(() => route.fullPath, () => {
     if (!active.value) return;
     workspace[kind].value = { ...route.query };
     // Older links name published built-in catalogs as `builtin(<name>)`; the address shows their STAC URL instead.
-    const canonical = canonicalRegistrationQuery(route.query);
+    const canonical = canonicalRegistrationQuery(route.query, explorer);
     if (canonical) void router.replace({ query: canonical });
   }, { immediate: true, flush: 'sync' });
-  const tabs = createWorkspaceTabs(workspace, router, kind);
+  const tabs = createWorkspaceTabs(workspace, router, kind, explorer);
   workspace.tabs.value = tabs;
   onScopeDispose(() => { tabs.close(); if (workspace.tabs.value === tabs) workspace.tabs.value = undefined; });
   return { query: workspace[kind], active, workspace };

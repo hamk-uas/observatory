@@ -66,27 +66,24 @@ export type HrefResolution = string | { href: string; notice?: string };
  */
 export type HrefResolver = (href: string, context: { development: boolean }) => HrefResolution | undefined;
 
-const resolvers: HrefResolver[] = [];
-
-/**
- * Registers an {@link HrefResolver} consulted by {@link resolveAssetHref} before the built-in rules; the first
- * resolver returning a value wins. Returns an unregister function.
- */
-export function registerHrefResolver(resolver: HrefResolver): () => void {
-    resolvers.push(resolver);
-    return () => {
-        const index = resolvers.indexOf(resolver);
-        if (index >= 0) resolvers.splice(index, 1);
-    };
+/** Options of {@link resolveAssetHref}. */
+export interface ResolveAssetHrefOptions {
+    /** Whose {@link HrefResolver}s apply (`DataContext.hrefResolvers`); without one only the built-in rules. */
+    context?: { readonly hrefResolvers: readonly HrefResolver[] };
+    /** Receives the notice of a resolution that corrects metadata. */
+    report?: (message: string) => void;
+    /** True in a development server. */
+    development?: boolean;
 }
 
 /**
- * The URL to request for an asset href: registered {@link HrefResolver}s first, then the built-in rules: `s3://` hrefs
- * through {@link resolveS3Href} (AWS) and Zenodo download links through their CORS-enabled API endpoint, which is a
- * genuine metadata correction, so `report` receives a session-only fix notice.
+ * The URL to request for an asset href: the context's {@link HrefResolver}s first, then the built-in rules: `s3://`
+ * hrefs through {@link resolveS3Href} (AWS) and Zenodo download links through their CORS-enabled API endpoint, which is
+ * a genuine metadata correction, so `report` receives a session-only fix notice.
  */
-export function resolveAssetHref(href: string, report?: (message: string) => void, development = false): string {
-    for (const resolver of [...resolvers]) {
+export function resolveAssetHref(href: string, options: ResolveAssetHrefOptions = {}): string {
+    const { context, report, development = false } = options;
+    for (const resolver of context?.hrefResolvers ?? []) {
         const resolved = resolver(href, { development });
         if (resolved === undefined) continue;
         if (typeof resolved === 'string') return resolved;

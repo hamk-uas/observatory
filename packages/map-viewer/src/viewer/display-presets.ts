@@ -1,9 +1,9 @@
-import { registerRasterSourceAdapter } from './source-adapters';
+import type { RasterSourceAdapter } from './source-adapters';
 
 /**
  * Default display of raster variables with a known meaning. Colour scales are viewer configuration, not catalog
  * metadata: shared libraries offer presets for quantities whose meaning STAC states unambiguously, each observatory
- * registers the presets it wants (and its own), and a view's saved scale overrides the default.
+ * lists the presets it wants (and its own) in its viewer context, and a view's saved scale overrides the default.
  *
  * A preset applies to a variable whose `cube:variables` entry has the preset's CF standard name (`cf:standard_name`,
  * including a modifier such as `standard_error`) and exactly its `unit`; ranges are not converted between units.
@@ -11,7 +11,7 @@ import { registerRasterSourceAdapter } from './source-adapters';
  * source adapter) takes precedence.
  */
 export interface VariableDisplayPreset {
-  /** Unique id; registering a preset with the same id replaces it. */
+  /** Unique id within a viewer context. */
   readonly id: string;
   /** CF standard name of the quantity, optionally with one modifier (`dry_atmosphere_mole_fraction_of_methane standard_error`). */
   readonly standardName: string;
@@ -23,47 +23,38 @@ export interface VariableDisplayPreset {
   readonly colorRange?: readonly [number, number];
 }
 
-const presets = new Map<string, VariableDisplayPreset>();
-let unregisterAdapter: (() => void) | undefined;
-
-function presetFor(definition: Readonly<Record<string, unknown>>): VariableDisplayPreset | undefined {
+function presetFor(definition: Readonly<Record<string, unknown>>, presets: readonly VariableDisplayPreset[]): VariableDisplayPreset | undefined {
   const standardName = definition['cf:standard_name'];
   const unit = definition.unit;
   if (typeof standardName !== 'string' || typeof unit !== 'string') return undefined;
-  for (const preset of presets.values()) if (preset.standardName === standardName && preset.unit === unit) return preset;
-  return undefined;
+  return presets.find(preset => preset.standardName === standardName && preset.unit === unit);
 }
 
-/** Display metadata (`viewer:color-scale`, `viewer:color-range`) of a variable definition from the registered presets. */
-export function variableDisplayDefaults(definition: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
-  if (definition['viewer:color-scale'] !== undefined || definition['viewer:color-range'] !== undefined) return undefined;
-  const preset = presetFor(definition);
-  if (!preset) return undefined;
+/** Checks a preset's id and colour range (ordered finite bounds, symmetric for a divergent scale). */
+export function validateVariableDisplayPreset(preset: VariableDisplayPreset): void {
+  if (!preset.id.trim()) throw new Error('Display presets require an id');
   if (preset.colorRange && (preset.colorRange.length !== 2 || !preset.colorRange.every(Number.isFinite) || preset.colorRange[0] >= preset.colorRange[1]
     || (preset.colorScale === 'divergent' && preset.colorRange[0] !== -preset.colorRange[1]))) {
     throw new Error(`Invalid display preset ${preset.id}: expected ordered finite bounds (symmetric for a divergent scale)`);
   }
+}
+
+/** Display metadata (`viewer:color-scale`, `viewer:color-range`) of a variable definition from `presets`. */
+export function variableDisplayDefaults(definition: Readonly<Record<string, unknown>>, presets: readonly VariableDisplayPreset[]): Record<string, unknown> | undefined {
+  if (definition['viewer:color-scale'] !== undefined || definition['viewer:color-range'] !== undefined) return undefined;
+  const preset = presetFor(definition, presets);
+  if (!preset) return undefined;
+  validateVariableDisplayPreset(preset);
   return {
     ...(preset.colorScale === 'sequential' ? { 'viewer:color-scale': 'sequential' } : {}),
     ...(preset.colorRange ? { 'viewer:color-range': [...preset.colorRange] } : {}),
   };
 }
 
-/** Registers a display preset; returns a function that removes it. */
-export function registerVariableDisplayPreset(preset: VariableDisplayPreset): () => void {
-  presets.set(preset.id, preset);
-  unregisterAdapter ??= registerRasterSourceAdapter({
+/** The raster source adapter applying `presets` to selectable variables; a viewer context appends it after its own adapters. */
+export function variableDisplayPresetAdapter(presets: readonly VariableDisplayPreset[]): RasterSourceAdapter {
+  return {
     name: 'observatory:variable-display-presets',
-    variableMetadata: (_name, definition) => variableDisplayDefaults(definition),
-  });
-  return () => {
-    if (presets.get(preset.id) !== preset) return;
-    presets.delete(preset.id);
-    if (!presets.size) { unregisterAdapter?.(); unregisterAdapter = undefined; }
+    variableMetadata: (_name, definition) => variableDisplayDefaults(definition, presets),
   };
-}
-
-/** The registered display presets in registration order. */
-export function variableDisplayPresets(): VariableDisplayPreset[] {
-  return [...presets.values()];
 }

@@ -7,7 +7,8 @@ import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
 import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, sourceCatalogHref, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
-import { hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
+import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
+import { provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
 import CatalogNodeLink from './components/CatalogNodeLink.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
@@ -21,7 +22,7 @@ import LoadingDots from './components/LoadingDots.vue';
 import CustomViewNotice from './components/CustomViewNotice.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
 import { formatDate } from './time-range';
-import { listBuiltinLayers } from './viewer/geometry';
+
 import type { LayerDetails } from './viewer/layer-info';
 import { buildLayerDetails, layerInfoTitles } from './viewer/layer-details';
 import { isAnnualRasterGroup, nearestTimeIndex, sourceAssetHref, type MetadataRewrite } from './viewer/netcdf-source';
@@ -30,8 +31,12 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; columnLayers?: readonly string[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; columnLayers?: readonly string[]; locale?: string; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; context?: ViewerContext; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'update:columnLayers': [ids: string[]]; 'open-catalog': [event: MouseEvent] }>();
+// The viewer context: that of the given feature source, else the `context` prop, else one provided by an ancestor.
+const context = props.source?.context ?? props.context ?? useViewerContext();
+provideViewerContext(context);
+const featureSource = props.source ?? createFeatureSource(context);
 const labels = computed(() => ({ ...defaultViewerLabels, ...props.labels }));
 const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vue'));
 const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (props.href ? [{ id: 'source', href: props.href, collectionHref: props.collectionHref }] : []));
@@ -63,7 +68,7 @@ const chartMinimumSpans = reactive<Record<string, number>>({});
 function updateChartAggregation(chartLayers: readonly { id: string; source: string }[], step: string | undefined) {
   for (const layer of chartLayers) if (layer.source.startsWith('compute:')) computedAggregation[layer.id] = step;
 }
-const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, props.source, () => hiddenLayers.value, undefined, () => computedAggregation);
+const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, featureSource, () => hiddenLayers.value, undefined, () => computedAggregation);
 const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, geometries, geometryLoading } = viewer;
 const localColumnLayers = ref<string[]>([]);
 const columnLayers = computed(() => props.columnLayers ?? localColumnLayers.value);
@@ -92,9 +97,9 @@ watch(() => props.roi, async (definition, _previous, onCleanup) => {
   roiLoading.value = !!definition;
   if (!definition) return;
   try {
-    const [{ loadGeometry }, { spatialGeometries }, { createEmpty, extend }] = await Promise.all([import('./viewer/geometry'), import('./catalog/spatial'), import('ol/extent')]);
+    const [{ spatialGeometries }, { createEmpty, extend }] = await Promise.all([import('./catalog/spatial'), import('ol/extent')]);
     const extent = createEmpty();
-    for (const feature of (await loadGeometry(definition)).features) for (const geometry of spatialGeometries(feature)) extend(extent, geometry.getExtent());
+    for (const feature of (await context.geometries.load(definition)).features) for (const geometry of spatialGeometries(feature)) extend(extent, geometry.getExtent());
     if (!current) return;
     if (!extent.every(Number.isFinite)) throw new Error('The geometry has no extent.');
     roiExtent.value = extent;
@@ -262,7 +267,7 @@ const layerKinds = computed(() => layers.value.map(layer => {
   const href = sources.value.find(source => source.id === layer.featureId)?.href;
   const state = sessions.value.find(session => session.href === href)?.state;
   const pending = !state || (!state.feature && ['idle', 'preparing'].includes(state.status));
-  return { id: layer.id, pending, raster: !pending && !!(state?.raster || (state?.feature && hasRasterAssets(state.feature))) };
+  return { id: layer.id, pending, raster: !pending && !!(state?.raster || (state?.feature && hasRasterAssets(state.feature, context.sourceAdapters))) };
 }));
 const rasterLayerIds = computed(() => layerKinds.value.filter(kind => kind.raster).map(kind => kind.id));
 const pendingLayerIds = computed(() => layerKinds.value.filter(kind => kind.pending).map(kind => kind.id));
@@ -275,12 +280,12 @@ onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
 const layerColors = computed(() => assignLayerColors(layers.value.map(layer => !isDataLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id, global: viewer.globalFeatures.value.includes(source.id) })));
 const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({ id: layer.id, title: layer.name ?? geometries.value[layer.geometry]?.title ?? layer.geometry })));
-const layerDetails = computed<LayerDetails>(() => buildLayerDetails(layers.value, sources.value, sessions.value, geometries.value, props.catalogLink, props.locale));
+const layerDetails = computed<LayerDetails>(() => buildLayerDetails(layers.value, sources.value, sessions.value, geometries.value, props.catalogLink, props.locale, context.geometries));
 const infoTitles = computed(() => layerInfoTitles(layers.value, geometries.value));
 // A chart's information panel describes its layers like the Layers control's information panel (read-only).
 const chartInfoRow = (chart: { id: string; layers: readonly { id: string }[] }): LayerRow => ({ id: chart.id, raster: false, geometry: false,
   layers: chart.layers.flatMap(series => layers.value.filter(layer => layer.id === series.id)) });
-const builtinLayers = listBuiltinLayers();
+const builtinLayers = context.geometries.list();
 const geometryErrors = computed(() => [...Object.values(geometries.value).flatMap(state => state.error ? [state.error] : []), ...Object.values(viewer.computationErrors.value), ...viewer.invalidComputationInputs.value]);
 const loadingSources = computed(() => new Set([...sessions.value.filter(session => session.state.status === 'loading').map(session => session.state.sourceId), ...viewer.computationLoading.value]));
 const mapPadding = ref<number[]>();

@@ -1,7 +1,8 @@
-import type { AnySchemaObject, ErrorObject, ValidateFunction } from 'ajv';
+import type { ErrorObject, ValidateFunction } from 'ajv';
+import type { AnySchemaObject } from 'ajv';
 
-import { getComponentSchemaUri, getRegisteredSchema, isRegisteredSchemaUri, normalizeSchemaUri, resolveSchemaUri } from './schema-registry.js';
-import { getAjv } from './validator.js';
+import { getComponentSchemaUri, normalizeSchemaUri, type SchemaRegistry } from './schema-registry.js';
+import { defaultDataContext } from './context.js';
 import { isRecord, resolveSTACHref } from './document-fields.js';
 import { getDatacubeDiagnostics } from './datacube-diagnostics.js';
 import { collapseValueListErrors } from './value-lists.js';
@@ -14,7 +15,6 @@ type STACDocument = Record<string, unknown> & {
 };
 
 let validatorSequence = 0;
-const validatorCache = new Map<string, Promise<ValidateFunction>>();
 
 export interface STACValidationWarning {
     message: string;
@@ -30,8 +30,8 @@ function formatValidationErrors(errors: ErrorObject[] | null | undefined): strin
         .join('; ');
 }
 
-function extensionErrorMessage(error: ErrorObject, schemaUri: string): string {
-    const schema = getRegisteredSchema(schemaUri);
+function extensionErrorMessage(error: ErrorObject, schemaUri: string, schemas: SchemaRegistry): string {
+    const schema = schemas.get(schemaUri);
     const name = isRecord(schema) && typeof schema.title === 'string' ? schema.title : schemaUri;
     switch (error.keyword) {
         case 'anyOf':
@@ -56,8 +56,8 @@ function extensionErrorMessage(error: ErrorObject, schemaUri: string): string {
     return error.message ?? 'is invalid';
 }
 
-function toValidationWarnings(rawErrors: ErrorObject[], data: STACDocument, schemaUri?: string): readonly STACValidationWarning[] {
-    const datacubeWarnings = schemaUri ? getDatacubeDiagnostics(data, schemaUri) : undefined;
+function toValidationWarnings(rawErrors: ErrorObject[], data: STACDocument, schemas: SchemaRegistry, schemaUri?: string): readonly STACValidationWarning[] {
+    const datacubeWarnings = schemaUri ? getDatacubeDiagnostics(data, schemaUri, schemas.ajv()) : undefined;
     if (datacubeWarnings) return datacubeWarnings;
     const errors = collapseValueListErrors(rawErrors);
     const selfLinkErrors = new Set(errors.filter(error => {
@@ -73,7 +73,7 @@ function toValidationWarnings(rawErrors: ErrorObject[], data: STACDocument, sche
         return !causes.length || !causes.every(cause => selfLinkErrors.has(cause));
     }).map((error) => ({
         message: selfLinkErrors.has(error) ? 'The self link must use an absolute URL.'
-            : schemaUri ? extensionErrorMessage(error, schemaUri) : error.message ?? 'is invalid',
+            : schemaUri ? extensionErrorMessage(error, schemaUri, schemas) : error.message ?? 'is invalid',
         path: error.instancePath || '/',
     }));
 }
@@ -83,7 +83,7 @@ function toValidationWarnings(rawErrors: ErrorObject[], data: STACDocument, sche
  * one-time fetch from an allowlisted host. Extensions that cannot be resolved are dropped from
  * validation and reported, so their fields show up as non-standard with a reason attached.
  */
-async function resolveDeclaredExtensions(data: Record<string, unknown>): Promise<{ uris: string[]; warnings: STACValidationWarning[] }> {
+async function resolveDeclaredExtensions(data: Record<string, unknown>, schemas: SchemaRegistry): Promise<{ uris: string[]; warnings: STACValidationWarning[] }> {
     if (!Array.isArray(data.stac_extensions)) {
         return { uris: [], warnings: [] };
     }
@@ -92,7 +92,7 @@ async function resolveDeclaredExtensions(data: Record<string, unknown>): Promise
     const warnings: STACValidationWarning[] = [];
     await Promise.all(data.stac_extensions.map(async (extensionUri, index) => {
         if (typeof extensionUri !== 'string') return;
-        const resolution = await resolveSchemaUri(extensionUri);
+        const resolution = await schemas.resolve(extensionUri);
         if (resolution === 'vendored' || resolution === 'fetched') {
             uris.push(normalizeSchemaUri(extensionUri));
         } else {
@@ -108,16 +108,17 @@ async function resolveDeclaredExtensions(data: Record<string, unknown>): Promise
     return { uris, warnings };
 }
 
-function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly string[]): Promise<ValidateFunction> {
+function getValidator(schemas: SchemaRegistry, baseSchemaUri: string, extensionSchemaUris: readonly string[]): Promise<ValidateFunction> {
     const extensions = [...new Set(extensionSchemaUris)].sort();
     const cacheKey = [baseSchemaUri, ...extensions].join('\n');
+    const validatorCache = schemas.validators;
     const cached = validatorCache.get(cacheKey);
 
     if (cached) {
         return cached;
     }
 
-    const ajv = getAjv();
+    const ajv = schemas.ajv();
     const base = ajv.getSchema(baseSchemaUri);
     if (!base) {
         throw new Error(`Missing AJV schema registration for ${baseSchemaUri}`);
@@ -130,8 +131,8 @@ function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly strin
 
     for (const uri of extensions) {
         // Fetched schemas are registered lazily; vendored ones were added when Ajv was created.
-        if (!ajv.getSchema(uri) && isRegisteredSchemaUri(uri)) {
-            ajv.addSchema(getRegisteredSchema(uri) as AnySchemaObject, uri);
+        if (!ajv.getSchema(uri) && schemas.has(uri)) {
+            ajv.addSchema(schemas.get(uri) as AnySchemaObject, uri);
         }
     }
     const schemaId = `urn:observatory:stac-validation:${++validatorSequence}`;
@@ -159,7 +160,12 @@ function getHrefWarnings(data: Record<string, unknown>, sourceHref: string): STA
         ? [{ path, message: 'must be a resolvable URL' }] : []);
 }
 
-export async function validateLoadedSTACDocument(data: unknown, sourceHref: string): Promise<readonly STACValidationWarning[]> {
+/**
+ * Validates a loaded STAC document against STAC core and its declared extensions, resolving extension schemas through
+ * `schemas` (a data context's registry; by default that of {@link defaultDataContext}). Throws when the document is
+ * structurally unusable; other mismatches are returned as warnings.
+ */
+export async function validateLoadedSTACDocument(data: unknown, sourceHref: string, schemas: SchemaRegistry = defaultDataContext.schemas): Promise<readonly STACValidationWarning[]> {
     if (!isRecord(data)) {
         throw new Error(`STAC component from ${sourceHref} is not a JSON object`);
     }
@@ -179,25 +185,25 @@ export async function validateLoadedSTACDocument(data: unknown, sourceHref: stri
     }
 
     const baseSchemaUri = getComponentSchemaUri(type, stacVersion);
-    if (!isRegisteredSchemaUri(baseSchemaUri)) {
+    if (!schemas.has(baseSchemaUri)) {
         throw new Error(`STAC component from ${sourceHref} uses unsupported STAC version ${stacVersion}`);
     }
 
-    const extensions = await resolveDeclaredExtensions(data);
+    const extensions = await resolveDeclaredExtensions(data, schemas);
     let validatedExtensionUris = extensions.uris;
     let validator: ValidateFunction;
     try {
-        validator = await getValidator(baseSchemaUri, extensions.uris);
+        validator = await getValidator(schemas, baseSchemaUri, extensions.uris);
     } catch (error) {
         // A fetched schema that fails to compile must not block the document; validate against core alone.
         extensions.warnings.push({ path: '/stac_extensions', message: `extension schemas could not be compiled (${error instanceof Error ? error.message : String(error)}); validated against STAC core only` });
         validatedExtensionUris = [];
-        validator = await getValidator(baseSchemaUri, []);
+        validator = await getValidator(schemas, baseSchemaUri, []);
     }
     if (!validator(data)) {
         // Only STAC core decides whether a document is structurally unusable; extension schemas report
         // `required` from inside their anyOf/oneOf placement branches and those are mere warnings.
-        const base = await getValidator(baseSchemaUri, []);
+        const base = await getValidator(schemas, baseSchemaUri, []);
         const baseErrors = base(data) ? [] : base.errors ?? [];
         const fatalErrors = baseErrors.filter((error) => error.keyword === 'required');
 
@@ -206,10 +212,10 @@ export async function validateLoadedSTACDocument(data: unknown, sourceHref: stri
         }
 
         const extensionWarnings = await Promise.all(validatedExtensionUris.map(async uri => {
-            const extensionValidator = await getValidator(uri, []);
-            return extensionValidator(data) ? [] : toValidationWarnings(extensionValidator.errors ?? [], data as STACDocument, uri);
+            const extensionValidator = await getValidator(schemas, uri, []);
+            return extensionValidator(data) ? [] : toValidationWarnings(extensionValidator.errors ?? [], data as STACDocument, schemas, uri);
         }));
-        return [...toValidationWarnings(baseErrors, data as STACDocument), ...extensionWarnings.flat(), ...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
+        return [...toValidationWarnings(baseErrors, data as STACDocument, schemas), ...extensionWarnings.flat(), ...extensions.warnings, ...getHrefWarnings(data, sourceHref)];
     }
 
     return [...extensions.warnings, ...getHrefWarnings(data, sourceHref)];

@@ -9,7 +9,7 @@ import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
 import RightsSources from '../src/components/RightsSources.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { createFeatureSource } from '../src/viewer/feature-source';
-import { registerBuiltinGeometry } from '../src/viewer/geometry';
+import { createViewerContext, viewerContextKey } from '../src/viewer/context';
 import { buildLayerDetails } from '../src/viewer/layer-details';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -34,15 +34,15 @@ const setup = () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 };
 it('allows region changes only in edit mode while retaining layer identity, name, flags and dependencies', async () => {
-  registerBuiltinGeometry('info_regions', { load: () => ({}), selector: { label: 'Region',
-    options: [{ value: '01', title: 'Uusimaa' }, { value: '21', title: 'Ahvenanmaa' }] } });
+  const context = createViewerContext({ geometries: { info_regions: { load: () => ({}), selector: { label: 'Region',
+    options: [{ value: '01', title: 'Uusimaa' }, { value: '21', title: 'Ahvenanmaa' }] } } } });
   const geometry = { id: 'g', geometry: 'builtin(info_regions,01)', name: 'My region', hidden: true, keepListed: true, hideFootprint: true };
   const mask = { id: 'm', compute: { kind: 'mask' as const, input: 'a', geometry: 'g' } };
   const values: ViewerLayer[] = [layers[0]!, geometry, mask];
   const wrapper = mount(LayerInfoPanel, { props: {
     row: { id: 'g', geometry: true, raster: false, layers: [geometry] }, title: 'My region', layers: values, inputs, details,
     labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer, editable: false,
-  } });
+  }, global: { provide: { [viewerContextKey as symbol]: context } } });
   try {
     expect(wrapper.find('select').exists()).toBe(false);
     await wrapper.setProps({ editable: true });

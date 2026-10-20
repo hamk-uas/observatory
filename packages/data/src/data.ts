@@ -1,10 +1,11 @@
 import type { STACChildComponentRef, STACItemComponentRef, STACLink } from './types.js';
 import type { STACAsset } from './stac.js';
 import type { NdDataset } from './ndarray/types.js';
-import { buildSTACFrom, buildSTACFromJSON, STACCatalog, STACCatalogLike, STACCollection, STACComponent, STACFeature } from './stac.js';
+import { buildSTACFrom, buildSTACFromJSON, STACCatalog, STACCatalogLike, STACCollection, STACComponent, STACFeature, type LoadOptions } from './stac.js';
 import { isRecord, isSTACLink, resolveSTACHref } from './document-fields.js';
 import { LazyResource } from './lazy-resource.js';
 import { fetchSTACDocument } from './stac-mirrors.js';
+import { defaultDataContext, type DataContext } from './context.js';
 
 type DataProperties = Readonly<Record<string, unknown>>;
 
@@ -43,6 +44,8 @@ export interface LocalCatalogInput {
     itemNodes?: readonly DataItemNode[];
     /** Child catalogs and collections, for example registered catalogs created with {@link DataChildNode.create}. */
     childNodes?: readonly DataChildNode[];
+    /** Data context of the catalog; {@link defaultDataContext} by default. */
+    context?: DataContext;
 }
 
 /** Options of a {@link DataChildNode} that is not a plain STAC `child` link. */
@@ -54,10 +57,13 @@ export interface DataChildNodeOptions {
      * key, so paths stay stable and unique however the catalogs name themselves.
      */
     pathId?: string;
+    /** Data context the component is fetched with; {@link defaultDataContext} by default. */
+    context?: DataContext;
 }
 
-interface DataItemNodeOptions {
+export interface DataItemNodeOptions {
     origin?: DataOrigin;
+    context?: DataContext;
     /** Supplies the feature instead of fetching `href`. */
     feature?: () => Promise<DataFeature>;
     data?: DataLoader;
@@ -93,12 +99,12 @@ function toAssetProperties(asset: STACAsset): Readonly<Record<string, unknown>> 
     return properties;
 }
 
-function toChildNodes(links: readonly STACLink[] | undefined, baseHref: string): DataChildNode[] {
+function toChildNodes(links: readonly STACLink[] | undefined, baseHref: string, context: DataContext): DataChildNode[] {
     return links
         ?.filter((link): link is STACChildComponentRef => link.rel === 'child')
         .flatMap(link => {
             const href = resolveSTACHref(link.href, baseHref);
-            return href ? [new DataChildNode(link, href)] : [];
+            return href ? [new DataChildNode(link, href, { context })] : [];
         }) ?? [];
 }
 
@@ -106,12 +112,13 @@ function toItemNodes(
     links: readonly STACLink[] | undefined,
     baseHref: string,
     parentProperties: DataProperties,
+    context: DataContext,
 ): DataItemNode[] {
     return links
         ?.filter((link): link is STACItemComponentRef => link.rel === 'item')
         .flatMap(link => {
             const href = resolveSTACHref(link.href, baseHref);
-            return href ? [new DataItemNode(link, href, parentProperties)] : [];
+            return href ? [new DataItemNode(link, href, parentProperties, { context })] : [];
         }) ?? [];
 }
 
@@ -149,8 +156,8 @@ function toDataComponent(
     throw new Error(`Unsupported STAC type: ${stac.type}`);
 }
 
-async function loadDataFrom(href: string, parentProperties: DataProperties = {}): Promise<DataComponent> {
-    const stac = await buildSTACFrom(href);
+async function loadDataFrom(href: string, context: DataContext, parentProperties: DataProperties = {}): Promise<DataComponent> {
+    const stac = await buildSTACFrom(href, { context });
     const component = toDataComponent(stac, parentProperties);
     if (component instanceof DataCatalog && !component.childNodes.length) await addApiCollections(component);
     return component;
@@ -171,7 +178,7 @@ async function addApiCollections(catalog: DataCatalog): Promise<void> {
     const seen = new Set<string>();
     for (let page = 0; next && !seen.has(next) && page < maxCollectionPages; page++) {
         seen.add(next);
-        const { response, href: pageHref } = await fetchSTACDocument(next);
+        const { response, href: pageHref } = await fetchSTACDocument(next, catalog.context);
         if (!response.ok) throw new Error(`Failed to load STAC API collections from ${pageHref}: ${response.status} ${response.statusText}`);
         const body = await response.json() as unknown;
         if (!isRecord(body) || !Array.isArray(body.collections)) return;
@@ -180,7 +187,7 @@ async function addApiCollections(catalog: DataCatalog): Promise<void> {
             const self = Array.isArray(raw.links) ? raw.links.find(candidate => isSTACLink(candidate) && candidate.rel === 'self') : undefined;
             const href = (isSTACLink(self) ? resolveSTACHref(self.href, pageHref) : undefined) ?? `${pageHref.replace(/[?#].*$/, '').replace(/\/$/, '')}/${encodeURIComponent(raw.id)}`;
             const title = typeof raw.title === 'string' && raw.title ? raw.title : raw.id;
-            catalog.addChildNode(DataChildNode.create(href, { title, load: async () => toDataComponent(await buildSTACFromJSON(raw, href)) }));
+            catalog.addChildNode(DataChildNode.create(href, { title, context: catalog.context, load: async () => toDataComponent(await buildSTACFromJSON(raw, href, { context: catalog.context })) }));
         }
         const following = Array.isArray(body.links) ? body.links.find(candidate => isSTACLink(candidate) && candidate.rel === 'next') : undefined;
         next = isSTACLink(following) ? resolveSTACHref(following.href, pageHref) : undefined;
@@ -201,6 +208,8 @@ export abstract class DataComponent<TSTAC extends STACComponent = STACComponent>
     get type() { return this.stac.type; }
     get validationWarnings() { return this.stac.validationWarnings; }
     get metadataRewrites() { return this.stac.metadataRewrites; }
+    /** The data context the component was loaded with; its links load with the same context. */
+    get context(): DataContext { return this.stac.context; }
 }
 
 /**
@@ -220,7 +229,8 @@ export class DataChildNode {
         private readonly resolvedHref: string = ref.href,
         options: DataChildNodeOptions = {},
     ) {
-        this.#resource = new LazyResource(options.load ?? (() => loadDataFrom(this.resolvedHref)));
+        const context = options.context ?? defaultDataContext;
+        this.#resource = new LazyResource(options.load ?? (() => loadDataFrom(this.resolvedHref, context)));
         this.pathId = options.pathId;
     }
 
@@ -252,6 +262,7 @@ export class DataChildNode {
 export class DataItemNode {
     readonly #resource: LazyResource<DataFeature>;
     readonly #data: LazyResource<NdDataset> | undefined;
+    readonly #context: DataContext;
     readonly origin: DataOrigin;
 
     constructor(
@@ -261,6 +272,7 @@ export class DataItemNode {
         options: DataItemNodeOptions = {},
     ) {
         this.origin = options.origin ?? 'stac';
+        this.#context = options.context ?? defaultDataContext;
         this.#resource = new LazyResource(options.feature ?? (() => this.#loadFeature()));
         const load = options.data;
         this.#data = load && new LazyResource(async () => load(await this.get()));
@@ -321,7 +333,7 @@ export class DataItemNode {
     }
 
     async #loadFeature(): Promise<DataFeature> {
-        const component = await loadDataFrom(this.resolvedHref, this.parentProperties);
+        const component = await loadDataFrom(this.resolvedHref, this.#context, this.parentProperties);
         if (!(component instanceof DataFeature)) {
             throw new Error(`STAC item link ${this.resolvedHref} did not resolve to a Feature`);
         }
@@ -357,8 +369,8 @@ export abstract class DataCatalogLike<TSTAC extends STACCatalogLike = STACCatalo
 
     constructor(stac: TSTAC, parentProperties: DataProperties = {}) {
         super(stac);
-        this.#childNodes = toChildNodes(stac.links, this.href);
-        this.#itemNodes = toItemNodes(stac.links, this.href, parentProperties);
+        this.#childNodes = toChildNodes(stac.links, this.href, stac.context);
+        this.#itemNodes = toItemNodes(stac.links, this.href, parentProperties, stac.context);
     }
 
     get childNodes(): readonly DataChildNode[] {
@@ -397,7 +409,7 @@ export class DataCatalog extends DataCatalogLike<STACCatalog> {
             ...(input.title ? { title: input.title } : {}),
             description: input.description ?? '',
             links: [],
-        }));
+        }, input.context));
         for (const node of input.childNodes ?? []) catalog.addChildNode(node);
         for (const node of input.itemNodes ?? []) catalog.addItemNode(node);
         return catalog;
@@ -433,7 +445,7 @@ export class DataCollection extends DataCatalogLike<STACCollection> {
     /** Loads a page of the linked `items` endpoint; without `href` the first page. Follow {@link DataItemsPage.next} for more. */
     async loadItemsPage(href: string | undefined = this.#itemsHref): Promise<DataItemsPage> {
         if (!href) throw new Error(`Collection ${this.href} has no items API link`);
-        return loadItemsPage(href, this.#properties);
+        return loadItemsPage(href, this.#properties, this.context);
     }
 
     /** Looks an item up by ID at the linked `items` endpoint; resolves to `undefined` when the API has no such item. */
@@ -443,10 +455,10 @@ export class DataCollection extends DataCatalogLike<STACCollection> {
         base.search = '';
         base.hash = '';
         const href = `${base.href.replace(/\/$/, '')}/${encodeURIComponent(id)}`;
-        const { response, href: itemHref } = await fetchSTACDocument(href);
+        const { response, href: itemHref } = await fetchSTACDocument(href, this.context);
         if (response.status === 404) return undefined;
         if (!response.ok) throw new Error(`Failed to load STAC item from ${itemHref}: ${response.status} ${response.statusText}`);
-        return toApiItemNode(await response.json() as unknown, itemHref, this.#properties);
+        return toApiItemNode(await response.json() as unknown, itemHref, this.#properties, this.context);
     }
 }
 
@@ -490,27 +502,28 @@ function findItemsApiHref(links: readonly STACLink[], baseHref: string): string 
     return link && resolveSTACHref(link.href, baseHref);
 }
 
-function toApiItemNode(raw: unknown, fallbackHref: string, parentProperties: DataProperties): DataItemNode | undefined {
+function toApiItemNode(raw: unknown, fallbackHref: string, parentProperties: DataProperties, context: DataContext): DataItemNode | undefined {
     if (!isRecord(raw) || typeof raw.id !== 'string') return undefined;
     const self = Array.isArray(raw.links) ? raw.links.find(link => isSTACLink(link) && link.rel === 'self') : undefined;
     const href = (isSTACLink(self) ? resolveSTACHref(self.href, fallbackHref) : undefined) ?? fallbackHref;
     const title = isRecord(raw.properties) && typeof raw.properties.title === 'string' ? raw.properties.title : raw.id;
     return new DataItemNode({ rel: 'item', href, title }, href, parentProperties, {
+        context,
         feature: async () => {
-            const stac = await buildSTACFromJSON(raw, href);
+            const stac = await buildSTACFromJSON(raw, href, { context });
             if (!(stac instanceof STACFeature)) throw new Error(`STAC API item ${href} is not a Feature`);
             return new DataFeature(stac, parentProperties);
         },
     });
 }
 
-async function loadItemsPage(href: string, parentProperties: DataProperties): Promise<DataItemsPage> {
-    const { response, href: pageHref } = await fetchSTACDocument(href);
+async function loadItemsPage(href: string, parentProperties: DataProperties, context: DataContext): Promise<DataItemsPage> {
+    const { response, href: pageHref } = await fetchSTACDocument(href, context);
     if (!response.ok) throw new Error(`Failed to load STAC items from ${pageHref}: ${response.status} ${response.statusText}`);
     const page = await response.json() as unknown;
     if (!isRecord(page) || !Array.isArray(page.features)) throw new Error(`STAC items from ${pageHref} are not a FeatureCollection`);
     const nodes = page.features.flatMap(feature => {
-        const node = toApiItemNode(feature, pageHref, parentProperties);
+        const node = toApiItemNode(feature, pageHref, parentProperties, context);
         return node ? [node] : [];
     });
     const next = Array.isArray(page.links) ? page.links.find(link => isSTACLink(link) && link.rel === 'next') : undefined;
@@ -522,8 +535,9 @@ async function loadItemsPage(href: string, parentProperties: DataProperties): Pr
 }
 
 /**
- * Fetches a STAC document from `href` and wraps it in the lazy data hierarchy.
+ * Fetches a STAC document from `href` and wraps it in the lazy data hierarchy. The hierarchy loads with
+ * `options.context` ({@link defaultDataContext} by default), its children included.
  */
-export async function buildDataFrom(href: string): Promise<DataComponent> {
-    return loadDataFrom(href);
+export async function buildDataFrom(href: string, options: LoadOptions = {}): Promise<DataComponent> {
+    return loadDataFrom(href, options.context ?? defaultDataContext);
 }

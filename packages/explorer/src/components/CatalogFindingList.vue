@@ -2,10 +2,12 @@
 import { computed } from 'vue';
 import { Lightbulb, TriangleAlert } from '@lucide/vue';
 import type { DisplayFinding } from '../catalog/display-fields';
-import { locale, messages } from '../i18n';
+import { locale } from '../i18n';
+import { useExplorer } from '../explorer';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 
+const { messages } = useExplorer();
 const props = defineProps<{ findings: readonly DisplayFinding[]; showPath?: boolean }>();
 
 const groupedFindings = computed(() => {

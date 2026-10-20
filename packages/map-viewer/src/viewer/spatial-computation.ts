@@ -4,7 +4,8 @@ import { transformExtent } from 'ol/proj';
 import { createTimeAxis, type TimeAxis } from '@observatory/data/temporal';
 import type { TemporalSeries } from '@observatory/data/computation';
 import type { NdDataArray } from '@observatory/data/ndarray';
-import { geometryRevision, loadGeometry } from './geometry';
+import type { GeometryLibrary } from './geometry';
+import { defaultViewerContext } from './context';
 import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, validateLayerGraph, type ComputeLayer, type ViewerLayer, type SpatialReductionKind } from './layers';
 import { isAnnualRasterGroup, sourceAssetHref, type NetCDFFrame, type NetCDFSource } from './netcdf-source';
 import { rasterLayout, rasterVariableLabel } from './raster-tiles';
@@ -23,9 +24,9 @@ interface FusedStatic { kind: 'mask' | 'area'; masks: readonly string[] }
 function staticFactors(statics: readonly FusedStatic[]) {
   return { areas: statics.filter(item => item.kind === 'area').length, masks: [...new Set(statics.flatMap(item => item.masks))].sort() };
 }
-function staticFactorKey(statics: readonly FusedStatic[]) {
+function staticFactorKey(statics: readonly FusedStatic[], geometries: GeometryLibrary) {
   const factors = staticFactors(statics);
-  return [factors.areas, factors.masks.map(mask => [mask, geometryRevision(mask)])];
+  return [factors.areas, factors.masks.map(mask => [mask, geometries.revision(mask)])];
 }
 export interface ComputationRaster { source: NetCDFSource; variable: string; sourceTitle: string; bbox?: number[] }
 const product = (shape: readonly number[]) => shape.reduce((a, b) => a * b, 1);
@@ -197,17 +198,26 @@ export class SpatialComputation {
   readonly #rasters: ReadonlyMap<string, ComputationRaster>;
   readonly #controller = new AbortController();
   readonly #display: BlockCache;
+  readonly #geometries: GeometryLibrary;
   readonly #geometry = new Map<string, Promise<Geometry[]>>();
   readonly #frames = new Map<string, Promise<NetCDFFrame | undefined>>();
   readonly #footprints = new Map<string, Promise<number[] | null>>();
   #active = 0;
   readonly #waiting: (() => void)[] = [];
-  constructor(layers: readonly ViewerLayer[], rasters: ReadonlyMap<string, ComputationRaster>, maxBytes = 128 * MiB,
-    readonly shared = sharedComputationCaches) {
+  readonly shared: typeof sharedComputationCaches;
+  /**
+   * @param options.geometries The viewer context's geometries that `builtin(...)` masks name; those of `defaultViewerContext` by default.
+   * @param options.maxBytes Bound of the graph-local display buffers.
+   * @param options.shared Grid and reduction tiers shared across computations.
+   */
+  constructor(layers: readonly ViewerLayer[], rasters: ReadonlyMap<string, ComputationRaster>,
+    options: { geometries?: GeometryLibrary; maxBytes?: number; shared?: typeof sharedComputationCaches } = {}) {
     validateLayerGraph(layers);
     this.#layers = new Map(layers.map(layer => [layer.id, layer]));
     this.#rasters = rasters;
-    this.#display = new BlockCache(maxBytes, displayCounters);
+    this.#geometries = options.geometries ?? defaultViewerContext.geometries;
+    this.#display = new BlockCache(options.maxBytes ?? 128 * MiB, displayCounters);
+    this.shared = options.shared ?? sharedComputationCaches;
   }
   dispose(): void {
     this.#controller.abort(); this.#display.clear(); this.#frames.clear(); this.#geometry.clear(); this.#footprints.clear();
@@ -310,7 +320,7 @@ export class SpatialComputation {
   /** Grid-only weights in the frame's x/y axis order, with equivalent factor graphs sharing one entry. */
   #weights(frame: NetCDFFrame, statics: readonly FusedStatic[], column: number, row: number, width: number, height: number, signal = this.#controller.signal) {
     const key = JSON.stringify(['weights', spatialGridKey(frame), frame.axes.x < frame.axes.y,
-      staticFactorKey(statics), column, row, width, height]);
+      staticFactorKey(statics, this.#geometries), column, row, width, height]);
     return this.#shared(this.shared.grid, key, async () => {
       const factors = staticFactors(statics);
       const mask = factors.masks.length ? await this.#mask(frame, factors.masks, column, row, width, height) : undefined;
@@ -375,7 +385,7 @@ export class SpatialComputation {
     const key = JSON.stringify([definition, projection]);
     let pending = this.#geometry.get(key);
     if (!pending) {
-      pending = loadGeometry(definition).then(result => new GeoJSON().readFeatures({ type: 'FeatureCollection', features: result.features },
+      pending = this.#geometries.load(definition).then(result => new GeoJSON().readFeatures({ type: 'FeatureCollection', features: result.features },
         { dataProjection: 'EPSG:4326', featureProjection: projection }).map(feature => {
           const geometry = feature.getGeometry();
           if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.getType())) throw new Error('Binary masking requires polygon or multipolygon geometry');
@@ -388,7 +398,7 @@ export class SpatialComputation {
   }
   #mask(frame: NetCDFFrame, definitions: readonly string[], column: number, row: number, width: number, height: number): Promise<MaskBlock> {
     const masks = [...new Set(definitions)].sort();
-    const key = JSON.stringify(['mask', spatialGridKey(frame), masks.map(mask => [mask, geometryRevision(mask)]), column, row, width, height]);
+    const key = JSON.stringify(['mask', spatialGridKey(frame), masks.map(mask => [mask, this.#geometries.revision(mask)]), column, row, width, height]);
     return this.#shared(this.shared.grid, key, async () => {
       const groups = await Promise.all(masks.map(mask => this.#polygons(mask, frame.info.projection ?? 'EPSG:4326')));
       this.#controller.signal.throwIfAborted();
@@ -497,7 +507,7 @@ export class SpatialComputation {
     const identity = (frame: NetCDFFrame) => frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href] : [frame.asset.href, frame.variable.name];
     const geometryDefinition = geometry && isGeometryLayer(geometry) ? geometry.geometry : undefined;
     const href = JSON.stringify(['compute', op.kind, op.kind === 'convert' ? [op.fromUnit, op.toValue, op.toUnit] : [], layer.unit ?? null,
-      geometryDefinition ? [geometryDefinition, geometryRevision(geometryDefinition)] : null, identity(left), right ? identity(right) : null]);
+      geometryDefinition ? [geometryDefinition, this.#geometries.revision(geometryDefinition)] : null, identity(left), right ? identity(right) : null]);
     const footprint = await this.footprint(id, left);
     return { ...temporal, variable, selection: id, footprint, sourceAssetHref: sourceAssetHref(temporal), asset: { ...temporal.asset, href },
       times: cellAreas ? left.times.slice(0, 1) : temporal.times, timeAxis, timeIndex: cellAreas ? 0 : temporal.timeIndex,
@@ -678,7 +688,7 @@ export class SpatialComputation {
       const { columns, rows } = rasterLayout(frame);
       const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href] : [frame.asset.href, frame.variable.name];
       const reductionIdentity = dataFrame ? [mean ? 'mean' : 'sum', dataFrame.asset.href, dataFrame.variable.name,
-        spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics), mean && weighted]
+        spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics, this.#geometries), mean && weighted]
         : [kind, ...identity];
       for (let start = 0; start < axis.values.length; start += size) {
         const end = Math.min(start + size, axis.values.length);

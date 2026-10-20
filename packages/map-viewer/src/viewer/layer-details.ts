@@ -1,7 +1,8 @@
 import type { GeometryState, useLayerViewer } from './useLayerViewer';
 import type { DataFeature } from '@observatory/data';
 import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, sourceCatalogHref, type CatalogLink, type ComputeInputOption, type GeometryLayer, type ViewerFeature, type ViewerLayer } from './layers';
-import { geometrySource } from './geometry';
+import type { GeometryLibrary } from './geometry';
+import { defaultViewerContext } from './context';
 import { featureRights, rightsFields, type LayerDetails } from './layer-info';
 import { resolveHref as safeHref } from '../markdown';
 import { featureCollection } from './collection-metadata';
@@ -11,9 +12,11 @@ type Sessions = ReturnType<typeof useLayerViewer>['sessions']['value'];
 /** Original sources and rights of each data and geometry layer, as shown by the layer (and chart) information panels.
  * Rights of each Item's Collection are included once the Collection has loaded (reactively; loading starts here).
  * STAC Browser links come from each source's catalog path through catalogLink: the source itself, its Collection when that
- * is the parent node of the path (same ID), and the member Items of a Collection source (the path plus the member's ID). */
+ * is the parent node of the path (same ID), and the member Items of a Collection source (the path plus the member's ID).
+ * Geometry layers name geometries of `library`, the viewer context's `geometries`. */
 export function buildLayerDetails(layers: readonly ViewerLayer[], sources: readonly ViewerFeature[], sessions: Sessions,
-  geometries: Readonly<Record<string, GeometryState>>, catalogLink?: CatalogLink, locale?: string): LayerDetails {
+  geometries: Readonly<Record<string, GeometryState>>, catalogLink?: CatalogLink, locale?: string,
+  library: GeometryLibrary = defaultViewerContext.geometries): LayerDetails {
   const absolute = (href: string | undefined) => href ? safeHref(href, window.location.href, false) : undefined;
   const link = (path: readonly string[] | undefined) => absolute(path && catalogLink?.(path));
   /** The feature's Collection rights (unless the Collection is the source itself) with its catalog link when the path places it. */
@@ -33,7 +36,7 @@ export function buildLayerDetails(layers: readonly ViewerLayer[], sources: reado
   };
   return Object.fromEntries(layers.flatMap(layer => {
     if (isGeometryLayer(layer)) {
-      const source = geometrySource(layer.geometry);
+      const source = library.source(layer.geometry);
       return [[layer.id, [{ id: layer.geometry, title: geometryLayerTitle(layer, geometries),
         href: source?.href && safeHref(source.href, window.location.href, false), fields: rightsFields(source?.metadata ?? {}, source?.href) }]]];
     }

@@ -1,5 +1,5 @@
 import { computed, markRaw, onScopeDispose, reactive, ref, shallowRef } from 'vue';
-import { buildDataFrom, DataCatalogLike, DataCollection, type DataComponent, type DataItemNode } from '@observatory/data';
+import { buildDataFrom, DataCatalogLike, DataCollection, type DataComponent, type DataContext, type DataItemNode } from '@observatory/data';
 import { encodeNodePath, hrefNamesId, parseNodePath } from './node-path';
 
 /** The tree's root: a STAC document URL, or a key naming the root (for example the registered catalogs) with its loader. */
@@ -31,6 +31,8 @@ export interface BrowserSearchResult {
 }
 
 interface TreeOptions {
+  /** Data context a root given by URL loads with (its children follow it); defaultDataContext by default. */
+  context?: DataContext;
   fetchRoot?: (href: string) => Promise<DataComponent>;
   onNavigate?: (query: string) => Promise<unknown>;
   prefetchLimit?: number;
@@ -324,7 +326,7 @@ export function useCatalogTree(root: CatalogTreeRoot | (() => CatalogTreeRoot), 
     browserError.value = '';
     const current = typeof root === 'function' ? root() : root;
     const rootHref = typeof current === 'string' ? current : current.href;
-    const node = createNode(rootHref, 'root', rootHref, typeof current === 'string' ? () => (options.fetchRoot ?? buildDataFrom)(rootHref) : current.load);
+    const node = createNode(rootHref, 'root', rootHref, typeof current === 'string' ? () => options.fetchRoot ? options.fetchRoot(rootHref) : buildDataFrom(rootHref, { context: options.context }) : current.load);
     await node.load();
     if (generation !== rootGeneration || disposed) return;
     if (node.state === 'error') {

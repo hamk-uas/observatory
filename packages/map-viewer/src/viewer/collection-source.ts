@@ -1,7 +1,7 @@
 import { DataCollection, DataFeature, STACFeature, planRasterMosaic, readRasterMosaicWindow, type RasterPartition, type DataItemNode } from '@observatory/data';
 import { inspectNetCDFFeature, isCOGAsset, type MetadataRewrite, type NetCDFFrame, type NetCDFSource, type RasterGroup } from './netcdf-source';
 import type { NetCDFClient } from './netcdf-client';
-import { metadataRewriteNotice, rasterSourceAdapters, type RasterCollectionContext } from './source-adapters';
+import { metadataRewriteNotice, type RasterCollectionContext, type RasterSourceAdapter } from './source-adapters';
 import { asRecord as record } from '@observatory/data/utils';
 
 async function forEachConcurrent<T>(values: readonly T[], visit: (value: T) => Promise<void>) {
@@ -16,11 +16,11 @@ async function forEachConcurrent<T>(values: readonly T[], visit: (value: T) => P
   }));
 }
 
-function describeCollection(collection: DataCollection) {
+function describeCollection(collection: DataCollection, adapters: readonly RasterSourceAdapter[]) {
   let templates = record(collection.effectiveProperties.item_assets) ?? {};
   let assetKeys: string[] | undefined;
   let message: string | undefined;
-  for (const adapter of rasterSourceAdapters()) {
+  for (const adapter of adapters) {
     const description = adapter.describeCollection?.(collection, templates);
     if (!description) continue;
     templates = description.templates ?? templates;
@@ -39,7 +39,7 @@ export class CollectionRasterFeature extends DataFeature {
    * @param templatesMessage Notice reported when `templates` differ from the published `item_assets`.
    */
   constructor(readonly collection: DataCollection, readonly templates: Record<string, unknown>, assetKeys?: string[], readonly templatesMessage?: string) {
-    super(new STACFeature({ ...collection.stac.raw, sourceHref: collection.href }), {
+    super(new STACFeature({ ...collection.stac.raw, sourceHref: collection.href }, collection.context), {
       ...collection.effectiveProperties, title: collection.stac.raw.title ?? collection.id, item_assets: templates,
     });
     this.assetKeys = assetKeys ?? Object.entries(templates).filter(([, value]) => {
@@ -49,8 +49,9 @@ export class CollectionRasterFeature extends DataFeature {
   }
 }
 
-export function asCollectionRasterFeature(collection: DataCollection): CollectionRasterFeature | undefined {
-  const { templates, assetKeys, message } = describeCollection(collection);
+/** The Collection as a raster feature of its Items' COGs, described with `adapters` (a viewer context's `sourceAdapters`). */
+export function asCollectionRasterFeature(collection: DataCollection, adapters: readonly RasterSourceAdapter[] = []): CollectionRasterFeature | undefined {
+  const { templates, assetKeys, message } = describeCollection(collection, adapters);
   const feature = new CollectionRasterFeature(collection, templates, assetKeys, message);
   return feature.assetKeys.length ? feature : undefined;
 }
@@ -92,10 +93,10 @@ async function collectionItems(collection: DataCollection, signal: AbortSignal) 
 }
 
 export async function inspectCollectionRasters(feature: CollectionRasterFeature, resolveHref: (href: string) => string,
-  client: NetCDFClient, report: (rewrite: MetadataRewrite) => void, signal: AbortSignal): Promise<NetCDFSource> {
-  const context: RasterCollectionContext = { resolveHref, client, report, signal,
+  client: NetCDFClient, report: (rewrite: MetadataRewrite) => void, signal: AbortSignal, adapters: readonly RasterSourceAdapter[] = []): Promise<NetCDFSource> {
+  const context: RasterCollectionContext = { resolveHref, client, adapters, report, signal,
     items: () => collectionItems(feature.collection, signal), forEachConcurrent };
-  for (const adapter of rasterSourceAdapters()) {
+  for (const adapter of adapters) {
     const inspected = adapter.inspectCollection?.(feature, context);
     if (inspected) return inspected;
   }
@@ -118,12 +119,12 @@ export async function inspectCollectionRasters(feature: CollectionRasterFeature,
       key, { ...record(feature.templates[key]), ...record(assets[key]) },
     ]));
     if (!Object.keys(selectedAssets).length) throw new Error(`Collection Item ${item.id} has none of the declared COG assets`);
-    const selected = new DataFeature(new STACFeature({ ...item.stac.raw, sourceHref: item.href, assets: selectedAssets }),
+    const selected = new DataFeature(new STACFeature({ ...item.stac.raw, sourceHref: item.href, assets: selectedAssets }, item.context),
       { ...item.effectiveProperties, item_assets: feature.templates });
     sourceFeatures.push(selected);
     const source = await inspectNetCDFFeature(selected, resolveHref, client, rewrite => emit({
       ...rewrite, asset: `${item.id}/${rewrite.asset}`, message: `${item.id}: ${rewrite.message}`,
-    }));
+    }), adapters);
     signal.throwIfAborted();
     for (const group of source.groups) {
       const asset = group.assets[0]!;

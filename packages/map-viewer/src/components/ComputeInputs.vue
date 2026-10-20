@@ -3,14 +3,14 @@ import { computed, watch } from 'vue';
 import LayerInputSelect from './LayerInputSelect.vue';
 import type { AddLayerLabels } from '../labels';
 import type { ComputeInputOption, ComputeOperation } from '../viewer/layers';
-import { unitConversionPresets } from '../viewer/unit-conversion';
+import { useViewerContext } from '../viewer/context';
 
 const props = defineProps<{ layers: readonly ComputeInputOption[]; labels: AddLayerLabels }>();
 const model = defineModel<ComputeOperation>({ required: true });
 const rasterInputs = computed(() => props.layers.filter(layer => layer.kind === 'raster'));
 const firstInputs = computed(() => model.value.kind === 'convert'
   ? props.layers.filter(layer => layer.kind === 'raster' || (layer.kind === 'series' && layer.computed)) : rasterInputs.value);
-const presets = unitConversionPresets();
+const presets = useViewerContext().unitConversions;
 const presetId = computed(() => {
   const op = model.value;
   return op.kind === 'convert' ? presets.find(preset => preset.fromUnit === op.fromUnit && preset.toValue === op.toValue && preset.toUnit === op.toUnit)?.id ?? '' : '';

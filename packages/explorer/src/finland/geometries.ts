@@ -1,4 +1,4 @@
-import { registerBuiltinGeometry } from '@observatory/map-viewer/viewer/geometry';
+import type { BuiltinGeometry } from '@observatory/map-viewer/viewer/geometry';
 import '@observatory/map-viewer/catalog/spatial';
 import { locale, type Locale } from '../i18n';
 import boundaries from './boundaries-2025/metadata.json';
@@ -51,9 +51,12 @@ async function loadBoundary(boundary: typeof boundaries.boundaries[number]) {
     geometry: new GeoJSON().writeGeometryObject(geometry) };
 }
 
-/** Registers the demo's builtin geometries, referenced in viewer layers as `builtin(<name>)`. */
-export function registerBuiltinGeometries() {
-  registerBuiltinGeometry('finland_administrative', {
+/**
+ * Finland's administrative area, its regions (one selectable at a time) and mainland Finland, for a viewer context's
+ * `geometries` (`createViewerContext({ geometries: finlandGeometries })`); layers name them as `builtin(<name>)`.
+ */
+export const finlandGeometries: Readonly<Record<string, BuiltinGeometry>> = Object.freeze({
+  finland_administrative: {
     title: finlandAdministrativeTitle[locale],
     href: boundaries.source, metadata,
     load() {
@@ -61,8 +64,8 @@ export function registerBuiltinGeometries() {
       if (!country) throw new Error('Missing Finland boundary in the 2025 manifest');
       return loadBoundary(country);
     },
-  });
-  registerBuiltinGeometry('finland_regions', {
+  },
+  finland_regions: {
     title: regionsTitle[locale],
     href: boundaries.source, metadata,
     selector: {
@@ -74,8 +77,8 @@ export function registerBuiltinGeometries() {
       if (!region) throw new Error(`Unknown Finland region: ${code}`);
       return loadBoundary(region);
     },
-  });
-  registerBuiltinGeometry('finland_mainland', {
+  },
+  finland_mainland: {
     title: mainlandTitle[locale],
     href: boundaries.source, metadata,
     async load() {
@@ -91,5 +94,5 @@ export function registerBuiltinGeometries() {
         'name:en': 'Mainland Finland', 'name:fi': 'Manner-Suomi', 'name:sv': 'Fastlandsfinland' },
         geometry: { type: 'MultiPolygon', coordinates: mainland } };
     },
-  });
-}
+  },
+});

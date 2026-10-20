@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 
 import {
-  allowedSchemaHosts, builtinCatalogFor, builtinCatalogs, builtinCatalogSource, canonicalCatalogSource, catalogSourceTitle, configureSchemaHosts, createCatalogPathResolver, createCatalogRoot, createTesseraCatalog,
-  DataCollection, isAllowedSchemaUri, loadCatalogSource,   parseCatalogSource, readCatalogRegistrations, registerBuiltinCatalog, registerSTACMirror, mirroredSTACHref,
+  builtinCatalogFor, builtinCatalogs, builtinCatalogSource, canonicalCatalogSource, catalogSourceTitle, createCatalogPathResolver, createCatalogRoot, createDataContext, createTesseraCatalog,
+  DataCollection, defaultBuiltinCatalogs, defaultDataContext, loadCatalogSource, parseCatalogSource, readCatalogRegistrations, mirroredSTACHref,
   SCHEMA_HOST_ALLOWLIST, suggestCatalogKey, writeCatalogRegistrations, DataCatalog,
 } from '../dist/index.js';
 
@@ -31,7 +31,7 @@ const collection = (id, links = []) => ({
 test('registrations round-trip through stac.<key> query parameters and skip invalid entries', () => {
   const invalid = [];
   const query = new URLSearchParams('stac.eopf=builtin(eopf)&stac.tessera=builtin(tessera)&a=x&stac.my-cat=https%3A%2F%2Fexample.org%2Fcatalog.json&stac.Bad=https%3A%2F%2Fexample.org&stac.ftp=ftp%3A%2F%2Fexample.org&stac.none=builtin(none)');
-  const registrations = readCatalogRegistrations(query, parameter => invalid.push(parameter));
+  const registrations = readCatalogRegistrations(query, { invalid: parameter => invalid.push(parameter) });
   // Older builtin(<name>) links of published catalogs read as their root URL; constructed ones stay builtin(<name>).
   assert.deepEqual(registrations, [
     { key: 'eopf', source: 'https://stac.core.eopf.eodc.eu/' }, { key: 'tessera', source: 'builtin(tessera)' }, { key: 'my-cat', source: 'https://example.org/catalog.json' },
@@ -86,13 +86,20 @@ test('a virtual root resolves registered catalogs by key and their contents by I
   await assert.rejects(resolve(['a', 'missing']), /Unknown catalog ID: a\.missing/);
 });
 
-test('built-in catalogs load by name and apps may register their own', async () => {
-  const restore = registerBuiltinCatalog({ name: 'local', title: 'Local', load: async () => DataCatalog.local({ id: 'local-root' }) });
-  try {
-    assert.equal((await loadCatalogSource('builtin(local)')).id, 'local-root');
-    assert.throws(() => registerBuiltinCatalog({ name: 'both', title: 'x', href: 'https://example.org/', load: async () => undefined }), /exactly one/);
-  } finally { restore(); }
+test('built-in catalogs load by name, and apps offer their own in their data context only', async () => {
+  const local = { name: 'local', title: 'Local', load: async context => DataCatalog.local({ id: 'local-root', context }) };
+  const context = createDataContext({ catalogs: [...defaultBuiltinCatalogs, local] });
+  const loaded = await loadCatalogSource('builtin(local)', context);
+  assert.equal(loaded.id, 'local-root');
+  assert.equal(loaded.context, context);
+  assert.equal(catalogSourceTitle('builtin(local)', context), 'Local');
+  assert.deepEqual(readCatalogRegistrations({ 'stac.l': 'builtin(local)' }, { context }), [{ key: 'l', source: 'builtin(local)' }]);
+  assert.deepEqual(builtinCatalogs(context).map(entry => entry.name), ['earthgenome', 'eopf', 'tessera', 'hiket', 'local']);
   assert.equal(parseCatalogSource('builtin(local)'), undefined);
+  assert.deepEqual(readCatalogRegistrations({ 'stac.l': 'builtin(local)' }), []);
+  assert.throws(() => createDataContext({ catalogs: [{ name: 'both', title: 'x', href: 'https://example.org/', load: async () => undefined }] }), /exactly one/);
+  assert.throws(() => createDataContext({ catalogs: [local, local] }), /Duplicate/);
+  assert.ok(Object.isFrozen(context) && Object.isFrozen(context.catalogs));
 });
 
 test('STAC API landing pages list their paged /collections as children without refetching them', async () => {
@@ -119,37 +126,36 @@ test('STAC mirrors serve documents from another URL while they keep their publis
     'http://localhost:5173/stac/one/collection.json': collection('one', [{ rel: 'self', href: 'https://site.example.org/stac/one/collection.json' }]),
     'https://other.example.org/catalog.json': catalog('other'),
   });
-  const restore = registerSTACMirror(href => href.startsWith('https://site.example.org/')
-    ? href.replace('https://site.example.org/', 'http://localhost:5173/') : undefined);
-  try {
-    const root = await loadCatalogSource('https://site.example.org/stac/catalog.json');
-    assert.equal(root.href, 'https://site.example.org/stac/catalog.json');
-    assert.deepEqual(root.childNodes.map(node => node.href), ['https://site.example.org/stac/one/collection.json', 'https://site.example.org/stac/missing/collection.json']);
-    const one = await root.childNodes[0].get();
-    assert.equal(one.href, 'https://site.example.org/stac/one/collection.json');
-    await assert.rejects(root.childNodes[1].get(), /from https:\/\/site\.example\.org\/stac\/missing\/collection\.json \(mirrored at http:\/\/localhost:5173\/stac\/missing\/collection\.json\): 404/);
-    assert.equal((await loadCatalogSource('https://other.example.org/catalog.json')).id, 'other');
-    assert.ok(urls.every(url => !url.startsWith('https://site.example.org/')));
-    assert.equal(mirroredSTACHref('https://site.example.org/stac/one/collection.json'), 'http://localhost:5173/stac/one/collection.json');
-    assert.equal(mirroredSTACHref('https://other.example.org/catalog.json'), undefined);
-  } finally { restore(); }
-  assert.equal(mirroredSTACHref('https://site.example.org/stac/one/collection.json'), undefined);
+  const context = createDataContext({ mirrors: [href => href.startsWith('https://site.example.org/')
+    ? href.replace('https://site.example.org/', 'http://localhost:5173/') : undefined] });
+  const root = await loadCatalogSource('https://site.example.org/stac/catalog.json', context);
+  assert.equal(root.href, 'https://site.example.org/stac/catalog.json');
+  assert.deepEqual(root.childNodes.map(node => node.href), ['https://site.example.org/stac/one/collection.json', 'https://site.example.org/stac/missing/collection.json']);
+  // Children load through the mirrors of the context their parent was loaded with.
+  const one = await root.childNodes[0].get();
+  assert.equal(one.href, 'https://site.example.org/stac/one/collection.json');
+  assert.equal(one.context, context);
+  await assert.rejects(root.childNodes[1].get(), /from https:\/\/site\.example\.org\/stac\/missing\/collection\.json \(mirrored at http:\/\/localhost:5173\/stac\/missing\/collection\.json\): 404/);
+  assert.equal((await loadCatalogSource('https://other.example.org/catalog.json', context)).id, 'other');
+  assert.ok(urls.every(url => !url.startsWith('https://site.example.org/')));
+  assert.equal(mirroredSTACHref('https://site.example.org/stac/one/collection.json', context), 'http://localhost:5173/stac/one/collection.json');
+  assert.equal(mirroredSTACHref('https://other.example.org/catalog.json', context), undefined);
+  assert.equal(mirroredSTACHref('https://site.example.org/stac/one/collection.json', defaultDataContext), undefined);
   await assert.rejects(loadCatalogSource('https://site.example.org/stac/catalog.json'), /404/);
 });
 
-test('schema hosts default to the allowlist and can allow every HTTPS origin', () => {
-  try {
-    assert.equal(allowedSchemaHosts(), SCHEMA_HOST_ALLOWLIST);
-    assert.equal(isAllowedSchemaUri('https://stac-extensions.github.io/x/v1.0.0/schema.json'), true);
-    assert.equal(isAllowedSchemaUri('https://raw.githubusercontent.com/zarr-conventions/spatial/v1/schema.json'), true);
-    assert.equal(isAllowedSchemaUri('https://raw.githubusercontent.com/other/x/schema.json'), false);
-    assert.equal(isAllowedSchemaUri('https://example.org/schema.json'), false);
-    configureSchemaHosts('any');
-    assert.equal(isAllowedSchemaUri('https://example.org/schema.json'), true);
-    assert.equal(isAllowedSchemaUri('http://example.org/schema.json'), false);
-    configureSchemaHosts(['example.org']);
-    assert.equal(isAllowedSchemaUri('https://stac-extensions.github.io/x/v1.0.0/schema.json'), false);
-  } finally { configureSchemaHosts(SCHEMA_HOST_ALLOWLIST); }
+test('schema hosts default to the allowlist, can allow every HTTPS origin, and belong to one context', () => {
+  const schemas = defaultDataContext.schemas;
+  assert.deepEqual(schemas.hosts, SCHEMA_HOST_ALLOWLIST);
+  assert.equal(schemas.isAllowed('https://stac-extensions.github.io/x/v1.0.0/schema.json'), true);
+  assert.equal(schemas.isAllowed('https://raw.githubusercontent.com/zarr-conventions/spatial/v1/schema.json'), true);
+  assert.equal(schemas.isAllowed('https://raw.githubusercontent.com/other/x/schema.json'), false);
+  assert.equal(schemas.isAllowed('https://example.org/schema.json'), false);
+  const any = createDataContext({ schemaHosts: 'any' }).schemas;
+  assert.equal(any.isAllowed('https://example.org/schema.json'), true);
+  assert.equal(any.isAllowed('http://example.org/schema.json'), false);
+  assert.equal(createDataContext({ schemaHosts: ['example.org'] }).schemas.isAllowed('https://stac-extensions.github.io/x/v1.0.0/schema.json'), false);
+  assert.equal(schemas.isAllowed('https://example.org/schema.json'), false);
 });
 
 test('the TESSERA catalog lists store versions and their zone groups from the public bucket', async () => {

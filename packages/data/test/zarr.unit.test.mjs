@@ -4,7 +4,7 @@ import { zstdCompressSync } from 'node:zlib';
 
 import { get, open, registry, root } from 'zarrita';
 import jpeg from 'jpeg-js';
-import { openZarrStore, readZarrMultiscales, setJpegDecoder } from '../dist/zarr.js';
+import { openZarrStore, readZarrMultiscales } from '../dist/zarr.js';
 
 // Must precede the first openZarrStore, which wraps the registered zstd codec as its fallback.
 const numcodecsZstdLoads = [];
@@ -12,7 +12,7 @@ const numcodecsZstd = registry.get('zstd');
 registry.set('zstd', () => { numcodecsZstdLoads.push(1); return numcodecsZstd(); });
 
 const realFetch = globalThis.fetch;
-afterEach(() => { globalThis.fetch = realFetch; setJpegDecoder(); });
+afterEach(() => { globalThis.fetch = realFetch; });
 
 /** Installs a fake network; zstddec still loads its WebAssembly through fetch(data:...). */
 function stubFetch(handler) {
@@ -301,15 +301,13 @@ function assertRamps(chunk) {
 
 test('jpeg chunks decode through transpose to a [band, y, x] chunk', async () => {
   jpegStore({ sharded: false });
-  setJpegDecoder(nodeJpegDecoder);
-  const array = await (await openZarrStore(storeUrl)).array('image');
+  const array = await (await openZarrStore(storeUrl, { jpegDecoder: nodeJpegDecoder })).array('image');
   assertRamps(await array.getChunk([0, 0, 0]));
 });
 
 test('jpeg chunks in shards with the index first are read with explicit ranges', async () => {
   const requests = jpegStore({ sharded: true });
-  setJpegDecoder(nodeJpegDecoder);
-  const array = await (await openZarrStore(storeUrl)).array('image');
+  const array = await (await openZarrStore(storeUrl, { jpegDecoder: nodeJpegDecoder })).array('image');
   const chunk = await array.getChunk([0, 0, 0]);
   assertRamps(chunk);
   assert.equal(requests[1], '/image/c/0/0/0 bytes=0-19');
@@ -318,8 +316,7 @@ test('jpeg chunks in shards with the index first are read with explicit ranges',
 
 test('jpeg chunks work with get() selections like any other array', async () => {
   jpegStore({ sharded: true });
-  setJpegDecoder(nodeJpegDecoder);
-  const array = await (await openZarrStore(storeUrl)).array('image');
+  const array = await (await openZarrStore(storeUrl, { jpegDecoder: nodeJpegDecoder })).array('image');
   const selection = await get(array, [null, { start: 2, stop: 4, step: null }, { start: 1, stop: 3, step: null }]);
   assert.deepEqual(selection.shape, [3, 2, 2]);
   assert.ok(Math.abs(selection.data[0] - ramps[0][2 * size + 1]) <= 6);
@@ -327,9 +324,27 @@ test('jpeg chunks work with get() selections like any other array', async () => 
 
 test('a jpeg chunk that does not match the array shape is rejected', async () => {
   jpegStore({ sharded: false });
-  setJpegDecoder(async () => ({ width: 4, height: 4, data: new Uint8Array(48) }));
-  const array = await (await openZarrStore(storeUrl)).array('image');
+  const array = await (await openZarrStore(storeUrl, { jpegDecoder: async () => ({ width: 4, height: 4, data: new Uint8Array(48) }) })).array('image');
   await assert.rejects(array.getChunk([0, 0, 0]), failedBecause(/JPEG chunk is 4 x 4 with 3 channels/));
+});
+
+test('each store decodes jpeg chunks with its own decoder', async () => {
+  jpegStore({ sharded: true });
+  const calls = [];
+  const counting = name => async (bytes, channels) => { calls.push(name); return nodeJpegDecoder(bytes, channels); };
+  const first = await (await openZarrStore(storeUrl, { jpegDecoder: counting('first') })).array('image');
+  const second = await (await openZarrStore(storeUrl, { jpegDecoder: counting('second') })).array('image');
+  assertRamps(await second.getChunk([0, 0, 0]));
+  assertRamps(await first.getChunk([0, 0, 0]));
+  assert.deepEqual(calls, ['second', 'first']);
+  const saved = globalThis.createImageBitmap;
+  delete globalThis.createImageBitmap;
+  try {
+    const plain = await (await openZarrStore(storeUrl)).array('image');
+    await assert.rejects(plain.getChunk([0, 0, 0]), failedBecause(/jpegDecoder/));
+  } finally {
+    if (saved) globalThis.createImageBitmap = saved;
+  }
 });
 
 test('the jpeg codec only supports uint8 chunks with 1 or 3 channels', async () => {
@@ -376,7 +391,7 @@ test('without browser decoding or a custom decoder, jpeg chunks fail with an act
   delete globalThis.createImageBitmap;
   try {
     const array = await (await openZarrStore(storeUrl)).array('image');
-    await assert.rejects(array.getChunk([0, 0, 0]), failedBecause(/setJpegDecoder/));
+    await assert.rejects(array.getChunk([0, 0, 0]), failedBecause(/openZarrStore\(url, \{ jpegDecoder \}\)/));
   } finally {
     if (saved) globalThis.createImageBitmap = saved;
   }

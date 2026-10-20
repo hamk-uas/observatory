@@ -1,8 +1,9 @@
 /**
- * Raster source adapters: a registry of optional hooks through which applications repair or interpret
- * specific published datasets while their rasters are inspected, without changing the viewer for any other data.
+ * Raster source adapters: optional hooks through which applications repair or interpret specific published datasets
+ * while their rasters are inspected, without changing the viewer for any other data. An application lists its adapters
+ * in its viewer context (`createViewerContext({ sourceAdapters })`).
  *
- * Adapters run in registration order. Every hook is optional, and a feature that no adapter applies to is inspected
+ * Adapters run in the listed order. Every hook is optional, and a feature that no adapter applies to is inspected
  * exactly as without adapters. Metadata changes must be reported through the provided {@link MetadataRewriteSession}
  * (or as returned reasons and messages), so the viewer shows them as session-only metadata fixes with a diff.
  *
@@ -87,6 +88,8 @@ export interface RasterColorRangeContext {
 export interface RasterCollectionContext {
   readonly resolveHref: (href: string) => string;
   readonly client: NetCDFClient;
+  /** The viewer context's adapters, for example for `rasterAssets` of member Items. */
+  readonly adapters: readonly RasterSourceAdapter[];
   /** Reports a metadata fix or diagnostic to the viewer. */
   readonly report: (rewrite: MetadataRewrite) => void;
   /** Aborted when the viewer no longer needs the source. */
@@ -200,35 +203,19 @@ export interface RasterSourceAdapter {
   inspectCollection?(feature: CollectionRasterFeature, context: RasterCollectionContext): Promise<NetCDFSource> | undefined;
 }
 
-// Shared through globalThis: bundled and source copies of this package (for example `dist` and `src` subpath imports
-// in one app) must see the same adapters.
-const registryKey = Symbol.for('@observatory/map-viewer/raster-source-adapters');
-const registry: RasterSourceAdapter[] = ((globalThis as Record<symbol, unknown>)[registryKey] ??= []) as RasterSourceAdapter[];
-
-/**
- * Registers a raster source adapter, after those already registered. An adapter with the same name is replaced in place.
- *
- * @returns A function that unregisters the adapter.
- */
-export function registerRasterSourceAdapter(adapter: RasterSourceAdapter): () => void {
-  if (!adapter.name?.trim()) throw new Error('Raster source adapters require a name');
-  const existing = registry.findIndex(candidate => candidate.name === adapter.name);
-  if (existing >= 0) registry[existing] = adapter;
-  else registry.push(adapter);
-  return () => {
-    const index = registry.indexOf(adapter);
-    if (index >= 0) registry.splice(index, 1);
-  };
+/** Checks that every adapter has a name and that names are unique. */
+export function validateRasterSourceAdapters(adapters: readonly RasterSourceAdapter[]): void {
+  const names = new Set<string>();
+  for (const adapter of adapters) {
+    if (!adapter.name?.trim()) throw new Error('Raster source adapters require a name');
+    if (names.has(adapter.name)) throw new Error(`Duplicate raster source adapter: ${adapter.name}`);
+    names.add(adapter.name);
+  }
 }
 
-/** The registered adapters, in registration order. */
-export function rasterSourceAdapters(): readonly RasterSourceAdapter[] {
-  return [...registry];
-}
-
-/** The registered adapters whose feature-level hooks apply to a feature. */
-export function rasterSourceAdaptersFor(feature: DataFeature | undefined): readonly RasterSourceAdapter[] {
-  return registry.filter(adapter => !adapter.appliesTo || (!!feature && adapter.appliesTo(feature)));
+/** The adapters (of a viewer context, in order) whose feature-level hooks apply to a feature. */
+export function rasterSourceAdaptersFor(adapters: readonly RasterSourceAdapter[], feature: DataFeature | undefined): readonly RasterSourceAdapter[] {
+  return adapters.filter(adapter => !adapter.appliesTo || (!!feature && adapter.appliesTo(feature)));
 }
 
 /** A reported metadata fix or diagnostic with a JSON diff of `before` and `after`, for {@link RasterCollectionContext.report}. */

@@ -52,7 +52,7 @@ export function rightsFields(metadata: Readonly<Record<string, unknown>>, baseHr
 export type RightsDescriber = (path: readonly STACValuePathSegment[]) => STACSchemaInfo | undefined;
 
 export function documentDescriber(component: DataComponent, scopes: readonly STACFieldScope[], locale?: string): RightsDescriber {
-  const context = { type: component.type, stacVersion: component.stac_version, stacExtensions: component.stac.raw.stac_extensions };
+  const context = { type: component.type, stacVersion: component.stac_version, stacExtensions: component.stac.raw.stac_extensions, schemas: component.context.schemas };
   return path => scopes.reduce<STACSchemaInfo | undefined>((found, scope) => found ?? getSTACDocumentPathSchemaInfo(context, scope, path, locale), undefined);
 }
 

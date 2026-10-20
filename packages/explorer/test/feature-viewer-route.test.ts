@@ -4,10 +4,10 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
 import FeatureViewerView from '../src/views/FeatureViewerView.vue';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
-import { configureExplorer } from '../src/config';
+import { createExplorer } from '../src/explorer';
 
 // A single-catalog deployment with the default viewer projection.
-configureExplorer({ catalogHref: 'https://example.org/catalog.json', registration: false });
+const explorer = createExplorer({ catalogHref: 'https://example.org/catalog.json', registration: false });
 
 vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: { template: '<div />' } }));
 
@@ -28,7 +28,7 @@ afterEach(() => { resolveFeature.mockClear(); startEditing.mockClear(); vi.resto
 it('restores independent chart preferences through history and edits without restarting graph inputs', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/?a=station&b=a.flux&c=a.temperature&columns=b');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' }), layers = viewer.props('layers'), features = viewer.props('features');
@@ -68,10 +68,10 @@ it('adds from an independent browser without navigating or remounting either pag
   vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('second.json') ? item : root))));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: CatalogBrowserView }] });
   await router.push('/viewer/?a=observations.station&b=a.NEE&c=second&d=c.temperature');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   const browserRouter = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }, { path: '/viewer/', component: FeatureViewerView }] });
   await browserRouter.push('/catalog/');
-  const browser = mount(CatalogBrowserView, { global: { plugins: [browserRouter] } });
+  const browser = mount(CatalogBrowserView, { global: { plugins: [browserRouter, explorer] } });
   let viewerMounted = true;
   try {
     await flushPromises();
@@ -128,7 +128,7 @@ it('adds from an independent browser without navigating or remounting either pag
 it('opens an empty viewer and switches to the connected catalog tab from its catalog link', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
@@ -151,7 +151,7 @@ it('opens an empty viewer and switches to the connected catalog tab from its cat
 it('keeps aliases stable through ordering, additions, reload-style navigation and catalog back links', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/?a=observations.station&b=a.NEE&c=a.CO2');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
@@ -186,7 +186,7 @@ it('prunes unused one- and two-letter aliases on removal while retaining shared 
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   const extra = { workspace: 'cleanup-test', debug: 'true' };
   await router.push({ path: '/viewer/', query: { ...extra, a: 'observations.first', b: 'a.NEE', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2', z: 'observations.unused' } });
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
@@ -208,7 +208,7 @@ it('prunes unused one- and two-letter aliases on removal while retaining shared 
 it('reports invalid alias cycles instead of loading a guessed path', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/?a=b.NEE&b=a.NEE');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain('must reference a feature');
@@ -219,7 +219,7 @@ it('reports invalid alias cycles instead of loading a guessed path', async () =>
 it('re-aliases new compute dependencies together and preserves them on URL restoration', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }] });
   await router.push('/viewer/?a=observations.station&b=a.NEE');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
@@ -275,7 +275,7 @@ it('re-aliases new compute dependencies together and preserves them on URL resto
 it('opens catalog links from layer and chart information in the paired catalog tab, not in a new unconnected tab', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   await router.push('/viewer/?a=observations.station&b=a.NEE');
-  const wrapper = mount(FeatureViewerView, { global: { plugins: [router] } });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const navigate = (wrapper.getComponent({ name: 'ViewerStub' }).vm as unknown as { navigateCatalog: (path: string[]) => void }).navigateCatalog;

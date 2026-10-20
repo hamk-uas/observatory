@@ -1,8 +1,8 @@
-import { registerBuiltinCatalog, type BuiltinCatalog } from '@observatory/data';
+import { createDataContext, defaultBuiltinCatalogs, type BuiltinCatalog } from '@observatory/data';
 
 /**
  * Sample catalogs the lab adds to the quick picks: STAC published next to its data by the pipelines in
- * hamk-uas/cards-zarr-optim, each a root Collection of its own that the lab registers without becoming its root.
+ * hamk-uas/cards-zarr-optim, each a root Collection of its own that the lab offers without it becoming the lab's root.
  */
 export const labCatalogs: readonly BuiltinCatalog[] = [
   {
@@ -19,7 +19,8 @@ export const labCatalogs: readonly BuiltinCatalog[] = [
   },
 ];
 
-/** Registers the lab's sample catalogs. */
-export function registerLabCatalogs() {
-  for (const catalog of labCatalogs) registerBuiltinCatalog(catalog);
-}
+/**
+ * The lab's data context: the built-in catalogs and its samples as quick picks, and schemas of any STAC extension or Zarr
+ * convention a catalog declares, wherever they are published.
+ */
+export const labDataContext = createDataContext({ schemaHosts: 'any', catalogs: [...defaultBuiltinCatalogs, ...labCatalogs] });

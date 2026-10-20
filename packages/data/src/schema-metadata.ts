@@ -3,9 +3,9 @@ import {
     getFieldGroupSchemaUris,
     getSchemaVersionRoot,
     getVendoredExtensionUris,
-    isRegisteredSchemaUri,
-    resolveSchemaNode,
+    type SchemaRegistry,
 } from './schema-registry.js';
+import { defaultDataContext } from './context.js';
 import type { STACComponentType } from './types.js';
 import { isRecord } from './utils.js';
 
@@ -23,6 +23,11 @@ export interface STACSchemaContext {
     readonly stacVersion: string;
     /** Raw `stac_extensions` value; non-string entries and unvendored URIs are ignored. */
     readonly stacExtensions?: unknown;
+    /**
+     * The registry the document was validated with (its data context's `schemas`), whose fetched extension schemas
+     * describe its fields; by default that of `defaultDataContext`.
+     */
+    readonly schemas?: SchemaRegistry;
 }
 
 /** A vendored extension that defines a field the document did not declare an extension for. */
@@ -70,11 +75,27 @@ type PropertyEntry = {
     node: JSONSchema;
 };
 
+// STAC core and vendored extensions are the same in every registry, so their indexes are shared; extensions are indexed
+// per registry, since only the registry that fetched an extension's schema knows it.
 const componentFieldCache = new Map<string, Map<string, PropertyEntry>>();
 const versionFieldCache = new Map<string, Map<string, PropertyEntry>>();
 const assetFieldCache = new Map<string, Map<string, PropertyEntry>>();
-const extensionFieldCache = new Map<string, Map<string, PropertyEntry>>();
+const extensionFieldCaches = new WeakMap<SchemaRegistry, Map<string, Map<string, PropertyEntry>>>();
 const candidateCache = new Map<string, readonly STACExtensionCandidate[]>();
+
+// The registry of the lookup in progress. Lookups are synchronous, so binding it for one call (see `using`) cannot
+// interleave with another.
+let schemas: SchemaRegistry = defaultDataContext.schemas;
+
+function using<T>(registry: SchemaRegistry | undefined, lookup: () => T): T {
+    const previous = schemas;
+    schemas = registry ?? defaultDataContext.schemas;
+    try {
+        return lookup();
+    } finally {
+        schemas = previous;
+    }
+}
 
 function isSchemaObject(value: unknown): value is JSONSchema {
     return typeof value === 'object' && value !== null;
@@ -85,7 +106,7 @@ function documentBase(uri: string): string {
 }
 
 function resolveNode(uri: string): JSONSchema | undefined {
-    const node = resolveSchemaNode(uri);
+    const node = schemas.resolveNode(uri);
     return isSchemaObject(node) ? node : undefined;
 }
 
@@ -196,6 +217,8 @@ function getAssetFields(stacVersion: string): Map<string, PropertyEntry> {
 // into Items/Collections/assets. Extensions without it (e.g. Language) spread fields over several
 // definitions, so every definition is scanned for them instead.
 function getExtensionFields(extensionUri: string): Map<string, PropertyEntry> {
+    let extensionFieldCache = extensionFieldCaches.get(schemas);
+    if (!extensionFieldCache) extensionFieldCaches.set(schemas, extensionFieldCache = new Map());
     const cached = extensionFieldCache.get(extensionUri);
     if (cached) {
         return cached;
@@ -218,7 +241,7 @@ function getExtensionFields(extensionUri: string): Map<string, PropertyEntry> {
 
 function getDeclaredExtensionUris(stacExtensions: unknown): string[] {
     return Array.isArray(stacExtensions)
-        ? stacExtensions.filter((uri): uri is string => typeof uri === 'string' && isRegisteredSchemaUri(uri))
+        ? stacExtensions.filter((uri): uri is string => typeof uri === 'string' && schemas.has(uri))
         : [];
 }
 
@@ -320,13 +343,15 @@ export function getSTACDocumentFieldSchemaInfo(
     fieldKey: string,
     locale?: string,
 ): STACFieldSchemaInfo {
-    const entries = fieldEntries(context, scope, fieldKey);
-    if (entries.length) {
-        return { defined: true, ...firstInfo(entries, locale) };
-    }
+    return using(context.schemas, () => {
+        const entries = fieldEntries(context, scope, fieldKey);
+        if (entries.length) {
+            return { defined: true, ...firstInfo(entries, locale) };
+        }
 
-    const candidates = findExtensionsDefiningField(fieldKey);
-    return candidates.length ? { defined: false, candidates } : { defined: false };
+        const candidates = findExtensionsDefiningField(fieldKey);
+        return candidates.length ? { defined: false, candidates } : { defined: false };
+    });
 }
 
 /** A key or an array index within a field's value. */
@@ -483,6 +508,16 @@ export function getSTACDocumentPathSchemaInfo(
     locale?: string,
     value?: unknown,
 ): STACSchemaInfo | undefined {
+    return using(context.schemas, () => pathSchemaInfo(context, scope, path, locale, value));
+}
+
+function pathSchemaInfo(
+    context: STACSchemaContext,
+    scope: STACFieldScope,
+    path: readonly STACValuePathSegment[],
+    locale?: string,
+    value?: unknown,
+): STACSchemaInfo | undefined {
     const [fieldKey, name, ...rest] = path;
     if (typeof fieldKey !== 'string' || typeof path.at(-1) !== 'string') return undefined;
     if (path.length === 1) {
@@ -490,14 +525,14 @@ export function getSTACDocumentPathSchemaInfo(
         return title || description ? { title, description } : undefined;
     }
     if (scope !== 'properties' && (fieldKey === 'assets' || (scope === 'component' && fieldKey === 'item_assets')) && typeof name === 'string') {
-        return rest.length ? getSTACDocumentPathSchemaInfo(context, 'asset', rest, locale, child(child(value, name), rest[0]!)) : undefined;
+        return rest.length ? pathSchemaInfo(context, 'asset', rest, locale, child(child(value, name), rest[0]!)) : undefined;
     }
     if (scope === 'component' && fieldKey === 'summaries' && typeof name === 'string') {
         // A summary is a set of the property's values (or of its items, for arrays), a range or a JSON Schema.
         const summary = child(value, name);
-        const summarized = getSTACDocumentPathSchemaInfo(context, 'properties', [name, ...rest], locale, summary)
+        const summarized = pathSchemaInfo(context, 'properties', [name, ...rest], locale, summary)
             ?? (typeof rest[0] === 'number'
-                ? getSTACDocumentPathSchemaInfo(context, 'properties', [name, ...rest.slice(1)], locale, child(summary, rest[0]))
+                ? pathSchemaInfo(context, 'properties', [name, ...rest.slice(1)], locale, child(summary, rest[0]))
                 : undefined);
         if (summarized) return summarized;
     }
