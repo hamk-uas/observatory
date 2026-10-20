@@ -13,7 +13,7 @@ type Sessions = ReturnType<typeof useLayerViewer>['sessions']['value'];
  * STAC Browser links come from each source's catalog path through catalogLink: the source itself, its Collection when that
  * is the parent node of the path (same ID), and the member Items of a Collection source (the path plus the member's ID). */
 export function buildLayerDetails(layers: readonly ViewerLayer[], sources: readonly ViewerFeature[], sessions: Sessions,
-  geometries: Readonly<Record<string, GeometryState>>, catalogLink?: CatalogLink): LayerDetails {
+  geometries: Readonly<Record<string, GeometryState>>, catalogLink?: CatalogLink, locale?: string): LayerDetails {
   const absolute = (href: string | undefined) => href ? safeHref(href, window.location.href, false) : undefined;
   const link = (path: readonly string[] | undefined) => absolute(path && catalogLink?.(path));
   /** The feature's Collection rights (unless the Collection is the source itself) with its catalog link when the path places it. */
@@ -26,7 +26,7 @@ export function buildLayerDetails(layers: readonly ViewerLayer[], sources: reado
   // Catalog paths go along with the links, so hosts can open them in their paired catalog tab (see CatalogNodeLink).
   const rights = (feature: DataFeature, catalogHref: string | undefined, assets: Parameters<typeof featureRights>[2], path: readonly string[] | undefined, source: DataFeature) => {
     const { collection, catalogHref: collectionCatalogHref, catalogPath: collectionPath } = collectionOf(feature, path, source);
-    const result = featureRights(feature, catalogHref, assets, collection, collectionCatalogHref);
+    const result = featureRights(feature, catalogHref, assets, collection, collectionCatalogHref, locale);
     if (catalogHref && path) result.forEach(entry => { entry.catalogPath = path; });
     if (result[0]?.collection?.catalogHref) result[0].collection.catalogPath = collectionPath;
     return result;

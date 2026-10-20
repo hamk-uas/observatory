@@ -74,6 +74,29 @@ it('preserves inherited rights, citations, providers, license links and asset-sp
   expect(rightsFields({ links: [{ rel: 'license', href: 'javascript:alert(1)', title: 'Terms' }] })[0]!.href).toBeUndefined();
 });
 
+it('labels rights with the titles and descriptions of the schemas the declaring document uses', () => {
+  const scientific = 'https://stac-extensions.github.io/scientific/v1.0.0/schema.json';
+  const feature = (extensions: string[]) => new DataFeature(new STACFeature({ type: 'Feature', stac_version: '1.1.0', stac_extensions: extensions, id: 'item',
+    sourceHref: 'https://data.example/item.json', links: [{ rel: 'license', href: './terms.html' }],
+    properties: { 'sci:citation': 'Authors (2021).', license: 'CC-BY-4.0', providers: [{ name: 'Group', roles: ['host'] }] }, assets: {} }));
+  const [declared] = featureRights(feature([scientific]));
+  const field = (key: string, link = false) => declared!.fields.find(entry => entry.key === key && !!entry.link === link)!;
+  expect(field('sci:citation')).toMatchObject({ label: 'Proposed Data Citation', description: expect.stringContaining('citation') });
+  expect(field('license').label).toBe('License');
+  expect(field('providers').label).toBe('Providers');
+  // Link relations are not schema fields, and fields of undeclared extensions stay raw.
+  expect(field('license', true).label).toBeUndefined();
+  expect(featureRights(feature([]))[0]!.fields.find(entry => entry.key === 'sci:citation')!.label).toBeUndefined();
+  expect(featureRights(feature([scientific]), undefined, [], undefined, undefined, 'fi')[0]!.fields.find(entry => entry.key === 'license')!.label).toBe('Lisenssi');
+
+  const wrapper = mount(RightsSources, { props: { sources: [declared!], labels: defaultViewerLabels.layerInfo } });
+  try {
+    expect(wrapper.findAll('dt').map(term => term.find('summary').exists() ? term.get('summary').text() : term.text())).toEqual(
+      expect.arrayContaining(['License', 'Proposed Data Citation', 'Providers', 'license']));
+    expect(wrapper.get('.field-description').text()).not.toBe('');
+  } finally { wrapper.unmount(); }
+});
+
 it('traces all originals through nested/shared graph nodes without combining licenses', () => {
   expect(layerRights(['s', 'p', 'm', 'a'], layers, details).map(source => source.id)).toEqual(['one', 'geometry', 'two']);
 });

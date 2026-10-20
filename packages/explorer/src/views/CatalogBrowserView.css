@@ -573,7 +573,7 @@
   margin-top: 0.25rem;
 }
 
-.recursive-toggle {
+.recursive-toggle, .field-names-toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
@@ -583,7 +583,7 @@
   user-select: none;
 }
 
-.recursive-toggle input {
+.recursive-toggle input, .field-names-toggle input {
   width: 1rem;
   height: 1rem;
   accent-color: var(--accent);

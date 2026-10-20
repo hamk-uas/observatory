@@ -68,12 +68,15 @@
         "type": {
           "title": "Type of STAC entity",
           "const": "Catalog",
+          "description": "Set to `Catalog` if this Catalog only implements the Catalog spec.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-entiteetin tyyppi"
+              "title": "STAC-entiteetin tyyppi",
+              "description": "Arvo on `Catalog`, jos katalogi toteuttaa vain katalogimäärityksen."
             },
             "sv": {
-              "title": "STAC-entitetens typ"
+              "title": "STAC-entitetens typ",
+              "description": "Värdet är `Catalog` om katalogen bara implementerar katalogspecifikationen."
             }
           }
         },

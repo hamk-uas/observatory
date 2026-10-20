@@ -7,6 +7,7 @@ import {
     resolveSchemaNode,
 } from './schema-registry.js';
 import type { STACComponentType } from './types.js';
+import { isRecord } from './utils.js';
 
 export interface STACSchemaInfo {
     readonly description?: string;
@@ -46,13 +47,18 @@ type LocalizedText = {
 
 type JSONSchema = {
     $ref?: string;
+    additionalProperties?: JSONSchema | boolean;
     allOf?: JSONSchema[];
     anyOf?: JSONSchema[];
+    const?: unknown;
     definitions?: Record<string, JSONSchema>;
     description?: string;
     else?: JSONSchema;
+    enum?: unknown[];
     if?: JSONSchema;
+    items?: JSONSchema | JSONSchema[];
     oneOf?: JSONSchema[];
+    patternProperties?: Record<string, JSONSchema>;
     properties?: Record<string, JSONSchema>;
     then?: JSONSchema;
     title?: string;
@@ -327,4 +333,170 @@ export function getSTACDocumentFieldSchemaInfo(
 
     const candidates = findExtensionsDefiningField(fieldKey);
     return candidates.length ? { defined: false, candidates } : { defined: false };
+}
+
+/** A key or an array index within a field's value. */
+export type STACValuePathSegment = string | number;
+
+// The schema nodes a field key resolves to in this document: STAC core, then every declared extension that defines it.
+function fieldEntries(context: STACSchemaContext, scope: STACFieldScope, fieldKey: string): PropertyEntry[] {
+    const core = scope === 'component'
+        ? getComponentFields(context.type, context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
+        : scope === 'asset'
+            ? getAssetFields(context.stacVersion).get(fieldKey) ?? getVersionFields(context.stacVersion).get(fieldKey)
+            : getVersionFields(context.stacVersion).get(fieldKey);
+    const extensions = getDeclaredExtensionUris(context.stacExtensions).flatMap((uri) => getExtensionFields(uri).get(fieldKey) ?? []);
+    return [...core ? [core] : [], ...extensions];
+}
+
+// The values a node admits when it pins them down (`const`, `enum` or a `oneOf`/`anyOf` of constants), following `$ref` and `allOf`.
+function fixedValues(entry: PropertyEntry, depth = 0): unknown[] | undefined {
+    const { node, baseUri } = entry;
+    if ('const' in node) return [node.const];
+    if (Array.isArray(node.enum)) return node.enum;
+    const choices = node.oneOf ?? node.anyOf;
+    if (choices?.length && choices.every((choice) => isSchemaObject(choice) && 'const' in choice)) return choices.map((choice) => choice.const);
+    if (depth > 8) return undefined;
+    if (typeof node.$ref === 'string') {
+        const uri = new URL(node.$ref, baseUri).toString();
+        const target = resolveNode(uri);
+        const values = target && fixedValues({ node: target, baseUri: documentBase(uri) }, depth + 1);
+        if (values) return values;
+    }
+    for (const part of node.allOf ?? []) {
+        const values = isSchemaObject(part) ? fixedValues({ node: part, baseUri }, depth + 1) : undefined;
+        if (values) return values;
+    }
+    return undefined;
+}
+
+const sameValue = (left: unknown, right: unknown) => left === right || JSON.stringify(left) === JSON.stringify(right);
+
+// True when an alternative cannot describe the value: one of its properties pins down values that the value's property does not
+// have, like the `type` of a Datacube dimension. Only the alternative itself, its `$ref`s and `allOf` parts are consulted.
+function contradicts(entry: PropertyEntry, value: unknown, seen = new Set<JSONSchema>()): boolean {
+    if (!isRecord(value) || seen.has(entry.node)) return false;
+    seen.add(entry.node);
+    const { node, baseUri } = entry;
+    for (const [key, property] of Object.entries(node.properties ?? {})) {
+        if (!(key in value) || !isSchemaObject(property)) continue;
+        const allowed = fixedValues({ node: property, baseUri });
+        if (allowed && !allowed.some((candidate) => sameValue(candidate, value[key]))) return true;
+    }
+    if (typeof node.$ref === 'string') {
+        const uri = new URL(node.$ref, baseUri).toString();
+        const target = resolveNode(uri);
+        if (target && contradicts({ node: target, baseUri: documentBase(uri) }, value, seen)) return true;
+    }
+    return (node.allOf ?? []).some((part) => isSchemaObject(part) && contradicts({ node: part, baseUri }, value, seen));
+}
+
+// A node with everything it composes: `$ref` targets (whole documents included), `allOf`/`anyOf`/`oneOf` and `if`/`then`/`else`.
+// Given the value, alternatives (`anyOf`/`oneOf` branches) that contradict it are left out.
+function composedNodes(entry: PropertyEntry, value?: unknown, out: PropertyEntry[] = [], seen = new Set<JSONSchema>()): PropertyEntry[] {
+    if (seen.has(entry.node)) return out;
+    seen.add(entry.node);
+    out.push(entry);
+    const { node, baseUri } = entry;
+    if (typeof node.$ref === 'string') {
+        const uri = new URL(node.$ref, baseUri).toString();
+        const target = resolveNode(uri);
+        if (target) composedNodes({ node: target, baseUri: documentBase(uri) }, value, out, seen);
+    }
+    for (const branch of [...node.allOf ?? [], node.if, node.then, node.else]) {
+        if (isSchemaObject(branch)) composedNodes({ node: branch, baseUri }, value, out, seen);
+    }
+    for (const branch of [...node.anyOf ?? [], ...node.oneOf ?? []]) {
+        if (isSchemaObject(branch) && !contradicts({ node: branch, baseUri }, value)) composedNodes({ node: branch, baseUri }, value, out, seen);
+    }
+    return out;
+}
+
+// Schema nodes for one step into a value. `named` is true when a key is one of the schema's own `properties`, as opposed to a
+// name chosen by the document's author (an asset key, a dimension name) that only `additionalProperties` describes.
+function stepInto(entries: readonly PropertyEntry[], segment: STACValuePathSegment, value: unknown): { entries: PropertyEntry[]; named: boolean } {
+    const named: PropertyEntry[] = [];
+    const other: PropertyEntry[] = [];
+    for (const { node, baseUri } of entries.flatMap((entry) => composedNodes(entry, value))) {
+        if (typeof segment === 'number') {
+            const items = Array.isArray(node.items) ? node.items[segment] : node.items;
+            if (isSchemaObject(items)) other.push({ node: items, baseUri });
+            continue;
+        }
+        const property = node.properties?.[segment];
+        if (isSchemaObject(property)) named.push({ node: property, baseUri });
+        for (const [pattern, patternNode] of Object.entries(node.patternProperties ?? {})) {
+            try {
+                if (isSchemaObject(patternNode) && new RegExp(pattern, 'u').test(segment)) other.push({ node: patternNode, baseUri });
+            } catch {
+                // Patterns JavaScript cannot compile describe nothing here.
+            }
+        }
+        if (isSchemaObject(node.additionalProperties)) other.push({ node: node.additionalProperties, baseUri });
+    }
+    return named.length ? { entries: named, named: true } : { entries: other, named: false };
+}
+
+function firstInfo(entries: readonly PropertyEntry[], locale?: string): STACSchemaInfo | undefined {
+    const infos = entries.flatMap((entry) => readSchemaInfo(entry.node, locale, entry.baseUri) ?? []);
+    const titled = infos.find((info) => info.title) ?? infos[0];
+    if (!titled) return undefined;
+    return { title: titled.title, description: titled.description ?? infos.find((info) => info.description)?.description };
+}
+
+function walkPath(context: STACSchemaContext, entries: PropertyEntry[], path: readonly STACValuePathSegment[], value: unknown, locale?: string): STACSchemaInfo | undefined {
+    let named = true;
+    for (const segment of path) {
+        ({ entries, named } = stepInto(entries, segment, value));
+        // Extensions also place their prefixed fields inside other extensions' objects (CF fields in Datacube variables),
+        // wiring them from their own schema; such a field is defined by the declared extension's field list.
+        if (!named && typeof segment === 'string' && segment.includes(':')) {
+            const defined = getDeclaredExtensionUris(context.stacExtensions).flatMap((uri) => getExtensionFields(uri).get(segment) ?? []);
+            if (defined.length) ({ entries, named } = { entries: defined, named: true });
+        }
+        if (!entries.length) return undefined;
+        value = child(value, segment);
+    }
+    return named ? firstInfo(entries, locale) : undefined;
+}
+
+function child(value: unknown, segment: STACValuePathSegment): unknown {
+    if (typeof segment === 'number') return Array.isArray(value) ? value[segment] : undefined;
+    return isRecord(value) ? value[segment] : undefined;
+}
+
+/**
+ * Title and description of a key inside a field's value, e.g. `['extent', 'spatial', 'bbox']` or `['providers', 0, 'roles']`,
+ * from the schemas that govern the document (see getSTACDocumentFieldSchemaInfo). Array indices pass through `items`; only keys
+ * that a schema lists in `properties` get text, never names chosen by the author such as asset keys or dimension names.
+ * Asset objects (`assets` and `item_assets` entries) resolve as assets, `summaries` keys as Item properties.
+ * With the field's `value`, alternatives that do not fit it are skipped: a temporal Datacube dimension gets the text of the
+ * temporal dimension's `type`, not of the first dimension kind listed.
+ */
+export function getSTACDocumentPathSchemaInfo(
+    context: STACSchemaContext,
+    scope: STACFieldScope,
+    path: readonly STACValuePathSegment[],
+    locale?: string,
+    value?: unknown,
+): STACSchemaInfo | undefined {
+    const [fieldKey, name, ...rest] = path;
+    if (typeof fieldKey !== 'string' || typeof path.at(-1) !== 'string') return undefined;
+    if (path.length === 1) {
+        const { title, description } = getSTACDocumentFieldSchemaInfo(context, scope, fieldKey, locale);
+        return title || description ? { title, description } : undefined;
+    }
+    if (scope !== 'properties' && (fieldKey === 'assets' || (scope === 'component' && fieldKey === 'item_assets')) && typeof name === 'string') {
+        return rest.length ? getSTACDocumentPathSchemaInfo(context, 'asset', rest, locale, child(child(value, name), rest[0]!)) : undefined;
+    }
+    if (scope === 'component' && fieldKey === 'summaries' && typeof name === 'string') {
+        // A summary is a set of the property's values (or of its items, for arrays), a range or a JSON Schema.
+        const summary = child(value, name);
+        const summarized = getSTACDocumentPathSchemaInfo(context, 'properties', [name, ...rest], locale, summary)
+            ?? (typeof rest[0] === 'number'
+                ? getSTACDocumentPathSchemaInfo(context, 'properties', [name, ...rest.slice(1)], locale, child(summary, rest[0]))
+                : undefined);
+        if (summarized) return summarized;
+    }
+    return walkPath(context, fieldEntries(context, scope, fieldKey), path.slice(1), value, locale);
 }

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { CircleAlert, Info, TriangleAlert } from '@lucide/vue';
+import { CircleAlert, TriangleAlert } from '@lucide/vue';
 import type { DisplayField } from '../catalog/display-fields';
 import { messages } from '../i18n';
 import CatalogFindingList from './CatalogFindingList.vue';
 import CatalogValue from './CatalogValue.vue';
-import CatalogMarkdown from './CatalogMarkdown.vue';
+import CatalogFieldLabel from './CatalogFieldLabel.vue';
 
 withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; showDiagnostics?: boolean }>(), { showDiagnostics: true });
 </script>
@@ -13,8 +13,7 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
   <dl class="field-list">
     <div v-for="field of fields" :key="field.key" class="field-row" :class="{ 'non-standard': showDiagnostics && !field.standard }">
       <dt>
-        <details v-if="field.description" class="field-definition"><summary>{{ field.label }}<Info :size="13" aria-hidden="true" /></summary><CatalogMarkdown :text="field.description" class="field-description" /></details>
-        <span v-else>{{ field.label }}</span>
+        <CatalogFieldLabel :label="field.label" :field-key="field.derived ? undefined : field.key" :description="field.description" />
         <span v-if="showDiagnostics && !field.standard" class="non-standard-badge" :title="messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.nonStandard }}</span>
         <ul v-if="showDiagnostics && field.warnings.length" class="warning-list">
           <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
@@ -23,30 +22,13 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
       </dt>
       <dd>
         <a v-if="field.href" :href="field.href" rel="noreferrer" target="_blank">{{ field.value }}</a>
-        <CatalogValue v-else :value="field.value" :markdown="field.key === 'description'" :allow-markdown="!field.warnings.length" :base-href="baseHref" />
+        <CatalogValue v-else :value="field.value" :markdown="field.key === 'description'" :allow-markdown="!field.warnings.length" :base-href="baseHref" :describe="field.describe" />
       </dd>
     </div>
   </dl>
 </template>
 
 <style scoped>
-.field-definition summary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  list-style: none;
-  cursor: pointer;
-}
-
-.field-definition summary::-webkit-details-marker { display: none; }
-.field-definition .field-description {
-  margin: 0.6rem 0 0;
-  color: var(--muted);
-  font-size: var(--font-size-ui);
-  font-weight: 400;
-  line-height: 1.7;
-}
-
 .field-list { margin: 0; border-top: 1px solid var(--line); }
 .field-row {
   display: grid;
@@ -72,7 +54,7 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
 }
 .warning-list li { display: flex; align-items: flex-start; gap: 0.35rem; overflow-wrap: anywhere; }
 .warning-path { font-family: ui-monospace, 'Cascadia Code', monospace; font-weight: 600; }
-.non-standard dt > span:first-child, .non-standard .field-definition summary { font-family: ui-monospace, 'Cascadia Code', monospace; }
+.non-standard dt > .field-label { font-family: ui-monospace, 'Cascadia Code', monospace; }
 .non-standard-badge {
   display: inline-flex;
   align-items: center;

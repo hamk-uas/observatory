@@ -275,7 +275,7 @@ onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
 const layerColors = computed(() => assignLayerColors(layers.value.map(layer => !isDataLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id, global: viewer.globalFeatures.value.includes(source.id) })));
 const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({ id: layer.id, title: layer.name ?? geometries.value[layer.geometry]?.title ?? layer.geometry })));
-const layerDetails = computed<LayerDetails>(() => buildLayerDetails(layers.value, sources.value, sessions.value, geometries.value, props.catalogLink));
+const layerDetails = computed<LayerDetails>(() => buildLayerDetails(layers.value, sources.value, sessions.value, geometries.value, props.catalogLink, props.locale));
 const infoTitles = computed(() => layerInfoTitles(layers.value, geometries.value));
 // A chart's information panel describes its layers like the Layers control's information panel (read-only).
 const chartInfoRow = (chart: { id: string; layers: readonly { id: string }[] }): LayerRow => ({ id: chart.id, raster: false, geometry: false,

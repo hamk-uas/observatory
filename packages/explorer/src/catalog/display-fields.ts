@@ -1,5 +1,6 @@
 import { escapeJsonPointerSegment, isRecord, isSTACLink, resolveSTACHref, type DataComponent } from '@observatory/data';
-import { getSTACDocumentFieldSchemaInfo, lintSTACDocument, type STACFieldScope, type STACLintContext, type STACLintFinding } from '@observatory/data/metadata';
+import { getSTACDocumentFieldSchemaInfo, getSTACDocumentPathSchemaInfo, lintSTACDocument, type STACFieldScope, type STACLintContext, type STACLintFinding,
+  type STACSchemaInfo, type STACValuePathSegment } from '@observatory/data/metadata';
 import observatorySchemaHref from '../../../data/src/schemas/observatory/schema.json?url&no-inline';
 import { previewFinding } from './finding-preview';
 
@@ -8,6 +9,10 @@ export { escapeJsonPointerSegment, isRecord } from '@observatory/data';
 export interface DisplayWarning { key: string; message: string; path: string }
 export interface DisplayField {
   description?: string;
+  /** Schema title and description of a key inside the value, by its path relative to the value; absent when the field is shown raw. */
+  describe?: (path: readonly STACValuePathSegment[]) => STACSchemaInfo | undefined;
+  /** Shown by the browser but not a key of the JSON document (e.g. the source URL), so it has no field name to show. */
+  derived?: boolean;
   /** Lint findings whose path is this field or lies inside its value. */
   findings: readonly STACLintFinding[];
   href?: string;
@@ -101,7 +106,10 @@ export function createDisplayFields(locale: string, getPosition: (component: Dat
     const findings = lintEnabled() ? getLintFindings(component, getPosition(component)).filter(finding => isUnderPointer(finding.path, pointer)) : [];
     // A field with a validation warning is shown raw, without schema help, even when it is defined.
     const helped = info.defined && warnings.length === 0;
-    return { key, label: helped && info.title ? info.title : key, description: helped ? info.description : undefined, standard: info.defined, findings, value, warnings };
+    const describe = helped
+      ? (path: readonly STACValuePathSegment[]) => getSTACDocumentPathSchemaInfo(context, scope, [key, ...path], locale, value)
+      : undefined;
+    return { key, label: helped && info.title ? info.title : key, description: helped ? info.description : undefined, describe, standard: info.defined, findings, value, warnings };
   }
 
   function toDisplayFields(component: DataComponent, record: Readonly<Record<string, unknown>>, scope: STACFieldScope, skipKeys: readonly string[] = [], prefix = ''): DisplayField[] {

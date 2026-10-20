@@ -171,6 +171,20 @@
                 }
               }
             },
+            "type": {
+              "title": "Type of GeoJSON Object",
+              "description": "Type of the GeoJSON Object. MUST be set to `Feature`.",
+              "x-i18n": {
+                "fi": {
+                  "title": "GeoJSON-objektin tyyppi",
+                  "description": "GeoJSON-objektin tyyppi. Arvon ON OLTAVA `Feature`."
+                },
+                "sv": {
+                  "title": "GeoJSON-objektets typ",
+                  "description": "GeoJSON-objektets typ. Värdet MÅSTE vara `Feature`."
+                }
+              }
+            },
             "id": {
               "title": "Provider ID",
               "description": "Provider item ID",

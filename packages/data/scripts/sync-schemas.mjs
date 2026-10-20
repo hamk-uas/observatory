@@ -34,7 +34,7 @@ const SCHEMAS = [
     ...['basics', 'datetime', 'instrument', 'item', 'licensing', 'provider', ...(version === 'v1.1.0' ? ['bands', 'common', 'data-values'] : [])]
       .map((name) => `item-spec/json-schema/${name}.json`),
   ].map((path) => `schemas.stacspec.org/${version}/${path}`)),
-  ...['cf/v1.0.0', 'classification/v2.0.0', 'datacube/v2.3.0', 'eo/v2.0.0', 'file/v2.1.0', 'grid/v1.1.0', 'language/v1.0.0',
+  ...['attribution/v0.1.0', 'cf/v1.0.0', 'classification/v2.0.0', 'datacube/v2.3.0', 'eo/v2.0.0', 'file/v2.1.0', 'grid/v1.1.0', 'language/v1.0.0',
     'mgrs/v1.0.0', 'processing/v1.2.0', 'product/v1.0.0', 'projection/v2.0.0', 'raster/v2.0.0', 'sat/v1.2.0', 'scientific/v1.0.0',
     'timestamps/v1.1.0', 'version/v1.2.0', 'view/v1.1.0', 'zarr/v1.1.0'].map((extension) => `stac-extensions.github.io/${extension}/schema.json`),
   'geojson.org/schema/Feature.json',

@@ -4,9 +4,14 @@ import { computed, ref } from 'vue';
 import { browserHref, isRecord } from '../catalog/display-fields';
 import { locale, messages } from '../i18n';
 import { formatNumber } from '@observatory/map-viewer/number-format';
+import type { STACSchemaInfo, STACValuePathSegment } from '@observatory/data/metadata';
 import CatalogMarkdown from './CatalogMarkdown.vue';
+import CatalogFieldLabel from './CatalogFieldLabel.vue';
 
-const props = withDefaults(defineProps<{ value: unknown; depth?: number; markdown?: boolean; allowMarkdown?: boolean; baseHref?: string }>(), { depth: 0, allowMarkdown: true });
+const props = withDefaults(defineProps<{ value: unknown; depth?: number; markdown?: boolean; allowMarkdown?: boolean; baseHref?: string;
+  /** Schema help for keys inside the field's value (see DisplayField.describe); `path` locates this value within the field. */
+  describe?: (path: readonly STACValuePathSegment[]) => STACSchemaInfo | undefined; path?: readonly STACValuePathSegment[] }>(),
+  { depth: 0, allowMarkdown: true, path: () => [] });
 
 type Kind = 'empty' | 'link' | 'text' | 'scalar' | 'inline-list' | 'link-list' | 'block-list' | 'table' | 'cards' | 'object';
 
@@ -61,6 +66,11 @@ const collapsible = total > COLLAPSED_ROWS;
 const visibleRows = computed(() => collapsible && !expanded.value ? rows.slice(0, COLLAPSED_ROWS) : rows);
 const visibleItems = computed(() => collapsible && !expanded.value ? items.slice(0, COLLAPSED_ROWS) : items);
 const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer : messages.browser.showAll).replace('{shown}', formatNumber(COLLAPSED_ROWS, locale)).replace('{total}', formatNumber(total, locale)));
+/** Labels of the keys shown here: table columns (described through the array's items) and object entries. */
+const keyInfo = computed(() => {
+  const keys = kind === 'table' ? columns : kind === 'object' ? Object.keys(props.value as Record<string, unknown>) : [];
+  return Object.fromEntries(keys.map(key => [key, props.describe?.(kind === 'table' ? [...props.path, 0, key] : [...props.path, key])]));
+});
 </script>
 
 <template>
@@ -77,16 +87,16 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ul>
   <ol v-else-if="kind === 'block-list'" start="0" class="value-list value-block-list" :class="{ single: total === 1 }">
-    <li v-for="(item, index) of visibleItems" :key="index" :data-index="formatNumber(index, locale)"><CatalogValue :value="item" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
+    <li v-for="(item, index) of visibleItems" :key="index" :data-index="formatNumber(index, locale)"><CatalogValue :value="item" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" :describe="describe" :path="[...path, index]" /></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ol>
   <div v-else-if="kind === 'table'" class="value-table-wrap">
     <table class="value-table">
-      <thead><tr><th v-for="column of columns" :key="column" scope="col">{{ column }}</th></tr></thead>
+      <thead><tr><th v-for="column of columns" :key="column" scope="col"><CatalogFieldLabel :label="keyInfo[column]?.title ?? column" :field-key="column" :description="keyInfo[column]?.description" /></th></tr></thead>
       <tbody>
         <tr v-for="(row, index) of visibleRows" :key="index">
           <td v-for="column of columns" :key="column" :data-key="column">
-            <CatalogValue v-if="column in row" :value="row[column]" :depth="depth + 1" :markdown="column === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" />
+            <CatalogValue v-if="column in row" :value="row[column]" :depth="depth + 1" :markdown="column === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" :describe="describe" :path="[...path, index, column]" />
             <span v-else class="value-empty">–</span>
           </td>
         </tr>
@@ -95,13 +105,13 @@ const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer 
     <button v-if="collapsible" type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button>
   </div>
   <ol v-else-if="kind === 'cards'" start="0" class="value-list value-cards" :class="{ single: total === 1 }">
-    <li v-for="(row, index) of visibleRows" :key="index" :data-index="formatNumber(index, locale)"><CatalogValue :value="row" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" /></li>
+    <li v-for="(row, index) of visibleRows" :key="index" :data-index="formatNumber(index, locale)"><CatalogValue :value="row" :depth="depth + 1" :allow-markdown="allowMarkdown" :base-href="baseHref" :describe="describe" :path="[...path, index]" /></li>
     <li v-if="collapsible" class="value-toggle-row"><button type="button" class="value-toggle" :aria-expanded="expanded" @click="expanded = !expanded">{{ toggleLabel }}<ChevronDown :size="14" :class="{ rotated: expanded }" aria-hidden="true" /></button></li>
   </ol>
   <dl v-else class="value-object" :class="{ nested: depth > 0 }">
     <div v-for="(item, key) of (value as Record<string, unknown>)" :key="key" class="value-entry">
-      <dt>{{ key }}</dt>
-      <dd><CatalogValue :value="item" :depth="depth + 1" :markdown="key === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" /></dd>
+      <dt><CatalogFieldLabel :label="keyInfo[key]?.title ?? key" :field-key="key" :description="keyInfo[key]?.description" /></dt>
+      <dd><CatalogValue :value="item" :depth="depth + 1" :markdown="key === 'description'" :allow-markdown="allowMarkdown" :base-href="baseHref" :describe="describe" :path="[...path, key]" /></dd>
     </div>
   </dl>
 </template>

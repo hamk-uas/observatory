@@ -25,6 +25,7 @@ import { locale, messages } from '../i18n';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { useCatalogScan } from '../catalog/useCatalogScan';
+import { provideShowFieldNames } from '../catalog/field-names';
 import { useResizableTree } from '../catalog/useResizableTree';
 import CatalogSourcePreview from '../components/CatalogSourcePreview.vue';
 import NetCDFNotice from '@observatory/map-viewer/components/NetCDFNotice.vue';
@@ -54,6 +55,12 @@ const previousDocumentTitle = document.title;
 const router = useRouter();
 const { query, active } = useWorkspaceRoute('catalog');
 const debugMode = computed(() => query.value.debug === 'true');
+// JSON keys next to schema titles, for STAC authors; shared through the URL like the rest of the view.
+const showFieldNames = computed({
+  get: () => query.value.fieldNames === 'true',
+  set: value => { void router.replace({ query: { ...query.value, fieldNames: value ? 'true' : undefined } }); },
+});
+provideShowFieldNames(showFieldNames);
 let internallyNavigatedPath: string | undefined;
 // Without a configured catalog the tree's root lists the catalogs registered in the URL (`stac.<key>=<source>`).
 const registrations = computed(() => queryRegistrations(query.value));
@@ -238,6 +245,7 @@ const selectedSummaryFields = computed<DisplayField[]>(() => {
     ...(['id', 'type', 'stac_version'] as const).map(key => toDisplayField(selectedComponent.value!, key, selectedComponent.value![key], 'component')),
     {
       key: 'sourceHref',
+      derived: true,
       label: messages.browser.source,
       standard: true,
       findings: [],
@@ -611,6 +619,10 @@ const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tre
               </div>
               <span class="count">{{ formatNumber(nonStandardFieldCount, locale) }}</span>
             </aside>
+            <label class="field-names-toggle">
+              <input v-model="showFieldNames" type="checkbox" />
+              <span>{{ messages.browser.showFieldNames }}</span>
+            </label>
             <details v-if="selectedSchemaInfo?.description" class="schema-definition">
               <summary><Info :size="16" aria-hidden="true" />{{ selectedSchemaInfo.title ?? selectedComponent.type }}</summary>
               <CatalogMarkdown :text="selectedSchemaInfo.description" />

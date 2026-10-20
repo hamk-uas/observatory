@@ -75,12 +75,15 @@
         "type": {
           "title": "Type of STAC entity",
           "const": "Collection",
+          "description": "Must be set to `Collection` to be a valid Collection.",
           "x-i18n": {
             "fi": {
-              "title": "STAC-entiteetin tyyppi"
+              "title": "STAC-entiteetin tyyppi",
+              "description": "Arvon on oltava `Collection`, jotta kokoelma on kelvollinen."
             },
             "sv": {
-              "title": "STAC-entitetens typ"
+              "title": "STAC-entitetens typ",
+              "description": "Värdet måste vara `Collection` för att samlingen ska vara giltig."
             }
           }
         },
@@ -261,12 +264,15 @@
                   "href": {
                     "title": "Disallow href",
                     "not": {},
+                    "description": "Item Asset Definitions must not have an `href`: they do not point to any data by themselves.",
                     "x-i18n": {
                       "fi": {
-                        "title": "href ei sallittu"
+                        "title": "href ei sallittu",
+                        "description": "Kohteiden resurssien määrittelyissä ei saa olla `href`-kenttää: ne eivät itse osoita mihinkään dataan."
                       },
                       "sv": {
-                        "title": "href ej tillåtet"
+                        "title": "href ej tillåtet",
+                        "description": "Definitioner av objektens resurser får inte ha `href`: de pekar inte själva på några data."
                       }
                     }
                   },

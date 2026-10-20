@@ -1033,6 +1033,44 @@ test('document field lookup only honours extensions the document declares', asyn
   assert.deepEqual(getSTACDocumentFieldSchemaInfo(declared, 'properties', 'dataset'), { defined: false });
 });
 
+test('keys inside field values resolve to schema titles and descriptions', async () => {
+  const { getSTACDocumentPathSchemaInfo: info } = await import('../dist/metadata.js');
+  const collection = { type: 'Collection', stacVersion: '1.1.0', stacExtensions: [
+    'https://stac-extensions.github.io/datacube/v2.3.0/schema.json', 'https://stac-extensions.github.io/attribution/v0.1.0/schema.json'] };
+  const title = (path, scope = 'component', context = collection) => info(context, scope, path)?.title;
+
+  assert.equal(title(['extent', 'spatial', 'bbox']), 'Spatial extents');
+  assert.equal(title(['extent', 'temporal', 'interval']), 'Temporal extents');
+  assert.match(info(collection, 'component', ['extent', 'spatial']).description, /spatial extents/);
+  assert.equal(title(['providers', 0, 'url']), 'Organization homepage');
+  assert.equal(title(['links', 3, 'rel']), 'Link relation type');
+  assert.equal(title(['attribution']), 'Attribution');
+  // Asset objects resolve as assets, including the extension fields they carry.
+  assert.equal(title(['item_assets', 'data', 'roles']), 'Asset roles');
+  assert.equal(title(['assets', 'thumbnail', 'type']), 'Asset type');
+  assert.equal(title(['item_assets', 'data', 'cube:variables']), 'Variables');
+  // Summaries are keyed by Item property names; ranges are described by the summaries schema.
+  assert.equal(title(['summaries', 'platform']), 'Platform');
+  assert.equal(title(['summaries', 'gsd', 'minimum']), 'Minimum value');
+  // Names chosen by the author are not labelled, but the fields inside them are.
+  assert.equal(info(collection, 'component', ['item_assets', 'data']), undefined);
+  assert.equal(info(collection, 'properties', ['cube:dimensions', 'x']), undefined);
+  assert.equal(title(['cube:dimensions', 'x', 'axis'], 'properties'), 'Axis');
+  // Alternatives that do not fit the value are skipped: each dimension kind documents its own `type`.
+  const dimensions = { time: { type: 'temporal', extent: [null, null] }, x: { type: 'spatial', axis: 'x', extent: [0, 1] } };
+  assert.match(info(collection, 'properties', ['cube:dimensions', 'time', 'type'], undefined, dimensions).description, /always `temporal`/);
+  assert.match(info(collection, 'properties', ['cube:dimensions', 'x', 'type'], undefined, dimensions).description, /always `spatial`/);
+  assert.equal(info(collection, 'properties', ['cube:dimensions', 'time', 'type'], undefined, dimensions).title, 'Dimension type');
+  // Prefixed fields that one declared extension places inside another's objects resolve through their own extension.
+  const withCF = { ...collection, stacExtensions: [...collection.stacExtensions, 'https://stac-extensions.github.io/cf/v1.0.0/schema.json'] };
+  assert.equal(info(withCF, 'properties', ['cube:variables', 'ch4', 'cf:standard_name'])?.title, 'Standard Name');
+  assert.equal(info(collection, 'properties', ['cube:variables', 'ch4', 'cf:standard_name']), undefined);
+  assert.equal(info(collection, 'component', ['providers', 0]), undefined);
+  // Undeclared extensions describe nothing.
+  assert.equal(info({ ...collection, stacExtensions: [] }, 'properties', ['cube:dimensions', 'x', 'axis']), undefined);
+  assert.equal(info({ ...collection, stacExtensions: [] }, 'component', ['attribution']), undefined);
+});
+
 test('undefined fields name the vendored extensions that define them', async () => {
   const { findExtensionsDefiningField, getSTACDocumentFieldSchemaInfo } = await import('../dist/metadata.js');
   const context = { type: 'Feature', stacVersion: '1.1.0' };

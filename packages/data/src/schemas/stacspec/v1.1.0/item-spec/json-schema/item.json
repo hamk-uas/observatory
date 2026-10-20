@@ -152,6 +152,20 @@
                 }
               }
             },
+            "type": {
+              "title": "Type of GeoJSON Object",
+              "description": "Type of the GeoJSON Object. MUST be set to `Feature`.",
+              "x-i18n": {
+                "fi": {
+                  "title": "GeoJSON-objektin tyyppi",
+                  "description": "GeoJSON-objektin tyyppi. Arvon ON OLTAVA `Feature`."
+                },
+                "sv": {
+                  "title": "GeoJSON-objektets typ",
+                  "description": "GeoJSON-objektets typ. Värdet MÅSTE vara `Feature`."
+                }
+              }
+            },
             "id": {
               "title": "Provider ID",
               "description": "Provider item ID",
@@ -470,12 +484,15 @@
             "body": {
               "title": "Link body",
               "$comment": "Any type is allowed.",
+              "description": "The HTTP body to be sent to the target resource.",
               "x-i18n": {
                 "fi": {
-                  "title": "Linkin pyynnön runko"
+                  "title": "Linkin pyynnön runko",
+                  "description": "Kohderesurssiin lähetettävän HTTP-pyynnön runko."
                 },
                 "sv": {
-                  "title": "Länkens begärandeinnehåll"
+                  "title": "Länkens begärandeinnehåll",
+                  "description": "HTTP-innehållet som skickas till målresursen."
                 }
               }
             }

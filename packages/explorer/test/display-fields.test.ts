@@ -1,7 +1,9 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
+import { nextTick, ref } from 'vue';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { browserHref, createDisplayFields, getLintFindings } from '../src/catalog/display-fields';
+import { showFieldNamesKey } from '../src/catalog/field-names';
 import CatalogFieldList from '../src/components/CatalogFieldList.vue';
 import CatalogFindingList from '../src/components/CatalogFindingList.vue';
 import CatalogMarkdown from '../src/components/CatalogMarkdown.vue';
@@ -172,6 +174,32 @@ describe('raw metadata rendering', () => {
 
     const wrapper = mount(CatalogFieldList, { props: { fields: Object.values(byKey(undeclared)) } });
     expect(wrapper.findAll('.non-standard-badge')).toHaveLength(2);
+  });
+
+  it('labels keys inside values from the schemas and shows JSON keys on request', async () => {
+    const datacube = 'https://stac-extensions.github.io/datacube/v2.3.0/schema.json';
+    const properties = { 'cube:dimensions': { time: { type: 'temporal', extent: ['2021-01-01T00:00:00Z', null] } },
+      providers: [{ name: 'A', roles: ['host'] }, { name: 'B', roles: ['producer'] }] };
+    const feature = (extensions: string[]) => new DataFeature(new STACFeature({ sourceHref: 'https://example.com/item.json', stac_extensions: extensions, properties }));
+    const fields = (extensions: string[]) => createDisplayFields('en').toDisplayFields(feature(extensions), properties, 'properties', [], '/properties');
+    const showFieldNames = ref(false);
+    const wrapper = mount(CatalogFieldList, { props: { fields: fields([datacube]) },
+      global: { provide: { [showFieldNamesKey as symbol]: showFieldNames } } });
+    try {
+      const terms = () => wrapper.findAll('dl.value-object > .value-entry > dt .field-label').map(term => term.text());
+      // The dimension name is the author's, the keys inside it are the extension's (those of a temporal dimension).
+      expect(terms()).toEqual(['time', 'Dimension type', 'Extent']);
+      expect(wrapper.find('dl.value-object .field-description').text()).toContain('always temporal');
+      expect(wrapper.findAll('thead th .field-label').map(header => header.text())).toEqual(['Organization name', 'Organization roles']);
+      expect(wrapper.find('.field-key').exists()).toBe(false);
+      showFieldNames.value = true;
+      await nextTick();
+      expect(wrapper.findAll('thead th .field-key').map(key => key.text())).toEqual(['name', 'roles']);
+      expect(wrapper.findAll('dt .field-key').map(key => key.text())).toEqual(expect.arrayContaining(['cube:dimensions', 'type', 'extent', 'providers']));
+      // Without the declaration the extension's field stays raw, inside and out.
+      const raw = mount(CatalogFieldList, { props: { fields: fields([]) } });
+      expect(raw.findAll('dl.value-object > .value-entry > dt .field-label').map(term => term.text())).toEqual(['time', 'type', 'extent']);
+    } finally { wrapper.unmount(); }
   });
 
   it('attaches lint findings with recommendations to undeclared and unknown fields', () => {

@@ -70,6 +70,7 @@ export interface ExplorerMessages {
     schemaWarnings: string;
     schemaWarningRaw: string;
     searching: string;
+    showFieldNames: string;
     showAll: string;
     showFewer: string;
     showLess: string;
@@ -166,6 +167,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       schemaWarnings: 'Schema warnings',
       schemaWarningRaw: 'Values with warnings are shown exactly as loaded, without schema help for that field.',
       searching: 'Searching the full catalog...',
+      showFieldNames: 'Show field names',
       showAll: 'Show all {total}',
       showFewer: 'Show first {shown}',
       showLess: 'Show less',
@@ -259,6 +261,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       schemaWarnings: 'Skeemavaroitukset',
       schemaWarningRaw: 'Varoituksen sisältävät arvot näytetään sellaisina kuin ne ladattiin ilman kyseisen kentän skeemaohjeita.',
       searching: 'Haetaan koko katalogista...',
+      showFieldNames: 'Näytä kenttien nimet',
       showAll: 'Näytä kaikki {total}',
       showFewer: 'Näytä {shown} ensimmäistä',
       showLess: 'Näytä vähemmän',
@@ -352,6 +355,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       schemaWarnings: 'Schemavarningar',
       schemaWarningRaw: 'Värden med varningar visas exakt som de lästes in, utan schemahjälp för det fältet.',
       searching: 'Söker i hela katalogen...',
+      showFieldNames: 'Visa fältnamn',
       showAll: 'Visa alla {total}',
       showFewer: 'Visa de första {shown}',
       showLess: 'Visa mindre',
