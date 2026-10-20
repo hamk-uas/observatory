@@ -255,6 +255,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       try {
         const frames = layer.source.frames ? await layer.source.frames(layer.variable, mapTime.value ?? 0)
           : [await layer.source.frame(layer.variable, mapTime.value ?? 0)].filter((frame): frame is NonNullable<typeof frame> => !!frame);
+        if (current !== rasterGeneration) return [];
         const frame = frames[0];
         if (!frame) return [];
         frames.forEach(rasterLayout);

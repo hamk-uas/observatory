@@ -64,6 +64,10 @@ watch(() => props.editable, editable => {
   if (!editable) excluded.value = new Set(props.hidden);
   adding.value = false; inspecting.value = undefined; finish(true);
 });
+watch(() => props.hidden, hidden => {
+  if (props.editable) return;
+  for (const id of [...excluded.value]) if (!hidden.includes(id)) excluded.value.delete(id);
+});
 const infoRow = computed(() => rows.value.find(row => row.id === inspecting.value));
 watch(infoRow, row => { if (!row) inspecting.value = undefined; });
 const targetAfter = computed(() => moving.value !== undefined && target.value !== undefined

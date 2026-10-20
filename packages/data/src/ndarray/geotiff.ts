@@ -17,6 +17,19 @@ export interface LoadGeoTIFFOptions {
 }
 
 const GEOGRAPHIC_MODEL = 2;
+const FLOAT32_MAX = 3.4028234663852886e+38;
+
+/**
+ * Matches GDAL's `GDALAdjustNoDataCloseToFloatMax` + `static_cast<float>` in `gtiffdataset_read.cpp`:
+ * snaps values within `1e-10 * FLT_MAX` to `±FLT_MAX` so strings like `-3.4028235e+38` do not overflow
+ * to `-Infinity`, then round-trips through IEEE-754 binary32 (`Math.fround`).
+ */
+export function normalizeGeoTIFFNoData(nodata: number, isFloat32: boolean): number {
+    if (!isFloat32 || Number.isNaN(nodata)) return nodata;
+    if (Math.abs(nodata - -FLOAT32_MAX) < 1e-10 * FLOAT32_MAX) return -FLOAT32_MAX;
+    if (Math.abs(nodata - FLOAT32_MAX) < 1e-10 * FLOAT32_MAX) return FLOAT32_MAX;
+    return Math.fround(nodata);
+}
 
 /**
  * Decodes a single-band GeoTIFF into a dataset with cell-centre coordinates.
@@ -42,8 +55,11 @@ export async function loadGeoTIFF(source: ArrayBuffer | Uint8Array | string, opt
     const raster = await image.readRasters({ interleave: true }) as ArrayLike<number>;
     const values: NdTypedArray = raster instanceof Float64Array ? Float64Array.from(raster) : Float32Array.from(raster);
     const nodata = image.getGDALNoData() ?? options.nodata;
-    if (nodata !== undefined && nodata !== null) {
-        for (let index = 0; index < values.length; index++) if (values[index] === nodata) values[index] = Number.NaN;
+    if (nodata !== undefined && nodata !== null && !Number.isNaN(nodata)) {
+        const target = normalizeGeoTIFFNoData(nodata, raster instanceof Float32Array);
+        for (let index = 0; index < values.length; index++) {
+            if (values[index] === target) values[index] = Number.NaN;
+        }
     }
 
     const coordUnits = geographic ? { x: 'degrees_east', y: 'degrees_north' } : { x: 'm', y: 'm' };

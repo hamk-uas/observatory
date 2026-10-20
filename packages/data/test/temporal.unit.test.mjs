@@ -492,6 +492,8 @@ test('ndarray reaggregation carries per-cell statistics and retains spatial cell
     assert.equal(updateCFTimeCellMethod('time: mean area: maximum', 'time', 'sum'), 'time: sum area: maximum');
     assert.throws(() => updateCFTimeCellMethod('time: area: mean', 'time', 'sum'), /Combined-axis/);
     assert.throws(() => updateCFTimeCellMethod('time: mean within years time: mean over years', 'time', 'sum'), /climatological/);
+    assert.deepEqual([...decodeCFTime([0, 1], 'seconds since 1970-01-01 00:00:00 UTC')], [0, 1000]);
+    assert.deepEqual([...decodeCFTime([0, 1], 'hours since 1970-01-01 00:00:00 GMT')], [0, 3600000]);
 });
 
 test('CSV variable overrides, canonical steps and support-based loading work together', async () => {
@@ -514,12 +516,13 @@ test('CSV variable overrides, canonical steps and support-based loading work tog
         assert.equal(point.attrs.sampling_period_ms, 3600000);
     } finally { cube.dispose(); }
     const decoder = createCSVDecoder({ sampling: { startColumn: 't', timestampFormat: 'yyyy', step: 'P1Y', periodMilliseconds: 0 },
-        variables: [{ name: 'v' }], document: { header: ['t', 'v'], rows: [['2020', '1']] } });
+        variables: [{ name: 'v', metadata: { nodata: -9999 } }], document: { header: ['t', 'v'], rows: [['2020', '-9999.0']] } });
     const chunk = await decoder.open({ id: 'year', href: 'https://example.org/y.csv', start: Date.UTC(2020, 0, 1), end: Date.UTC(2021, 0, 1) }, { signal: new AbortController().signal });
     const value = await chunk.readVariable('v');
     try {
         assert.equal(value.coords.get('time').attrs.sampling_calendar_step, 'P1Y');
         assert.equal(value.coords.get('time').attrs.sampling_period_ms, undefined);
+        assert.ok(Number.isNaN((await value.toTypedArray())[0]));
     } finally { value.dispose(); chunk.dispose(); }
 });
 

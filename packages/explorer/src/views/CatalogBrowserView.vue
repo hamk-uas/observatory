@@ -165,6 +165,7 @@ async function refreshRecursiveSearch() {
   const query = contentFilter.value.trim();
   const generation = ++searchGeneration;
   if (!query || !recursiveSearchEnabled.value) {
+    tree.cancelSearch();
     recursiveSearchResults.value = [];
     isSearchingCatalog.value = false;
     return;
@@ -331,9 +332,11 @@ function moveTab(event: KeyboardEvent) {
 }
 
 watch(selectedComponent, (_, __, onCleanup) => {
+  tree.cancelSearch();
   mapSelectedKeys.value = [];
   contentFilter.value = '';
   recursiveSearchResults.value = [];
+  isSearchingCatalog.value = false;
   descriptionExpanded.value = false;
   activeTab.value = previewFeature.value ? 'variables' : selectedChildren.value.length ? 'contents' : selectedAssets.value.length ? 'assets' : 'metadata';
   let cancelled = false;
@@ -354,6 +357,7 @@ watch(contentFilter, () => {
   if (recursiveSearchEnabled.value) {
     void refreshRecursiveSearch();
   } else {
+    tree.cancelSearch();
     recursiveSearchResults.value = [];
     isSearchingCatalog.value = false;
   }
@@ -366,6 +370,7 @@ watch(recursiveSearchEnabled, () => {
   if (recursiveSearchEnabled.value) {
     void refreshRecursiveSearch();
   } else {
+    tree.cancelSearch();
     recursiveSearchResults.value = [];
     isSearchingCatalog.value = false;
   }
@@ -670,7 +675,7 @@ const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tre
                   <tbody><tr v-for="rule of scanRules" :key="rule.code" :class="`rule-${rule.severity}`"><td><span class="rule-title"><Lightbulb v-if="rule.severity === 'hint'" :size="14" aria-hidden="true" /><TriangleAlert v-else :size="14" aria-hidden="true" />{{ rule.title }}</span><code class="rule-code">{{ rule.code }}</code></td><td class="numeric">{{ formatNumber(rule.documents, locale) }}</td><td class="numeric">{{ formatNumber(rule.occurrences, locale) }}</td></tr></tbody>
                 </table>
               </section>
-              <section v-if="scanErrors.length" class="detail-section"><h3>{{ messages.browser.scanLoadErrors }}</h3><ul class="scan-error-list"><li v-for="node of scanErrors" :key="node.key"><CircleAlert :size="14" aria-hidden="true" /><a :href="node.href" rel="noreferrer" target="_blank">{{ node.href }}</a><span>{{ node.error }}</span></li></ul></section>
+              <section v-if="scanErrors.length" class="detail-section"><h3>{{ messages.browser.scanLoadErrors }}</h3><ul class="scan-error-list"><li v-for="node of scanErrors" :key="node.key"><CircleAlert :size="14" aria-hidden="true" /><a v-if="isWebHref(node.href)" :href="browserHref(node.href, node.href)" rel="noreferrer" target="_blank">{{ node.href }}</a><span v-else>{{ node.href }}</span><span>{{ node.error }}</span></li></ul></section>
               <section v-if="scanResults.length" class="detail-section">
                 <h3>{{ messages.browser.scanDocuments }}</h3>
                 <ul class="scan-list"><li v-for="entry of scanResults" :key="entry.link.key" class="scan-entry"><details>
@@ -680,7 +685,7 @@ const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tre
                     <span class="scan-counts"><span v-if="entry.warningCount" class="scan-count scan-count-warning" :title="messages.browser.scanWarnings"><TriangleAlert :size="13" aria-hidden="true" />{{ formatNumber(entry.warningCount, locale) }}</span><span v-if="entry.hintCount" class="scan-count scan-count-hint" :title="messages.browser.hints"><Lightbulb :size="13" aria-hidden="true" />{{ formatNumber(entry.hintCount, locale) }}</span></span>
                     <ChevronDown class="scan-chevron" :size="16" aria-hidden="true" />
                   </summary>
-                  <div class="scan-entry-body"><div class="scan-entry-actions"><button class="utility-button" type="button" @click="openNode(entry.link.node)"><ArrowRight :size="14" aria-hidden="true" />{{ messages.browser.openTreeNode }}</button><a v-if="entry.link.node.component" class="utility-button" :href="entry.link.node.component.href" rel="noreferrer" target="_blank"><Braces :size="14" aria-hidden="true" />{{ messages.browser.openJson }}</a></div><CatalogFindingList :findings="entry.findings" show-path /></div>
+                  <div class="scan-entry-body"><div class="scan-entry-actions"><button class="utility-button" type="button" @click="openNode(entry.link.node)"><ArrowRight :size="14" aria-hidden="true" />{{ messages.browser.openTreeNode }}</button><a v-if="entry.link.node.component && isWebHref(entry.link.node.component.href)" class="utility-button" :href="browserHref(entry.link.node.component.href, entry.link.node.component.href)" rel="noreferrer" target="_blank"><Braces :size="14" aria-hidden="true" />{{ messages.browser.openJson }}</a></div><CatalogFindingList :findings="entry.findings" show-path /></div>
                 </details></li></ul>
               </section>
             </template>

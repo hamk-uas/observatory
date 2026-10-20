@@ -217,7 +217,7 @@ async function toDataArray(name: string, dataset: H5Dataset, attrs: NdAttributes
     const buffer: NdTypedArray = dtype === 'float64' ? Float64Array.from(raw) : Float32Array.from(raw);
     applyCFPacking(buffer, attrs);
     return createDataArray({ name, values: buffer, shape: [...dataset.shape], dims, attrs: publicAttributes(attrs),
-        coords: [...coords.values()].map(coordinate => variableTimeCoordinate(coordinate, attrs)) });
+        coords: [...coords.values()].filter(coordinate => dims.includes(coordinate.dim)).map(coordinate => variableTimeCoordinate(coordinate, attrs)) });
 }
 
 function variableTimeCoordinate(coordinate: NdCoordinate, attrs: NdAttributes): NdCoordinate {

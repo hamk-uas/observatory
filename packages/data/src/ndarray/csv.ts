@@ -120,12 +120,16 @@ export function createCSVDecoder(options: CSVDecoderOptions): ChunkDecoder {
                     const cellMethod = readVariableTemporalMetadata(metadata, 'time', sampling).cellMethod;
                     const attrs = Object.fromEntries(Object.entries(metadata).filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))) as NdAttributes;
                     const sentinel = metadata.nodata ?? metadata._FillValue;
+                    const numericSentinel = typeof sentinel === 'number' ? sentinel
+                        : typeof sentinel === 'string' && sentinel.trim() !== '' && Number.isFinite(Number(sentinel)) ? Number(sentinel) : undefined;
                     const values = new Float64Array(count).fill(NaN);
                     for (let index = 0; index < count; index++) {
                         const raw = rows[index]?.[column]?.trim();
                         if (raw === undefined || missing.has(raw) || (sentinel !== undefined && raw === String(sentinel))) continue;
                         if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) throw new Error(`Non-numeric value for ${name} at sample ${index}`);
-                        values[index] = Number(raw);
+                        const parsed = Number(raw);
+                        if (numericSentinel !== undefined && parsed === numericSentinel) continue;
+                        values[index] = parsed;
                     }
                     return createDataArray({ name, dims: ['time'], shape: [count], values, coords: [coord],
                         attrs: { ...attrs, ...(cellMethod ? { cell_methods: `time: ${cellMethod}` } : {}), source_href: source.href, missing_timestamp_rows: missingTimestamps } });

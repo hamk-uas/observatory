@@ -508,11 +508,12 @@ function checkField(findings: Findings, context: STACSchemaContext, scope: STACF
             recommendation: 'Include in `description`: "Data download must be done manually via Fairdata Etsin, using the provided link." Retain the public Etsin dataset page in `links`.',
             links: [BASICS_LINK, LINK_RELATIONS_LINK],
         }
-        : FIELD_RECOMMENDATIONS[key];
+        : Object.hasOwn(FIELD_RECOMMENDATIONS, key) ? FIELD_RECOMMENDATIONS[key] : undefined;
     const applies = curated && (!curated.scopes || curated.scopes.includes(scope)) && (!curated.types || curated.types.includes(context.type));
     const prefix = key.includes(':') ? key.slice(0, key.indexOf(':')) : undefined;
     // Declared but unloaded (offline, fetch failed): the `/stac_extensions/<i>` validation warning already explains it.
-    const known = prefix ? KNOWN_PREFIXES[prefix] : KNOWN_EXTENSION_KEYS[key];
+    const known = prefix ? (Object.hasOwn(KNOWN_PREFIXES, prefix) ? KNOWN_PREFIXES[prefix] : undefined)
+        : (Object.hasOwn(KNOWN_EXTENSION_KEYS, key) ? KNOWN_EXTENSION_KEYS[key] : undefined);
     const declaredCandidate = info.candidates?.some((candidate) => { const name = parseVersion(candidate.uri)?.name; return name ? declaresUnloadedExtension(context.stacExtensions, name) : false; });
     if ((applies && curated.declaredBy && declaresUnloadedExtension(context.stacExtensions, curated.declaredBy)) || (known && declaresUnloadedExtension(context.stacExtensions, known.name)) || declaredCandidate) return;
 
@@ -666,7 +667,8 @@ function checkMediaType(findings: Findings, type: string, path: string, zarrForm
             `Use \`${suggestion}\`.${versionNote} A multiscales group can add \`; profile=multiscales\`.`, [ZARR_MEDIA_TYPE_LINK]);
         return;
     }
-    const fix = MEDIA_TYPE_FIXES[type.trim().toLowerCase()];
+    const normalizedType = type.trim().toLowerCase();
+    const fix = Object.hasOwn(MEDIA_TYPE_FIXES, normalizedType) ? MEDIA_TYPE_FIXES[normalizedType] : undefined;
     if (fix && fix !== type) {
         findings.add('media-type-nonstandard', path, `\`${type}\` has a more interoperable media-type spelling.`, `Use \`${fix}\`.`);
     }

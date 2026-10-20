@@ -13,6 +13,7 @@ type STACDocument = Record<string, unknown> & {
     type: STACComponentType;
 };
 
+let validatorSequence = 0;
 const validatorCache = new Map<string, Promise<ValidateFunction>>();
 
 export interface STACValidationWarning {
@@ -133,14 +134,18 @@ function getValidator(baseSchemaUri: string, extensionSchemaUris: readonly strin
             ajv.addSchema(getRegisteredSchema(uri) as AnySchemaObject, uri);
         }
     }
+    const schemaId = `urn:observatory:stac-validation:${++validatorSequence}`;
     const validator = ajv.compileAsync({
-        $id: `urn:observatory:stac-validation:${validatorCache.size + 1}`,
+        $id: schemaId,
         allOf: [
             { $ref: baseSchemaUri },
             ...extensions.map((uri) => ({ $ref: uri })),
         ],
     });
-    validator.catch(() => validatorCache.delete(cacheKey));
+    validator.catch(() => {
+        ajv.removeSchema(schemaId);
+        validatorCache.delete(cacheKey);
+    });
     validatorCache.set(cacheKey, validator);
     return validator;
 }

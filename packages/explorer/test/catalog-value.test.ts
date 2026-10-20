@@ -77,4 +77,15 @@ describe('CatalogValue', () => {
     const wrapper = mount(CatalogValue, { props: { value: 'javascript:alert(1)' } });
     expect(wrapper.find('a').exists()).toBe(false);
   });
+
+  it('reactively updates tables, lists and collapse state when value prop changes', async () => {
+    const wrapper = mount(CatalogValue, { props: { value: [{ name: 'band1', unit: 'K' }, { name: 'band2', unit: 'K' }] } });
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2);
+    expect(wrapper.text()).toContain('band1');
+    await wrapper.setProps({ value: [{ name: 'bandA', wavelength: 500 }, { name: 'bandB', wavelength: 600 }, { name: 'bandC', wavelength: 700 }] });
+    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['name', 'wavelength']);
+    expect(wrapper.findAll('tbody tr')).toHaveLength(3);
+    expect(wrapper.text()).toContain('bandA');
+    expect(wrapper.text()).not.toContain('band1');
+  });
 });

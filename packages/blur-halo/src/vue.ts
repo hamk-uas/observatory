@@ -6,24 +6,27 @@ type MaybeElement = Element | null | undefined;
 
 /**
  * Mounts a blur halo into `host` once it exists and keeps it following `source`.
- * Options are read when the halo mounts.
  */
-export function useBlurHalo(source: Ref<MaybeElement>, host: Ref<MaybeElement>, options: BlurHaloOptions = {}) {
+export function useBlurHalo(source: Ref<MaybeElement>, host: Ref<MaybeElement>, options: BlurHaloOptions | (() => BlurHaloOptions) = {}) {
   let halo: BlurHaloHandle | undefined;
   let mountedIn: Element | undefined;
+  let currentOptions = '';
+  const readOptions = () => typeof options === 'function' ? options() : options;
 
   const unmount = () => {
     halo?.destroy();
     halo = undefined;
     mountedIn = undefined;
+    currentOptions = '';
   };
 
-  watch([host, source], ([hostElement, sourceElement]) => {
-    if (hostElement !== mountedIn) {
+  watch([host, source, () => JSON.stringify(readOptions())], ([hostElement, sourceElement, nextOptions]) => {
+    if (hostElement !== mountedIn || nextOptions !== currentOptions) {
       unmount();
       if (hostElement) {
-        halo = mountBlurHalo(sourceElement ?? null, { ...options, host: hostElement });
+        halo = mountBlurHalo(sourceElement ?? null, { ...readOptions(), host: hostElement });
         mountedIn = hostElement;
+        currentOptions = nextOptions;
       }
       return;
     }
@@ -53,7 +56,7 @@ export const BlurHalo = defineComponent({
   },
   setup(props) {
     const host = ref<HTMLElement | null>(null);
-    useBlurHalo(toRef(props, 'source'), host, { blur: props.blur, shade: props.shade, bleed: props.bleed });
+    useBlurHalo(toRef(props, 'source'), host, () => ({ blur: props.blur, shade: props.shade, bleed: props.bleed }));
     return () => h('span', { ref: host, [HALO_ATTRIBUTE]: 'host', 'aria-hidden': 'true', style: { display: 'contents' } });
   },
 });

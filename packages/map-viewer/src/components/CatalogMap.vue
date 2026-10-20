@@ -106,12 +106,19 @@ function reportRasterLoading() {
     return source && (pendingRasterTiles.get(source)?.size ?? 0) > 0;
   }));
 }
+const rasterClientIds = new WeakMap<object, number>();
+let nextRasterClientId = 0;
+function rasterClientId(client: object): number {
+  let id = rasterClientIds.get(client);
+  if (id === undefined) rasterClientIds.set(client, id = ++nextRasterClientId);
+  return id;
+}
 function updateRasters() {
   if (!map) return;
   activeRasters.splice(0).forEach(layer => map!.removeLayer(layer));
   const displays = props.rasters ?? [];
   for (const [index, display] of displays.entries()) {
-    const key = JSON.stringify([display.id, display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum, display.minimum]);
+    const key = JSON.stringify([display.id, rasterClientId(display.frame.client), display.frame.asset.href, display.frame.variable.name, display.frame.timeIndex, display.maximum, display.minimum]);
     let layer = rasterCache.get(key);
     if (!layer) {
       try {

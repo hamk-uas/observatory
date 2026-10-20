@@ -1,5 +1,5 @@
 import { fromUrl, type GeoTIFFImage } from 'geotiff';
-import { cfValueType } from '@observatory/data/ndarray';
+import { cfValueType, normalizeGeoTIFFNoData } from '@observatory/data/ndarray';
 import type { NetCDFInfo } from './netcdf-client';
 
 /** Tiled, north-up, single-band GeoTIFFs. Full-file fallback is deliberately disabled. `missing` adds declared missing values to the native nodata. */
@@ -54,9 +54,12 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
         if (row >= image.getHeight() || column >= image.getWidth()) throw new Error('GeoTIFF tile outside raster');
         const width = Math.min(image.getTileWidth(), image.getWidth() - column), height = Math.min(image.getTileHeight(), image.getHeight() - row);
         const raw = await image.readRasters({ window: [column, row, column + width, row + height], samples: [0], interleave: true, signal: controller.signal });
-        const nodata = image.getGDALNoData() ?? base.getGDALNoData();
+        const isFloat32 = raw instanceof Float32Array;
+        const rawNodata = image.getGDALNoData() ?? base.getGDALNoData();
+        const nodata = rawNodata !== null && rawNodata !== undefined ? normalizeGeoTIFFNoData(rawNodata, isFloat32) : undefined;
+        const missingSentinels = missing.map(sentinel => normalizeGeoTIFFNoData(sentinel, isFloat32));
         // Unscaled float32 and small-integer tiles stay float32; scaled values are computed in float64.
-        const decode = (value: number) => value === nodata || missing.includes(value) ? NaN : value * scale + offset;
+        const decode = (value: number) => value === nodata || missingSentinels.includes(value) ? NaN : value * scale + offset;
         const values = scale === 1 && offset === 0 && cfValueType(raw as unknown as ArrayLike<number>, {}) === 'float32' ? Float32Array.from(raw as unknown as ArrayLike<number>, decode) : Float64Array.from(raw as unknown as ArrayLike<number>, decode);
         return { values, shape: [height, width], origin: [row, column] };
       },

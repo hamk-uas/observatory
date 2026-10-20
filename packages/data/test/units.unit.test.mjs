@@ -9,6 +9,7 @@ for (const [source, expected] of [
     ['kg CO2 CO2 m-2', 'kg CO2² / m²'], ['mol(CO2) mol(CO2) / mol(CH4)', 'mol²(CO2) / mol(CH4)'],
     ['mol(CO2) m-2(grid box) s-1', 'mol(CO2) / m²(grid box) / s'], ['m2(grid box) / m2', 'm²(grid box) / m²'],
     ['1e-6 mol * 1000 mol', '0.001 mol²'], ['m / cm', 'm / cm'], ['m**(-2)', '1 / m²'],
+    ['ug N2O m-2 h-1', 'ug N2O / m² / h'], ['kg H2O m-2', 'kg H2O / m²'], ['mol O3 m-3', 'mol O3 / m³'],
 ]) {
     test(`simplifies ${source}`, () => {
         const parsed = parseUnit(source);
@@ -38,4 +39,5 @@ test('missing metadata is unknown, but explicitly dimensionless metadata cancels
     assert.equal(multiplyUnitExpressions('', 'mol'), undefined);
     assert.equal(multiplyUnitExpressions('mol', '1'), 'mol');
     assert.equal(multiplyUnitExpressions('mol / s', 's / mol'), '1');
+    assert.equal(multiplyUnitExpressions('kg H2O m-2', 'm2'), 'kg H2O');
 });

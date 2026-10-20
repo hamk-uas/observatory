@@ -417,8 +417,9 @@ export class SpatialComputation {
     if (!layer) throw new Error(`Unknown layer: ${id}`);
     if (isDataLayer(layer)) {
       const { source, variable, bbox } = this.source(id);
-      const frames = source.frames ? await source.frames(variable, instant) : [await source.frame(variable, instant)];
-      if (frames.length !== 1 || !frames[0]) throw new Error(`Layer ${id}: computation requires one grid covering the requested time (mosaics are not supported)`);
+      const frames = source.frames ? await source.frames(variable, instant) : [await source.frame(variable, instant)].filter((candidate): candidate is NetCDFFrame => !!candidate);
+      if (frames.length > 1) throw new Error(`Layer ${id}: computation requires one grid covering the requested time (mosaics are not supported)`);
+      if (!frames[0]) throw new Error(`Layer ${id}: no raster frame covers the requested time`);
       const frame: NetCDFFrame = frames[0];
       rasterLayout(frame);
       const metadata = source.variables.find(value => value.name === variable)?.metadata;

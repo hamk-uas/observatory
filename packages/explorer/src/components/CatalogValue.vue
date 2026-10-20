@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { browserHref, isRecord } from '../catalog/display-fields';
 import { locale, messages } from '../i18n';
 import { formatNumber } from '@observatory/map-viewer/number-format';
@@ -56,20 +56,21 @@ function scalarText(value: unknown): string {
   return String(value);
 }
 
-const kind = kindOf(props.value);
-const rows = kind === 'table' || kind === 'cards' ? props.value as Record<string, unknown>[] : [];
-const columns = kind === 'table' ? columnsOf(rows) : [];
-const items = kind === 'link-list' || kind === 'block-list' ? props.value as unknown[] : [];
-const total = Math.max(rows.length, items.length);
+const kind = computed(() => kindOf(props.value));
+const rows = computed(() => kind.value === 'table' || kind.value === 'cards' ? props.value as Record<string, unknown>[] : []);
+const columns = computed(() => kind.value === 'table' ? columnsOf(rows.value) : []);
+const items = computed(() => kind.value === 'link-list' || kind.value === 'block-list' ? props.value as unknown[] : []);
+const total = computed(() => Math.max(rows.value.length, items.value.length));
 const expanded = ref(false);
-const collapsible = total > COLLAPSED_ROWS;
-const visibleRows = computed(() => collapsible && !expanded.value ? rows.slice(0, COLLAPSED_ROWS) : rows);
-const visibleItems = computed(() => collapsible && !expanded.value ? items.slice(0, COLLAPSED_ROWS) : items);
-const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer : messages.browser.showAll).replace('{shown}', formatNumber(COLLAPSED_ROWS, locale)).replace('{total}', formatNumber(total, locale)));
+watch(() => props.value, () => { expanded.value = false; });
+const collapsible = computed(() => total.value > COLLAPSED_ROWS);
+const visibleRows = computed(() => collapsible.value && !expanded.value ? rows.value.slice(0, COLLAPSED_ROWS) : rows.value);
+const visibleItems = computed(() => collapsible.value && !expanded.value ? items.value.slice(0, COLLAPSED_ROWS) : items.value);
+const toggleLabel = computed(() => (expanded.value ? messages.browser.showFewer : messages.browser.showAll).replace('{shown}', formatNumber(COLLAPSED_ROWS, locale)).replace('{total}', formatNumber(total.value, locale)));
 /** Labels of the keys shown here: table columns (described through the array's items) and object entries. */
 const keyInfo = computed(() => {
-  const keys = kind === 'table' ? columns : kind === 'object' ? Object.keys(props.value as Record<string, unknown>) : [];
-  return Object.fromEntries(keys.map(key => [key, props.describe?.(kind === 'table' ? [...props.path, 0, key] : [...props.path, key])]));
+  const keys = kind.value === 'table' ? columns.value : kind.value === 'object' ? Object.keys(props.value as Record<string, unknown>) : [];
+  return Object.fromEntries(keys.map(key => [key, props.describe?.(kind.value === 'table' ? [...props.path, 0, key] : [...props.path, key])]));
 });
 </script>
 

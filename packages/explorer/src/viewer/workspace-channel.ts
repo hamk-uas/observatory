@@ -26,6 +26,9 @@ export function connectWorkspaceChannel(options: {
   const { channel, role } = options;
   const pending = new Map<string, { message: Message; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   const handled = new Map<string, Promise<Message>>();
+  const isQuery = (value: unknown): value is LocationQuery => !!value && typeof value === 'object' && !Array.isArray(value)
+    && Object.values(value).every(entry => entry === null || entry === undefined || typeof entry === 'string'
+      || (Array.isArray(entry) && entry.every(item => item === null || typeof item === 'string')));
   let additions = Promise.resolve();
   let closed = false;
   const post = (message: Message) => { if (!closed) channel.postMessage(message); };
@@ -46,18 +49,19 @@ export function connectWorkspaceChannel(options: {
     }
     else if (message.type === 'hello') publish();
     else if (message.type === 'state') {
+      if (!isQuery(message.query)) return;
       options.peer(message.query);
       for (const request of pending.values()) post(request.message);
     } else if (message.type === 'ack' && role === 'catalog') {
       const request = pending.get(message.id);
       if (!request) return;
-      options.peer(message.query);
+      if (isQuery(message.query)) options.peer(message.query);
       clearTimeout(request.timer);
       pending.delete(message.id);
       if (message.error) request.reject(new Error(message.error));
       else request.resolve();
     } else if (message.type === 'add' && role === 'viewer') {
-      if (!Array.isArray(message.path) || !message.path.length || !message.path.every(part => typeof part === 'string' && part.length) || !Array.isArray(message.variables) || !message.variables.every(name => typeof name === 'string')) return;
+      if (typeof message.id !== 'string' || !message.id || !Array.isArray(message.path) || !message.path.length || !message.path.every(part => typeof part === 'string' && part.length) || !Array.isArray(message.variables) || !message.variables.every(name => typeof name === 'string')) return;
       let response = handled.get(message.id);
       if (!response) {
         response = additions.then(async (): Promise<Message> => {
@@ -72,10 +76,12 @@ export function connectWorkspaceChannel(options: {
           }
         });
         handled.set(message.id, response);
+        while (handled.size > 128) handled.delete(handled.keys().next().value!);
         additions = response.then(() => undefined);
       }
       void response.then(post);
     } else if (message.type === 'navigate') {
+      if (!isQuery(message.query)) return;
       void options.navigate(message.query).catch(() => undefined);
     } else if (message.type === 'focus') options.focus?.();
   };

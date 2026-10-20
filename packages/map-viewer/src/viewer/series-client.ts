@@ -52,26 +52,39 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
   const listeners = new Map<string, Set<(event: SourceEvent) => void>>();
   const frames = new Map<string, (frame: ChartFrame, revision: number) => void>();
   const working = new Map<string, (revision: number) => void>();
-  const pending = new Map<number, (value: never) => void>();
+  const pending = new Map<number, { chart?: string; resolve: (value: never) => void; reject: (error: Error) => void }>();
   const generations = new Map<string, number>();
   let requests = 0;
   let charts = 0;
   let disposed = false;
+  let failure: Error | undefined;
+  const rejectPending = (error: Error, chart?: string) => {
+    for (const [id, entry] of pending) {
+      if (chart === undefined || entry.chart === chart) {
+        pending.delete(id);
+        entry.reject(error);
+      }
+    }
+  };
   const receive = (message: SeriesResponse) => {
     if (message.type === 'frame') frames.get(message.chart)?.(message.frame, message.revision);
     else if (message.type === 'working') working.get(message.chart)?.(message.revision);
-    else if (message.type === 'probe') { pending.get(message.id)?.(message.result as never); pending.delete(message.id); }
-    else if (message.type === 'export') { pending.get(message.id)?.(message.csv as never); pending.delete(message.id); }
+    else if (message.type === 'probe') { pending.get(message.id)?.resolve(message.result as never); pending.delete(message.id); }
+    else if (message.type === 'export') { pending.get(message.id)?.resolve(message.csv as never); pending.delete(message.id); }
     else listeners.get(message.source)?.forEach(listener => listener(message));
   };
   const fail = (message: string) => {
+    failure = new Error(message);
+    rejectPending(failure);
     for (const [source, set] of listeners) set.forEach(listener => listener({ type: 'error', source, generation: generations.get(source) ?? 0, message }));
   };
   const port = (options.worker ?? typeof Worker === 'function') ? workerPort(receive, fail) : inlinePort(receive);
-  const post = (message: SeriesRequest) => { if (!disposed) port.post(message); };
-  const request = <T>(message: (id: number) => SeriesRequest) => new Promise<T>(resolve => {
+  const post = (message: SeriesRequest) => { if (!disposed && !failure) port.post(message); };
+  const request = <T>(chart: string, message: (id: number) => SeriesRequest) => new Promise<T>((resolve, reject) => {
+    if (disposed) { reject(new Error('Series client disposed')); return; }
+    if (failure) { reject(failure); return; }
     const id = ++requests;
-    pending.set(id, resolve as (value: never) => void);
+    pending.set(id, { chart, resolve: resolve as (value: never) => void, reject });
     post(message(id));
   });
   return {
@@ -108,16 +121,17 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
           listener(frame);
         }); },
         onWorking: listener => { working.set(chart, receivedRevision => { if (receivedRevision === revision && receivedRevision === contentRevision) listener(); }); },
-        probe: time => request<ProbeResult>(id => ({ type: 'probe', id, chart, time })),
-        exportCSV: () => request<string>(id => ({ type: 'export', id, chart })),
-        dispose: () => { frames.delete(chart); working.delete(chart); post({ type: 'drop-chart', chart }); },
+        probe: time => request<ProbeResult>(chart, id => ({ type: 'probe', id, chart, time })),
+        exportCSV: () => request<string>(chart, id => ({ type: 'export', id, chart })),
+        dispose: () => { frames.delete(chart); working.delete(chart); rejectPending(new Error('Chart disposed'), chart); post({ type: 'drop-chart', chart }); },
       };
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       port.terminate();
-      listeners.clear(); frames.clear(); working.clear(); pending.clear();
+      rejectPending(new Error('Series client disposed'));
+      listeners.clear(); frames.clear(); working.clear();
     },
   };
 }

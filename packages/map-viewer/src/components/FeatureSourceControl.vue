@@ -39,7 +39,7 @@ function choose(name: string, checked: boolean) {
 
 <template>
   <div class="source-control">
-    <component :is="embedded ? 'div' : MapSelector" v-bind="embedded ? {} : { modelValue: expanded, label: labels.source, value: viewer.title, floating: !inline }" @update:model-value="expanded = $event">
+    <component :is="embedded ? 'div' : MapSelector" v-bind="embedded ? {} : { expanded, label: labels.source, value: viewer.title, floating: !inline }" @update:expanded="expanded = $event">
       <section class="source-details" :class="{ 'map-control-surface': !embedded, 'map-floating-panel': !inline && !embedded, 'is-embedded': embedded }" tabindex="0" :aria-label="labels.source">
         <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button v-if="!viewer.raster" type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
         <NetCDFNotice :rewrites="viewer.rewrites ?? []" :compatibility="viewer.raster?.compatibility" />

@@ -6,6 +6,6 @@ export { aggregateTimeArray } from './temporal.js';
 export { ensureArrayBackend } from './backend.js';
 export { createDataArray, createDataset, wrapBackendArray, type BackendArraySpec, type DataArraySpec, type DatasetSpec } from './data-array.js';
 export { loadNetCDF, openNetCDF, applyCFPacking, cfValueType, decodeCFValues, type LazyNetCDF, type NetCDFVariable, type NetCDFChunk, type NetCDFChunkValues, type LoadNetCDFOptions, type H5Module } from './netcdf.js';
-export { loadGeoTIFF, type LoadGeoTIFFOptions } from './geotiff.js';
+export { loadGeoTIFF, normalizeGeoTIFFNoData, type LoadGeoTIFFOptions } from './geotiff.js';
 export { gridGeometry, selectDisplayVariable, type GridAxes, type GridGeometry } from './grid.js';
 export { alignGrid, cellAreaRaster, co2MassRaster, sumMasked, multiplyArrays, maskArray, sumSpatial, weightedSumSpatial, spatialMeanStatistics, MOLAR_MASS_CO2 } from './ops.js';

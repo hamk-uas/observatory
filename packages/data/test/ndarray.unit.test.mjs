@@ -821,8 +821,17 @@ test('cellAreaRaster integrates WGS84 cells from either latitude orientation', a
     }
   }
   assert.ok(Math.abs(geographicCellArea(-180, -90, 180, 90) / 510065621724088.5 - 1) < 1e-14);
+  assert.ok(Math.abs(geographicCellArea(179.5, 0, -179.5, 1) / geographicCellArea(0, 0, 1, 1) - 1) < 1e-14);
+  const polar = await createDataArray({ name: 'flux', dims: ['lat', 'lon'], shape: [3, 2], values: new Float32Array(6), coords: [
+    { name: 'lat', dim: 'lat', values: Float64Array.from([90, 0, -90]), attrs: {} },
+    { name: 'lon', dim: 'lon', values: Float64Array.from([0, 90]), attrs: {} },
+  ] });
+  const polarArea = await cellAreaRaster(polar);
+  polarArea.dispose();
+  polar.dispose();
   const irregular = await createDataArray({ name: 'x', dims: ['lat', 'lon'], shape: [3, 2], values: new Float32Array(6), coords: [
     { name: 'lat', dim: 'lat', values: Float64Array.from([1, 2, 4]), attrs: {} }, { name: 'lon', dim: 'lon', values: Float64Array.from([1, 2]), attrs: {} }] });
+  assert.throws(() => gridGeometry(irregular), /irregular/);
   await assert.rejects(cellAreaRaster(irregular), /irregular/);
   irregular.dispose();
 });

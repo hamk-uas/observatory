@@ -8,13 +8,16 @@ export class LazyResource<T> {
     get loading() { return this.#promise !== undefined && !this.#loaded; }
 
     get(): Promise<T> {
-        this.#promise ??= Promise.resolve().then(this.loader).then(value => {
-            this.#loaded = true;
-            return value;
-        }, error => {
-            this.#promise = undefined;
-            throw error;
-        });
+        if (!this.#promise) {
+            const current = Promise.resolve().then(this.loader).then(value => {
+                if (this.#promise === current) this.#loaded = true;
+                return value;
+            }, error => {
+                if (this.#promise === current) this.#promise = undefined;
+                throw error;
+            });
+            this.#promise = current;
+        }
         return this.#promise;
     }
 

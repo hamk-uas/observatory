@@ -31,6 +31,7 @@ export function asViewerFeature(component: DataComponent | null | undefined): Da
 
 export function createFeatureSource() {
 const remembered = new Map<string, { feature: DataFeature; inspection?: Promise<InspectedCSV>; raster?: Promise<NetCDFSource>; client?: NetCDFClient; controller: AbortController }>();
+const pendingFeatures = new Map<string, Promise<DataFeature>>();
 
 function rememberFeature(feature: DataFeature) {
   if (remembered.has(feature.href)) return;
@@ -38,6 +39,7 @@ function rememberFeature(feature: DataFeature) {
 }
 
 function forgetFeature(href: string) {
+  pendingFeatures.delete(href);
   remembered.get(href)?.controller.abort();
   remembered.get(href)?.client?.dispose();
   remembered.delete(href);
@@ -54,20 +56,30 @@ function inspectFeatureNetCDF(feature: DataFeature, resolveHref: (href: string) 
 }
 
 async function loadViewerFeature(href: string, collectionHref?: string, signal?: AbortSignal): Promise<DataFeature> {
+  signal?.throwIfAborted();
   const existing = remembered.get(href);
   if (existing) return existing.feature;
-  const component = await buildDataFrom(href);
-  let feature = asViewerFeature(component);
-  if (!feature) throw new Error('Select a STAC Item or a Collection with CSV, GeoTIFF, NetCDF or Zarr data assets to open the data viewer.');
-  const links = feature.stac.raw.links;
-  const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
-  const parent = collectionHref ?? parentLink?.href;
-  if (parent) {
-    const collection = await loadCollection(new URL(parent, feature.href).href);
-    if (collection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
+  const key = `${href}\n${collectionHref ?? ''}`;
+  let pending = pendingFeatures.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const component = await buildDataFrom(href);
+      let feature = asViewerFeature(component);
+      if (!feature) throw new Error('Select a STAC Item or a Collection with CSV, GeoTIFF, NetCDF or Zarr data assets to open the data viewer.');
+      const links = feature.stac.raw.links;
+      const parentLink = Array.isArray(links) ? links.find(link => link && link.rel === 'collection' && typeof link.href === 'string') : undefined;
+      const parent = collectionHref ?? parentLink?.href;
+      if (parent) {
+        const collection = await loadCollection(new URL(parent, feature.href).href);
+        if (collection) feature = new DataFeature(feature.stac, collection.effectiveProperties);
+      }
+      rememberFeature(feature);
+      return feature;
+    })().finally(() => { if (pendingFeatures.get(key) === pending) pendingFeatures.delete(key); });
+    pendingFeatures.set(key, pending);
   }
+  const feature = await pending;
   signal?.throwIfAborted();
-  rememberFeature(feature);
   return feature;
 }
 

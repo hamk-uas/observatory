@@ -124,7 +124,10 @@ async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArra
     const halfLat = step(latitude) / 2, halfLon = step(longitude) / 2;
     const values = dtype === 'float64' ? new Float64Array(latitude.values.length * longitude.values.length) : new Float32Array(latitude.values.length * longitude.values.length);
     for (const [row, centre] of latitude.values.entries()) {
-        const area = geographicCellArea(0, centre - halfLat, 2 * halfLon, centre + halfLat) * scale;
+        if (!Number.isFinite(centre) || Math.abs(centre) > 90 + 1e-6) throw new Error('Cell area requires valid geographic cell edges');
+        const south = Math.max(-90, Math.min(90, centre - halfLat));
+        const north = Math.max(-90, Math.min(90, centre + halfLat));
+        const area = geographicCellArea(0, south, 2 * halfLon, north) * scale;
         values.fill(area, row * longitude.values.length, (row + 1) * longitude.values.length);
     }
     return createDataArray({ name: 'cell_area', dims: [latDim, lonDim], shape: [latitude.values.length, longitude.values.length], values,

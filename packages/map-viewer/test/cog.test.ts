@@ -41,6 +41,17 @@ it('reads only a requested overview tile, applies native packing and nodata, and
   const declared = await openCOGRaster('https://example.org/data.tif', [10]);
   expect((await declared.readChunk('band_1', [0, 0], 1)).values).toEqual(new Float64Array([1, NaN, NaN, 41]));
   declared.dispose();
+  // Float32 nodata values follow GDAL's GDALAdjustNoDataCloseToFloatMax + static_cast<float> round-trip.
+  const float32Image = {
+    ...image(2),
+    getGDALMetadata: async () => null,
+    getGDALNoData: () => -3.4028235e+38,
+    readRasters: vi.fn(async () => new Float32Array([-3.4028234663852886e+38, Math.fround(-9999.9), 1.5, 2.5])),
+  };
+  vi.mocked(fromUrl).mockResolvedValue({ getImage: async () => float32Image, getImageCount: async () => 1 } as unknown as Awaited<ReturnType<typeof fromUrl>>);
+  const float32Cog = await openCOGRaster('https://example.org/float32.tif', [-9999.9]);
+  expect((await float32Cog.readChunk('band_1', [0, 0])).values).toEqual(new Float32Array([NaN, NaN, 1.5, 2.5]));
+  float32Cog.dispose();
 });
 
 it.each(['crs', 'rotation', 'mask', 'bands', 'strips'])('rejects unsupported %s instead of misrepresenting data', async kind => {

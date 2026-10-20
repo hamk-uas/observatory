@@ -386,9 +386,10 @@ export function aggregateTime(values: ArrayLike<number>, source: TimeAxis, targe
 /** CF Gregorian coordinates share the same parser and arithmetic as table timestamps. */
 export function decodeCFTime(values: ArrayLike<number>, units: string, calendar = 'standard'): Float64Array {
     if (!['standard', 'gregorian', 'proleptic_gregorian'].includes(calendar)) throw new Error(`Unsupported CF calendar: ${calendar}; no Gregorian dates have been invented`);
-    const match = /^(milliseconds?|seconds?|minutes?|hours?|days?) since (\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d{1,3})?))?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(units);
+    const match = /^(milliseconds?|seconds?|minutes?|hours?|days?) since (\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d{1,3})?))?)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$/i.exec(units);
     if (!match) throw new Error(`Unsupported CF time units: ${units}`);
-    const zone = (match[8] ?? 'Z').replace(/^([+-]\d{2})(\d{2})$/, '$1:$2');
+    const rawZone = match[8] ?? 'Z';
+    const zone = /^(?:z|utc|gmt)$/i.test(rawZone) ? 'Z' : rawZone.replace(/^([+-]\d{2})(\d{2})$/, '$1:$2');
     const epoch = parseUTC(`${match[2]}-${match[3]!.padStart(2, '0')}-${match[4]!.padStart(2, '0')}T${(match[5] ?? '00').padStart(2, '0')}:${match[6] ?? '00'}:${match[7] ?? '00'}${zone}`);
     const unit = match[1]!.toLowerCase().replace(/s$/, '') as keyof typeof milliseconds;
     const times = Float64Array.from(values, value => {

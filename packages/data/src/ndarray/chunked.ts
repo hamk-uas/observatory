@@ -215,20 +215,22 @@ export class LazyDataCube {
 
     /** Yields whole chunks in completion order. Failed assets remain explicit errors, not NaN samples. */
     async *stream(request: ChunkStreamRequest): AsyncGenerator<ChunkLoadEvent> {
-        const signal = request.signal ? AbortSignal.any([request.signal, this.#controller.signal]) : this.#controller.signal;
-        signal.throwIfAborted();
+        const callerSignal = request.signal ? AbortSignal.any([request.signal, this.#controller.signal]) : this.#controller.signal;
+        callerSignal.throwIfAborted();
         for (const name of request.variables) if (!this.variables.has(name)) throw new Error(`Unknown variable: ${name}`);
         if ((request.start !== undefined && !Number.isFinite(request.start)) || (request.end !== undefined && !Number.isFinite(request.end))
             || (request.start !== undefined && request.end !== undefined && request.end <= request.start)) throw new Error('Invalid requested time interval');
         const sources = this.sources.filter(source => source.coverage === null
             || (source.coverage?.[1] ?? source.end) > (request.start ?? -Infinity) && (source.coverage?.[0] ?? source.start) < (request.end ?? Infinity));
+        const streamController = new AbortController();
+        const signal = AbortSignal.any([callerSignal, streamController.signal]);
         const ready: ChunkLoadEvent[] = [];
         let wake: (() => void) | undefined;
         let next = 0;
         let active = 0;
-        // Schedules on completion rather than on consumption, so slow consumers do not stall downloads.
+        let closed = false;
         const enqueue = () => {
-            while (next < sources.length && active < this.#concurrency) {
+            while (!closed && !signal.aborted && next < sources.length && active + ready.length < this.#concurrency) {
                 const source = sources[next++]!;
                 active++;
                 this.readChunk(source.id, request.variables, signal).then(
@@ -236,19 +238,28 @@ export class LazyDataCube {
                     error => ({ status: 'error' as const, source, error }),
                 ).then(event => {
                     active--;
+                    if (closed || signal.aborted) return;
                     ready.push(event);
-                    if (!signal.aborted) enqueue();
+                    enqueue();
                     wake?.();
                 });
             }
         };
-        enqueue();
-        for (let delivered = 0; delivered < sources.length; delivered++) {
-            signal.throwIfAborted();
-            if (!ready.length) await waitFor(new Promise<void>(resolve => { wake = resolve; }), signal);
-            wake = undefined;
-            yield ready.shift()!;
-            signal.throwIfAborted();
+        try {
+            enqueue();
+            for (let delivered = 0; delivered < sources.length; delivered++) {
+                callerSignal.throwIfAborted();
+                if (!ready.length) await waitFor(new Promise<void>(resolve => { wake = resolve; }), callerSignal);
+                wake = undefined;
+                const nextEvent = ready.shift()!;
+                enqueue();
+                yield nextEvent;
+                callerSignal.throwIfAborted();
+            }
+        } finally {
+            closed = true;
+            ready.length = 0;
+            streamController.abort();
         }
     }
 

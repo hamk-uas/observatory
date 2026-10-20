@@ -385,7 +385,11 @@ function reopen(href: string, info: NetCDFInfo) {
     const variable = (level ? info.overviews?.[level - 1] : info)?.variables.find(variable => variable.name === name);
     if (!variable) throw new Error(`Unknown Zarr variable: ${name}`);
     const opened = await store();
-    levels ??= opened.attributes.multiscales ? readZarrMultiscales(opened).then(pyramid => pyramid.levels.map(level => level.path).reverse()) : Promise.resolve([]);
+    levels ??= opened.attributes.multiscales ? readZarrMultiscales(opened).then(pyramid => {
+      const filtered = pyramid.levels.filter(entry => Math.max(...entry.shape) <= maximumPyramidAxis).reverse();
+      if (!filtered.length && pyramid.levels.length) filtered.push(pyramid.levels[0]!);
+      return filtered.map(entry => entry.path);
+    }) : Promise.resolve([]);
     const paths = await levels;
     const channel = parseChannelName(name);
     const arrayName = channel?.parent ?? name;

@@ -59,11 +59,16 @@ function axisEdges(array: NdDataArray, dim: string, length: number): { first: nu
     if (!coord || coord.values.length !== length) return { first: 0, last: length, ascending: false };
     if (length === 1) {
         const centre = coord.values[0]!;
+        if (!Number.isFinite(centre)) throw new Error(`${dim}: coordinate must be finite`);
         return { first: centre - 0.5, last: centre + 0.5, ascending: true };
     }
     const start = coord.values[0]!;
     const end = coord.values[length - 1]!;
     const step = (end - start) / (length - 1);
+    const tolerance = Math.max(Math.abs(step) * 1e-3, Math.abs(end) * 2 ** -22);
+    if (!Number.isFinite(step) || !step || coord.values.some((value, index) => !Number.isFinite(value) || Math.abs(value - start - index * step) > tolerance)) {
+        throw new Error(`${dim}: irregular coordinates`);
+    }
     return { first: start - step / 2, last: end + step / 2, ascending: step > 0 };
 }
 

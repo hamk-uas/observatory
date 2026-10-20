@@ -58,11 +58,11 @@ export function parseUnit(value: string): Unit {
       position += scalar[0].length;
       return powerUnit(unit(Number(scalar[0]), []), exponent());
     }
-    const atom = /^([\p{L}_%°]+(?:\([^()/*^]*\))?)(?:(?:\^|\*\*)(?:\(([+-]?\d+)\)|([+-]?\d+))|([+-]?\d+))?(\([^()/*^]*\))?/u.exec(text.slice(position));
+    const atom = /^([\p{L}_%°]+(?:[0-9]+[A-Za-z]+)+|[\p{L}_%°]+(?:\([^()/*^]*\))?)(?:(?:\^|\*\*)(?:\(([+-]?\d+)\)|([+-]?\d+))|([+-]?\d+))?(\([^()/*^]*\))?/u.exec(text.slice(position));
     if (!atom) return fail();
     position += atom[0].length;
     const [, base, grouped, explicit, suffix, qualifier] = atom;
-    const chemical = !!suffix && !/^[+-]/.test(suffix) && /^[A-Z]{2,}$/.test(base!);
+    const chemical = !!suffix && !/^[+-]/.test(suffix) && (/^[A-Z]{2,}$/.test(base!) || base === 'O' && suffix === '3' || /^[A-Z][a-z]?(?:[0-9]+[A-Z][a-z]?)+$/.test(base!));
     return unit(1, [{ symbol: `${base}${chemical ? suffix : ''}${qualifier ?? ''}`, power: chemical ? exponent() : Number(grouped ?? explicit ?? suffix ?? 1) }]);
   }
   function product(): Unit {
