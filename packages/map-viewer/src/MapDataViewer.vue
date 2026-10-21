@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
-import { Pencil, TriangleAlert, X } from '@lucide/vue';
+import { Pencil } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, sourceCatalogHref, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import { provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
-import CatalogNodeLink from './components/CatalogNodeLink.vue';
+import SourceNotices from './components/SourceNotices.vue';
 import type { ChartAggregationLevel } from './viewer/chart-aggregation';
 import type { ChartDrawingMode } from './viewer/series-protocol';
 import MapSelector from './components/MapSelector.vue';
@@ -25,8 +25,8 @@ import { formatDate } from './time-range';
 
 import type { LayerDetails } from './viewer/layer-info';
 import { buildLayerDetails, layerInfoTitles } from './viewer/layer-details';
-import { isAnnualRasterGroup, nearestTimeIndex, sourceAssetHref, type MetadataRewrite } from './viewer/netcdf-source';
-import { metadataRewriteWarning } from './viewer/metadata-rewrites';
+import { isAnnualRasterGroup, nearestTimeIndex, sourceAssetHref } from './viewer/netcdf-source';
+import { useSourceNotices } from './viewer/source-notices';
 import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
@@ -292,46 +292,9 @@ const mapPadding = ref<number[]>();
 const timeExpanded = ref(window.matchMedia('(min-width: 56.501rem)').matches);
 const attributionTarget = ref<HTMLElement>();
 const rangeLabel = computed(() => hasMapTime.value && mapTime.value !== undefined ? shownMapTimeAnnual.value ? String(new Date(shownMapTime.value ?? mapTime.value).getUTCFullYear()) : new Date(shownMapTime.value ?? mapTime.value).toLocaleString(props.locale, { timeZone: 'UTC' }) : timeBounds.value[1] > 1 ? `${formatDate(timeRange.value[0], props.locale)} - ${formatDate(timeRange.value[1] - 1, props.locale)}` : '');
-const noticeHrefs = ref<string[]>([]);
-const capturingNotices = ref(false);
-const dismissedNotices = ref(false);
-const notices = ref<{ href: string; title: string; warnings: string[]; failed: boolean; rewrites: MetadataRewrite[]; compatibility: boolean; catalogHref?: string; catalogPath?: readonly string[] }[]>([]);
-watch(() => ({ hrefs: sources.value.map(source => source.href), selections: layers.value.filter(isDataLayer).flatMap(layer => {
-  const source = sources.value.find(source => source.id === layer.featureId);
-  return source ? [{ href: source.href, key: JSON.stringify([source.href, layer.variable]) }] : [];
-}) }), (next, previous) => {
-  const added = new Set(next.hrefs.filter(href => !previous?.hrefs.includes(href)));
-  for (const selection of next.selections) if (!previous?.selections.some(value => value.key === selection.key)) added.add(selection.href);
-  if (added.size) {
-    noticeHrefs.value = [...added];
-    notices.value = [];
-    dismissedNotices.value = false;
-    capturingNotices.value = true;
-  } else {
-    noticeHrefs.value = noticeHrefs.value.filter(href => next.hrefs.includes(href));
-    notices.value = notices.value.filter(notice => next.hrefs.includes(notice.href));
-  }
-}, { immediate: true });
-const noticeSessions = computed(() => sessions.value.filter(session => noticeHrefs.value.includes(session.href)));
-watch(() => [noticeHrefs.value, noticeSessions.value.map(session => [session.state.status, session.state.error, session.state.warnings, session.state.failures, session.state.rewrites, session.state.raster?.compatibility]), rasterLoading.value], () => {
-  if (!capturingNotices.value || dismissedNotices.value) return;
-  notices.value = noticeSessions.value.map(session => ({ href: session.href, title: session.state.title,
-    warnings: [...new Set([session.state.error, ...session.state.warnings, ...session.state.failures.map(failure => `${failure.id}: ${failure.message}`)].filter(Boolean))],
-    failed: !!session.state.error || session.state.failures.length > 0,
-    rewrites: session.state.rewrites.map(rewrite => ({ ...rewrite })), compatibility: !!session.state.raster?.compatibility,
-    catalogHref: sourceCatalogHref(sources.value.find(source => source.href === session.href), props.catalogLink),
-    catalogPath: sources.value.find(source => source.href === session.href)?.catalogPath }));
-  if (noticeSessions.value.length === noticeHrefs.value.length && noticeSessions.value.every(session => !['preparing', 'loading'].includes(session.state.status))
-    && (!noticeSessions.value.some(session => session.state.raster) || !rasterLoading.value)) capturingNotices.value = false;
-}, { immediate: true, deep: true });
-const sourceNotices = computed(() => notices.value.filter(notice => notice.warnings.length || notice.rewrites.length || notice.compatibility).map(notice => ({
-  ...notice,
-  message: notice.rewrites.length ? `${notice.failed ? `${labels.value.notices.failed} ` : ''}${metadataRewriteWarning(notice.rewrites, notice.compatibility, labels.value.metadataFix)}`
-    : notice.failed ? `${labels.value.notices.failed} ${labels.value.notices.unchanged}`
-    : notice.rewrites.length || notice.compatibility || notice.warnings.some(warning => /^(Emergency |Sampling period is taken from |CSV timestamps have no timezone;|CSV headers differ from )/.test(warning))
-      ? labels.value.notices.fixed
-      : labels.value.notices.warnings,
-})));
+const noticeLabels = computed(() => ({ notices: labels.value.notices, metadataFix: labels.value.metadataFix }));
+const { notices: sourceNotices, dismissed: dismissedNotices, dismiss: dismissNotices } = useSourceNotices({ sources: () => sources.value, layers: () => layers.value,
+  sessions: () => sessions.value, rasterLoading: () => rasterLoading.value, labels: () => noticeLabels.value, catalogLink: () => props.catalogLink });
 const showNotices = computed(() => !dismissedNotices.value && sourceNotices.value.length > 0);
 // Color scales can always be adjusted. In edit mode a change from the default is saved on the scale's layer (and so the
 // URL) and reset restores the default; otherwise changes last for the session and reset restores the saved scale.
@@ -402,14 +365,9 @@ function publishLayers(next: ViewerLayer[]) {
     <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :show-label="labels.showLayer" :hide-label="labels.hideLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" @highlight="highlightedKeys = $event" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @expanded="layersExpanded = $event" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
-    <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport><div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
-      <div v-if="showNotices" class="viewer-notices map-control-surface" role="region" :aria-label="labels.notices.region">
-      <button class="close-button notice-close" type="button" :aria-label="labels.notices.close" :title="labels.notices.close" @click="dismissedNotices = true; capturingNotices = false"><X :size="20" aria-hidden="true" /></button>
-      <section v-for="notice in sourceNotices" :key="notice.href" class="source-notice" role="alert">
-        <p><TriangleAlert :size="20" aria-hidden="true" /><span><strong>{{ notice.title }}:</strong> {{ notice.message }}</span></p>
-        <CatalogNodeLink v-if="notice.catalogHref" :href="notice.catalogHref" :path="notice.catalogPath">{{ labels.metadataFix.details }}</CatalogNodeLink>
-      </section>
-    </div></div></template>
+    <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport>    <div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
+          <SourceNotices :notices="sourceNotices" :labels="noticeLabels" @dismiss="dismissNotices" />
+        </div></template>
     <template #time>
       <MapSelector v-if="(charts.length && timeBounds[1] > 1) || hasMapTime" v-model:expanded="timeExpanded" class="time-control" :label="labels.time" :value="rangeLabel">
         <div class="combined-time">
@@ -446,13 +404,6 @@ function publishLayers(next: ViewerLayer[]) {
 .map-messages { position: absolute; top: 0.5rem; left: 0.5rem; z-index: 6; display: flex; flex-direction: column; gap: 0.5rem; width: min(48rem, calc(100% - 1rem)); max-height: calc(100% - 1rem); pointer-events: none; }
 .map-messages > * { pointer-events: auto; }
 .map-messages.with-custom-view { top: 4.5rem; }
-.viewer-notices { position: relative; box-sizing: border-box; width: 100%; max-height: 50svh; overflow: auto; overscroll-behavior-x: contain; border-radius: 0; background: color-mix(in srgb, #bd7400 12%, var(--surface-glass)); }
-.notice-close { position: sticky; float: right; top: 0.25rem; margin: 0.25rem; z-index: 1; display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.source-notice:first-of-type p { padding-right: 2rem; }
-.source-notice { border-left: 4px solid #bd7400; padding: 0.5rem 0.65rem; color: var(--text); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }
-.source-notice svg { flex: none; color: #bd7400; }
-.source-notice p { display: flex; align-items: start; gap: 0.5rem; margin: 0 0 0.5rem; }
-.source-notice a { display: inline-block; margin-left: 1.75rem; color: inherit; text-decoration: underline; }
 .layer-controls > p { color: var(--text); background: var(--surface-raised); padding: 0.5rem; font-size: 0.8125rem; }
 .combined-time { display: grid; gap: 1rem; }
 .map-attribution { min-width: 2.25rem; min-height: 2.25rem; }

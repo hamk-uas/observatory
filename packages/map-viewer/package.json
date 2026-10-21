@@ -34,6 +34,7 @@
     "./viewer/feature-source": "./src/viewer/feature-source.ts",
     "./viewer/context": "./src/viewer/context.ts",
     "./viewer/source-adapters": "./src/viewer/source-adapters.ts",
+    "./viewer/source-notices": "./src/viewer/source-notices.ts",
     "./components/blue-marble": "./src/components/blue-marble.ts",
     "./components/attribution": "./src/components/attribution.ts",
     "./catalog/spatial": "./src/catalog/spatial.ts",
