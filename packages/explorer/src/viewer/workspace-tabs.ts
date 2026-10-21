@@ -40,7 +40,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
   const notification = createTabNotification();
   const navigate = async (query: LocationQuery) => { await router.replace({ query }); };
   const connect = () => typeof BroadcastChannel === 'undefined' ? undefined : connectWorkspaceChannel({
-    channel: new BroadcastChannel(`observatory:${id}`), role,
+    channel: new BroadcastChannel(`observatory:${id}`), role, messages: explorer.messages.workspace,
     query: () => ({ ...workspace[role].value, workspace: id }),
     peer: query => {
       if (peer?.closed) peer = undefined;

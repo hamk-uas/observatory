@@ -10,6 +10,7 @@ import { createFeatureSource, hasViewerAssets } from '@observatory/map-viewer/vi
 import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
 import { useDataWorkspace } from '../viewer/data-workspace';
 import { locale } from '../i18n';
+import { metadataFixLabels, samplingLabels } from '../viewer/viewer-labels';
 import { useExplorer } from '../explorer';
 
 const props = defineProps<{ feature: DataFeature; path: string[]; variables: readonly ChunkVariable[]; selected: readonly string[] }>();
@@ -35,7 +36,7 @@ const text = {
   fi: { source: 'Lähde', variables: 'Muuttujat', view: 'Näytä data', add: 'Lisää näkymään', open: 'Avaa datanäkymä uudelleen', newTab: 'Siirry datanäkymän välilehdelle tai avaa se uudelleen', adding: 'Lisätään...', added: 'Lisätty näkymään' },
   sv: { source: 'Källa', variables: 'Variabler', view: 'Visa data', add: 'Lägg till i vyn', open: 'Öppna datavyn igen', newTab: 'Byt till datavyns flik eller öppna den igen', adding: 'Lägger till...', added: 'Tillagd i vyn' },
 }[locale];
-const labels = { ...defaultViewerLabels, source: text.source, variables: text.variables,
+const labels = { ...defaultViewerLabels, source: text.source, variables: text.variables, sampling: samplingLabels[locale], metadataFix: metadataFixLabels[locale],
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints,
   readMore: messages.browser.showMore, readLess: messages.browser.showLess };
 const hasData = computed(() => workspace.peerConnected.value && workspace.selection.value.layers.length > 0);
@@ -50,7 +51,7 @@ async function add() {
   adding.value = true;
   error.value = '';
   try {
-    if (!workspace.tabs.value) throw new Error('The Data viewer connection is unavailable.');
+    if (!workspace.tabs.value) throw new Error(messages.workspace.unavailable);
     await workspace.tabs.value.add(props.path, selected.value);
   }
   catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
@@ -59,7 +60,7 @@ async function add() {
 function openViewer() {
   error.value = '';
   try {
-    if (!workspace.tabs.value) throw new Error('The Data viewer connection is unavailable.');
+    if (!workspace.tabs.value) throw new Error(messages.workspace.unavailable);
     workspace.tabs.value.open('viewer');
   }
   catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }

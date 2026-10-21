@@ -12,7 +12,7 @@ import { chartAggregationLevels } from '../site';
 import { formatLocale, locale } from '../i18n';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { viewerTimeLabels } from '../viewer/time-labels';
-import { addLayerLabels, layerInfoLabels } from '../viewer/viewer-labels';
+import { addLayerLabels, layerInfoLabels, metadataFixLabels, rasterLegendLabels, samplingLabels, viewerNoticeLabels } from '../viewer/viewer-labels';
 import { useCatalogLink } from '../viewer/catalog-link';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
 
@@ -72,18 +72,19 @@ watch(() => `${JSON.stringify(parsed.value.features)}|${registrations.value}`, a
 }, { immediate: true });
 onBeforeUnmount(() => { request?.abort(); document.title = previousTitle; });
 const localized = {
-  en: { ...viewerTimeLabels.en, source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer',
+  en: { ...viewerTimeLabels.en, source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', showLayer: 'Show', hideLayer: 'Hide',
     addLayer: addLayerLabels.en },
-  fi: { ...viewerTimeLabels.fi, source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso',
+  fi: { ...viewerTimeLabels.fi, source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', showLayer: 'Näytä', hideLayer: 'Piilota',
     editLayers: 'Muokkaa tasoja', zoomIn: 'Lähennä ladataksesi tasot: {layers}.',
     customView: { title: 'Oma näkymä käyttäjän määrittelemällä laskennalla', info: 'Tietoa omasta näkymästä', close: 'Sulje', disclaimer: 'Näkymän tulokset eivät ole julkaistuja datatuotteita, vaan käyttäjän määrittelemien laskentojen tuloksia. Palvelu ei hyväksy eikä vahvista laskentoja tai niiden tuloksia. Lähteiden lisenssit ja rajoitukset ovat edelleen voimassa; näkymä ei anna lupaa julkaista tai jakaa johdettua dataa. Tarkista lähdedata, yksiköt, menetelmät ja oikeudet ennen tulosten käyttöä tai jakamista.' },
     addLayer: addLayerLabels.fi },
-  sv: { ...viewerTimeLabels.sv, source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager',
+  sv: { ...viewerTimeLabels.sv, source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', showLayer: 'Visa', hideLayer: 'Dölj',
     editLayers: 'Redigera lager', zoomIn: 'Zooma in för att läsa in lager: {layers}.',
     customView: { title: 'Anpassad vy med användardefinierad beräkning', info: 'Om denna anpassade vy', close: 'Stäng', disclaimer: 'Resultaten i denna vy är inte publicerade dataprodukter utan resultat av användardefinierade beräkningar. Beräkningarna och resultaten är inte godkända eller validerade av tjänsten. Källornas licenser och begränsningar gäller fortfarande; vyn ger inte tillstånd att publicera eller distribuera härledda data. Kontrollera källdata, enheter, metoder och rättigheter innan resultaten används eller delas.' },
     addLayer: addLayerLabels.sv },
 };
-const labels = { ...localized[locale], layerInfo: layerInfoLabels[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
+const labels = { ...localized[locale], layerInfo: layerInfoLabels[locale], legend: rasterLegendLabels[locale], metadataFix: metadataFixLabels[locale],
+  notices: viewerNoticeLabels[locale], sampling: samplingLabels[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints, back: messages.browser.title,
   resize: messages.resizeMap, attribution: messages.overlay.attribution, overlay: messages.overlay };
 const resolveHref = explorer.resolveHref;

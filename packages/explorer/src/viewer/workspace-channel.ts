@@ -22,8 +22,11 @@ export function connectWorkspaceChannel(options: {
   notify: () => void;
   /** A peer that cannot reach this tab's window asks it to come forward. */
   focus?: () => void;
+  /** Why pending additions fail; English by default. */
+  messages?: { viewerClosed: string; connectionClosed: string };
 }) {
   const { channel, role } = options;
+  const messages = options.messages ?? { viewerClosed: 'The Data viewer was closed. Try adding the data again.', connectionClosed: 'The browser connection was closed.' };
   const pending = new Map<string, { message: Message; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   const handled = new Map<string, Promise<Message>>();
   const isQuery = (value: unknown): value is LocationQuery => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -45,7 +48,7 @@ export function connectWorkspaceChannel(options: {
     if (!message || message.role === role) return;
     if (message.type === 'bye') {
       options.peerClosed?.();
-      rejectPending('The Data viewer was closed. Try adding the data again.');
+      rejectPending(messages.viewerClosed);
     }
     else if (message.type === 'hello') publish();
     else if (message.type === 'state') {
@@ -110,7 +113,7 @@ export function connectWorkspaceChannel(options: {
       post({ type: 'bye', role });
       closed = true;
       channel.close();
-      rejectPending('The browser connection was closed.');
+      rejectPending(messages.connectionClosed);
     },
   };
 }

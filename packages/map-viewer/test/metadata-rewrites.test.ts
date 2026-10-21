@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { DataFeature, STACFeature } from '@observatory/data';
 import NetCDFNotice from '../src/components/NetCDFNotice.vue';
+import { defaultMetadataFixLabels, formatLabel } from '../src/labels';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import { cubeMetadata, inspectNetCDFFeature } from '../src/viewer/netcdf-source';
@@ -27,6 +28,17 @@ it.each(cases)('names $label in source details (compatibility=$compatibility)', 
     targets.forEach((target, index) => expect(wrapper.text()).toContain(`${target ?? 'STAC'}: ${index}: emergency fix and runtime diff`));
     expect(wrapper.text()).not.toContain('Please correct');
   } finally { wrapper.unmount(); }
+});
+
+it('renders supplied labels and inserts placeholder values literally', () => {
+  const labels = { ...defaultMetadataFixLabels, region: 'Korjaukset', stac: 'STAC korjattu.', rewrite: '{asset} @ {target}' };
+  const wrapper = mount(NetCDFNotice, { props: { rewrites: [{ asset: '$&asset', message: 'Recovered metadata', diff: '+metadata' }], labels } });
+  try {
+    expect(wrapper.get('.netcdf-notice').attributes('aria-label')).toBe('Korjaukset');
+    expect(wrapper.get('.netcdf-notice > p[role="alert"]').text()).toBe('STAC korjattu.');
+    expect(wrapper.text()).toContain('$&asset @ STAC');
+  } finally { wrapper.unmount(); }
+  expect(formatLabel('{a} {b} {a} {missing}', { a: '$1', b: 2 })).toBe('$1 2 $1 {missing}');
 });
 
 it.each(cases.filter(value => !value.compatibility))('names $label in the map warning after native rewrite propagation', async ({ targets, label, plural }) => {

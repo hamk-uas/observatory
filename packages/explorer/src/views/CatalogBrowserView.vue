@@ -22,6 +22,7 @@ import { browserHref, createDisplayFields, getComponentDescription, getComponent
 import { useClampedText } from '@observatory/map-viewer/clamped-text';
 import { markdownText } from '../catalog/markdown';
 import { locale } from '../i18n';
+import { metadataFixLabels } from '../viewer/viewer-labels';
 import { formatNumber } from '@observatory/map-viewer/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { useCatalogScan } from '../catalog/useCatalogScan';
@@ -536,7 +537,7 @@ const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tre
 
           <CatalogRegistry v-if="registering && atRoot" :registrations="registrations" @update="updateRegistrations" />
 
-          <NetCDFNotice :rewrites="selectedComponent.metadataRewrites" compact />
+          <NetCDFNotice :rewrites="selectedComponent.metadataRewrites" compact :labels="metadataFixLabels[locale]" />
 
           <CatalogMap :record="selectedRecord" :records="selectedChildRecords" :selected-keys="mapSelectedKeys" :label="selectedTitle" @select="selectMapNodes" />
 

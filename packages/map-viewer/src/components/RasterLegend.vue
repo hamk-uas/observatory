@@ -5,7 +5,8 @@ import { BlurHalo } from '@observatory/blur-halo/vue';
 import { dimmedColor, rasterColor, rasterColors, sequentialRasterColor, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
-const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDisplay; locale: string; layerColors?: readonly string[]; scaleChanged?: boolean }>(), { editable: true });
+import { defaultRasterLegendLabels, type RasterLegendLabels } from '../labels';
+const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDisplay; locale: string; layerColors?: readonly string[]; scaleChanged?: boolean; labels?: RasterLegendLabels }>(), { editable: true, labels: () => defaultRasterLegendLabels });
 const legend = ref<HTMLElement | null>(null);
 const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number]; reset: [] }>();
 const sequential = computed(() => props.raster.minimum !== undefined);
@@ -26,7 +27,7 @@ function change(event: Event, lower = false) {
     if (lower) emit('minimum', value);
     else emit('scale', value);
   } else {
-    input.setCustomValidity(lower ? 'Minimum must be less than maximum.' : sequential.value ? 'Maximum must be greater than minimum.' : 'Maximum must be positive.');
+    input.setCustomValidity(lower ? props.labels.minimumInvalid : sequential.value ? props.labels.maximumInvalid : props.labels.maximumPositive);
     input.reportValidity();
     input.value = String(lower ? minimum.value : props.raster.maximum);
   }
@@ -34,9 +35,9 @@ function change(event: Event, lower = false) {
 </script>
 <template>
   <div ref="legend" class="raster-legend map-control"><BlurHalo :source="legend" />
-    <div class="legend-caption map-control-hit"><span class="legend-variable" data-overlay-title><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" title="Reset color scale" aria-label="Reset color scale" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
+    <div class="legend-caption map-control-hit"><span class="legend-variable" data-overlay-title><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" :title="labels.reset" :aria-label="labels.reset" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
     <div class="legend-scale"><div class="legend-bar map-control-hit" :style="{ background: gradient }" /><div class="legend-cap above map-control-hit" :style="{ background: capAbove }" /><div class="legend-cap below map-control-hit" :style="{ background: capBelow }" />
-      <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? 'Maximum value' : 'Maximum absolute value'" :title="sequential ? 'Maximum value' : 'Maximum absolute value'" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" aria-label="Minimum value" title="Minimum value" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
+      <span v-for="position in [1, 0.75, 0.5, 0.25, 0]" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? labels.maximum : labels.maximumAbsolute" :title="sequential ? labels.maximum : labels.maximumAbsolute" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" :aria-label="labels.minimum" :title="labels.minimum" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ format.format(minimum + position * (raster.maximum - minimum)) }}</template></span>
     </div>
   </div>
 </template>

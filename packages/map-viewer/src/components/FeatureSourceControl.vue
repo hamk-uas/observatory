@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, type UnwrapNestedRefs } from 'vue';
 import { ArrowLeft, Check, RotateCw, Settings2, Square, TriangleAlert } from '@lucide/vue';
-import type { ViewerLabels } from '../labels';
+import { formatLabel, type ViewerLabels } from '../labels';
 import type { useFeatureViewer } from '../viewer/useFeatureViewer';
 import MapSelector from './MapSelector.vue';
 import DescriptionText from './DescriptionText.vue';
@@ -41,30 +41,30 @@ function choose(name: string, checked: boolean) {
   <div class="source-control">
     <component :is="embedded ? 'div' : MapSelector" v-bind="embedded ? {} : { expanded, label: labels.source, value: viewer.title, floating: !inline }" @update:expanded="expanded = $event">
       <section class="source-details" :class="{ 'map-control-surface': !embedded, 'map-floating-panel': !inline && !embedded, 'is-embedded': embedded }" tabindex="0" :aria-label="labels.source">
-        <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button v-if="!viewer.raster" type="button" class="icon-button" title="Sampling settings" aria-label="Sampling settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
-        <NetCDFNotice :rewrites="viewer.rewrites ?? []" :compatibility="viewer.raster?.compatibility" />
-        <label v-if="viewer.raster && viewer.raster.groups.length > 1" class="aggregation">Temporal aggregation / asset<select v-model="aggregation"><option v-for="group in viewer.raster.groups" :key="group.id" :value="group.id">{{ group.label }}</option></select></label>
+        <header><button v-if="!embedded" type="button" @click="emit('back')" :title="labels.back" :aria-label="labels.back" class="icon-button"><ArrowLeft :size="18" /></button><h1>{{ viewer.title }}</h1><button v-if="!viewer.raster" type="button" class="icon-button" :title="labels.sampling.settings" :aria-label="labels.sampling.settings" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen"><Settings2 :size="18" /></button></header>
+        <NetCDFNotice :rewrites="viewer.rewrites ?? []" :compatibility="viewer.raster?.compatibility" :labels="labels.metadataFix" />
+        <label v-if="viewer.raster && viewer.raster.groups.length > 1" class="aggregation">{{ labels.sampling.aggregation }}<select v-model="aggregation"><option v-for="group in viewer.raster.groups" :key="group.id" :value="group.id">{{ group.label }}</option></select></label>
         <DescriptionText :text="typeof viewer.feature?.effectiveProperties.description === 'string' ? viewer.feature.effectiveProperties.description : undefined" :base-href="viewer.feature?.href" :more="labels.readMore" :less="labels.readLess" />
         <p v-if="viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
         <p v-if="timezoneWarning" class="warning" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ timezoneWarning }}</p>
         <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ formatNumber(otherWarnings.length) }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
         <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ formatNumber(viewer.selected.length) }}/{{ formatNumber(viewer.variables.length) }})</summary><fieldset><div v-for="variable in visibleVariables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.metadata?.title ?? variable.name }}</span><small v-if="variable.metadata?.unit ?? variable.metadata?.units">{{ formatUnit(variable.metadata?.unit ?? variable.metadata?.units) }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="viewer.feature?.href" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
         <form v-if="settingsOpen && !viewer.raster" class="sampling" @submit.prevent="viewer.apply()">
-          <label>Timestamp column<input v-model="viewer.settings.startColumn" required /></label>
-          <label>Interval end column<input v-model="viewer.settings.endColumn" /></label>
-          <label><span>Non-uniform event/sample timestamps</span><input v-model="viewer.settings.irregular" type="checkbox" /></label>
-          <label>Timestamp format<select v-model="viewer.settings.timestampFormat"><option value="yyyyMMddHHmm">yyyyMMddHHmm</option><option value="iso8601">ISO 8601</option><option value="yyyy">Year (yyyy)</option><option value="yyyy-MM">Month (yyyy-MM)</option></select></label>
-          <label v-if="!viewer.settings.irregular">Calendar / UTC step<input v-model="viewer.settings.calendarStep" placeholder="P1Y, P3M, P1D, PT6H, PT30M, PT1S" /></label>
-          <label v-if="!viewer.settings.irregular && !viewer.settings.calendarStep">Sampling period (minutes)<input v-model.number="viewer.settings.minutes" type="number" min="0.0000166666666667" step="any" required /></label>
-          <label v-if="!viewer.settings.irregular">Sampling origin (RFC 3339)<input v-model="viewer.settings.origin" placeholder="2026-01-01T00:40:00Z" /></label>
-          <label>Fixed UTC offset (minutes east; labels and calendar)<input v-model="viewer.settings.offset" type="number" min="-840" max="840" step="1" placeholder="UTC (assumed)" /></label>
-          <label>Asset coverage end<select v-model="viewer.settings.assetEnd"><option value="inclusive">Inclusive</option><option value="exclusive">Exclusive</option></select></label>
-          <label v-for="variable in selectedVariables" :key="variable.name">{{ variable.name }}: quality column<select v-model="viewer.quality[variable.name]"><option value="">Catalog metadata only</option><option v-for="companion in viewer.variables.filter(value => value.name !== variable.name)" :key="companion.name" :value="companion.name">{{ companion.name }}</option></select></label>
-          <button type="submit" class="apply-button"><Check :size="16" />Apply</button>
+          <label>{{ labels.sampling.startColumn }}<input v-model="viewer.settings.startColumn" required /></label>
+          <label>{{ labels.sampling.endColumn }}<input v-model="viewer.settings.endColumn" /></label>
+          <label><span>{{ labels.sampling.irregular }}</span><input v-model="viewer.settings.irregular" type="checkbox" /></label>
+          <label>{{ labels.sampling.format }}<select v-model="viewer.settings.timestampFormat"><option value="yyyyMMddHHmm">yyyyMMddHHmm</option><option value="iso8601">ISO 8601</option><option value="yyyy">{{ labels.sampling.year }}</option><option value="yyyy-MM">{{ labels.sampling.month }}</option></select></label>
+          <label v-if="!viewer.settings.irregular">{{ labels.sampling.calendarStep }}<input v-model="viewer.settings.calendarStep" placeholder="P1Y, P3M, P1D, PT6H, PT30M, PT1S" /></label>
+          <label v-if="!viewer.settings.irregular && !viewer.settings.calendarStep">{{ labels.sampling.period }}<input v-model.number="viewer.settings.minutes" type="number" min="0.0000166666666667" step="any" required /></label>
+          <label v-if="!viewer.settings.irregular">{{ labels.sampling.origin }}<input v-model="viewer.settings.origin" placeholder="2026-01-01T00:40:00Z" /></label>
+          <label>{{ labels.sampling.offset }}<input v-model="viewer.settings.offset" type="number" min="-840" max="840" step="1" :placeholder="labels.sampling.offsetPlaceholder" /></label>
+          <label>{{ labels.sampling.assetEnd }}<select v-model="viewer.settings.assetEnd"><option value="inclusive">{{ labels.sampling.inclusive }}</option><option value="exclusive">{{ labels.sampling.exclusive }}</option></select></label>
+          <label v-for="variable in selectedVariables" :key="variable.name">{{ formatLabel(labels.sampling.quality, { variable: variable.name }) }}<select v-model="viewer.quality[variable.name]"><option value="">{{ labels.sampling.qualityNone }}</option><option v-for="companion in viewer.variables.filter(value => value.name !== variable.name)" :key="companion.name" :value="companion.name">{{ companion.name }}</option></select></label>
+          <button type="submit" class="apply-button"><Check :size="16" />{{ labels.sampling.apply }}</button>
         </form>
         <p v-if="viewer.error" role="alert" class="warning">{{ viewer.error }}</p>
-        <details v-if="viewer.failures.length" open><summary>{{ formatNumber(viewer.failures.length) }} failed assets</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
-        <div v-if="!embedded" class="load-status"><span role="status">{{ viewer.status }}<template v-if="viewer.expected"> · {{ formatNumber(viewer.loaded) }}/{{ formatNumber(viewer.expected) }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" title="Stop loading" aria-label="Stop loading" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
+        <details v-if="viewer.failures.length" open><summary>{{ formatLabel(labels.sampling.failed, { count: formatNumber(viewer.failures.length) }) }}</summary><p v-for="failure in viewer.failures" :key="failure.id" role="alert" class="warning">{{ failure.id }}: {{ failure.message }}</p></details>
+        <div v-if="!embedded" class="load-status"><span role="status">{{ labels.sampling.status[viewer.status] }}<template v-if="viewer.expected"> · {{ formatNumber(viewer.loaded) }}/{{ formatNumber(viewer.expected) }}</template></span><button v-if="viewer.status === 'loading'" class="icon-button" type="button" :title="labels.sampling.stop" :aria-label="labels.sampling.stop" @click="viewer.cancel()"><Square :size="16" /></button><button v-else class="icon-button" type="button" :title="labels.retry" :aria-label="labels.retry" @click="viewer.retry()"><RotateCw :size="16" /></button></div>
         <slot name="actions" />
       </section>
     </component>

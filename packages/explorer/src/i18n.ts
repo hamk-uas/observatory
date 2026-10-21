@@ -102,6 +102,8 @@ export interface ExplorerMessages {
     alignments: Record<'start' | 'center' | 'end', string>;
   };
   timelineLabel: string;
+  /** Connection between the STAC Browser and Data viewer tabs. */
+  workspace: { unavailable: string; viewerClosed: string; connectionClosed: string };
 }
 
 export const explorerMessages: Record<Locale, ExplorerMessages> = {
@@ -198,6 +200,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       alignments: { start: 'Start', center: 'Center', end: 'End' },
     },
     timelineLabel: 'Time',
+    workspace: { unavailable: 'The Data viewer connection is unavailable.', viewerClosed: 'The Data viewer was closed. Try adding the data again.', connectionClosed: 'The browser connection was closed.' },
   },
   fi: {
     browser: {
@@ -208,7 +211,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       children: 'Sisältö',
       clearSearch: 'Tyhjennä haku',
       collapse: 'Tiivistä',
-      description: 'Tutustu STAC-katalogin aineistoihin ja niiden metatietoihin sek? etsi dataa tarkasteltavaksi tai ladattavaksi. Katalogi k?ytt?? SpatioTemporal Asset Catalog (STAC) -standardia. Alkuper?iset metatiedot ja datatiedostot ovat ladattavissa.',
+      description: 'Tutustu STAC-katalogin aineistoihin ja niiden metatietoihin sekä etsi dataa tarkasteltavaksi tai ladattavaksi. Katalogi käyttää SpatioTemporal Asset Catalog (STAC) -standardia. Alkuperäiset metatiedot ja datatiedostot ovat ladattavissa.',
       details: 'Tiedot',
       download: 'Lataa',
       empty: 'Valitse katalogipuusta solmu nähdäksesi sen raakamuotoiset STAC-kentät.',
@@ -292,6 +295,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       alignments: { start: 'Alku', center: 'Keskikohta', end: 'Loppu' },
     },
     timelineLabel: 'Aika',
+    workspace: { unavailable: 'Yhteyttä datanäkymään ei ole.', viewerClosed: 'Datanäkymä suljettiin. Yritä lisätä data uudelleen.', connectionClosed: 'Selaimen välilehtien välinen yhteys katkesi.' },
   },
   sv: {
     browser: {
@@ -302,7 +306,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       children: 'Innehåll',
       clearSearch: 'Rensa sökning',
       collapse: 'Fäll ihop',
-      description: 'Utforska dataset i STAC-katalogen, granska deras metadata och hitta data att visa eller ladda ner. Katalogen anv?nder standarden SpatioTemporal Asset Catalog (STAC), och ursprungliga metadata och datafiler kan laddas ner.',
+      description: 'Utforska dataset i STAC-katalogen, granska deras metadata och hitta data att visa eller ladda ner. Katalogen använder standarden SpatioTemporal Asset Catalog (STAC), och ursprungliga metadata och datafiler kan laddas ner.',
       details: 'Detaljer',
       download: 'Ladda ner',
       empty: 'Välj en nod i katalogträdet för att granska dess råa STAC-fält.',
@@ -361,7 +365,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       showLess: 'Visa mindre',
       showMore: 'Läs mer',
       source: 'Käll-URL',
-      title: 'STAC-bl?ddrare',
+      title: 'STAC-bläddrare',
       tree: 'Katalogträd',
       registeredTitle: 'Registrerade kataloger',
     },
@@ -386,6 +390,7 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       alignments: { start: 'Början', center: 'Mitten', end: 'Slutet' },
     },
     timelineLabel: 'Tid',
+    workspace: { unavailable: 'Anslutningen till datavyn är inte tillgänglig.', viewerClosed: 'Datavyn stängdes. Försök lägga till data igen.', connectionClosed: 'Anslutningen mellan webbläsarflikarna bröts.' },
   },
 };
 

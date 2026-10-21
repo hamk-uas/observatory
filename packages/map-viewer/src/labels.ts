@@ -1,5 +1,10 @@
 import { defaultOverlayLabels, type OverlayLabels } from './viewer/overlay-layout';
 
+/** Replaces the `{name}` placeholders of a label (values are inserted literally). */
+export function formatLabel(label: string, values: Readonly<Record<string, string | number>>): string {
+  return label.replace(/\{(\w+)\}/g, (placeholder, name: string) => Object.hasOwn(values, name) ? String(values[name]) : placeholder);
+}
+
 export interface AddLayerLabels {
   open: string;
   title: string;
@@ -75,16 +80,96 @@ export const defaultChartAggregationLabels: ChartAggregationLabels = {
 export interface ChartDrawingLabels { showColumns: string; showSteppedLine: string }
 export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Show columns', showSteppedLine: 'Show stepped line' };
 
+/** Texts of a time-series chart. `{heading}`, `{samples}` and `{date}` are replaced. */
+export interface ChartLabels {
+  resetZoom: string; download: string; summary: string; today: string; mapTime: string; outsideRange: string;
+  noUnit: string; unknownUnit: string;
+}
+export const defaultChartLabels: ChartLabels = {
+  resetZoom: 'Reset zoom', download: 'Download loaded samples', summary: '{heading}, {samples} samples, UTC',
+  today: 'Today: {date}', mapTime: 'Map time: {date} UTC', outsideRange: '(outside chart range)',
+  noUnit: 'Unit not specified', unknownUnit: 'Unknown unit',
+};
+
+/** The map-time controls of the timeline. */
+export interface MapFrameLabels { previous: string; next: string; time: string }
+export const defaultMapFrameLabels: MapFrameLabels = { previous: 'Previous map frame', next: 'Next map frame', time: 'Map time' };
+
+/** The colour-scale controls of a raster legend. */
+export interface RasterLegendLabels {
+  reset: string; maximum: string; maximumAbsolute: string; minimum: string;
+  minimumInvalid: string; maximumInvalid: string; maximumPositive: string;
+}
+export const defaultRasterLegendLabels: RasterLegendLabels = {
+  reset: 'Reset color scale', maximum: 'Maximum value', maximumAbsolute: 'Maximum absolute value', minimum: 'Minimum value',
+  minimumInvalid: 'Minimum must be less than maximum.', maximumInvalid: 'Maximum must be greater than minimum.', maximumPositive: 'Maximum must be positive.',
+};
+
+/** Emergency metadata fix notices. `{target}` and `{asset}` name a fixed document and location. */
+export interface MetadataFixLabels {
+  region: string;
+  stac: string; zarr: string; stacAndZarr: string; aggregation: string;
+  details: string; diff: string; rewrite: string;
+  grouping: string; assumptions: string; temporary: string; specific: string;
+}
+export const defaultMetadataFixLabels: MetadataFixLabels = {
+  region: 'Emergency metadata fix warnings',
+  stac: 'Emergency STAC metadata fix applied for this viewer session. Published STAC is unchanged.',
+  zarr: 'Emergency Zarr metadata fix applied for this viewer session. Published Zarr is unchanged.',
+  stacAndZarr: 'Emergency STAC and Zarr metadata fixes applied for this viewer session. Published STAC and Zarr are unchanged.',
+  aggregation: 'Emergency aggregation fix applied for this viewer session. Published STAC is unchanged.',
+  details: 'View details in STAC Browser', diff: 'Emergency fix details and JSON diff', rewrite: '{target}: {asset}: emergency fix and runtime diff',
+  grouping: 'As an emergency fix, this session infers HOUR / YEAR groups from asset keys. These are separate temporal aggregations, not interchangeable files.',
+  assumptions: 'Emergency grouping assumptions',
+  temporary: 'The grouping is temporary and does not change the source catalog, create Items or establish provenance between hourly and annual files.',
+  specific: 'Coordinates, coverage and units remain specific to each asset. YEAR does not establish an aggregation method, and hourly and annual units are not assumed to match.',
+};
+
+/** The viewer's summary of data and metadata warnings. */
+export interface ViewerNoticeLabels { region: string; close: string; failed: string; unchanged: string; fixed: string; warnings: string }
+export const defaultViewerNoticeLabels: ViewerNoticeLabels = {
+  region: 'Data and metadata warnings', close: 'Close warnings',
+  failed: 'Some data could not be loaded for this viewer session.', unchanged: 'Published STAC is unchanged.',
+  fixed: 'Emergency metadata fix applied for this viewer session. Published STAC is unchanged.',
+  warnings: 'Data warnings were reported for this viewer session. Published STAC is unchanged.',
+};
+
+/** CSV sampling settings and load status of a data source. `{variable}` and `{count}` are replaced. */
+export interface SamplingLabels {
+  settings: string; aggregation: string; startColumn: string; endColumn: string; irregular: string; format: string;
+  year: string; month: string; calendarStep: string; period: string; origin: string; offset: string; offsetPlaceholder: string;
+  assetEnd: string; inclusive: string; exclusive: string; quality: string; qualityNone: string; apply: string;
+  failed: string; stop: string; status: Record<'idle' | 'preparing' | 'loading' | 'ready' | 'paused' | 'error', string>;
+}
+export const defaultSamplingLabels: SamplingLabels = {
+  settings: 'Sampling settings', aggregation: 'Temporal aggregation / asset', startColumn: 'Timestamp column', endColumn: 'Interval end column',
+  irregular: 'Non-uniform event/sample timestamps', format: 'Timestamp format', year: 'Year (yyyy)', month: 'Month (yyyy-MM)',
+  calendarStep: 'Calendar / UTC step', period: 'Sampling period (minutes)', origin: 'Sampling origin (RFC 3339)',
+  offset: 'Fixed UTC offset (minutes east; labels and calendar)', offsetPlaceholder: 'UTC (assumed)',
+  assetEnd: 'Asset coverage end', inclusive: 'Inclusive', exclusive: 'Exclusive',
+  quality: '{variable}: quality column', qualityNone: 'Catalog metadata only', apply: 'Apply',
+  failed: '{count} failed assets', stop: 'Stop loading',
+  status: { idle: 'Idle', preparing: 'Preparing', loading: 'Loading', ready: 'Ready', paused: 'Paused', error: 'Error' },
+};
+
 export interface ViewerLabels {
   editLayers: string;
   customView: { title: string; info: string; disclaimer: string; close?: string };
   aggregation: ChartAggregationLabels;
   drawing: ChartDrawingLabels;
+  chart: ChartLabels;
+  mapFrames: MapFrameLabels;
+  legend: RasterLegendLabels;
+  metadataFix: MetadataFixLabels;
+  notices: ViewerNoticeLabels;
+  sampling: SamplingLabels;
   time: string;
   source: string;
   variables: string;
   layers: string;
   removeLayer: string;
+  showLayer: string;
+  hideLayer: string;
   addLayer: AddLayerLabels;
   layerInfo: LayerInfoLabels;
   readMore: string;
@@ -109,8 +194,14 @@ export const defaultViewerLabels: ViewerLabels = {
   layerInfo: defaultLayerInfoLabels,
   aggregation: defaultChartAggregationLabels,
   drawing: defaultChartDrawingLabels,
+  chart: defaultChartLabels,
+  mapFrames: defaultMapFrameLabels,
+  legend: defaultRasterLegendLabels,
+  metadataFix: defaultMetadataFixLabels,
+  notices: defaultViewerNoticeLabels,
+  sampling: defaultSamplingLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
-  layers: 'Layers', removeLayer: 'Remove layer',
+  layers: 'Layers', removeLayer: 'Remove layer', showLayer: 'Show', hideLayer: 'Hide',
   addLayer: {
     open: 'Add layer', title: 'Add layer', close: 'Close', catalog: 'Open STAC Catalog',
     catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Built-in layers',

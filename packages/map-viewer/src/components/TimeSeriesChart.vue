@@ -14,13 +14,13 @@ import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber } from '../number-format';
 import { markdownText, uniqueDescriptions } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
-import { defaultChartAggregationLabels, defaultChartDrawingLabels, type ChartAggregationLabels, type ChartDrawingLabels } from '../labels';
+import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, formatLabel, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels } from '../labels';
 import { useBoundaryFeedback } from '../boundary-feedback';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string }>(), { locale: 'en', loadingLabel: 'Loading...' });
+const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
 const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -63,7 +63,7 @@ const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track, displayedLeve
 const scaleKey = (track: ChartLayer, level?: ChartAggregationLevel) => rawUnit(track, level) || `unknown:${track.id}`;
 const unitEntries = (level?: ChartAggregationLevel) => [...new Map(tracks.value.map(track => [scaleKey(track, level), formatUnit(rawUnit(track, level))])).entries()];
 const units = computed(() => unitEntries(displayedLevel.value));
-const unit = computed(() => units.value.map(([, label]) => label || 'Unit not specified').join(' · '));
+const unit = computed(() => units.value.map(([, label]) => label || props.labels.noUnit).join(' · '));
 const heading = computed(() => tracks.value.length > 1 ? String(props.variable.metadata?.['cf:standard_name'] ?? tracks.value.map(track => track.variable).join(', ')) : props.variable.name);
 const descriptions = computed(() => uniqueDescriptions([
   { text: typeof props.variable.metadata?.description === 'string' ? props.variable.metadata.description : '', baseHref: props.baseHref },
@@ -114,7 +114,7 @@ const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), hei
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
   aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
-  scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || 'Unknown unit' })) }));
+  scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || props.labels.unknownUnit })) }));
 // Unchanged charts are not re-rendered when sibling layers change. Only content changes show the loading dots; zooming
 // and panning keep showing the latest frame until the next one arrives.
 let lastContent = '';
@@ -492,13 +492,13 @@ async function download() {
           <option value="sum">{{ aggregationLabels.sum ?? defaultChartAggregationLabels.sum }}</option>
         </select>
         <button v-if="$slots.info" ref="infoButton" type="button" class="chart-info-button" aria-haspopup="dialog" :aria-expanded="infoOpen" :title="infoLabel" :aria-label="infoLabel" @click="infoOpen = !infoOpen"><Info :size="18" aria-hidden="true" /></button>
-        <button type="button" title="Reset zoom" aria-label="Reset zoom" @click="resetZoom">
+        <button type="button" :title="labels.resetZoom" :aria-label="labels.resetZoom" @click="resetZoom">
           <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="10" cy="10" r="7" />
             <path d="m15 15 6 6M6 10h8m-6-2-2 2 2 2m4-4 2 2-2 2" />
           </svg>
         </button>
-        <button type="button" title="Download loaded samples" aria-label="Download loaded samples" :disabled="!samples || renderPending" @click="download"><Download :size="18" /></button>
+        <button type="button" :title="labels.download" :aria-label="labels.download" :disabled="!samples || renderPending" @click="download"><Download :size="18" /></button>
       </div>
     </header>
     <Teleport to="body">
@@ -507,7 +507,7 @@ async function download() {
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
     <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
-    <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="`${heading}, ${formatNumber(samples, locale)} samples, UTC`">
+    <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="formatLabel(labels.summary, { heading, samples: formatNumber(samples, locale) })">
       <svg v-if="frame" class="plot-grid" aria-hidden="true"><path class="grid" fill="none" :d="frame.gridPath" /></svg>
       <RangeBoundaryFeedback v-if="frame" :pulses="boundaryPulses"
         :style="{ left: `${frame.plot.left}px`, top: `${frame.plot.top}px`, width: `${frame.plot.width}px`, height: `${frame.plot.height}px` }" />
@@ -523,12 +523,12 @@ async function download() {
           </template>
         </template>
         <g v-if="todayX !== undefined" class="today-marker">
-          <title>Today: {{ todayLabel }}</title>
+          <title>{{ formatLabel(labels.today, { date: todayLabel }) }}</title>
           <line :x1="todayX" :x2="todayX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height - 22" />
           <CalendarCheck :x="Math.max(frame.plot.left, Math.min(frame.plot.left + frame.plot.width - 18, todayX - 9))" :y="frame.plot.top + frame.plot.height - 20" :size="18" />
         </g>
         <g v-if="mapTimeX !== undefined" class="map-time-marker">
-          <title>Map time: {{ date.format(mapTime!) }} UTC{{ mapTimeOutside ? ' (outside chart range)' : '' }}</title>
+          <title>{{ formatLabel(labels.mapTime, { date: date.format(mapTime!) }) }}{{ mapTimeOutside ? ` ${labels.outsideRange}` : '' }}</title>
           <line v-if="!mapTimeOutside" :x1="mapTimeX" :x2="mapTimeX" :y1="frame.plot.top + 22" :y2="frame.plot.top + frame.plot.height" stroke-dasharray="5 4" />
           <MapIcon :x="Math.max(frame.plot.left, Math.min(frame.plot.left + frame.plot.width - 20, mapTimeX - 10))" :y="frame.plot.top" :size="20" />
           <template v-if="mapTimeOutside">
@@ -546,7 +546,7 @@ async function download() {
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
-    <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || 'Unit not specified' }})</template></span></li></ul>
+    <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || labels.noUnit }})</template></span></li></ul>
     <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
     <Teleport to="body">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">

@@ -4,10 +4,11 @@ import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 import { useBoundaryFeedback } from '../boundary-feedback';
+import { defaultMapFrameLabels, type MapFrameLabels } from '../labels';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 
-const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean; minimumSpan?: number }>(),
-  { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.' });
+const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean; minimumSpan?: number; frameLabels?: MapFrameLabels }>(),
+  { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.', frameLabels: () => defaultMapFrameLabels });
 const range = defineModel<TimeRange>({ required: true });
 const mapTime = defineModel<number>('mapTime');
 const emit = defineEmits<{ 'step-map-time': [direction: number] }>();
@@ -175,7 +176,7 @@ onBeforeUnmount(() => resize?.disconnect());
 <template>
   <fieldset class="range-timeline map-control" :class="{ 'raster-only': !showChartRange, 'chart-only': !hasMap, 'stacked-dates': showChartRange && closeHandles }" @keydown.stop>
     <div class="timeline-controls" :class="{ 'with-map': hasMap }">
-      <button v-if="hasMap" class="map-step" type="button" title="Previous map frame" aria-label="Previous map frame" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
+      <button v-if="hasMap" class="map-step" type="button" :title="frameLabels.previous" :aria-label="frameLabels.previous" :disabled="mapPreviousDisabled || mapTime! <= mapBounds![0]" @click="emit('step-map-time', -1)"><Play :size="22" fill="currentColor" style="transform: rotate(180deg)" aria-hidden="true" /></button>
       <div class="timeline-axis">
         <div ref="track" class="timeline-track" :class="{ 'close-handles': closeHandles }">
           <RangeBoundaryFeedback v-if="showChartRange" class="timeline-boundary-feedback" data-blur-halo="ignore" :pulses="boundaryPulses"
@@ -196,7 +197,7 @@ onBeforeUnmount(() => resize?.disconnect());
           </template>
           <template v-if="hasMap">
             <div class="map-time-tick" :style="{ left: `calc(${mapPosition}% - 1px)` }" aria-hidden="true"><BlurHalo :source="mapTickShape" /><span ref="mapTickShape" class="map-tick-shape" /></div>
-            <input class="range-handle map-time-handle" type="range" aria-label="Map time" :aria-valuetext="mapTimeLabel ?? formatDate(mapTime!, locale)" :min="axisBounds[0]" :max="axisBounds[1] - 1" step="1" :value="mapTime"
+            <input class="range-handle map-time-handle" type="range" :aria-label="frameLabels.time" :aria-valuetext="mapTimeLabel ?? formatDate(mapTime!, locale)" :min="axisBounds[0]" :max="axisBounds[1] - 1" step="1" :value="mapTime"
               @input="updateMap($event)" @keydown.left.prevent="!mapPreviousDisabled && emit('step-map-time', -1)" @keydown.right.prevent="!mapNextDisabled && emit('step-map-time', 1)" />
             <span class="map-handle-icon" :style="{ left: `calc(${mapPosition}% - 16px)` }" aria-hidden="true"><BlurHalo :source="mapIconShape" /><span ref="mapIconShape" class="map-icon-shape"><MapIcon :size="20" /></span></span>
             <span class="map-time-label" :style="{ left: `${mapDateLeft}px` }"><BlurHalo :source="mapDateText" /><span ref="mapDateText" class="map-date-text">{{ mapDateLabel }}</span></span>
@@ -204,7 +205,7 @@ onBeforeUnmount(() => resize?.disconnect());
         </div>
         <div class="timeline-years" :class="{ 'calendar-years': tickCount === 5 }" aria-hidden="true"><span v-for="(instant, index) in ticks" :key="index" :style="tickCount === 5 ? { left: `${percent(instant)}%` } : undefined">{{ tickDate.format(instant) }}</span></div>
       </div>
-      <button v-if="hasMap" class="map-step" type="button" title="Next map frame" aria-label="Next map frame" :disabled="mapNextDisabled || mapTime! >= mapBounds![1] - 1" @click="emit('step-map-time', 1)"><Play :size="22" fill="currentColor" aria-hidden="true" /></button>
+      <button v-if="hasMap" class="map-step" type="button" :title="frameLabels.next" :aria-label="frameLabels.next" :disabled="mapNextDisabled || mapTime! >= mapBounds![1] - 1" @click="emit('step-map-time', 1)"><Play :size="22" fill="currentColor" aria-hidden="true" /></button>
     </div>
     <slot name="raster-time" :bounds="bounds" :range="range" />
   </fieldset>
