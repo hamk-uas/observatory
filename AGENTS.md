@@ -1,0 +1,193 @@
+# Observatory: repository guide
+
+## Purpose and boundaries
+
+Observatory is HAMK's shared TypeScript data and UI platform and its reference
+application, the **Observatory lab**. It is intended for open-source release.
+The lab is a playground for new capabilities and arbitrary STAC catalogs,
+including catalogs outside this ecosystem, not a HIKET-specific dashboard.
+
+The ecosystem is pre-alpha: APIs are not frozen. Prefer a clear, coordinated
+interface change over preserving accidental APIs with compatibility layers.
+Update this repository's packages, lab, tests and documentation together.
+Dependent Observatories may adopt changes later, through human-initiated,
+pinned updates; do not make their simultaneous migration a release prerequisite.
+
+| Repository | Responsibility and interface |
+| --- | --- |
+| `observatory` | Shared data/runtime, reusable UI, common Observatory visual style, reference lab. |
+| `hiket-viz` | FMI-owned HIKET Observatory instance; consumes this repo as a Git submodule. Its open-source status is undecided. |
+| `cards-zarr-optim` | Python producers of Zarr stores and adjacent STAC; supplies Arctic CH4 and Blue Marble samples, not UI packages. |
+| `observatory-stac-extension` | Authoritative Observatory metadata schema, pinned here at `schemas/observatory`. |
+| `stac-schema-explorer` | Standalone schema-analysis UI and documented upstream schemas, pinned here at `schemas/stac-schema-explorer`. |
+| `stac-semantics` | Separate proposed `sem:` vocabulary-concept extension; not an Observatory display/configuration schema. |
+
+Reusable behavior and visual primitives belong here. Instance logos, catalog
+selection, navigation, color/font overrides and domain-specific visualizations
+belong in the instance. Dataset-specific access workarounds and verified metadata
+repairs normally belong with the deployment, not unconditional library rules.
+When crossing into another repository, read its own `AGENTS.md`; filesystem
+access alone does not mean its instructions have been loaded.
+
+## Where to work
+
+| Location | Owns |
+| --- | --- |
+| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal and computation primitives. No application UI. |
+| [packages/map-viewer/src](packages/map-viewer/src) | Vue/OpenLayers viewer, charts, legends, overlays, rendering, feature-source lifetime and spatial computation. English label defaults, no app-specific locale selection. |
+| [packages/explorer/src](packages/explorer/src) | Catalog and viewer pages, URL state, tab pairing, translated labels, site helpers, optional Finland geometries and display/unit presets. |
+| [packages/blur-halo/src](packages/blur-halo/src) | Text/shape-following backdrop blur and halo, including Vue integration. |
+| [apps/lab/src](apps/lab/src) | Thin reference shell, routes, messages and sample-catalog configuration. |
+| [docs](docs) | STAC contracts, design proposals and performance work. Plans are not proof that a capability exists. |
+| [patches](patches) | Version-specific OpenLayers and zarrita patches shared by consumers. |
+
+Start with the [root README](README.md), [map-viewer guide](packages/map-viewer/README.md)
+and [explorer guide](packages/explorer/README.md), rather than reproducing their
+detailed API contracts here. Keep heavy routes and validation initialization lazy.
+The lab's home page is currently intentionally empty; README and API pages are English.
+
+## Architectural invariants
+
+- Configuration is explicit and immutable: `createDataContext` ->
+  `createViewerContext` -> `createExplorer`, installed with `app.use`. Do not
+  reintroduce public module-level mutable registries or import-for-registration
+  side effects. Lazy descendants, adapters, schema validation and diagnostics
+  must use their originating context; several contexts can coexist.
+- STAC document objects and the lazy `DataComponent` hierarchy are distinct.
+  Preserve raw fields for inspection, structurally checked navigation, inherited
+  metadata, final-response-relative URLs, shared concurrent loads and retryability.
+- Source repairs are session-only, narrowly matched and reported with provenance
+  and diffs. Do not silently rewrite published documents, invent units or infer
+  scientific equivalence from a display name.
+- Preserve cancellation, reference ownership, disposal and bounded caching.
+  Large rasters use native chunks/range reads and workers, not eager full-array
+  downloads merely to simplify a UI operation. NetCDF/wasm datasets need disposal.
+  The vendored `jax-js-nonconsuming` fork has its own ownership model; do not
+  substitute assumptions from upstream jax-js.
+- Computation is an explicit graph: spatial sums do not implicitly apply area
+  weights, masks do not imply regridding, and conversions require compatible
+  declared units. Keep temporal bounds, missingness, quality and source rights.
+  See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
+- Viewer URLs encode catalog registrations, escaped catalog IDs, layers and
+  computations. Use the existing query/site helpers; do not concatenate an
+  alternative grammar or leak local workspace IDs into share links.
+- Source and built package imports can coexist. Preserve the shared
+  `Symbol.for` injection keys and test both consuming paths when changing exports.
+  Zarr JPEG decoding is selected per store, not through a public global setter.
+
+## Localization
+
+Every added or changed **application-owned UI string** must ship in English,
+Finnish and Swedish in the same change: visible text, tooltips, accessible names,
+empty/loading states, validation, warnings and statuses all count.
+
+- Map-viewer text belongs in typed groups/defaults in
+  [labels.ts](packages/map-viewer/src/labels.ts). Pass labels through component
+  props; a `locale` prop formats dates/numbers but does not translate controls.
+- Add translations in [viewer-labels.ts](packages/explorer/src/viewer/viewer-labels.ts),
+  [time-labels.ts](packages/explorer/src/viewer/time-labels.ts) or
+  [i18n.ts](packages/explorer/src/i18n.ts), and lab-specific text in
+  [lab i18n.ts](apps/lab/src/i18n.ts). Wire every relevant wrapper and generic view.
+  Label groups are whole groups, not recursive partial overrides.
+- Preserve placeholder names and literal substitution (`formatLabel`); save
+  UTF-8 without corrupting Finnish/Swedish characters. Keep raw identifiers,
+  provider metadata, units and diagnostic details distinct from UI prose.
+  Localize the application's explanation without falsifying source material.
+- Extend [viewer-labels.test.ts](packages/explorer/test/viewer-labels.test.ts)
+  for new groups and test prop propagation. Its enumerated groups do not detect
+  arbitrary new hardcoded English. Note direct-consumer migration requirements
+  without requiring every dependent repository to update immediately.
+- STAC field-documentation translations are a separate schema pipeline, not a
+  replacement for UI translation; maintain it when schema texts change.
+
+## Common Observatory style guide
+
+This repository owns the shared visual language. Use existing components and
+semantic tokens before adding CSS; do not fork shared controls in an instance.
+
+- **Page surfaces:** [explorer/style.css](packages/explorer/src/style.css) is the
+  common site token layer: navy chrome (`--navy`), green actions/selection
+  (`--green`, `--link`), restrained neutral surfaces, borders and muted text.
+  Use `--surface`, `--surface-raised`, `--surface-glass`, `--text`,
+  `--text-muted`, `--heading` and warning tokens rather than new literal colors.
+  Preserve the coordinated `prefers-color-scheme` light/dark pairs.
+- **Typography and spacing:** system sans is the default through `--font-sans`;
+  hosts can override it. Use the existing body/UI/small/label size tokens,
+  roughly 1.5 line height, and compact, consistent spacing. Use monospace for
+  code/identifiers and tabular numerals for aligned numeric readouts.
+  Cards use `--radius-lg`/`--radius-md`, restrained card shadows; navigation and
+  pill actions use `--radius-pill`. Dense data controls need not become cards.
+- **Map surfaces are different from pages:** white overlay ink and pale-green
+  active controls must remain legible over imagery. Reuse
+  [map-controls.css](packages/map-viewer/src/components/map-controls.css),
+  `MapSelector`, legends, notices, the shared tooltip and BlurHalo. Floating text
+  panels use tinted glass and normal readable text; tooltip readouts use dark
+  nearly opaque surfaces. Do not apply page-link colors to all map controls.
+- **Layout and interaction:** use `MapOverlayLayout` and its measured padding,
+  hit regions and chart lanes, not competing absolute offsets. Retain mobile
+  charts below the map with the 48px preview, scrollable desktop lanes, touch
+  panning through control gaps, unclipped floating panels and attribution.
+  Follow existing chart/time synchronization rather than separate controls.
+- **Controls and accessibility:** reuse Lucide icons, semantic buttons/links,
+  labelled form controls and the plain close-X pattern. Icon-only actions need
+  translated accessible names. Keep visible keyboard focus, Escape/focus return
+  for dismissible panels, and non-color cues for selection/warnings.
+- **Motion:** small state transitions are appropriate; test animations and
+  programmatic scrolling with reduced motion. Provide targeted alternatives,
+  not a universal zero-duration override. Check narrow/short screens, light/dark
+  themes and long Finnish/Swedish text when changing shared UI.
+- [map-viewer/theme.css](packages/map-viewer/src/theme.css) provides low-specificity
+  standalone fallbacks. Keep standalone embedding usable without requiring
+  explorer, while letting the site theme and intentional instance overrides win.
+
+## Schemas, builds and checks
+
+Use Node >=22 and the pnpm version pinned in [package.json](package.json).
+Initialize pinned dependencies with `git submodule update --init --recursive`.
+`--remote` is an intentional dependency update, not routine setup.
+
+- `pnpm install`; `pnpm build` builds data, blur-halo and map-viewer in order.
+  Data's public exports use `dist`; rebuild it before testing consumers of a
+  changed API. Explorer exports source and has no separate build.
+- `pnpm dev` runs the lab; `pnpm build:lab` also builds TypeDoc and the site.
+- Use focused package checks first, for example
+  `pnpm --filter @observatory/explorer test` and its `typecheck`.
+  Root `pnpm test` and `pnpm typecheck` cover all packages and lab.
+  `pnpm --filter @observatory/data test:live` is explicitly network-dependent.
+- Author extension changes in `observatory-stac-extension`, not
+  `packages/data/src/schemas/observatory/schema.json`. Upstream documented
+  schemas come from `stac-schema-explorer`. After an intentional pointer update,
+  run `pnpm --filter @observatory/data schemas:generate`; commit pointers and
+  generated copies/registry together. `schemas:check` checks drift without writes.
+  See the [maintenance procedure](README.md#maintenance).
+- Do not hand-edit `dist`, TypeDoc output, schema copies/registry, or regenerated
+  boundary binaries. Keep patch versions and workspace overrides coordinated;
+  [patches/README.md](patches/README.md) explains why removing them is not cosmetic.
+
+## TODO: known gaps and intended follow-up
+
+- [ ] Align standalone map-viewer fallback tokens with the common site palette,
+  or document intentional differences: `theme.css` and explorer `style.css`
+  currently define different values for the same semantic names.
+- [ ] Bring `NetCDFNotice.vue`'s literal amber/blue warning and diff colors into a
+  coherent light/dark semantic token set; do not conflate warning and diff roles.
+- [ ] Add reduced-motion treatment for the shared `.utility-button` hover lift;
+  the current global style animates/translates it without an alternative.
+- [ ] Finish application-owned diagnostic localization. For example,
+  `useFeatureViewer.ts` still emits the CSV sampling-period instruction in
+  English. Preserve original technical details alongside translated explanations.
+- [ ] Reconcile [semantics-extension-plan.md](docs/semantics-extension-plan.md)
+  with the now-existing `stac-semantics` proposal; distinguish remaining
+  adoption/embedding work from repository creation already done.
+- [ ] Complete open-source release preparation, including an explicit software
+  license and review of bundled third-party/data notices. Intent to release is
+  not itself a license; there is currently no root license file.
+
+## Keep this guide current
+
+Update this file in the same change whenever responsibilities, architecture,
+commands, contracts, styling/localization conventions or repository relationships
+change, or a newly learned invariant would save future investigation. Link to
+detail instead of copying it. Record concrete discrepancies in TODO with their
+location; remove or revise entries when resolved. Do not turn transient failures,
+commit hashes or unverified suspicions into permanent instructions.
