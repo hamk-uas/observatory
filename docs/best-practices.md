@@ -1,32 +1,33 @@
-# Observatory technical best practices for 
+# Observatory technical best practices
 
 WORK IN PROGRESS
 
-These best practices are based on design decisions which in turn are based on analysis of use cases and other scenarios. 
+This documentation is intended mainly as guidance for Observatory data product producers, Observatory metadata producers, and Observatory data catalog producers.
 
 ## Definitions
 
-*Observatory service* - a service that disseminates data products and offers a data visualization dashboard for viewing these and possibly other data products.
-*Observatory ecosystem* - the ecosystem of Observatory services.
+* 🔭 *Observatory service* - a service that disseminates data products in connection with a data visualization and analysis dashboard. The service may limit which analyses and which external data are available.
+* 🌿 *Observatory ecosystem* - the ecosystem of Observatory services.
 
-*Data* is either numerical or descriptive information. It may be observations, predictions, quality information, or event data, or any combination of those.
-*Metadata* carries information about the data it is associated with. It may describe what the data is, what its structure and format are, what the rights related to it are, when and how it was produced, among other things. Metadata may be part of a data catalog, or it may be embedded in data assets.
+* 🔢 *Data* - either numerical or descriptive information. It may be observations, modeling results, quality information, event data, data derived from other data, or any combination of those. A *data asset* is a self-standing piece of data, for example a Zarr store.
+* 🏷️ *Metadata* carries information about the data it is associated with. It may describe what the data is, what its structure and format are, what the rights related to it are, when and how it was produced, among other things. Metadata may be part of a data catalog, or it may be embedded in data assets.
+* 📦 *Data product* - a collection of data that has been give a single identity.
+* 📚 *Data catalog* - a list of data products or a hierarchial arrangement of such lists, typically a public SpatioTemporal Asset Catalog (STAC). Metadata repositories for research datasets, for example Metax, are considered data catalogs for the purposes of this document.
+  * *Observatory data products* - data that is produced by an Observatory data product producer.
+  * *External data* - any other data.
 
-*Observatory data products* - Data that is produced by an Observatory data product producer. 
-*External data* - Any other data.
+* ✍️ Producer roles:
+  * *Data product producer* - a party that produces some data product, derived or original.
+  * *Metadata producer* - a party that produces metadata for some data product, possibly at the level of data assets. Metadata is contained in a data catalog or a data asset, and therefore does not require a separate host.
+  * *Data catalog producer* - a party that produces a data catalog.
+  
+* 🏠 Host roles:
+  * *Data product host* - a party that hosts some data product.
+  * *Data catalog host* - a party that hosts metadata for some data product.
 
-*Data product producer* - a party that produces some data product, derived or original.
-*Data product host* - a party that hosts some data product.
-*Metadata producer* - a party that produces metadata for some data product, possibly at the level of data assets. 
-*Metadata host* - a party that hosts metadata for some data product.
+A role is an *Observatory* role when the party has committed to fulfil it for at least one Observatory service. A party whose content is used without such a commitment is *external*.
 
-When any of these roles concern a responsibility in any Observatory service, it gets the prefix *Observatory*. For example, an *Observatory data product host* has the responsibility to host a data product for its inclusion in at least one Observatory service.
-
-###
-
-
-Metadata producer - The party responsible for producing metadata for some data assets.
-Metadata host - The party responsible for hosting metadata for some data assets.
+Ownership roles are not in the scope of this document.
 
 ## STAC Harmonization
 
