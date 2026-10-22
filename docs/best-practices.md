@@ -9,7 +9,7 @@ This documentation is intended mainly as guidance for Observatory data product p
 * 🔭 *Observatory service* - a service that disseminates data products in connection with a data visualization and analysis dashboard. The service may limit which analyses and which external data are available.
 * 🌿 *Observatory ecosystem* - the ecosystem of Observatory services.
 
-* 🔢 *Data* - either numerical or descriptive information. It may be observations, modeling results, quality information, event data, data derived from other data, or any combination of those. A *data asset* is a self-standing piece of data, for example a Zarr store.
+* 🔢 *Data* - either numerical or descriptive information. It may be observations, modeling results, quality information, event data, data derived from other data, or any combination of those. A *data asset* is a self-standing piece of stored data, for example a Zarr store.
 * 🏷️ *Metadata* carries information about the data it is associated with. It may describe what the data is, what its structure and format are, what the rights related to it are, when and how it was produced, among other things. Metadata may be part of a data catalog, or it may be embedded in data assets.
 * 📦 *Data product* - a collection of data that has been give a single identity.
 * 📚 *Data catalog* - a list of data products or a hierarchial arrangement of such lists, typically a public SpatioTemporal Asset Catalog (STAC). Metadata repositories for research datasets, for example Metax, are considered data catalogs for the purposes of this document.
