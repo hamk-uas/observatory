@@ -44,7 +44,9 @@ access alone does not mean its instructions have been loaded.
 Start with the [root README](README.md), [map-viewer guide](packages/map-viewer/README.md)
 and [explorer guide](packages/explorer/README.md), rather than reproducing their
 detailed API contracts here. Keep heavy routes and validation initialization lazy.
-The lab's home page is currently intentionally empty; README and API pages are English.
+The lab's home page renders the root README and its Best practices page renders
+[docs/best-practices.md](docs/best-practices.md); edit those Markdown files, not
+the views. README, Best practices and API pages are English.
 
 ## Architectural invariants
 

@@ -17,7 +17,7 @@ const languageHref = (target: typeof locales[number]) => `${localizedHref(target
     <header class="site-header">
       <RouterLink class="brand" :to="{ name: 'home' }">{{ messages.siteName }}</RouterLink>
       <nav class="site-nav" :aria-label="messages.mainNav">
-        <RouterLink class="site-nav-link" :to="{ name: 'readme' }">{{ messages.nav.readme }}</RouterLink>
+        <RouterLink class="site-nav-link" :to="{ name: 'best-practices' }">{{ messages.nav.bestPractices }}</RouterLink>
         <a class="site-nav-link" :href="apiHref">{{ messages.nav.api }}</a>
         <RouterLink class="site-nav-link" :to="{ name: 'catalog' }">{{ messages.nav.catalog }}</RouterLink>
         <RouterLink class="site-nav-link" :to="{ name: 'viewer' }">{{ messages.nav.viewer }}</RouterLink>
