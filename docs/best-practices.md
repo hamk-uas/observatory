@@ -2,18 +2,18 @@
 
 WORK IN PROGRESS
 
-This document is intended as guidance for producers of Observatory service components.
+This document is intended as guidance for producers of Observatory ecosystem components.
 
-This document is neutral to matters related to ownership of Observatory services, the Observatory technology stack, and branding. However, it defines service and technology components and that can be used when specifying ownership boundaries.
+This document is neutral to matters related to ownership of Observatory ecosystem components, and branding. However, the definitions of these service and technology components can be used when specifying ownership boundaries.
 
 ## Definitions
 
-* 🔭 ***Observatory* - the individual brand under which an Observatory dashboard is published**, for example "Field Observatory" or "Carbon Earth Observatory". For communication with the general audience, the Observatory name may also be used to refer to the dashboard.
+* 🔭 ***Observatory* - the individual brand under which an Observatory ecosystem component is published.** For example an Observatory dashboard may be published under the "Field Observatory" brand. For communication with the general audience, the Observatory name may also be used to refer to the dashboard.
 * 📊 ***Observatory dashboard* - a free and openly available data visualization, analysis, and dissemination platform that utilizes the Observatory technology stack and aims to follow its standards and best practices.** The configuration of an Observatory dashboard defines which Observatory ecosystem data catalogs and data products are included or can be included by the user, and which analysis methods are available. A dashboard may also contain general informative content as well as customized views to the data.
 * 📜 ***Observatory technology stack* - the open-source technical implementations, standards, and documentation maintained in the following source code reposistories:**
-   * [observatory](https://github.com/hamk-uas/observatory) - includes the reference "Observatory lab" implementation of an Observatory dashboard, TypeScript packages for data catalog loading and browsing, data loading and computation, and data visualization (see [API docs](/api/)). Also the home of this best-practices document.
+   * [observatory](https://github.com/hamk-uas/observatory) - includes the reference "Observatory lab" implementation of an Observatory dashboard, TypeScript packages for data catalog loading and browsing, data loading and computation, and data visualization (see [API docs](https://hamk-uas.github.io/observatory/api/)). Also the home of this best-practices document.
    * [observatory-stac-extension](https://github.com/sklvarjo/observatory-stac-extension) - a custom STAC extension for metadata needs specific to Observatories.
-   * [stac-semantics](https://github.com/hamk-uas/stac-schema-explorer) - a draft proposal STAC extension for communicating the meaning of data variables.
+   * [stac-semantics](https://github.com/hamk-uas/stac-semantics) - a draft proposal STAC extension for communicating the meaning of data variables.
    * [stac-schema-explorer](https://github.com/hamk-uas/stac-schema-explorer) - a design aid for planning STAC extensions which also provides STAC schemas with human-readable titles and descriptions.
 * 🌿 ***Observatory ecosystem* - an open ecosystem of parties that produce Observatory ecosystem components using the Observatory technology stack** and may participate in its co-development.
 
