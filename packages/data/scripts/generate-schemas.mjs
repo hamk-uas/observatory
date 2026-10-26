@@ -20,7 +20,11 @@ if (process.argv.includes('--check')) {
 
 const root = fileURLToPath(new URL('../src/schemas/', import.meta.url));
 const target = new URL('../src/schemas.ts', import.meta.url);
-const files = [...globSync('**/*.json', { cwd: root })].map(path => path.replaceAll('\\', '/')).sort((left, right) => {
+const lazyTarget = new URL('../src/lazy-schemas.ts', import.meta.url);
+// Schemas of metadata embedded in data assets are loaded only when an asset's metadata is read; registry.json and
+// crosswalk.json beside them are data, not schemas.
+const lazy = (path) => path.startsWith('embedded/') || path.startsWith('zarr-conventions/');
+const all = [...globSync('**/*.json', { cwd: root })].map(path => path.replaceAll('\\', '/')).sort((left, right) => {
   const leftParts = left.replace(/\.json$/, '').split('/');
   const rightParts = right.replace(/\.json$/, '').split('/');
   for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
@@ -30,6 +34,8 @@ const files = [...globSync('**/*.json', { cwd: root })].map(path => path.replace
   }
   return 0;
 });
+const files = all.filter(path => !lazy(path));
+const lazyFiles = all.filter(path => lazy(path) && !/^embedded\/(registry|crosswalk)\.json$/.test(path));
 const content = `/* This file is generated from vendored schema copies. */
 
 ${files.map((path, index) => `import schema${index} from './schemas/${path}';`).join('\n')}
@@ -56,9 +62,21 @@ export const stacSchemaIds = new Set<string>(
 );
 `;
 const changed = readFileSync(target, 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n') !== content;
+const lazyContent = `/* This file is generated from vendored schema copies. */
+
+/** Loaders of the schemas of metadata embedded in data assets, by \`$id\`; each is a separate chunk loaded on first use. */
+export const lazySchemaLoaders: Readonly<Record<string, () => Promise<unknown>>> = {
+${lazyFiles.map(path => {
+  const id = JSON.parse(readFileSync(new URL(`../src/schemas/${path}`, import.meta.url), 'utf8')).$id.replace(/#$/, '');
+  return `    '${id}': () => import('./schemas/${path}').then(module => module.default),`;
+}).join('\n')}
+};
+`;
+const lazyChanged = !existsSync(lazyTarget) || readFileSync(lazyTarget, 'utf8').replace(/^\uFEFF/, '').replaceAll('\r\n', '\n') !== lazyContent;
 if (process.argv.includes('--check')) {
-  console.log('Schema registry is', changed ? 'out of date' : 'up to date');
-  if (changed) process.exitCode = 1;
-} else if (changed) {
-  writeFileSync(target, content);
+  console.log('Schema registry is', changed || lazyChanged ? 'out of date' : 'up to date');
+  if (changed || lazyChanged) process.exitCode = 1;
+} else {
+  if (changed) writeFileSync(target, content);
+  if (lazyChanged) writeFileSync(lazyTarget, lazyContent);
 }

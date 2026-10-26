@@ -7,6 +7,7 @@ export * from './schema-metadata.js';
 export * from './stac-lint.js';
 export * from './validation.js';
 export { isSTACAsset, isSTACLink, resolveSTACHref } from './document-fields.js';
+export { embeddedReaderKind, type EmbeddedReaderKind } from './embedded-kind.js';
 export * from './asset-href.js';
 export * from './context.js';
 export * from './catalogs.js';

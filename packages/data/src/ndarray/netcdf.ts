@@ -3,28 +3,34 @@ import { createDataArray, createDataset } from './data-array.js';
 import { createTimeAxis, decodeCFTime, readVariableTemporalMetadata } from '../temporal.js';
 
 /** Attribute shape as exposed by h5wasm. */
-interface H5Attribute {
+export interface H5Attribute {
     value: unknown;
     shape: readonly number[];
     dtype: string;
 }
 
 /** Subset of the h5wasm `Dataset` surface used here. */
-interface H5Dataset {
+export interface H5Dataset {
     shape: number[];
     dtype: string;
     attrs: Record<string, H5Attribute>;
     value: unknown;
-    metadata?: { chunks: number[] | null };
+    /** HDF5 type class (`type`: 0 integer, 1 float, 3 string, …), element size, signedness, chunking and maximum shape. */
+    metadata?: { chunks: number[] | null; type?: number; size?: number; signed?: boolean; vlen?: boolean; maxshape?: (number | null)[] | null };
+    filters?: { id: number; name: string; cd_values: number[] }[];
     slice(ranges: number[][]): unknown;
     get_attached_scales?(axis: number): string[];
 }
 
-/** Subset of the h5wasm `File` surface used here. */
-interface H5File {
+/** Subset of the h5wasm `Group` (and `File`) surface used here. */
+export interface H5Group {
     attrs: Record<string, H5Attribute>;
     keys(): string[];
     get(path: string): unknown;
+}
+
+/** Subset of the h5wasm `File` surface used here. */
+export interface H5File extends H5Group {
     close(): void;
 }
 
@@ -34,6 +40,7 @@ export interface H5Module {
         createLazyFile?(parent: string, name: string, url: string, read: boolean, write: boolean): { contents: unknown; stream_ops?: Record<string, unknown> } } }>;
     File: new (path: string, mode: 'r') => H5File;
     Dataset: abstract new (...args: never[]) => object;
+    Group?: abstract new (...args: never[]) => object;
 }
 
 export interface LoadNetCDFOptions {
@@ -50,7 +57,7 @@ export interface LoadNetCDFOptions {
     scratchDir?: string;
 }
 
-const DIMENSION_PLACEHOLDER = 'This is a netCDF dimension but not a netCDF variable.';
+export const DIMENSION_PLACEHOLDER = 'This is a netCDF dimension but not a netCDF variable.';
 
 let defaultH5: Promise<H5Module> | undefined;
 let scratchCounter = 0;
@@ -118,7 +125,8 @@ async function decodeNetCDFBytes(bytes: Uint8Array): Promise<Uint8Array> {
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-interface DimensionInfo {
+/** @internal A netCDF dimension: its name, length and netCDF-4 dimension id. */
+export interface DimensionInfo {
     name: string;
     length: number;
     dimid?: number;
@@ -192,7 +200,8 @@ function attachTimeBounds(coords: Map<string, NdCoordinate>, datasets: Map<strin
     }
 }
 
-function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[], strict = false): string[] {
+/** @internal */
+export function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[], strict = false): string[] {
     const byDimid = attrs._Netcdf4Coordinates;
     const ids = typeof byDimid === 'number' ? [byDimid] : byDimid;
     if (Array.isArray(ids) && ids.length === dataset.shape.length) {
@@ -291,7 +300,8 @@ function numericValues(dataset: Pick<H5Dataset, 'value' | 'dtype'>): ArrayLike<n
     throw new Error(`Unsupported dataset value for dtype ${dataset.dtype}`);
 }
 
-function decodeAttributes(attrs: Record<string, H5Attribute>): NdAttributes {
+/** @internal */
+export function decodeAttributes(attrs: Record<string, H5Attribute>): NdAttributes {
     const result: Record<string, NdAttributeValue> = {};
     for (const [key, attr] of Object.entries(attrs)) {
         const decoded = decodeAttributeValue(attr.value);
@@ -399,12 +409,18 @@ function readRangeBlock(source: string, start: number, end: number): XMLHttpRequ
     }
 }
 
-/** Downloads once; decodes native HDF5 hyperslabs on demand into jax-backed arrays. */
-export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<LazyNetCDF> {
+/** @internal An opened netCDF source: a classic file's bytes (read with netcdfjs), or an HDF5 file in h5wasm's filesystem. */
+export type OpenedNetCDF = { readonly classic: Uint8Array } | { readonly h5: H5Module; readonly file: H5File; dispose(): void };
+
+/**
+ * @internal Opens a netCDF source: downloads it (decompressing `.gz`), or with `rangeRequests` in a worker maps it as a lazy
+ * file read by HTTP range requests. The caller disposes an HDF5 file.
+ */
+export async function openNetCDFSource(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<OpenedNetCDF> {
     if (typeof source !== 'string' || !options.rangeRequests || /\.nc(?:4)?\.gz(?:[?#]|$)/i.test(source)) {
         const bytes = await decodeNetCDFBytes(typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source));
         options.signal?.throwIfAborted();
-        if (isClassicNetCDF(bytes)) return (await import('./netcdf-classic.js')).openClassicNetCDF(bytes, options);
+        if (isClassicNetCDF(bytes)) return { classic: bytes };
         source = bytes;
     }
     const h5 = options.h5 ?? await loadDefaultH5();
@@ -459,15 +475,31 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
         FS.writeFile(path, bytes);
     }
     let file: H5File | undefined;
-    let disposed = false;
+    let closed = false;
     const dispose = () => {
-        if (disposed) return;
-        disposed = true;
+        if (closed) return;
+        closed = true;
         file?.close();
         FS.unlink(path);
     };
     try {
         file = new h5.File(path, 'r');
+        return { h5, file, dispose };
+    } catch (error) { dispose(); throw error; }
+}
+
+/** Downloads once; decodes native HDF5 hyperslabs on demand into jax-backed arrays. */
+export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<LazyNetCDF> {
+    const opened = await openNetCDFSource(source, options);
+    if ('classic' in opened) return (await import('./netcdf-classic.js')).openClassicNetCDF(opened.classic, options);
+    const { h5, file } = opened;
+    let disposed = false;
+    const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        opened.dispose();
+    };
+    try {
         const datasets = new Map<string, H5Dataset>();
         for (const name of file.keys()) {
             const node = file.get(name);

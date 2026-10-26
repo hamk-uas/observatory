@@ -93,6 +93,37 @@ export interface ExplorerMessages {
     invalidUrl: string;
     added: string;
   };
+  /** Metadata embedded in an asset's data (a Zarr store, netCDF or TIFF file), shown apart from the asset's STAC fields. */
+  embedded: {
+    assetFields: string;
+    heading: Record<'zarr' | 'netcdf' | 'tiff', string>;
+    intro: string;
+    read: string;
+    reading: string;
+    failed: string;
+    format: string;
+    readFrom: string;
+    conventions: string;
+    noConventions: string;
+    declaration: Record<'zarr_conventions' | 'Conventions' | 'detected', string>;
+    unknownConvention: string;
+    schemaUnavailable: string;
+    specification: string;
+    schema: string;
+    documentation: string;
+    nodes: string;
+    root: string;
+    nodeTypes: Record<'group' | 'array' | 'variable' | 'file' | 'image', string>;
+    sourceFormat: string;
+    sourceConvention: string;
+    undocumented: string;
+    undocumentedField: string;
+    candidates: string;
+    warnings: string;
+    stac: Record<'same' | 'different' | 'related' | 'missing', string>;
+    stacValue: string;
+    notes: Record<'consolidated' | 'store-root' | 'not-consolidated' | 'deferred-values' | 'truncated', string>;
+  };
   resizeMap: string;
   overlay: {
     move: string;
@@ -191,6 +222,42 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       invalidUrl: 'Enter an absolute http(s) URL of a STAC catalog or STAC API.',
       added: 'Already registered as {title}.',
     },
+    embedded: {
+      assetFields: 'STAC asset fields',
+      heading: { zarr: 'Embedded metadata of the Zarr store', netcdf: 'Embedded metadata of the netCDF file', tiff: 'Embedded metadata of the TIFF file' },
+      intro: 'Metadata stored in the data itself rather than in this STAC document. It is read on request, without the data values.',
+      read: 'Read embedded metadata',
+      reading: 'Reading embedded metadata…',
+      failed: 'Could not read the embedded metadata.',
+      format: 'Format',
+      readFrom: 'Read from',
+      conventions: 'Conventions',
+      noConventions: 'No conventions are declared or recognised.',
+      declaration: { zarr_conventions: 'declared in zarr_conventions', Conventions: 'declared in the Conventions attribute', detected: 'recognised from its keys, not declared' },
+      unknownConvention: 'Not known to this browser, so its fields are not documented.',
+      schemaUnavailable: 'Its schema could not be loaded, so the data were not checked against it.',
+      specification: 'Specification',
+      schema: 'JSON Schema',
+      documentation: 'Field descriptions come from the format and convention schemas of STAC Schema Explorer. Schemas of formats and conventions that publish no JSON Schema of their own are unofficial.',
+      nodes: 'Contents ({count})',
+      root: 'Root',
+      nodeTypes: { group: 'Group', array: 'Array', variable: 'Variable', file: 'File', image: 'Image' },
+      sourceFormat: 'Format: {title}',
+      sourceConvention: 'Convention: {title}',
+      undocumented: 'Undocumented',
+      undocumentedField: 'Neither the format nor a convention that applies documents this field. It is shown with its raw key.',
+      candidates: 'Documented by {conventions}, which the data do not declare.',
+      warnings: 'Validation warnings: {count}',
+      stac: { same: 'Same in STAC: {field}', different: 'Differs from STAC: {field}', related: 'Related STAC field: {field}', missing: 'Not in STAC: {field}' },
+      stacValue: 'STAC value',
+      notes: {
+        consolidated: 'The {count} nodes below come from consolidated metadata.',
+        'store-root': 'This asset is {path} inside a Zarr store; its nodes come from the consolidated metadata of the store.',
+        'not-consolidated': 'The store has no consolidated metadata, so only this node is listed.',
+        'deferred-values': 'Long tag arrays are summarised by their number of values: {tags}.',
+        truncated: 'Only the first {count} of {total} images were read.',
+      },
+    },
     resizeMap: 'Resize the map',
     overlay: {
       move: 'Move',
@@ -286,6 +353,42 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       invalidUrl: 'Anna STAC-katalogin tai STAC-rajapinnan täydellinen http(s)-osoite.',
       added: 'Rekisteröity jo nimellä {title}.',
     },
+    embedded: {
+      assetFields: 'STAC-resurssin kentät',
+      heading: { zarr: 'Zarr-säilön upotettu metatieto', netcdf: 'NetCDF-tiedoston upotettu metatieto', tiff: 'TIFF-tiedoston upotettu metatieto' },
+      intro: 'Metatieto, joka on tallennettu itse aineistoon eikä tähän STAC-dokumenttiin. Se luetaan pyydettäessä ilman data-arvoja.',
+      read: 'Lue upotettu metatieto',
+      reading: 'Luetaan upotettua metatietoa…',
+      failed: 'Upotetun metatiedon lukeminen epäonnistui.',
+      format: 'Formaatti',
+      readFrom: 'Luettu osoitteesta',
+      conventions: 'Konventiot',
+      noConventions: 'Konventioita ei ole ilmoitettu eikä tunnistettu.',
+      declaration: { zarr_conventions: 'ilmoitettu zarr_conventions-kentässä', Conventions: 'ilmoitettu Conventions-attribuutissa', detected: 'tunnistettu avaimista, ei ilmoitettu' },
+      unknownConvention: 'Tämä selain ei tunne konventiota, joten sen kenttiä ei ole kuvattu.',
+      schemaUnavailable: 'Sen skeemaa ei voitu ladata, joten aineistoa ei tarkistettu sitä vasten.',
+      specification: 'Määrittely',
+      schema: 'JSON-skeema',
+      documentation: 'Kenttien kuvaukset ovat peräisin STAC Schema Explorerin formaatti- ja konventioskeemoista. Niiden formaattien ja konventioiden skeemat, jotka eivät julkaise omaa JSON-skeemaa, ovat epävirallisia.',
+      nodes: 'Sisältö ({count})',
+      root: 'Juuri',
+      nodeTypes: { group: 'Ryhmä', array: 'Taulukko', variable: 'Muuttuja', file: 'Tiedosto', image: 'Kuva' },
+      sourceFormat: 'Formaatti: {title}',
+      sourceConvention: 'Konventio: {title}',
+      undocumented: 'Kuvaamaton',
+      undocumentedField: 'Formaatti tai sovellettava konventio ei kuvaa tätä kenttää. Se näytetään raakana avaimena.',
+      candidates: 'Kuvattu konventiossa {conventions}, jota aineisto ei ilmoita.',
+      warnings: 'Validointivaroitukset: {count}',
+      stac: { same: 'Sama STACissa: {field}', different: 'Eroaa STACista: {field}', related: 'Vastaava STAC-kenttä: {field}', missing: 'Ei STACissa: {field}' },
+      stacValue: 'STAC-arvo',
+      notes: {
+        consolidated: 'Alla olevat {count} solmua ovat peräisin konsolidoidusta metatiedosta.',
+        'store-root': 'Tämä resurssi on Zarr-säilön kohta {path}; sen solmut ovat peräisin säilön konsolidoidusta metatiedosta.',
+        'not-consolidated': 'Säilöllä ei ole konsolidoitua metatietoa, joten vain tämä solmu näytetään.',
+        'deferred-values': 'Pitkät tagitaulukot on tiivistetty arvojen lukumääräksi: {tags}.',
+        truncated: 'Vain ensimmäiset {count} kuvaa {total} kuvasta luettiin.',
+      },
+    },
     resizeMap: 'Muuta kartan korkeutta',
     overlay: {
       move: 'Siirrä',
@@ -380,6 +483,42 @@ export const explorerMessages: Record<Locale, ExplorerMessages> = {
       none: 'Inga kataloger har registrerats ännu.',
       invalidUrl: 'Ange en fullständig http(s)-adress till en STAC-katalog eller ett STAC-API.',
       added: 'Redan registrerad som {title}.',
+    },
+    embedded: {
+      assetFields: 'STAC-resursens fält',
+      heading: { zarr: 'Inbäddade metadata i Zarr-lagret', netcdf: 'Inbäddade metadata i netCDF-filen', tiff: 'Inbäddade metadata i TIFF-filen' },
+      intro: 'Metadata som lagras i själva datat och inte i detta STAC-dokument. De läses på begäran, utan datavärdena.',
+      read: 'Läs inbäddade metadata',
+      reading: 'Läser inbäddade metadata…',
+      failed: 'Det gick inte att läsa de inbäddade metadata.',
+      format: 'Filformat',
+      readFrom: 'Läst från',
+      conventions: 'Konventioner',
+      noConventions: 'Inga konventioner är deklarerade eller igenkända.',
+      declaration: { zarr_conventions: 'deklarerad i zarr_conventions', Conventions: 'deklarerad i attributet Conventions', detected: 'igenkänd från nycklarna, inte deklarerad' },
+      unknownConvention: 'Okänd för den här webbläsaren, så dess fält är inte beskrivna.',
+      schemaUnavailable: 'Dess schema kunde inte laddas, så datat kontrollerades inte mot det.',
+      specification: 'Specifikation',
+      schema: 'JSON-schema',
+      documentation: 'Fältbeskrivningarna kommer från format- och konventionsscheman i STAC Schema Explorer. Scheman för format och konventioner som inte publicerar ett eget JSON-schema är inofficiella.',
+      nodes: 'Innehåll ({count})',
+      root: 'Rot',
+      nodeTypes: { group: 'Grupp', array: 'Matris', variable: 'Variabel', file: 'Fil', image: 'Bild' },
+      sourceFormat: 'Filformat: {title}',
+      sourceConvention: 'Konvention: {title}',
+      undocumented: 'Odokumenterat',
+      undocumentedField: 'Varken formatet eller en tillämplig konvention beskriver detta fält. Det visas med sin råa nyckel.',
+      candidates: 'Beskrivs av {conventions}, som datat inte deklarerar.',
+      warnings: 'Valideringsvarningar: {count}',
+      stac: { same: 'Samma i STAC: {field}', different: 'Skiljer sig från STAC: {field}', related: 'Motsvarande STAC-fält: {field}', missing: 'Saknas i STAC: {field}' },
+      stacValue: 'STAC-värde',
+      notes: {
+        consolidated: 'De {count} noderna nedan kommer från konsoliderade metadata.',
+        'store-root': 'Denna resurs är {path} i ett Zarr-lager; dess noder kommer från lagrets konsoliderade metadata.',
+        'not-consolidated': 'Lagret har inga konsoliderade metadata, så endast denna nod visas.',
+        'deferred-values': 'Långa taggmatriser sammanfattas med antalet värden: {tags}.',
+        truncated: 'Endast de första {count} av {total} bilderna lästes.',
+      },
     },
     resizeMap: 'Ändra kartans höjd',
     overlay: {

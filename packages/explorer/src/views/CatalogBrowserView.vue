@@ -7,11 +7,12 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { getSTACComponentSchemaInfo } from '@observatory/data/metadata';
-import { mirroredSTACHref, type DataComponent } from '@observatory/data';
+import { embeddedReaderKind, mirroredSTACHref, type DataComponent } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { ndarray } from '../viewer/ndarray';
 import { asViewerFeature } from '@observatory/map-viewer/viewer/feature-source';
 import CatalogFieldList from '../components/CatalogFieldList.vue';
+import CatalogEmbeddedMetadata from '../components/CatalogEmbeddedMetadata.vue';
 import CatalogFindingList from '../components/CatalogFindingList.vue';
 import CatalogMarkdown from '../components/CatalogMarkdown.vue';
 import CatalogMap from '@observatory/map-viewer/components/CatalogMap.vue';
@@ -220,6 +221,23 @@ async function selectMapNodes(keys: string[]) {
   first?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 const selectedAssetRecords = computed(() => isRecord(selectedRecord.value?.assets) ? selectedRecord.value.assets : {});
+const assetRecord = (key: string) => {
+  const record = selectedAssetRecords.value[key];
+  return isRecord(record) ? record : undefined;
+};
+/** The href and media type of an asset whose data carry embedded metadata that can be read (Zarr, netCDF, TIFF). */
+const assetSource = (key: string) => {
+  const record = assetRecord(key);
+  if (typeof record?.href !== 'string') return undefined;
+  const source = { href: record.href, ...(typeof record.type === 'string' ? { type: record.type } : {}) };
+  return embeddedReaderKind(source) ? source : undefined;
+};
+/** What assets' embedded metadata is compared with besides the asset: an Item's properties with its top-level keys, or a Collection. */
+const comparisonDocument = computed(() => {
+  const record = selectedRecord.value;
+  if (!record) return undefined;
+  return record.type === 'Feature' && isRecord(record.properties) ? { ...record, ...record.properties } : record;
+});
 const selectedComponentIconHref = computed(() => getComponentIconHref(selectedComponent.value));
 
 const selectedDescription = computed(() => {
@@ -658,7 +676,12 @@ const atRoot = computed(() => !!selectedNode.value && selectedNode.value === tre
                 </div>
                 <p v-if="asset.roles.length > 0" class="asset-roles">{{ asset.roles.join(', ') }}</p>
                 <CatalogMap :record="selectedAssetRecords[asset.key]" :inherited="selectedRecord" :label="asset.title ?? asset.key" />
-                <CatalogFieldList v-if="asset.fields.length" :fields="asset.fields" :base-href="selectedComponent.href" />
+                <section v-if="asset.fields.length" class="asset-fields" :aria-label="messages.embedded.assetFields">
+                  <h4 class="asset-section-title"><Braces :size="16" aria-hidden="true" />{{ messages.embedded.assetFields }}</h4>
+                  <CatalogFieldList :fields="asset.fields" :base-href="selectedComponent.href" />
+                </section>
+                <CatalogEmbeddedMetadata v-if="assetSource(asset.key)" v-bind="assetSource(asset.key)!" :base-href="selectedComponent.href"
+                  :asset="assetRecord(asset.key)" :document="comparisonDocument" />
               </article>
             </div>
           </div>

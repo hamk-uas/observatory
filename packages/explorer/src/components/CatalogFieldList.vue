@@ -7,7 +7,9 @@ import CatalogValue from './CatalogValue.vue';
 import CatalogFieldLabel from './CatalogFieldLabel.vue';
 
 const { messages } = useExplorer();
-withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; showDiagnostics?: boolean }>(), { showDiagnostics: true });
+/** `nonStandardLabel`/`nonStandardTitle` name fields that their schemas do not define (default: STAC's "Non-standard");
+ * the `extra` slot adds content below a field's value. */
+withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; showDiagnostics?: boolean; nonStandardLabel?: string; nonStandardTitle?: string }>(), { showDiagnostics: true });
 </script>
 
 <template>
@@ -15,7 +17,7 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
     <div v-for="field of fields" :key="field.key" class="field-row" :class="{ 'non-standard': showDiagnostics && !field.standard }">
       <dt>
         <CatalogFieldLabel :label="field.label" :field-key="field.derived ? undefined : field.key" :description="field.description" :titled="field.derived || (field.standard && field.label !== field.key)" />
-        <span v-if="showDiagnostics && !field.standard" class="non-standard-badge" :title="messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ messages.browser.nonStandard }}</span>
+        <span v-if="showDiagnostics && !field.standard" class="non-standard-badge" :title="nonStandardTitle ?? messages.browser.nonStandardField"><TriangleAlert :size="13" aria-hidden="true" />{{ nonStandardLabel ?? messages.browser.nonStandard }}</span>
         <ul v-if="showDiagnostics && field.warnings.length" class="warning-list">
           <li v-for="warning of field.warnings" :key="warning.key"><CircleAlert :size="13" aria-hidden="true" /><span class="warning-path">{{ warning.path }}</span><span>{{ warning.message }}</span></li>
         </ul>
@@ -24,6 +26,7 @@ withDefaults(defineProps<{ fields: readonly DisplayField[]; baseHref?: string; s
       <dd>
         <a v-if="field.href" :href="field.href" rel="noreferrer" target="_blank">{{ field.value }}</a>
         <CatalogValue v-else :value="field.value" :markdown="field.key === 'description'" :allow-markdown="!field.warnings.length" :base-href="baseHref" :describe="field.describe" />
+        <slot name="extra" :field="field" />
       </dd>
     </div>
   </dl>

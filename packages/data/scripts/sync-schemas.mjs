@@ -1,5 +1,5 @@
-// Copies the documented STAC core and extension schemas from the stac-schema-explorer submodule into src/schemas/
-// and adds Finnish and Swedish translations to STAC core (see schema-i18n.mjs).
+// Copies the documented STAC core, extension and embedded-metadata schemas from the stac-schema-explorer submodule into
+// src/schemas/ and adds Finnish and Swedish translations to STAC core (see schema-i18n.mjs).
 //
 //   node scripts/sync-schemas.mjs           update the copies
 //   node scripts/sync-schemas.mjs --check   fail if a copy is out of date or a STAC core text has no translation
@@ -24,6 +24,16 @@ const LAYOUT = [
   ['stac-extensions.github.io/', 'stac-extensions/'],
   ['geojson.org/schema/', 'geojson/'],
   ['proj.org/schemas/', 'proj/'],
+  ['raw.githubusercontent.com/zarr-conventions/', 'zarr-conventions/'],
+  ['hamk-uas.github.io/stac-schema-explorer/schemas/', 'embedded/'],
+];
+
+/** Format and convention schemas of embedded metadata, with their registry and STAC crosswalk; loaded lazily (src/embedded). */
+const EMBEDDED = [
+  ...['proj', 'spatial', 'multiscales'].map((name) => `raw.githubusercontent.com/zarr-conventions/${name}/refs/tags/v0.1/schema.json`),
+  ...['zarr/v3', 'zarr/v2', 'netcdf/v0.1.0', 'tiff/v0.1.0', 'cf/v1.13', 'acdd/v1.3', 'geotiff/v1.1', 'gdal/v0.1.0', 'xarray/v0.1.0', 'eopf/v0.1.0']
+    .map((name) => `hamk-uas.github.io/stac-schema-explorer/schemas/${name}/schema.json`),
+  ...['registry.json', 'crosswalk.json'].map((name) => `hamk-uas.github.io/stac-schema-explorer/schemas/${name}`),
 ];
 
 /** The vendored schemas: STAC core with its dependencies and the supported extensions (docs/stac-conventions.md). */
@@ -41,6 +51,7 @@ const SCHEMAS = [
   'geojson.org/schema/Feature.json',
   'geojson.org/schema/Geometry.json',
   'proj.org/schemas/v0.7/projjson.schema.json',
+  ...EMBEDDED,
 ];
 
 const local = (path) => {

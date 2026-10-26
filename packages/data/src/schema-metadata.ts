@@ -494,6 +494,34 @@ function child(value: unknown, segment: STACValuePathSegment): unknown {
 }
 
 /**
+ * Title and description of a path inside an instance of any registered JSON Schema, such as `['attributes', 'proj:code']` in
+ * a Zarr node checked by a Zarr convention schema. `value` is the whole instance, so that alternatives which do not fit it
+ * are skipped (a codec's configuration gets the text of its own codec). Like {@link getSTACDocumentPathSchemaInfo}, only keys
+ * that a schema lists in `properties` get text, never names chosen by the author that only `additionalProperties` describes.
+ * The schema must already be loaded in `registry` (see {@link SchemaRegistry.load}).
+ */
+export function getSchemaPathInfo(
+    registry: SchemaRegistry,
+    schemaUri: string,
+    path: readonly STACValuePathSegment[],
+    locale?: string,
+    value?: unknown,
+): STACSchemaInfo | undefined {
+    return using(registry, () => {
+        const root = resolveNode(schemaUri);
+        if (!root) return undefined;
+        let entries: PropertyEntry[] = [{ node: root, baseUri: documentBase(schemaUri) }];
+        let named = true;
+        for (const segment of path) {
+            ({ entries, named } = stepInto(entries, segment, value));
+            if (!entries.length) return undefined;
+            value = child(value, segment);
+        }
+        return named ? firstInfo(entries, locale) : undefined;
+    });
+}
+
+/**
  * Title and description of a key inside a field's value, e.g. `['extent', 'spatial', 'bbox']` or `['providers', 0, 'roles']`,
  * from the schemas that govern the document (see getSTACDocumentFieldSchemaInfo). Array indices pass through `items`; only keys
  * that a schema lists in `properties` get text, never names chosen by the author such as asset keys or dimension names.

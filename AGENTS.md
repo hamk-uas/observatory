@@ -19,7 +19,7 @@ pinned updates; do not make their simultaneous migration a release prerequisite.
 | `hiket-viz` | FMI-owned HIKET Observatory instance; consumes this repo as a Git submodule. Its open-source status is undecided. |
 | `cards-zarr-optim` | Python producers of Zarr stores and adjacent STAC; supplies Arctic CH4 and Blue Marble samples, not UI packages. |
 | `observatory-stac-extension` | Authoritative Observatory metadata schema, pinned here at `schemas/observatory`. |
-| `stac-schema-explorer` | Standalone schema-analysis UI and documented upstream schemas, pinned here at `schemas/stac-schema-explorer`. |
+| `stac-schema-explorer` | Standalone schema-analysis UI and documented upstream schemas, pinned here at `schemas/stac-schema-explorer`; also the authored format/convention schemas of embedded metadata with their registry and STAC crosswalk. |
 | `stac-semantics` | Separate proposed `sem:` vocabulary-concept extension; not an Observatory display/configuration schema. |
 
 Reusable behavior and visual primitives belong here. Instance logos, catalog
@@ -33,7 +33,7 @@ access alone does not mean its instructions have been loaded.
 
 | Location | Owns |
 | --- | --- |
-| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal and computation primitives. No application UI. |
+| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal and computation primitives; [embedded metadata](docs/embedded-metadata.md) readers and documentation (`@observatory/data/embedded`). No application UI. |
 | [packages/map-viewer/src](packages/map-viewer/src) | Vue/OpenLayers viewer, charts, legends, overlays, rendering, feature-source lifetime and spatial computation. English label defaults, no app-specific locale selection. |
 | [packages/explorer/src](packages/explorer/src) | Catalog and viewer pages, URL state, tab pairing, translated labels, site helpers, optional Finland geometries and display/unit presets. |
 | [packages/blur-halo/src](packages/blur-halo/src) | Text/shape-following backdrop blur and halo, including Vue integration. |
@@ -58,6 +58,12 @@ the views. README, Best practices and API pages are English.
 - STAC document objects and the lazy `DataComponent` hierarchy are distinct.
   Preserve raw fields for inspection, structurally checked navigation, inherited
   metadata, final-response-relative URLs, shared concurrent loads and retryability.
+- Embedded metadata (Zarr/netCDF/TIFF metadata read from an asset's data) is never
+  mixed with the asset's STAC fields: separate data structures, a separate panel,
+  field documentation from format/convention schemas rather than STAC schemas.
+  Read only metadata, on request, by range reads in a worker where possible; keep its
+  schemas lazily loaded. Identify Zarr conventions by UUID. See
+  [embedded-metadata.md](docs/embedded-metadata.md).
 - Source repairs are session-only, narrowly matched and reported with provenance
   and diffs. Do not silently rewrite published documents, invent units or infer
   scientific equivalence from a display name.
@@ -158,7 +164,8 @@ Initialize pinned dependencies with `git submodule update --init --recursive`.
   `pnpm --filter @observatory/data test:live` is explicitly network-dependent.
 - Author extension changes in `observatory-stac-extension`, not
   `packages/data/src/schemas/observatory/schema.json`. Upstream documented
-  schemas come from `stac-schema-explorer`. After an intentional pointer update,
+  schemas, and the format/convention schemas of embedded metadata, come from
+  `stac-schema-explorer`. After an intentional pointer update,
   run `pnpm --filter @observatory/data schemas:generate`; commit pointers and
   generated copies/registry together. `schemas:check` checks drift without writes.
   See the [maintenance procedure](README.md#maintenance).
@@ -184,6 +191,13 @@ Initialize pinned dependencies with `git submodule update --init --recursive`.
 - [ ] Complete open-source release preparation, including an explicit software
   license and review of bundled third-party/data notices. Intent to release is
   not itself a license; there is currently no root license file.
+- [ ] Embedded-metadata field descriptions (format and convention schemas) are
+  English only; STAC core has `x-i18n` translations through `schema-i18n.mjs`,
+  these schemas do not yet. The crosswalk notes are English data too.
+- [ ] The lab offers HIKET as a sample catalog but, unlike hiket-viz (`dataLakeHref`
+  in its `catalog-access.ts`), has no href resolver for its `s3://hiket-data/…`
+  assets, which resolve to a missing AWS bucket; their data and embedded metadata
+  cannot be read from the lab. Decide whether the lab should resolve them.
 
 ## Keep this guide current
 

@@ -15,6 +15,7 @@ const translated: Record<string, (locale: Locale) => unknown> = {
   notices: locale => viewerNoticeLabels[locale],
   sampling: locale => samplingLabels[locale],
   workspace: locale => explorerMessages[locale].workspace,
+  embedded: locale => explorerMessages[locale].embedded,
 };
 
 describe('viewer texts', () => {

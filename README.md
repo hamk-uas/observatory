@@ -4,7 +4,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 
 ## Packages
 
-- **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items; catalog registrations and built-in catalogs; n-dimensional arrays, Zarr, computation and units.
+- **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items; catalog registrations and built-in catalogs; n-dimensional arrays, Zarr, computation and units; reading and documenting the [embedded metadata](docs/embedded-metadata.md) of Zarr, netCDF and TIFF assets.
 - **[`@observatory/map-viewer`](packages/map-viewer)** — reusable Vue map viewer, synchronized charts, timeline and responsive overlay layout.
 - **[`@observatory/explorer`](packages/explorer)** — the STAC Browser and Data viewer pages, catalog registration, catalog–viewer tab pairing, layer URLs, explorer texts (en/fi/sv), site helpers and optional Finland boundaries.
 - **[`@observatory/blur-halo`](packages/blur-halo)** — backdrop blur and dark halo that follow rendered text and shapes.
@@ -316,7 +316,10 @@ STAC core and the supported STAC extensions come from the
 [schemas/stac-schema-explorer](schemas/stac-schema-explorer) submodule of
 [stac-schema-explorer](https://github.com/hamk-uas/stac-schema-explorer), whose copies
 give every field a title and a description and list allowed values as `oneOf` of titled
-constants; its tests prove they validate exactly like the published schemas.
+constants; its tests prove they validate exactly like the published schemas. The same
+submodule provides the format and convention schemas of [embedded metadata](docs/embedded-metadata.md)
+with their `registry.json` and `crosswalk.json`; they are copied to `embedded/` and
+`zarr-conventions/` and load lazily through the generated `lazy-schemas.ts`.
 `schemas:generate` ([sync-schemas.mjs](packages/data/scripts/sync-schemas.mjs)) copies the
 schemas listed there into `packages/data/src/schemas/` and adds the Finnish and Swedish
 translations of STAC core from [schema-i18n.mjs](packages/data/scripts/schema-i18n.mjs);

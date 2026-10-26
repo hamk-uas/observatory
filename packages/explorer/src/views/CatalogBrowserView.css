@@ -840,6 +840,19 @@
   flex-shrink: 0;
 }
 
+.asset-fields {
+  margin-top: 1rem;
+}
+
+.asset-section-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.35rem;
+  color: var(--heading);
+  font-size: var(--font-size-ui);
+}
+
 .browser-status,
 .empty-state {
   display: flex;

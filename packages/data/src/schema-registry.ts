@@ -2,6 +2,7 @@ import type Ajv from 'ajv';
 import type { ValidateFunction } from 'ajv';
 import jsonpointer from 'jsonpointer';
 
+import { lazySchemaLoaders } from './lazy-schemas.js';
 import { stacSchemaEntries, stacSchemaIds } from './schemas.js';
 import type { STACComponentType } from './types.js';
 import { createAjv } from './validator.js';
@@ -46,7 +47,10 @@ async function fetchSchemaDocument(uri: string): Promise<unknown> {
     if (text.length > MAX_SCHEMA_BYTES) throw new Error('schema exceeds the size limit');
     const schema: unknown = JSON.parse(text);
     if (typeof schema !== 'object' || schema === null || Array.isArray(schema)) throw new Error('schema is not a JSON object');
-    return schema;
+    // A schema published at several URLs (a Zarr convention at a tag and at a commit) declares one `$id`; registered under
+    // that id it would collide with the copy from the other URL, so it is registered under the URL it was declared by.
+    const id = (schema as { $id?: unknown }).$id;
+    return typeof id === 'string' && normalizeSchemaUri(new URL(id, uri).toString()) !== uri ? { ...schema, $id: uri } : schema;
 }
 
 /**
@@ -109,15 +113,17 @@ export const SchemaRegistry: new (hosts?: SchemaHosts) => SchemaRegistry = class
     /**
      * Loads a schema that is not vendored, once per URI for the registry's lifetime, so that field lookups and
      * validation see it exactly like a vendored copy. Rejections are kept too, so an unreachable host is asked once.
+     * Bundled schemas of embedded metadata (formats and conventions) load from their own chunks, never from the network.
      */
     load(uri: string): Promise<unknown> {
         const key = normalizeSchemaUri(uri);
         const registered = this.get(key);
         if (registered !== undefined) return Promise.resolve(registered);
-        if (!this.isAllowed(key)) return Promise.reject(new Error(`schema host is not allowed: ${key}`));
+        const bundled = lazySchemaLoaders[key];
+        if (!bundled && !this.isAllowed(key)) return Promise.reject(new Error(`schema host is not allowed: ${key}`));
         let pending = this.#loads.get(key);
         if (!pending) {
-            pending = fetchSchemaDocument(key).then(schema => {
+            pending = (bundled ? bundled() : fetchSchemaDocument(key)).then(schema => {
                 this.#fetched.set(key, schema);
                 return schema;
             });
@@ -131,6 +137,10 @@ export const SchemaRegistry: new (hosts?: SchemaHosts) => SchemaRegistry = class
     async resolve(uri: string): Promise<SchemaResolution> {
         const key = normalizeSchemaUri(uri);
         if (stacSchemaIds.has(key)) return 'vendored';
+        if (lazySchemaLoaders[key]) {
+            await this.load(key);
+            return 'vendored';
+        }
         if (!this.isAllowed(key)) return 'disallowed';
         try {
             await this.load(key);

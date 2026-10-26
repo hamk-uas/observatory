@@ -11,6 +11,10 @@
       "types": "./dist/metadata.d.ts",
       "import": "./dist/metadata.js"
     },
+    "./embedded": {
+      "types": "./dist/embedded.d.ts",
+      "import": "./dist/embedded.js"
+    },
     "./csv": {
       "types": "./dist/csv.d.ts",
       "import": "./dist/csv.js"
@@ -57,7 +61,7 @@
     "dev": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup --watch",
     "schemas:generate": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs",
     "schemas:check": "node scripts/sync-schemas.mjs --check && node scripts/generate-schemas.mjs --check",
-    "test": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.unit.test.mjs test/metadata-rewrites.unit.test.mjs test/xlsx.unit.test.mjs test/local-catalog.unit.test.mjs test/catalogs.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
+    "test": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.unit.test.mjs test/metadata-rewrites.unit.test.mjs test/xlsx.unit.test.mjs test/local-catalog.unit.test.mjs test/catalogs.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/embedded.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
     "test:live": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.test.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"
