@@ -114,6 +114,13 @@ test('Zarr conventions are identified by UUID; a schema fetched from another URL
   // The declaration does not match the constants of the schema it names: the convention's own check reports it.
   assert.ok(metadata.warnings.some(warning => warning.source === 'spatial' && warning.path.startsWith('/attributes/zarr_conventions')));
   assert.deepEqual(metadata.notes.map(note => note.code), ['not-consolidated']);
+  // TESSERA declares spatial before multiscales; spatial's schema documents its additions to `multiscales`, but the key is
+  // the multiscales convention's, and `spatial:shape` in its layout is spatial's.
+  const root = metadata.nodes.find(node => node.path === '');
+  const describe = path => describeEmbeddedField(metadata, root, path, { schemas: context.schemas });
+  assert.deepEqual([describe(['attributes', 'multiscales']).source.id, describe(['attributes', 'multiscales']).title], ['multiscales', 'Multiscales']);
+  assert.equal(describe(['attributes', 'multiscales', 'layout', 0, 'spatial:shape']).source.id, 'spatial');
+  assert.equal(describe(['attributes', 'spatial:dimensions']).source.id, 'spatial');
 });
 
 test('Zarr v2: a group inside a store reads the consolidated metadata of the store root', async () => {

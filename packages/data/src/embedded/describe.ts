@@ -69,18 +69,91 @@ export interface DescribeEmbeddedFieldOptions {
 const conventionsOf = (metadata: EmbeddedMetadata, node: EmbeddedNode) =>
     metadata.conventions.filter(convention => convention.documentationUri && convention.nodes.includes(node.path));
 
+/** Members of a node whose entries are fields of their own. */
+const CONTAINERS = new Set(['attributes', 'tags', 'geo_keys']);
+const prefixOf = (key: string) => /^([a-z0-9_]+):/i.exec(key)?.[1];
+
+function schemaAt(schemas: SchemaRegistry, base: string, pointer: string): unknown {
+    let node = schemas.get(base);
+    for (const segment of pointer ? pointer.slice(1).split('/') : []) {
+        if (!isRecord(node)) return undefined;
+        node = node[segment.replaceAll('~1', '/').replaceAll('~0', '~')];
+    }
+    return node;
+}
+
+/** Keys a schema node defines, with their schemas, following `$ref`, `allOf`/`anyOf`/`oneOf` and `then`/`else`. */
+function propertiesOf(schemas: SchemaRegistry, base: string, pointer: string, out = new Map<string, [string, string][]>(), seen = new Set<string>()) {
+    if (seen.has(`${base}#${pointer}`)) return out;
+    seen.add(`${base}#${pointer}`);
+    const node = schemaAt(schemas, base, pointer);
+    if (!isRecord(node)) return out;
+    if (isRecord(node.properties)) {
+        for (const key of Object.keys(node.properties)) {
+            out.set(key, [...out.get(key) ?? [], [base, `${pointer}/properties/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`]]);
+        }
+    }
+    if (typeof node.$ref === 'string') {
+        const target = new URL(node.$ref, base);
+        const fragment = decodeURIComponent(target.hash.slice(1));
+        target.hash = '';
+        propertiesOf(schemas, target.toString(), fragment, out, seen);
+    }
+    for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
+        const list = node[keyword];
+        if (Array.isArray(list)) list.forEach((_, i) => propertiesOf(schemas, base, `${pointer}/${keyword}/${i}`, out, seen));
+    }
+    for (const keyword of ['then', 'else']) if (isRecord(node[keyword])) propertiesOf(schemas, base, `${pointer}/${keyword}`, out, seen);
+    return out;
+}
+
+const entryPrefixCache = new WeakMap<SchemaRegistry, Map<string, ReadonlySet<string>>>();
+
+/** Prefixes of the container entries a convention schema defines (`proj`, `spatial`); none for CF, ACDD or multiscales. */
+function entryPrefixes(schemas: SchemaRegistry, uri: string): ReadonlySet<string> {
+    let cache = entryPrefixCache.get(schemas);
+    if (!cache) entryPrefixCache.set(schemas, cache = new Map());
+    let prefixes = cache.get(uri);
+    if (!prefixes) {
+        const found = new Set<string>();
+        for (const [key, refs] of propertiesOf(schemas, uri, '')) {
+            if (!CONTAINERS.has(key)) continue;
+            const entries = new Map<string, [string, string][]>();
+            for (const [base, pointer] of refs) propertiesOf(schemas, base, pointer, entries);
+            for (const entry of entries.keys()) if (prefixOf(entry)) found.add(prefixOf(entry)!);
+        }
+        cache.set(uri, prefixes = found);
+    }
+    return prefixes;
+}
+
+/**
+ * Whether a convention owns a path inside a container: as for STAC extensions, a convention whose entries have prefixes
+ * owns only keys with them; its other keys are objects of other conventions it adds to (the spatial schema's
+ * `multiscales`, which belongs to the multiscales convention). The key is the deepest prefixed one (`spatial:shape` in
+ * `multiscales.layout[0]` is spatial's), else the container entry.
+ */
+function ownsPath(schemas: SchemaRegistry, uri: string, path: readonly STACValuePathSegment[]): boolean {
+    if (typeof path[0] !== 'string' || !CONTAINERS.has(path[0])) return true;
+    const keys = path.slice(1).filter((segment): segment is string => typeof segment === 'string');
+    const key = [...keys].reverse().find(segment => prefixOf(segment)) ?? keys[0] ?? '';
+    const prefixes = entryPrefixes(schemas, uri);
+    return prefixes.size === 0 ? !prefixOf(key) : prefixes.has(prefixOf(key) ?? '');
+}
+
 /**
  * Title and description of a path inside a node, such as `['attributes', 'proj:code']` or `['tags', 'ImageWidth']`, from the
  * schemas that govern the node: for its own top-level keys the format schema first, deeper the conventions that apply to it
- * first (declared, then recognised), then the format schema. A field none of them documents is `defined: false`, with the
- * known conventions that would document it.
+ * first (those that own the path, then the others, each declared before recognised), then the format schema. A field none
+ * of them documents is `defined: false`, with the known conventions that would document it.
  */
 export function describeEmbeddedField(metadata: EmbeddedMetadata, node: EmbeddedNode, path: readonly STACValuePathSegment[],
     options: DescribeEmbeddedFieldOptions): EmbeddedFieldInfo {
     const format = { kind: 'format' as const, id: metadata.format.id, title: metadata.format.title, uri: metadata.format.schemaUri };
     const conventions = conventionsOf(metadata, node).map(convention => ({ kind: 'convention' as const, id: convention.id,
         title: convention.title, declaration: convention.declaration, uri: convention.documentationUri! }));
-    const order = path.length <= 1 ? [format, ...conventions] : [...conventions, format];
+    const owners = conventions.filter(convention => ownsPath(options.schemas, convention.uri, path));
+    const order = path.length <= 1 ? [format, ...conventions] : [...owners, ...conventions.filter(convention => !owners.includes(convention)), format];
     for (const { uri, ...source } of order) {
         const info = getSchemaPathInfo(options.schemas, uri, path, options.locale, node.metadata);
         if (info?.title || info?.description) return { ...info, defined: true, source };

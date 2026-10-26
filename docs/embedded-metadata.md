@@ -87,6 +87,12 @@ plain data: the format, the nodes, the conventions (`declaration`: `zarr_convent
 translatable codes and untranslated parameters, and validation warnings. `readNetCDFMetadata` in
 `@observatory/data/ndarray` reads netCDF metadata on its own.
 
+`describeEmbeddedField` attributes a field to the convention that owns it. As with STAC extensions, a convention whose
+entries have a prefix (`proj:`, `spatial:`) owns only prefixed keys; its other keys are objects of other conventions
+it adds to. The spatial schema documents `multiscales` only for its `spatial:shape` and `spatial:transform` in the
+`layout` items, so `attributes.multiscales` is the multiscales convention's, and `spatial:shape` inside it spatial's,
+whatever order the store declares them in.
+
 ## Dividing metadata between STAC and the data
 
 Neither copy replaces the other: STAC is what search, browsing and dashboards read without opening data, embedded
