@@ -4,52 +4,48 @@ WORK IN PROGRESS
 
 This document is intended as guidance for producers of Observatory ecosystem components.
 
-This document is neutral to matters related to ownership of Observatory ecosystem components, and branding. However, the definitions of these service and technology components can be used when specifying ownership boundaries.
+This document is neutral to matters related to ownership of Observatory ecosystem components and branding. However, the definitions of these can be used elsewhere for specifying ownership boundaries.
 
 ## Definitions
 
-* 🔭 ***Observatory* - the individual brand under which an Observatory ecosystem component is published.** For example an Observatory dashboard may be published under the "Field Observatory" brand. For communication with the general audience, the Observatory name may also be used to refer to the dashboard.
-* 📊 ***Observatory dashboard* - a free and openly available data visualization, analysis, and dissemination platform that utilizes the Observatory technology stack and aims to follow its standards and best practices.** The configuration of an Observatory dashboard defines which Observatory ecosystem data catalogs and data products are included or can be included by the user, and which analysis methods are available. A dashboard may also contain general informative content as well as customized views to the data.
-* 📜 ***Observatory technology stack* - the open-source technical implementations, standards, and documentation maintained in the following source code reposistories:**
-   * [observatory](https://github.com/hamk-uas/observatory) - includes the reference "Observatory lab" implementation of an Observatory dashboard, TypeScript packages for data catalog loading and browsing, data loading and computation, and data visualization (see [API docs](https://hamk-uas.github.io/observatory/api/)). Also the home of this best-practices document.
-   * [observatory-stac-extension](https://github.com/sklvarjo/observatory-stac-extension) - a custom STAC extension for metadata needs specific to Observatories.
-   * [stac-semantics](https://github.com/hamk-uas/stac-semantics) - a draft proposal STAC extension for communicating the meaning of data variables.
-   * [stac-schema-explorer](https://github.com/hamk-uas/stac-schema-explorer) - a design aid for planning STAC extensions which also provides STAC schemas with human-readable titles and descriptions.
-* 🌿 ***Observatory ecosystem* - an open ecosystem of parties that produce Observatory ecosystem components using the Observatory technology stack** and may participate in its co-development.
+* 🔭 ***Observatory* - an individual brand under which one or more Observatory ecosystem components are published.** For example "Carbon Earth Observatory" is an Observatory brand under which an Observatory dashboard and a number of Observatory ecosystem data catalogs and Observatory ecosystem data products that they catalog are published. An Observatory dashboard can share the name with the Observatory (brand).
+* 📊 ***Observatory dashboard* - a free and openly available data visualization, analysis, and dissemination platform that utilizes the Observatory technology stack.** The configuration of an Observatory dashboard defines which Observatory ecosystem and compatible external data catalogs and data products are included or can be included by the user, and which analysis methods are available. A dashboard may also contain general informative content as well as preset views to data.
+* 📜 ***Observatory technology stack* - the open-source technical implementations, upcoming standards, best practices and other documentation maintained in the following source code repositories:**
+   * [observatory](https://github.com/hamk-uas/observatory) - includes the reference "Observatory lab" implementation of an Observatory dashboard, TypeScript packages for STAC loading and browsing, data loading and analysis and other computation with them, and data visualization (see [API docs](https://hamk-uas.github.io/observatory/api/)). Also the home of this best practices document.
+   * [observatory-stac-extension](https://github.com/sklvarjo/observatory-stac-extension) - Observatory STAC extension, a custom STAC extension for use in Observatory ecosystem data catalogs.
+   * [stac-semantics](https://github.com/hamk-uas/stac-semantics) - Semantics STAC extension, a draft proposal STAC extension for communicating the meaning of data variables, in Observatory ecosystem data catalogs and other STACs.
+   * [stac-schema-explorer](https://github.com/hamk-uas/stac-schema-explorer) - a design aid for planning the Observatory STAC extension, Semantics STAC extension, and other STAC extensions. Also provides standard STAC schemas with human-readable titles and descriptions for Observatory dashboards.
+* 🌿 ***Observatory ecosystem* - an open ecosystem of parties that produce Observatory ecosystem components using the Observatory technology stack.** The parties may participate in co-development of the Observatory technology stack.
 
-* 🔢 ***Data* - either numerical or descriptive information.** It may be observations, classification, modeling results, quality information, event data, data derived from other data, or any valid combination of those.
-* 🔗 ***data asset* is an individually addressible unit of stored data**, for example a Zarr store addressible via a `https://` URL.
-* 📦 ***Data product* - a collection of data that has been give a single identity**. Consists of data assets.
-* 🏷️ ***Metadata* carries information about the data asset or a data product it is associated with**. It may describe what the data is, what its structure and format are, what the rights related to it are, when and how it was produced, among other things. Metadata may be part of a data catalog, or it may be embedded in data assets.
-* 📚 ***Data catalog* - a list or an hierarchial arrangement of metadata records** with links to assets of data products. Typically a public SpatioTemporal Asset Catalog (STAC). Metadata repositories for research datasets, for example Metax, are considered data catalogs.
+* 🔢 ***data* - either numerical or descriptive information.** It may be for example observations, classification, modeling results, quality information, event data, data derived from other data, or any combination of those.
+* 🔗 ***data asset* - an individually addressable unit of stored data**, for example a Zarr store addressable via a `https://` URL.
 
-* 🧩 ***Observatory ecosystem component*  - A component produced for its utilization by the Observatory ecosystem**. It may be one of:
-  * Observatory dashboard
-  * 📦 ***Observatory ecosystem data product* - a data product produced for its utilization by the Observatory ecosystem.** All other data products are considered *external*. Observatory ecosystem data products should be published under an open license. The license should permit free non-commercial use of the data, and should not restrict use of the data to just Observatory dashboards, but may limit commercial use.
-  * 📚 ***Observatory ecosystem data catalog* - a data catalog produced for its utilization by the Observatory ecosystem.** All other data catalogs are considered *external*. Observatory ecosystem data catalogs should be published under a free and open license.
-  * ***Observatory data pipeline* - the system used in production of Observatory data products and Observatory data catalogs.**
+Some products related to data are:
+* 📦 ***data product* - a collection of data that has been given a single identity, and associated metadata.** Consists of data in data assets and metadata embedded in the data assets or contained in a data catalog. A piece of metadata carries information about the data asset or the whole data product. It may describe what the data is, what its structure and format are, what the rights related to it are, when and how it was produced, among other things.
+* 📚 ***data catalog* - a list or a hierarchical arrangement of metadata records** with links to data products or their assets. Typically a public SpatioTemporal Asset Catalog (STAC). External metadata repositories for research datasets, for example Metax, are considered data catalogs.
 
-* 🏭 Producer roles:
-  * ***Observatory dashboard producer* - a party that produces an Observatory dashboard.**
-  * ***Data product producer* - a party that produces some data product, derived or original.**
-  * ***Metadata producer* - a party that produces metadata for some data product**, possibly at the level of data assets. Metadata is contained in a data catalog or a data asset, and therefore does not require a separate host.
-  * ***Data catalog producer* - a party that produces a data catalog.**
-  
-* 🏠 Host roles:
-  * ***Data product host* - a party that hosts some data product.**
-  * ***Data catalog host* - a party that hosts metadata for some data product.**
+* 🧩 ***Observatory ecosystem component*  - A component produced for use in the Observatory ecosystem.** Components other than the Observatory technology stack should follow its upcoming standards and best practices. It may be one of:
+  * 📊 Observatory dashboard
+  * 📜 Observatory technology stack
+  * 📦 ***Observatory ecosystem data product*.** Can be original data, derived data, or external data mirrored as-is. Should be freely accessible and published under an open license and included in at least one Observatory ecosystem data catalog. The license should not restrict use of the data to just Observatory dashboards. These license requirements do not take precedence over conflicting original licenses of derived data and mirrors of external data.
+  * 📚 ***Observatory ecosystem data catalog*.** Should be a STAC. Typically made available through at least one Observatory dashboard. Observatory ecosystem data catalogs should be freely accessible and published under an open license.
+  * ⚗️ ***Observatory ecosystem data pipeline* - a system that produces one or more Observatory ecosystem data products and their metadata in one or more Observatory ecosystem data catalogs.** Information about the scientific methodology used to produce the data should be made publicly available, preferably also as a source code release. Input data should preferably come from Observatory ecosystem data products, with the exception of external data mirrored in its original form.
 
-A party that has committed to fulfil its host/producer role for one or more Observatories has that role as an *Observatory* role. A party whose content is used without such a commitment is *external*. Commitment may be based on an agreement with other parties in the Observatories ecosystem.
+When a product related to data is not an Observatory ecosystem component, it is considered ***external***.
+
+A party may have one or more roles. Roles related to external products or Observatory ecosystem components are:
+* 🏭 ***producer***, for example an Observatory ecosystem data catalog producer.
+* 🏠 ***host***, for example the party that hosts an Observatory dashboard.
 
 ## STAC Harmonization
 
-For inclusion of the contents of a STAC in the Observatories ecosystem, it is the responsibility of the STAC producer to follow Observatory best practices. If best practices are not followed, STAC metadata may be insufficient or incompatible. In such cases, automatic fixes may be done on-the-fly in any individual Observatory, which does not guarantee that the STAC works in other Observatories. To motivate STAC producers to fix such incompatibilities, a clear warning message should be shown to the user. Observatory producers should not suppress such warnings except temporarily, for example during a "forward-looking" live demonstration.
+For inclusion of the contents of a STAC in the Observatory ecosystem, it is the responsibility of the Observatory ecosystem data catalog producer to follow Observatory best practices. If best practices are not followed, STAC metadata may be insufficient or incompatible. In such cases, automatic fixes may be done on-the-fly in any Observatory dashboard, which does not guarantee that the STAC works elsewhere. To motivate Observatory ecosystem data catalog producer to fix such incompatibilities, a clear warning message should be shown to the user. Observatory dashboard producers should not suppress such warnings except temporarily, for example during a "forward-looking" live demonstration.
 
 ## Development of best practices
 
 ## Cataloging data from external sources
 
-If an external data provider party has made their data assets publicly accessible via hrefs, then it is the catalog producer's responsibility to keep the catalog up to date with the external data and to ensure that the catalog metadata is sufficient and conforms to Observatory best practices. If the external party also provides metadata, it should be used as far as it is valid and converted to conform to Observatory best practices. When the external data produ, it is recommended that the catalog producer communicates with the external party to improve the metadata practices of each party.
+If an external data provider has made their data assets publicly accessible via hrefs, then it is the Observatory ecosystem data catalog producer's responsibility to keep the Observatory data catalog up to date with the external data and to ensure that the catalog metadata is sufficient and conforms to Observatory best practices. If the external party also provides metadata, it should be used as far as it is valid and converted to conform to Observatory best practices. Observatory data catalog producers are encouraged to communicate with external metadata producers to improve metadata practices in both the Observatory ecosystem and for the external data.
 
 ## Data and catalog building and updates
 
