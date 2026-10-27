@@ -31,7 +31,6 @@ export const defaultBuiltinCatalogs: readonly BuiltinCatalog[] = Object.freeze([
     { name: 'earthgenome', title: 'Earth Genome', href: 'https://stac.earthgenome.org/', description: 'Earth Genome Sentinel-2 mosaics and embeddings.' },
     { name: 'eopf', title: 'EOPF Sentinel Zarr Samples', href: 'https://stac.core.eopf.eodc.eu/', description: 'ESA Earth Observation Processing Framework sample products of the Sentinel missions in Zarr.' },
     { name: 'tessera', title: 'TESSERA embeddings', load: async context => (await import('./tessera.js')).createTesseraCatalog(context), description: 'TESSERA foundation-model embeddings on Source Cooperative, constructed as STAC from the public Zarr stores.' },
-    { name: 'hiket', title: 'HIKET', href: 'https://lake.fmi.fi/hiket-stac/catalog.json', description: 'Finnish greenhouse gas, carbon and ecosystem data of the HIKET project.' },
 ]);
 
 /** What {@link createDataContext} configures; every list is used in its order. */
