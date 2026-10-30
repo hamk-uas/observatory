@@ -140,7 +140,22 @@ Searching a static STAC catalog is not possible to do efficiently from a static 
 
 # Metadata best practices
 
+## TODO
+
+This section is for listing what work should still be done for this best practices documentation or related things.
+
+Observatory ecosystem data pipelines:
+- TODO: For pipeline recommendations, study Apache Airflow
+- TODO: For metadata on pipelines, study and mention
+   - STACD: STAC Extension with DAGs for Geospatial Data and Algorithm Management (Laud, Joshi, Mangla, Jindal, Seth; IIT Delhi; PROPL '25), also https://github.com/SaharshLaud/STACD_framework
+   - Common Workflow Language (CWL) 
+
+How to express computational graphs:
+- OpenEO, see example at https://github.com/Open-EO/openeo-community-examples/blob/main/python/60_geospatial-embeddings/tessera/tessera-embedding.ipynb
+
 ## Thoughts
+
+This section is for -- hopefully temporary -- freeform notes and is not part of the best practices recommendations.
 
 ## embedded vs. catalog metadata
   - metadata belongs embedded in files when possible, to support the interpretation and use of data by keeping relevant information close
@@ -174,3 +189,4 @@ Searching a static STAC catalog is not possible to do efficiently from a static 
   - cog issues
     - changing embedded metadata might break optimization -> rewrites required
     - limited supported fields for embedded metadata
+
