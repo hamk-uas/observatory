@@ -136,7 +136,41 @@ Searching a static STAC catalog is not possible to do efficiently from a static 
 
 ## Level 3 gridded data (rasters)
 
-## Level 2 
+## Level 2
 
 # Metadata best practices
 
+## Thoughts
+
+## embedded vs. catalog metadata
+  - metadata belongs embedded in files when possible, to support the interpretation and use of data by keeping relevant information close
+  - embedded data also supports sharing of data assets as self-contained objects
+  - exceptions (fields that perhaps belong in the catalog instead):
+    - published data should to be immutable ->
+      embeddeded fields shouldn't contain values subject to change, like license information etc.
+    - publication- and discovery-related fields like keywords, contacts, DOI, links, etc.
+  - observatory ecosystem data product producer's options:
+    1. ~~makes asset and embeds all metadata into it only~~ (ruled out by definitions)
+       - observatory ecosystem data catalog producer's role is to assimilate the embedded values into their catalog, requires some format-specific script (= observatory ecosystem data pipeline)
+       - issues: fields subject to change, limited fields available in the first place (esp. cog)
+       - simplest for data producer, except when embedded fields not enough and a second method is required for completeness
+    2. provides a separate observatory ecosystem data catalog and and also populates relevant/available embedded fields
+       - observatory offers best practices (or a template) for creating the catalog
+       - close parity is needed between embedded and catalog metadata
+       - to avoid conflicts, best practices should list preferred default vocabularies
+       - creates some format-specific behaviour depending on which fields are available
+    3. provides a separate observatory ecosystem data catalog and and leaves embedded fields blank
+  - stac to embedded metadata conversion script? perhaps belongs with vendored schemas?
+  - zarr stac convention
+    1. stac can be inside zarr.json
+    2. stac.json can be separately inside zarr, referenced in zarr.json
+    3. stac.json can be somewhere else externally, referenced in zarr.json
+    - href compatibility?
+    - central conflict: do we recommend this convention (scalable and simple) or natively zarr-embedded metadata (more mature and supported)
+  - TODO: investigate how libraries support various forms of embedded metadata (informs choice between zarr stac convention and native zarr)
+  - pipeline roles
+    - validate duplicate metadata (catalog vs. embedded)
+    - populate missing embedded fields (external data)
+  - cog issues
+    - changing embedded metadata might break optimization -> rewrites required
+    - limited supported fields for embedded metadata
