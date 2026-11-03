@@ -72,6 +72,8 @@ We follow EOPF's example and recommend Zarr v3 as the primary data asset format 
 
 * GeoZarr (core and additional) conventions
 
+The following sections detail our general and convention-specific Zarr v3 recommendations for gridded rasters.
+
 #### Chunk size and sharding
 
 Data in each Zarr array is stored in *chunks* that contain compressed data over a rectangular slice. The slices are multi-dimensional for multi-dimensional data. Chunks may further be collected in *shards* containing multiple chunks each. With sharding enabled, the files stored are the shards. Otherwise the files stored are the chunks. Chunks in a shard can be read individually using range read requests. The chunk locations within a shard can be read from the *shard index*, which is located in the beginning or the end of the shard file. If a chunk/shard file doesn't exist in the storage, this implies nodata for the whole chunk/shard. This feature of the Zarr format is useful for sparse yet clustered data and for incremental writing of data.
@@ -101,6 +103,34 @@ Some of the metadata is optional in the core specification but is always needed 
 ```
 
 `"dimension_names"` lists the axis names in the native order in the array data. These names will be referred to by "spatial:dimensions" (see later). TODO: Add here other uses as encountered.
+
+#### CF
+
+[CF](https://github.com/zarr-conventions/CF) is a Zarr convention for [Climate and Forecast Metadata conventions](https://cfconventions.org/). Also see: [CF discussions and decisions](https://cfconventions.org/discussion.html). CF also organizes workshops, with useful slidesets from the [latest CF Conventions Community Workshop in September 2026](https://cfconventions.org/Meetings/2026-Workshop.html) which have also informed and provided examples for the present best practices:
+
+* Lars Bärring: [Units of measure in CF and elsewhere](https://drive.google.com/file/d/1ILaYk1GgUg5bGVFJsn_IswHDKRHMA1Lz/view?usp=sharing)
+* Patrick Van Laake: [CF‐on‐Zarr: from principles to zarr.json](https://drive.google.com/file/d/1GlgLpqW6xHJOP1a9i3SDF_R_RRgGriOk/view?usp=sharing)
+
+
+We recommend using CF standard names and their canonical units wherever they are applicable. Some rules:
+* Use only ASCII characters. (The canonical units are UDUNITS ASCII-compatible.)
+* Do NOT use any of `/`, `*`, `^`, `**`, `.`, and `·`.
+* Use unit symbols: `1`, `%`, `A`, `Bq`, `cd`, `day`, `dB`, `dbar`, `dBZ`, `degree` (generally preferred), `degrees`, `degree_C`, `degree_east`, `degree_north`, `Hz`, `J`, `K`, `kg`, `m`, `mol`, `N`, `Pa`, `rad`, `s`, `S`, `sr`, `W`, `year`. Only use `degrees`, `degree_east`, `degree_north` for standard names for which CF requires those units.
+* Use space (` `) for multiplication.
+* Use bare integer exponents as in `kg m-2 s-1`. Positive powers should not include the `+`. 
+* Write scale factors in the style of: `1e-6`.
+* Only use parentheses for spectral radiance `W m-2 sr-1 (m-1)-1`.
+* The ratio of like units should be `"1"` in the metadata.
+
+All of this concerns only the metadata. In data visualizations, units may be shown differently if justified by the variable sematics -- another reason to unambiguously include those semantics in metadata.
+
+Data that can be converted to correspond to a CF standard name by a unit conversion should be converted.
+
+DOTO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
+
+TODO: examples. 
+
+**Time** - TODO: write more about this. See: https://en.wikipedia.org/wiki/ISO_8601
 
 #### proj
 
@@ -184,7 +214,6 @@ The [multiscales](https://github.com/zarr-conventions/multiscales) convention en
             "scale": [2, 2],
             "translation": [0, 0]
           },
-          "resampling_method": "average",
           "spatial:transform": [
             0.008333333333333333, 0, -180,
             0, -0.008333333333333333, 90
@@ -198,7 +227,6 @@ The [multiscales](https://github.com/zarr-conventions/multiscales) convention en
             "scale": [2, 2],
             "translation": [0, 0]
           },
-          "resampling_method": "average",
           "spatial:transform": [
             0.016666666666666666, 0, -180,
             0, -0.016666666666666666, 90
@@ -211,7 +239,11 @@ The [multiscales](https://github.com/zarr-conventions/multiscales) convention en
 }
 ```
 
-Here the data comes as an image pyramid, with asset `"0"` being the original high-resolution data, and `"1"` and `"2"` lower-resolution versions iteratively halve the resolution. TODO: location of `"resampling_method"`?
+Here the data comes as an image pyramid, with asset `"0"` being the original high-resolution array. `"1"` and `"2"` assets are lower-resolution arrays that iteratively halve the resolution. Note that the assets in this example are arrays, not groups. Later we will consider cases when groups are more appropriate, in particular when there is associated quality data.
+
+In the above example, `"resampling_method"` is the same for all derived assets so it suffices to have the resampling method as a field of the `"multiscales"` object. However, if there are derived assets with different resampling methods, then layout objects should provide a `"resampling_method"` to override that field in the `"multiscales"` object. We recommend to use "sum" or "average" depending on which one is more natural for the data. In more rare cases "min", "max", and "median" may be appropriate, for example if the asset `"0"` data is maximum temperature, then lower-resolution multiscale levels should not be calculated for example as averages of these maximum temperatures, but as their maximums. These things depend on what is valid and what is useful. A few examples:
+
+TODO: Add the examples. But this requires clarifying the relationship with CF first. Likely we should recommend multiscale layouts consisting of groups to keep quality data with the data.
 
 When time is one of the array dimensions, for example with hourly satellite images, a need arises to provide the same data at multiple time aggregation levels: hourly, daily, monthly, yearly. Multiscales does not have good support of this but is otherwise agnostic to dimensions being time or spatial dimensions.
 
