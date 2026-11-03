@@ -118,6 +118,13 @@ watch(activeId, async () => {
 .readme-body :deep(code) { padding: 0.1em 0.3em; border-radius: 4px; background: color-mix(in srgb, var(--text) 8%, transparent); font-size: 0.9em; }
 .readme-body :deep(pre) { overflow-x: auto; padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
 .readme-body :deep(pre code) { padding: 0; background: none; }
+/* highlight.js classes, coloured by the site's syntax tokens; punctuation and other tokens keep the text colour. */
+.readme-body :deep(:is(.hljs-attr, .hljs-attribute, .hljs-property)) { color: var(--syntax-key); }
+.readme-body :deep(:is(.hljs-string, .hljs-regexp)) { color: var(--syntax-string); }
+.readme-body :deep(:is(.hljs-keyword, .hljs-built_in, .hljs-type, .hljs-title, .language_)) { color: var(--syntax-keyword); }
+/* JSON's true, false and null are keywords nested in a literal. */
+.readme-body :deep(:is(.hljs-number, .hljs-literal, .hljs-literal *)) { color: var(--syntax-literal); }
+.readme-body :deep(.hljs-comment) { color: var(--text-muted); font-style: italic; }
 .readme-body :deep(table) { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
 .readme-body :deep(th), .readme-body :deep(td) { padding: 0.35rem 0.6rem; border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .readme-body :deep(blockquote) { margin: 1rem 0; padding: 0 1rem; border-left: 4px solid var(--border); color: var(--text-muted); }

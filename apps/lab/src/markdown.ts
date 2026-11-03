@@ -1,4 +1,41 @@
+import hljs from 'highlight.js/lib/core';
+import type { LanguageFn } from 'highlight.js';
+import bash from 'highlight.js/lib/languages/bash';
+import http from 'highlight.js/lib/languages/http';
+import json from 'highlight.js/lib/languages/json';
+import typescript from 'highlight.js/lib/languages/typescript';
 import MarkdownIt from 'markdown-it';
+
+/**
+ * highlight.js's bash, plus command names (`title.function`) and options (`attr`): bash marks only keywords, builtins,
+ * strings, variables and comments, so command lines such as `pnpm install` would stay plain. A command name starts a
+ * line that does not continue the previous one, or follows `|`, `;`, `&` or `$(`.
+ */
+const shell: LanguageFn = api => {
+  const language = bash(api);
+  const keywords = /(?!(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|function|select|in)(?![\w./@:+-]))/;
+  const command = new RegExp(String.raw`(?<=(?:^|[|;&]|\$\()[ \t]*)(?<!\\\n[ \t]*)` + keywords.source + String.raw`[\w./~][\w./@:+-]*(?=[ \t]|$)`);
+  return {
+    ...language,
+    contains: [
+      { scope: 'title.function', match: command, relevance: 0 },
+      { scope: 'attr', match: /(?<=[ \t])--?\w[\w-]*/, relevance: 0 },
+      ...language.contains,
+    ],
+  };
+};
+
+// Only the languages of the rendered repository documents; a fence in any other language stays plain text.
+hljs.registerLanguage('bash', shell);
+hljs.registerLanguage('http', http);
+hljs.registerLanguage('json', json);
+hljs.registerLanguage('typescript', typescript);
+hljs.registerAliases(['jsonc'], { languageName: 'json' });
+
+/** highlight.js HTML of a code block in a registered language (or alias, such as `sh` and `ts`), otherwise `''`. */
+export function highlightCode(code: string, language: string): string {
+  return language && hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : '';
+}
 
 /** Where repository-relative links of the rendered Markdown documents open: the files on GitHub. */
 export const repositoryHref = 'https://github.com/hamk-uas/observatory';
@@ -52,10 +89,10 @@ export const sectionNumberPattern = /^\s*(?:\d+\.)+(?=\s|$)/;
  * Renders a repository Markdown document as HTML (raw HTML disabled) with GitHub heading ids and repository links,
  * plus its section outline. A bullet item that is a one-item numbered list (`- 1. Text`) becomes a bullet item whose
  * text starts with the number (`1. Text`). List items whose rendered text starts with a section number
- * (`sectionNumberPattern`, in any emphasis) get the class `md-numbered`.
+ * (`sectionNumberPattern`, in any emphasis) get the class `md-numbered`. Code blocks are highlighted by `highlightCode`.
  */
 export function renderMarkdown(markdown: string, documentPath = 'README.md', maxOutlineLevel = 3): RenderedMarkdown {
-  const md = new MarkdownIt('commonmark', { html: false, linkify: false }).enable('table');
+  const md = new MarkdownIt('commonmark', { html: false, linkify: false, highlight: highlightCode }).enable('table');
   const used = new Map<string, number>();
   const headings: Omit<MarkdownHeading, 'children'>[] = [];
   md.core.ruler.push('github_ids', state => {

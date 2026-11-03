@@ -22,6 +22,10 @@
   --border: #e3e7f0;
   --text: #1d2433;
   --text-muted: #5a6376;
+  --syntax-key: #185a8e;
+  --syntax-string: #396527;
+  --syntax-literal: #854224;
+  --syntax-keyword: #7a3e9d;
   --radius-lg: 1rem;
   --radius-md: 0.75rem;
   --radius-pill: 999px;
@@ -41,6 +45,10 @@
     --surface-glass: rgb(34 40 43 / 82%);
     --text: #edf0ee;
     --text-muted: #b6c0bd;
+    --syntax-key: #94ceff;
+    --syntax-string: #b1d99d;
+    --syntax-literal: #efb297;
+    --syntax-keyword: #d7b4f3;
     --heading: #edf0ee;
     --link: #b5dc9f;
     --green-deep: #b5dc9f;

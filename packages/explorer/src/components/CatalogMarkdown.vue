@@ -30,9 +30,9 @@ const html = computed(() => renderMarkdown(props.text, props.baseHref, props.inl
 .catalog-markdown :deep(.diff-added) { background: light-dark(#e8f2ff, #17344e); border-left: 3px solid light-dark(#1263a6, #70beff); }
 .catalog-markdown :deep(.diff-removed) { background: light-dark(#fff3cf, #453719); border-left: 3px dashed light-dark(#866000, #efc45b); }
 .catalog-markdown :deep(.diff-context) { border-left: 3px solid transparent; }
-.catalog-markdown :deep(.json-key) { color: light-dark(#185a8e, #94ceff); }
-.catalog-markdown :deep(.json-string) { color: light-dark(#396527, #b1d99d); }
-.catalog-markdown :deep(.json-literal) { color: light-dark(#854224, #efb297); }
+.catalog-markdown :deep(.json-key) { color: var(--syntax-key); }
+.catalog-markdown :deep(.json-string) { color: var(--syntax-string); }
+.catalog-markdown :deep(.json-literal) { color: var(--syntax-literal); }
 .catalog-markdown :deep(.diff-sr) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .catalog-markdown :deep(blockquote) { margin: 0.6em 0; padding-left: 1em; border-left: 2px solid var(--line); color: var(--muted); }
 .catalog-markdown :deep(img) { max-width: 100%; height: auto; }

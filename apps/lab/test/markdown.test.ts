@@ -46,6 +46,27 @@ it('renders the best practices page with links to existing README headings', () 
   for (const anchor of readmeAnchors) expect(readmeIds).toContain(anchor);
 });
 
+it('highlights code blocks of registered languages with highlight.js, escaped, and leaves others plain', () => {
+  const { html } = renderMarkdown([
+    '```json', '{ "a": "<b>", "n": -1.5, "ok": true, }', '```', '', '```text', '"x": 1', '```', '', '```', '"y": 2', '```',
+  ].join('\n'));
+  expect(html).toContain('<pre><code class="language-json"><span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;a&quot;</span>');
+  expect(html).toContain('<span class="hljs-string">&quot;&lt;b&gt;&quot;</span>');
+  expect(html).toContain('<span class="hljs-number">-1.5</span>');
+  expect(html).toMatch(/<span class="hljs-literal">(<span class="hljs-keyword">)?true/);
+  expect(html).toContain('<pre><code class="language-text">&quot;x&quot;: 1');
+  expect(html).toContain('<pre><code>&quot;y&quot;: 2');
+  expect(renderMarkdown(repositoryFile('docs/best-practices.md')).html).toContain('<span class="hljs-attr">&quot;proj:code&quot;</span>');
+  expect(renderMarkdown(repositoryFile('README.md')).html).toMatch(/<code class="language-ts">.*?<span class="hljs-keyword">/s);
+});
+
+it('marks shell command names and options, but not keywords, builtins or continued lines', () => {
+  const { html } = renderMarkdown(['```sh', 'pnpm --filter x build | grep -v y \\', '  -i z', 'if true; then echo "a"; fi', '```'].join('\n'));
+  expect(html).toContain('<span class="hljs-title function_">pnpm</span> <span class="hljs-attr">--filter</span> x build | '
+    + '<span class="hljs-title function_">grep</span> <span class="hljs-attr">-v</span> y \\\n  <span class="hljs-attr">-i</span> z');
+  expect(html).toContain('<span class="hljs-keyword">if</span> <span class="hljs-literal">true</span>; <span class="hljs-keyword">then</span> <span class="hljs-built_in">echo</span>');
+});
+
 it('outlines sections without the document title, nested by level and limited in depth', () => {
   const { html, outline } = renderMarkdown([
     '# Title', 'Intro', '# Part `one`', '## Section', '### Detail', '#### Too deep', '## Section', '# Part two', '### Skipped level',
