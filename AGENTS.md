@@ -194,10 +194,6 @@ Initialize pinned dependencies with `git submodule update --init --recursive`.
 - [ ] Embedded-metadata field descriptions (format and convention schemas) are
   English only; STAC core has `x-i18n` translations through `schema-i18n.mjs`,
   these schemas do not yet. The crosswalk notes are English data too.
-- [ ] The lab offers HIKET as a sample catalog but, unlike hiket-viz (`dataLakeHref`
-  in its `catalog-access.ts`), has no href resolver for its `s3://hiket-data/…`
-  assets, which resolve to a missing AWS bucket; their data and embedded metadata
-  cannot be read from the lab. Decide whether the lab should resolve them.
 
 ## Keep this guide current
 

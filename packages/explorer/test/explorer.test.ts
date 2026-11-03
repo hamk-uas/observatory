@@ -21,7 +21,7 @@ it('keeps each explorer\'s configuration and texts to itself', () => {
 it('offers the data context\'s built-in catalogs for quick registration', () => {
   const local = { name: 'local', title: 'Local', href: 'https://local.example.org/catalog.json' };
   const context = createViewerContext({ data: createDataContext({ catalogs: [...defaultBuiltinCatalogs, local] }) });
-  expect(createExplorer({ context }).quickCatalogs().map(catalog => catalog.name)).toEqual(['earthgenome', 'eopf', 'tessera', 'hiket', 'local']);
+  expect(createExplorer({ context }).quickCatalogs().map(catalog => catalog.name)).toEqual(['earthgenome', 'eopf', 'tessera', 'local']);
   expect(createExplorer({ context, quickCatalogs: ['local', 'eopf', 'missing'] }).quickCatalogs().map(catalog => catalog.name)).toEqual(['local', 'eopf']);
   expect(createExplorer().quickCatalogs().map(catalog => catalog.name)).not.toContain('local');
 });

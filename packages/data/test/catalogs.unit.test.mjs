@@ -38,7 +38,7 @@ test('registrations round-trip through stac.<key> query parameters and skip inva
   ]);
   assert.deepEqual(invalid, ['stac.Bad', 'stac.ftp', 'stac.none']);
   assert.deepEqual(writeCatalogRegistrations(registrations), { 'stac.eopf': 'https://stac.core.eopf.eodc.eu/', 'stac.tessera': 'builtin(tessera)', 'stac.my-cat': 'https://example.org/catalog.json' });
-  assert.deepEqual(writeCatalogRegistrations([{ key: 'hiket', source: 'builtin(hiket)' }]), { 'stac.hiket': 'https://lake.fmi.fi/hiket-stac/catalog.json' });
+  assert.deepEqual(writeCatalogRegistrations([{ key: 'earthgenome', source: 'builtin(earthgenome)' }]), { 'stac.earthgenome': 'https://stac.earthgenome.org/' });
   assert.deepEqual(readCatalogRegistrations({ 'stac.x': ['https://example.org/'], node: 'x.y' }), [{ key: 'x', source: 'https://example.org/' }]);
   assert.throws(() => writeCatalogRegistrations([{ key: '1x', source: 'https://example.org/' }]), /Invalid catalog registration/);
 });
@@ -47,12 +47,12 @@ test('published built-in catalogs are sourced by their root URL and keep their n
   const byName = Object.fromEntries(builtinCatalogs().map(entry => [entry.name, entry]));
   assert.equal(builtinCatalogSource(byName.eopf), 'https://stac.core.eopf.eodc.eu/');
   assert.equal(builtinCatalogSource(byName.tessera), 'builtin(tessera)');
-  assert.equal(builtinCatalogFor('https://lake.fmi.fi/hiket-stac/catalog.json')?.name, 'hiket');
+  assert.equal(builtinCatalogFor('https://stac.earthgenome.org/')?.name, 'earthgenome');
   assert.equal(builtinCatalogFor('builtin(tessera)')?.name, 'tessera');
   assert.equal(builtinCatalogFor('https://example.org/catalog.json'), undefined);
   assert.equal(catalogSourceTitle('https://stac.core.eopf.eodc.eu/'), 'EOPF Sentinel Zarr Samples');
   assert.equal(catalogSourceTitle('https://example.org/stac/catalog.json'), 'example.org/stac');
-  assert.equal(suggestCatalogKey('https://lake.fmi.fi/hiket-stac/catalog.json'), 'hiket');
+  assert.equal(suggestCatalogKey('https://stac.core.eopf.eodc.eu/'), 'eopf');
   assert.equal(canonicalCatalogSource('builtin(eopf)'), 'https://stac.core.eopf.eodc.eu/');
   assert.equal(canonicalCatalogSource('builtin(none)'), undefined);
 });
@@ -63,7 +63,7 @@ test('keys are suggested from built-in names and URL hosts without collisions', 
   assert.equal(suggestCatalogKey('https://stac.earthgenome.org/', ['earthgenome']), 'earthgenome2');
   assert.equal(suggestCatalogKey('https://planetarycomputer.microsoft.com/api/stac/v1'), 'planetarycomputer');
   assert.equal(suggestCatalogKey('https://123.example/'), 'catalog');
-  assert.deepEqual(builtinCatalogs().map(entry => entry.name), ['earthgenome', 'eopf', 'tessera', 'hiket']);
+  assert.deepEqual(builtinCatalogs().map(entry => entry.name), ['earthgenome', 'eopf', 'tessera']);
   assert.equal(parseCatalogSource('builtin(nope)'), undefined);
   assert.equal(parseCatalogSource('javascript:alert(1)'), undefined);
 });
@@ -94,7 +94,7 @@ test('built-in catalogs load by name, and apps offer their own in their data con
   assert.equal(loaded.context, context);
   assert.equal(catalogSourceTitle('builtin(local)', context), 'Local');
   assert.deepEqual(readCatalogRegistrations({ 'stac.l': 'builtin(local)' }, { context }), [{ key: 'l', source: 'builtin(local)' }]);
-  assert.deepEqual(builtinCatalogs(context).map(entry => entry.name), ['earthgenome', 'eopf', 'tessera', 'hiket', 'local']);
+  assert.deepEqual(builtinCatalogs(context).map(entry => entry.name), ['earthgenome', 'eopf', 'tessera', 'local']);
   assert.equal(parseCatalogSource('builtin(local)'), undefined);
   assert.deepEqual(readCatalogRegistrations({ 'stac.l': 'builtin(local)' }), []);
   assert.throws(() => createDataContext({ catalogs: [{ name: 'both', title: 'x', href: 'https://example.org/', load: async () => undefined }] }), /exactly one/);
