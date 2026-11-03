@@ -4,7 +4,9 @@ WORK IN PROGRESS
 
 This document is intended as guidance for producers of Observatory ecosystem components.
 
-This document is neutral to matters related to ownership of Observatory ecosystem components and branding. However, the definitions of these can be used elsewhere for specifying ownership boundaries.
+It is neutral to matters related to ownership of Observatory ecosystem components and branding. However, the definitions of these can be used elsewhere for specifying ownership boundaries.
+
+Written only by humans!
 
 ## Definitions
 
@@ -37,9 +39,246 @@ A party may have one or more roles. Roles related to external products or Observ
 * 🏭 ***producer***, for example an Observatory ecosystem data catalog producer.
 * 🏠 ***host***, for example the party that hosts an Observatory dashboard.
 
-## STAC Harmonization
+## Observatory ecosystem data catalog
 
-For inclusion of the contents of a STAC in the Observatory ecosystem, it is the responsibility of the Observatory ecosystem data catalog producer to follow Observatory best practices. If best practices are not followed, STAC metadata may be insufficient or incompatible. In such cases, automatic fixes may be done on-the-fly in any Observatory dashboard, which does not guarantee that the STAC works elsewhere. To motivate Observatory ecosystem data catalog producer to fix such incompatibilities, a clear warning message should be shown to the user. Observatory dashboard producers should not suppress such warnings except temporarily, for example during a "forward-looking" live demonstration.
+This section gives recommendations on the structure, format, and contents of data catalogs, concentrating on generic metadata including:
+* Titles
+* Descriptions
+* Date and time
+* Roles
+* Literature references
+* Contact information
+
+An Observatory ecosystem data catalog should be a STAC containing links to assets.
+
+TODO: add recommendations on STAC and its generic metadata.
+
+## Observatory ecosystem data products and related metadata
+
+This section gives exampels of various data and gives for each recommendations on:
+* Data numerical type and layout
+* Data asset packaging, format and format parameters
+* STAC and asset-embedded metadata
+
+Observatory ecosystem data catalogs should be STACs harmonized for interoperability within the ecosystem and to benefit direct use by data users. This section gives guidance and examples on how to accomplish the harmonization for different types of data.
+
+If best practices are not followed, STAC metadata may be insufficient or incompatible. In such cases, automatic fixes may be done on-the-fly in any Observatory dashboard, which does not guarantee that the STAC works elsewhere. To motivate Observatory ecosystem data catalog producer to fix such incompatibilities, a clear warning message should be shown to the user. Observatory dashboard producers should not suppress such warnings except temporarily, for example during a "forward-looking" live demonstration.
+
+**Asset-embedded or STAC metadata or both?** - At this phase of writing this best practices, we are unsure how to ensure that metadata embedded in a data asset matches the STAC metadata associated with the asset, to prevent the situation that a data user sees conflicting metadata and is unsure which one to believe. This could be resolved by there being a standard single source of truth, one of: metadata embedded in the data asset (when the format supports extensive metadata), explicit STAC metadata embedded in the data asset, or metadata in a STAC provided with the data asset. Or there could be a standard on how a data pipeline must update both the STAC and the embedded metadata, whenever updating metadata. Or, we could eliminate duplicate metadata either in the data asset or in the STAC. We postpone the decision until we have investigated what metadata is needed where for interoperability with existing implementations and standards. We must also weigh other possible reasons such as keeping embedded metadata in data assets so that the two are less likely to be separated.
+
+### Gridded rasters
+
+We follow EOPF's example and recommend Zarr v3 as the primary data asset format for satellite rasters. It offers better performance than Zarr v2, including offering sharding that we (might) use. Our recommendations follow the following standards or proposals:
+
+* GeoZarr (core and additional) conventions
+
+#### Chunk size and sharding
+
+Data in each Zarr array is stored in *chunks* that contain compressed data over a rectangular slice. The slices are multi-dimensional for multi-dimensional data. Chunks may further be collected in *shards* containing multiple chunks each. With sharding enabled, the files stored are the shards. Otherwise the files stored are the chunks. Chunks in a shard can be read individually using range read requests. The chunk locations within a shard can be read from the *shard index*, which is located in the beginning or the end of the shard file. If a chunk/shard file doesn't exist in the storage, this implies nodata for the whole chunk/shard. This feature of the Zarr format is useful for sparse yet clustered data and for incremental writing of data.
+
+We recommend use-case specific performance testing to inform the choice of the chunk and shard shapes. For spatial rasters viewed at individual time snapshots we recommend starting benchmarking with a baseline spatial shape `[512, 512]` for chunks and `[4096, 4096]` for shards. Shard index should be located at the start of each shard, to enable reading the shard index with a single byte range read request from storages that do not support negative values in the byte ranges to read from the end of the file. This saves an extra request to obtain the file length for such storages.
+
+For some data it is important to support also in-browser spatial aggregation computation of region-of-interest (ROI) specific time series with singleton spatial dimensions squeezed. Unlike time snapshot viewing for which a time chunk size of 1 is the most efficient one, the ROI spatial aggregation time series computation will likely benefit from a large time chunk or shard size. Increasing the time shard size can reduce the number of individual read requests as long as the Zarr library used is able to combine the requests to read all chunks from a shard into a single one. With combined chunk reads from a shard available, increasing the chunk size is useful if the data is better compressible as a time series rather than as individual time snapshots. Data sparsity and clustering may have an effect on what the optimal chunking and sharding choice is for this use case. Each empty chunk will consume 16 bytes in the shard index.
+
+Ready-made time or spatially aggregated versions of the data can be provided using the multiscales convention (see later). The use case of in-browser computation of region-of-interest spatially aggregated time series can benefit from this if the multiscales resampling method matches the spatial aggregation method or provides usable intermediate results (for example, sums for calculating averages by dividing by the number of samples).
+
+TODO: Add ready-to-use benchmarking scripts / functionality to observatory repo and/or Observatory Lab.
+
+#### Zarr v3 core specification
+
+The [Zarr v3 core specification](https://github.com/zarr-developers/zarr-specs/blob/main/docs/v3/core/index.rst) should be followed.
+
+Some of the metadata is optional in the core specification but is always needed for spatial rasters. Example use of the "optional but necessary" array metadata:
+
+```json
+{
+  "dimension_names": [
+    "time",
+    "latitude",
+    "longitude"
+  ],
+}
+```
+
+`"dimension_names"` lists the axis names in the native order in the array data. These names will be referred to by "spatial:dimensions" (see later). TODO: Add here other uses as encountered.
+
+#### proj
+
+The [proj](https://github.com/zarr-conventions/proj) convention is a GeoZarr core convention that defines the CRS for a group and its arrays, or for a lone array. For example (only proj fields are shown):
+
+```json
+{
+  "attributes": {
+    "zarr_conventions": [
+      {
+        "schema_url": "https://raw.githubusercontent.com/zarr-conventions/proj/refs/tags/v0.1/schema.json",
+        "spec_url": "https://github.com/zarr-conventions/proj/blob/v0.1/README.md",
+        "uuid": "f17cb550-5864-4468-aeb7-f3180cfb622f",
+        "name": "proj",
+        "description": "Coordinate reference system information for geospatial data"
+      },
+    ],
+    "proj:code": "EPSG:4326",
+  }
+}
+```
+
+There are multiple ways to define the CRS. The simplest is to refer to the EPSG code as in the example.
+
+#### spatial
+
+The [spatial](https://github.com/zarr-conventions/spatial) convention is a GeoZarr core convention defines the relationship between array indices and spatial coordinates in the CRS defined by proj (see above). The extension can be used in a group or its arrays. Each array `spatial:` attribute overrides the corresponding group-level attribute. For example (only spatial fields are shown):
+
+```json
+{
+  "attributes": {
+    "zarr_conventions": [
+      {
+        "schema_url": "https://raw.githubusercontent.com/zarr-conventions/spatial/refs/tags/v0.1/schema.json",
+        "spec_url": "https://github.com/zarr-conventions/spatial/blob/v0.1/README.md",
+        "uuid": "689b58e2-cf7b-45e0-9fff-9cfc0883d6b4",
+        "name": "spatial",
+        "description": "Spatial coordinate information"
+      }
+    ],
+    "spatial:dimensions": ["latitude", "longitude"],
+    "spatial:transform": [0.05, 0, -180, 0, 0.05, 50],
+    "spatial:shape": [800, 7200],
+    "spatial:bbox": [-180, 50, 180, 90],
+    "spatial:registration": "pixel",
+  }
+}
+```
+
+`"spatial:dimensions"` should refer to the names of the axes in the arrays, to pick the spatial axes correctly from multi-dimensional data, for their use in the transform (see below). Must match the names in `"dimension_names"` of each array concerned.
+
+`"spatial:transform"` should be a transformation matrix for transforming from spatial array indices to the CRS. Axis-oriented data with just scale factors (diagonal) and constants (the last column) is preferred.
+
+`"spatial:registration": "pixel"` should be used for data in which each pixel (cell) corresponds to a rectangular area. With the example, the array data at indices `[0, 0]` corresponds to the axis-oriented rectangular cell with opposing (y, x) corners (50°, -180°) and (50.05°, -179.95°) in the WGS84 (EPSG:4326) CRS defined using proj in the previous section. `"spatial:bbox"` flips the axis order to x, y.
+
+#### multiscales
+
+The [multiscales](https://github.com/zarr-conventions/multiscales) convention enables storing multiple versions of the same data, each resampled or aggregated to a different resolution. Typically this need arises for spatial dimensions, to increase the speed by which the data gets drawn on the map. In this use case, the multiscales could be used for example by:
+
+```json
+{
+  "attributes": {
+    "multiscales": {
+      "layout": [
+        {
+          "asset": "0",
+          "transform": {
+            "scale": [1, 1],
+            "translation": [0, 0]
+          },
+          "spatial:transform": [
+            0.004166666666666667, 0, -180,
+            0, -0.004166666666666667, 90
+          ],
+          "spatial:shape": [43200, 86400]
+        },
+        {
+          "asset": "1",
+          "derived_from": "0",
+          "transform": {
+            "scale": [2, 2],
+            "translation": [0, 0]
+          },
+          "resampling_method": "average",
+          "spatial:transform": [
+            0.008333333333333333, 0, -180,
+            0, -0.008333333333333333, 90
+          ],
+          "spatial:shape": [21600, 43200]
+        },
+        {
+          "asset": "2",
+          "derived_from": "1",
+          "transform": {
+            "scale": [2, 2],
+            "translation": [0, 0]
+          },
+          "resampling_method": "average",
+          "spatial:transform": [
+            0.016666666666666666, 0, -180,
+            0, -0.016666666666666666, 90
+          ],
+          "spatial:shape": [10800, 21600]
+        },
+      "resampling_method": "average"
+    }
+  }
+}
+```
+
+Here the data comes as an image pyramid, with asset `"0"` being the original high-resolution data, and `"1"` and `"2"` lower-resolution versions iteratively halve the resolution. TODO: location of `"resampling_method"`?
+
+When time is one of the array dimensions, for example with hourly satellite images, a need arises to provide the same data at multiple time aggregation levels: hourly, daily, monthly, yearly. Multiscales does not have good support of this but is otherwise agnostic to dimensions being time or spatial dimensions.
+
+TODO: Add a full example on time multiscales.
+
+**Consolidated metadata** (`"consolidated_metadata"` field in a group) is not fully standardized for Zarr v3, and implementations using it are experimental. Using it may cause extra complications with simultaneous array and group metadata updates. However, the multiscales convention documentation says that when using it, metadata should be consolidated and we also recommend consolidating metadata in this case, mainly to reduce the number of read requests targeting separate files when using the data from remote storage. Here is an example of consolidated metadata:
+
+```
+{
+    "must_understand": false,
+    "kind": "inline",
+    "metadata": {}
+}
+```
+
+The `"metadata"` field would contain the metadata of the arrays in the group. TODO: give a complete example (fill in `{}`).
+
+#### CF Conventions
+
+TODO: finish this section
+
+* Recommended coordinate reference systems (CRSs):
+  * Metric, UTM-zones
+  * Degrees, WGS84
+* Keep data axes oriented to CRS axes
+* Recommended multiscale levels (TODO)
+
+#### Example: TROPOMI CH4 Level-3, daily (Zarr v3)
+
+TODO: Move, absorb, delete or finish this section.
+
+Based on https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/index.html?container=arctic-tropomi-ch4-l3&prefix=arctic_tropomi_ch4_l3_2021.zarr%2F.
+
+Zarr v3 structure:
+```
+arctic_tropomi_ch4_l3_2021.zarr/
+├── zarr.json
+├── CH4_column_volume_mixing_ratio_dry_air/
+│   └── zarr.json
+├── CH4_column_volume_mixing_ratio_dry_air_uncertainty/
+│   └── zarr.json
+├── latitude/                                           Zarr group containing an array of latitude coordinates
+│   └── zarr.json
+│   └── zarr.json
+├── longitude/                                          Zarr group containing an array of longitude coordinates
+├── spatial_ref/                                        Zarr group containing only metadata: 
+│   └── zarr.json
+├── time/
+│   └── zarr.json
+└── time_bnds/
+    └── zarr.json
+```
+
+<!--
+---
+| Data | Format | Description |
+|------|--------|-------------|
+| Gridded rasters | Zarr |  |
+---
+
+Chunk sizes are listed in [time, y, x] order.
+-->
+
+## Observatory ecosystem data catalogs and Observatory ecosystem data product embedded metadata
+
+
+## Level 3 
 
 ## Development of best practices
 
