@@ -106,13 +106,13 @@ Some of the metadata is optional in the core specification but is always needed 
 
 #### CF
 
-[CF](https://github.com/zarr-conventions/CF) is a Zarr convention for [Climate and Forecast Metadata conventions](https://cfconventions.org/). Also see: [CF discussions and decisions](https://cfconventions.org/discussion.html). CF also organizes workshops, with useful slidesets from the [latest CF Conventions Community Workshop in September 2026](https://cfconventions.org/Meetings/2026-Workshop.html) which have also informed and provided examples for the present best practices:
+[CF](https://github.com/zarr-conventions/CF) is a Zarr convention for the same-name [Climate and Forecast Metadata conventions](https://cfconventions.org/) (CF) that originally target NetCDF4 files, it seems. Also see: [CF discussions and decisions](https://cfconventions.org/discussion.html). CF organizes workshops, with useful slidesets from the [latest CF Conventions Community Workshop in September 2026](https://cfconventions.org/Meetings/2026-Workshop.html) which have also informed and provided examples for the present best practices:
 
 * Lars Bärring: [Units of measure in CF and elsewhere](https://drive.google.com/file/d/1ILaYk1GgUg5bGVFJsn_IswHDKRHMA1Lz/view?usp=sharing)
 * Patrick Van Laake: [CF‐on‐Zarr: from principles to zarr.json](https://drive.google.com/file/d/1GlgLpqW6xHJOP1a9i3SDF_R_RRgGriOk/view?usp=sharing)
+* Sam Hunt, Pieter de Vis, Owen Embury, and David Hassell: [Uncertainty metadata in CF](https://drive.google.com/file/d/14zo79oCV7hamEnDoVZQK0TDIwwU79c21/view?usp=sharing)
 
-
-We recommend using CF standard names and their canonical units wherever they are applicable. Some rules:
+We recommend using CF standard names and their canonical units wherever they are applicable. Some CF rules:
 * Use only ASCII characters. (The canonical units are UDUNITS ASCII-compatible.)
 * Do NOT use any of `/`, `*`, `^`, `**`, `.`, and `·`.
 * Use unit symbols: `1`, `%`, `A`, `Bq`, `cd`, `day`, `dB`, `dbar`, `dBZ`, `degree` (generally preferred), `degrees`, `degree_C`, `degree_east`, `degree_north`, `Hz`, `J`, `K`, `kg`, `m`, `mol`, `N`, `Pa`, `rad`, `s`, `S`, `sr`, `W`, `year`. Only use `degrees`, `degree_east`, `degree_north` for standard names for which CF requires those units.
@@ -131,6 +131,33 @@ DOTO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
 TODO: examples. 
 
 **Time** - TODO: write more about this. See: https://en.wikipedia.org/wiki/ISO_8601
+
+### UNC
+
+Any available uncertainty metadata and data should be included in Zarrs (and legacy NetCDF4) using UNC v0.1 (pending availability of UNC v0.2-draft refence implementations). Example of uncertainty metadata concerning a variable in a Zarr array:
+
+```json
+{
+  "attributes": {
+    "unc_comps": "temperature_stderr",
+    "pdf_shape": "gaussian",
+    "err_corr_1_dim": "time",
+    "err_corr_1_form": "random",
+    "err_corr_1_params": [],
+    "err_corr_1_units": [],
+    "err_corr_2_dim": "time",
+    "err_corr_2_form": "random",
+    "err_corr_2_params": [],
+    "err_corr_2_units": [],
+  },
+}
+```
+
+Here, the array's variable might be `"temperature"` and the ancillary variable `"temperature_stderr"` in the same Zarr group gives the standard deviation ($1\sigma$). The probability density function of the error is Gaussian based on `"pdf_shape": "gaussian"`.
+
+TODO: clarify `"error_corr*"`.
+
+The CF convention may soon introduce a more advanced way to communicate uncertainty, see [issue #660](https://github.com/cf-convention/cf-conventions/issues/660). This will likely include a way to describe autocorrelation of errors, which has the potential to improve error estimation in spatial averaging.
 
 #### proj
 
