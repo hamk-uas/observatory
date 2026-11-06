@@ -1,12 +1,15 @@
+import { decodeAttributes } from 'stac-schema-explorer/readers';
 import type { NdAttributes, NdAttributeValue, NdCoordinate, NdDataArray, NdDataset, NdDType, NdTypedArray } from './types.js';
 import { createDataArray, createDataset } from './data-array.js';
 import { createTimeAxis, decodeCFTime, readVariableTemporalMetadata } from '../temporal.js';
 
-/** Attribute shape as exposed by h5wasm. */
+/** Attribute shape as exposed by h5wasm: an empty attribute (HDF5 null dataspace) has `value` and `shape` `null`. */
 export interface H5Attribute {
     value: unknown;
-    shape: readonly number[];
+    shape: number[] | null;
     dtype: string;
+    /** HDF5 type class (`type`: 3 string, …). */
+    metadata?: { type?: number };
 }
 
 /** Subset of the h5wasm `Dataset` surface used here. */
@@ -57,7 +60,7 @@ export interface LoadNetCDFOptions {
     scratchDir?: string;
 }
 
-export const DIMENSION_PLACEHOLDER = 'This is a netCDF dimension but not a netCDF variable.';
+const DIMENSION_PLACEHOLDER = 'This is a netCDF dimension but not a netCDF variable.';
 
 let defaultH5: Promise<H5Module> | undefined;
 let scratchCounter = 0;
@@ -125,8 +128,8 @@ async function decodeNetCDFBytes(bytes: Uint8Array): Promise<Uint8Array> {
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** @internal A netCDF dimension: its name, length and netCDF-4 dimension id. */
-export interface DimensionInfo {
+/** A netCDF dimension: its name, length and netCDF-4 dimension id. */
+interface DimensionInfo {
     name: string;
     length: number;
     dimid?: number;
@@ -200,8 +203,7 @@ function attachTimeBounds(coords: Map<string, NdCoordinate>, datasets: Map<strin
     }
 }
 
-/** @internal */
-export function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[], strict = false): string[] {
+function resolveDims(dataset: H5Dataset, attrs: NdAttributes, dimensions: DimensionInfo[], strict = false): string[] {
     const byDimid = attrs._Netcdf4Coordinates;
     const ids = typeof byDimid === 'number' ? [byDimid] : byDimid;
     if (Array.isArray(ids) && ids.length === dataset.shape.length) {
@@ -300,31 +302,6 @@ function numericValues(dataset: Pick<H5Dataset, 'value' | 'dtype'>): ArrayLike<n
     throw new Error(`Unsupported dataset value for dtype ${dataset.dtype}`);
 }
 
-/** @internal */
-export function decodeAttributes(attrs: Record<string, H5Attribute>): NdAttributes {
-    const result: Record<string, NdAttributeValue> = {};
-    for (const [key, attr] of Object.entries(attrs)) {
-        const decoded = decodeAttributeValue(attr.value);
-        if (decoded !== undefined) result[key] = decoded;
-    }
-    return result;
-}
-
-function decodeAttributeValue(value: unknown): NdAttributeValue | undefined {
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
-    if (typeof value === 'bigint') return Number(value);
-    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-        const numbers = Array.from(value as unknown as ArrayLike<number | bigint>, Number);
-        return numbers.length === 1 ? numbers[0] : numbers;
-    }
-    if (Array.isArray(value)) {
-        if (value.every(entry => typeof entry === 'string')) return value.length === 1 ? value[0] : value as string[];
-        const numbers = value.flat(Infinity).map(Number);
-        return numbers.length === 1 ? numbers[0] : numbers;
-    }
-    return undefined;
-}
-
 /** Drops HDF5/NetCDF4 bookkeeping attributes from the public attribute record. */
 function publicAttributes(attrs: NdAttributes): NdAttributes {
     const result: Record<string, NdAttributeValue> = {};
@@ -409,14 +386,14 @@ function readRangeBlock(source: string, start: number, end: number): XMLHttpRequ
     }
 }
 
-/** @internal An opened netCDF source: a classic file's bytes (read with netcdfjs), or an HDF5 file in h5wasm's filesystem. */
-export type OpenedNetCDF = { readonly classic: Uint8Array } | { readonly h5: H5Module; readonly file: H5File; dispose(): void };
+/** An opened netCDF source: a classic file's bytes (read with netcdfjs), or an HDF5 file in h5wasm's filesystem. */
+type OpenedNetCDF =  { readonly classic: Uint8Array } | { readonly h5: H5Module; readonly file: H5File; dispose(): void };
 
 /**
- * @internal Opens a netCDF source: downloads it (decompressing `.gz`), or with `rangeRequests` in a worker maps it as a lazy
+ * Opens a netCDF source: downloads it (decompressing `.gz`), or with `rangeRequests` in a worker maps it as a lazy
  * file read by HTTP range requests. The caller disposes an HDF5 file.
  */
-export async function openNetCDFSource(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<OpenedNetCDF> {
+async function openNetCDFSource(source: ArrayBuffer | Uint8Array | string, options: LoadNetCDFOptions = {}): Promise<OpenedNetCDF> {
     if (typeof source !== 'string' || !options.rangeRequests || /\.nc(?:4)?\.gz(?:[?#]|$)/i.test(source)) {
         const bytes = await decodeNetCDFBytes(typeof source === 'string' ? await fetchBytes(source, options.fetch ?? fetch, options.signal) : toUint8Array(source));
         options.signal?.throwIfAborted();

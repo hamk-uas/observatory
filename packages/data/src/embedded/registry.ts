@@ -23,10 +23,10 @@ export interface RegistryConvention {
     readonly authored: boolean;
     readonly specification: string;
     readonly declaration?: { readonly zarrConventions?: { readonly uuid: string }; readonly conventionsAttribute?: string };
-    /** Paths into a node; a node with any of them uses the convention. */
+    /** Paths into a node; a node with any of them uses the convention (its latest version, unless a version has its own). */
     readonly detection?: readonly (readonly string[])[];
-    /** Known versions, latest first. */
-    readonly versions: readonly { readonly version: string; readonly schema: string; readonly specification?: string }[];
+    /** Known versions, latest first; `detection` recognises an older version with other attributes. */
+    readonly versions: readonly { readonly version: string; readonly schema: string; readonly specification?: string; readonly detection?: readonly (readonly string[])[] }[];
 }
 
 /** Where a field of embedded metadata corresponds to a STAC field (`crosswalk.json`). */

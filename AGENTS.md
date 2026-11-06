@@ -19,7 +19,7 @@ pinned updates; do not make their simultaneous migration a release prerequisite.
 | `hiket-viz` | FMI-owned HIKET Observatory instance; consumes this repo as a Git submodule. Its open-source status is undecided. |
 | `cards-zarr-optim` | Python producers of Zarr stores and adjacent STAC; supplies Arctic CH4 and Blue Marble samples, not UI packages. |
 | `observatory-stac-extension` | Authoritative Observatory metadata schema, pinned here at `schemas/observatory`. |
-| `stac-schema-explorer` | Standalone schema-analysis UI and documented upstream schemas, pinned here at `schemas/stac-schema-explorer`; also the authored format/convention schemas of embedded metadata with their registry and STAC crosswalk. |
+| `stac-schema-explorer` | Standalone schema-analysis UI and documented upstream schemas, pinned here at `schemas/stac-schema-explorer`; also the authored format/convention schemas of embedded metadata with their registry and STAC crosswalk, and the netCDF/TIFF metadata readers (`stac-schema-explorer/readers`, a workspace package here). |
 | `stac-semantics` | Separate proposed `sem:` vocabulary-concept extension; not an Observatory display/configuration schema. |
 
 Reusable behavior and visual primitives belong here. Instance logos, catalog
@@ -33,7 +33,7 @@ access alone does not mean its instructions have been loaded.
 
 | Location | Owns |
 | --- | --- |
-| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal and computation primitives; [embedded metadata](docs/embedded-metadata.md) readers and documentation (`@observatory/data/embedded`). No application UI. |
+| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal and computation primitives; [embedded metadata](docs/embedded-metadata.md) reading and documentation (`@observatory/data/embedded`; netCDF/TIFF readers come from `stac-schema-explorer/readers`). No application UI. |
 | [packages/map-viewer/src](packages/map-viewer/src) | Vue/OpenLayers viewer, charts, legends, overlays, rendering, feature-source lifetime and spatial computation. English label defaults, no app-specific locale selection. |
 | [packages/explorer/src](packages/explorer/src) | Catalog and viewer pages, URL state, tab pairing, translated labels, site helpers, optional Finland geometries and display/unit presets. |
 | [packages/blur-halo/src](packages/blur-halo/src) | Text/shape-following backdrop blur and halo, including Vue integration. |
@@ -151,7 +151,8 @@ semantic tokens before adding CSS; do not fork shared controls in an instance.
 ## Schemas, builds and checks
 
 Use Node >=22 and the pnpm version pinned in [package.json](package.json).
-Initialize pinned dependencies with `git submodule update --init --recursive`.
+Initialize pinned dependencies with `git submodule update --init --recursive`
+before `pnpm install`: `schemas/stac-schema-explorer` is also a workspace package.
 `--remote` is an intentional dependency update, not routine setup.
 
 - `pnpm install`; `pnpm build` builds data, blur-halo and map-viewer in order.
@@ -168,7 +169,13 @@ Initialize pinned dependencies with `git submodule update --init --recursive`.
   `stac-schema-explorer`. After an intentional pointer update,
   run `pnpm --filter @observatory/data schemas:generate`; commit pointers and
   generated copies/registry together. `schemas:check` checks drift without writes.
-  See the [maintenance procedure](README.md#maintenance).
+  New registry conventions also need their schemas (and `$ref` targets) in the
+  `EMBEDDED` list of `sync-schemas.mjs`. See the [maintenance procedure](README.md#maintenance).
+- The netCDF/TIFF embedded-metadata readers and `decodeAttributes` (also used by
+  the netCDF data loaders) are imported from `stac-schema-explorer/readers`, and tsup
+  compiles them into data's `dist`. Change them in `stac-schema-explorer` and take a
+  pointer update; keep its `h5wasm`/`netcdfjs`/`geotiff` ranges aligned with data's.
+  The format schemas define their node shapes. Zarr's reader is still local.
 - Do not hand-edit `dist`, TypeDoc output, schema copies/registry, or regenerated
   boundary binaries. Keep patch versions and workspace overrides coordinated;
   [patches/README.md](patches/README.md) explains why removing them is not cosmetic.

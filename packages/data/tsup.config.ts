@@ -6,4 +6,7 @@ export default defineConfig({
   dts: true,
   sourcemap: true,
   clean: true,
+  // stac-schema-explorer's readers are TypeScript source with extensionless imports; compile them in so that `dist` also
+  // runs in Node. Their h5wasm, netcdfjs and geotiff imports stay external, shared with the data loaders.
+  noExternal: ['stac-schema-explorer'],
 });

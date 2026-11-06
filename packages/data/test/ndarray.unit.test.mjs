@@ -615,6 +615,18 @@ test('eager and lazy NetCDF distinguish shared cells from variable integration, 
   }
 });
 
+test('NetCDF keeps empty attributes, which netCDF-4 stores with a null dataspace', async () => {
+  const { openNetCDF } = await import('../dist/ndarray.js');
+  // As h5wasm reads obsarray's empty `err_corr_<i>_params`; an empty text attribute (HDF5 string class 3) becomes "".
+  const attrs = { err_corr_1_params: { value: null, shape: null, dtype: '<f8', metadata: { type: 1 } },
+    comment: { value: null, shape: null, dtype: 'S', metadata: { type: 3 } }, title: { value: 'Flux', shape: [], dtype: 'S' } };
+  const module = { ready: Promise.resolve({ FS: { writeFile() {}, unlink() {} } }), Dataset: class {},
+    File: class { keys() { return []; } attrs = attrs; close() {} } };
+  const session = await openNetCDF(new Uint8Array([0x89, 0x48, 0x44, 0x46]), { h5: module });
+  assert.deepEqual(session.attrs, { err_corr_1_params: [], comment: '', title: 'Flux' });
+  session.dispose();
+});
+
 test('NetCDF range reads cancel the initial body, cache blocks and reject full responses', async () => {
   const { openNetCDF } = await import('../dist/ndarray.js');
   const original = globalThis.XMLHttpRequest;

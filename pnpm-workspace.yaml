@@ -1,6 +1,8 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+  # The pinned explorer provides the embedded-metadata readers (`stac-schema-explorer/readers`).
+  - 'schemas/stac-schema-explorer'
 
 allowBuilds:
   esbuild: true

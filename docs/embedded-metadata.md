@@ -34,12 +34,15 @@ and extensions:
 | STAC | Embedded metadata |
 | --- | --- |
 | STAC core | **Format schemas**: Zarr v3, Zarr v2, netCDF, TIFF |
-| Extensions declared in `stac_extensions` | **Conventions**: Zarr conventions declared in `zarr_conventions` (`proj`, `spatial`, `multiscales`); CF and ACDD declared in the global `Conventions` attribute; GeoTIFF, GDAL, xarray and EOPF recognised from their keys |
+| Extensions declared in `stac_extensions` | **Conventions**: Zarr conventions declared in `zarr_conventions` (`proj`, `spatial`, `multiscales`, `nz`, `cs`, `geolocation`, `ref`); CF, ACDD and NZ declared in the global `Conventions` attribute; UNC (uncertainty), GeoTIFF, GDAL, xarray and EOPF recognised from their keys |
 
 Every schema validates one **node**: a Zarr `zarr.json` (or Zarr v2 `.zgroup`/`.zarray` with `.zattrs` as
 `attributes`), a netCDF group or variable as `ncdump -h` would show it, or a TIFF file or image with named tags, decoded
-GeoKeys and GDAL metadata. The schemas of Zarr core, netCDF, TIFF, CF, ACDD, GeoTIFF, GDAL, xarray and EOPF are
+GeoKeys and GDAL metadata. The schemas of Zarr core, netCDF, TIFF, CF, ACDD, UNC, GeoTIFF, GDAL, xarray and EOPF are
 **unofficial**: those formats and conventions publish no JSON Schema, so stac-schema-explorer authors one and says so.
+
+A convention recognised from its keys is checked against its latest version, unless an older version has keys of its
+own in the registry: obsarray's UNC v0.1 files (`unc_comps`, `err_corr_1_form`) are checked against UNC v0.1.
 
 Zarr conventions are identified by the UUID of their `zarr_conventions` entry, not by name or schema URL: the same
 convention may be declared at a release tag or a commit, and with `spatial:` or `spatial` as its name. A declared
@@ -50,6 +53,17 @@ is reported as a validation warning.
 `registry.json` lists formats and conventions and how each is declared or recognised; `crosswalk.json` lists the
 correspondences with STAC fields (`same`, `converted` with a named conversion, or `related`).
 
+## Readers
+
+The netCDF and TIFF readers are stac-schema-explorer's, beside the format schemas that define the nodes they produce:
+the module `stac-schema-explorer/readers` (TypeScript source) of the same submodule, which is a pnpm workspace package
+of this repository. `@observatory/data` compiles it into `dist`; its `h5wasm`, `netcdfjs` and `geotiff` imports resolve
+to the data package's copies, whose version ranges must stay aligned with the explorer's. The netCDF data loaders
+(`loadNetCDF`, `openNetCDF`) decode attributes with the same `decodeAttributes`, so an empty attribute (netCDF-4 stores
+it with an HDF5 null dataspace) is `[]`, or `""` for text, in both. Change the readers in stac-schema-explorer and take
+them with a submodule pointer update; changes to their exported functions or node shapes are coordinated like changes
+to `registry.json` and `crosswalk.json`. The Zarr reader (`embedded/zarr.ts`) is still Observatory's own.
+
 ## Reading cost
 
 Only metadata is read, never data values:
@@ -58,7 +72,8 @@ Only metadata is read, never data values:
   A group inside a store (EOPF assets point into their product) is read from the consolidated metadata at the
   enclosing `….zarr` store. Without consolidated metadata only the asset's own node is listed.
 - **netCDF**: in the browser, a worker reads netCDF-4 files by HTTP range requests, fetching only the HDF5 metadata
-  blocks; without range support, or for classic and gzip-compressed files, the file is downloaded up to 64 MiB.
+  blocks; without range support, or for classic and gzip-compressed files (recognised by a `.gz` name or their first
+  bytes), the file is downloaded up to 64 MiB.
 - **TIFF**: the header and the image directories by range requests; long arrays such as tile offsets are summarised
   by their length and never fetched.
 

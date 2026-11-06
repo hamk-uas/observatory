@@ -7,7 +7,7 @@ import test, { after, afterEach, before } from 'node:test';
 import { writeArrayBuffer } from 'geotiff';
 
 import { createDataContext } from '../dist/index.js';
-import { compareWithSTAC, describeEmbeddedField, embeddedReaderKind, parseGDALMetadata, readEmbeddedMetadata } from '../dist/embedded.js';
+import { compareWithSTAC, describeEmbeddedField, embeddedReaderKind, readEmbeddedMetadata } from '../dist/embedded.js';
 import { readNetCDFMetadata } from '../dist/ndarray.js';
 
 const fixtures = new URL('../../../schemas/stac-schema-explorer/test/fixtures/embedded/', import.meta.url);
@@ -179,18 +179,9 @@ async function netcdf4() {
   return readFile(path);
 }
 
-test('netCDF-4: groups, dimensions, variables and attributes without HDF5 internals', async () => {
+test('netCDF-4: nodes of the reader become documented, compared embedded nodes', async () => {
   const { nodes } = await readNetCDFMetadata(await netcdf4(), { h5, scratchDir: dir });
   assert.deepEqual(nodes.map(node => node.path), ['', 'flux', 'lat', 'time', 'extra']);
-  const [root, flux] = nodes;
-  assert.equal(root.node.format, 'netCDF-4');
-  assert.deepEqual(root.node.dimensions, { time: { size: 2, unlimited: true }, lat: { size: 3 } });
-  assert.deepEqual(root.node.attributes, { Conventions: 'CF-1.8', title: 'Test flux' });
-  assert.equal(flux.node.data_type, 'float');
-  assert.deepEqual(flux.node.dimensions, ['time', 'lat']);
-  assert.deepEqual(flux.node.chunk_shape, [1, 3]);
-  assert.equal(flux.node.filters[0].id, 1);
-  assert.deepEqual(flux.node.attributes, { _FillValue: 'NaN', units: 'mol m-2 s-1', standard_name: 'surface_upward_mole_flux_of_carbon_dioxide' });
 
   const bytes = await netcdf4();
   const context = createDataContext();
@@ -205,6 +196,15 @@ test('netCDF-4: groups, dimensions, variables and attributes without HDF5 intern
   const comparison = compareWithSTAC(metadata, node, { asset: { 'cube:variables': { flux: { dimensions: ['time', 'lat'], unit: 'mol/m2/s' } } } });
   assert.deepEqual(comparison.map(match => `${match.entry.id} ${match.status}`).sort(),
     ['cf-fill-value missing', 'cf-standard-name missing', 'cf-units related', 'netcdf-dimension-names same']);
+});
+
+test('netCDF: a version recognised by its own attributes is checked against its schema (obsarray UNC v0.1)', async () => {
+  const nodes = await fixture('obsarray-unc-v0.1.netcdf.json');
+  const metadata = await readEmbeddedMetadata({ href: 'https://example.org/obsarray.nc', type: 'application/netcdf' }, {
+    context: createDataContext(), readNetCDF: async () => ({ nodes }) });
+  const unc = metadata.conventions.filter(convention => convention.id === 'unc');
+  assert.deepEqual(unc.map(convention => convention.schemaUri), ['https://hamk-uas.github.io/stac-schema-explorer/schemas/unc/v0.1/schema.json']);
+  assert.deepEqual(metadata.warnings, []);
 });
 
 test('GeoTIFF: tags, GeoKeys, GDAL metadata and nodata read by range requests', async () => {
@@ -235,10 +235,4 @@ test('GeoTIFF: tags, GeoKeys, GDAL metadata and nodata read by range requests', 
   assert.equal(statuses['gdal-nodata'], 'same');
   assert.equal(statuses['tiff-length'], 'same');
   assert.equal(statuses['tiff-width'], 'different');
-});
-
-test('GDAL_METADATA items are grouped by band and domain', () => {
-  const parsed = parseGDALMetadata('<GDALMetadata><Item name="AREA_OR_POINT">Area</Item><Item name="SCALE" sample="1" role="scale">0.0001</Item>'
-    + '<Item name="DESCRIPTION" sample="0" role="description">Red &amp; near</Item><Item name="X" domain="IMAGERY">1</Item></GDALMetadata>');
-  assert.deepEqual(parsed, { dataset: { AREA_OR_POINT: 'Area', 'IMAGERY:X': '1' }, bands: [{ DESCRIPTION: 'Red & near' }, { SCALE: '0.0001' }] });
 });

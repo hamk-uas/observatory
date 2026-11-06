@@ -326,7 +326,14 @@ translations of STAC core from [schema-i18n.mjs](packages/data/scripts/schema-i1
 `schemas:check` fails if a STAC core title or description has no translation. To take
 newer documentation, run `git submodule update --remote schemas/stac-schema-explorer`,
 then `schemas:generate`, translate any new STAC core texts it lists, and commit the
-submodule pointer with the generated copies.
+submodule pointer with the generated copies. When the registry gains a convention, add
+its schema (and the schemas it `$ref`s) to the `EMBEDDED` list of `sync-schemas.mjs`;
+a schema without `$id` gets its URL as `$id` in the copy.
+
+The same submodule is a pnpm workspace package: `@observatory/data` imports the netCDF and
+TIFF metadata readers from `stac-schema-explorer/readers` (see
+[embedded metadata](docs/embedded-metadata.md#readers)). Initialize submodules before
+`pnpm install`, also in checkouts that pin this repository, such as hiket-viz.
 
 ### STAC scan audits
 

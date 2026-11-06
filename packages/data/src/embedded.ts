@@ -5,6 +5,7 @@
  *
  * @module
  */
+import { readTiff } from 'stac-schema-explorer/readers';
 import { resolveAssetHref } from './asset-href.js';
 import { defaultDataContext, type DataContext } from './context.js';
 import type { NetCDFMetadata } from './ndarray/netcdf-metadata.js';
@@ -12,16 +13,21 @@ import { embeddedReaderKind } from './embedded-kind.js';
 import { findConventions, otherConventions } from './embedded/conventions.js';
 import { validateEmbeddedNodes } from './embedded/describe.js';
 import { registryFormat } from './embedded/registry.js';
-import type { EmbeddedConvention, EmbeddedFormatId, EmbeddedMetadata, EmbeddedNode, EmbeddedNote } from './embedded/types.js';
-import { readTiffMetadata } from './embedded/tiff.js';
+import type { EmbeddedConvention, EmbeddedFormatId, EmbeddedMetadata, EmbeddedNode, EmbeddedNodeType, EmbeddedNote } from './embedded/types.js';
 import { readZarrMetadata } from './embedded/zarr.js';
 
 export * from './embedded/types.js';
 export { compareWithSTAC, describeEmbeddedField, nodeConventions, type DescribeEmbeddedFieldOptions, type EmbeddedFieldInfo, type EmbeddedFieldSource,
     type STACComparisonTarget, type STACCorrespondence, type STACCorrespondenceStatus } from './embedded/describe.js';
 export { embeddedConventions, embeddedFormats, crosswalkEntries, type CrosswalkEntry, type RegistryConvention, type RegistryFormat } from './embedded/registry.js';
-export { decodeGeoKeys, parseGDALMetadata } from './embedded/tiff.js';
+export { decodeGeoKeys, parseGDALMetadata } from 'stac-schema-explorer/readers';
 export { embeddedReaderKind, type EmbeddedReaderKind } from './embedded-kind.js';
+
+/** Nodes of stac-schema-explorer's readers (`{ path, node }`) as embedded nodes of the given kinds. */
+function readerNodes(nodes: readonly { readonly path: string; readonly node: Readonly<Record<string, unknown>> }[], root: EmbeddedNodeType, child: EmbeddedNodeType): EmbeddedNode[] {
+    return nodes.map(({ path, node }) => ({ path, name: typeof node.name === 'string' ? node.name : path.slice(path.lastIndexOf('/') + 1),
+        nodeType: node.node_type === child ? child : root, metadata: node }));
+}
 
 /** An asset (or any data file) whose embedded metadata is to be read. */
 export interface EmbeddedMetadataSource {
@@ -70,14 +76,15 @@ export async function readEmbeddedMetadata(source: EmbeddedMetadataSource, optio
         ({ format, nodes, sources, notes } = read);
     } else if (kind === 'tiff') {
         format = 'tiff';
-        ({ nodes, notes } = await readTiffMetadata(href, options.signal));
+        const read = await readTiff(href, options.signal);
+        nodes = readerNodes(read.nodes, 'file', 'image');
+        notes = read.notes;
     } else {
         format = 'netcdf';
         const read = options.readNetCDF
             ? await options.readNetCDF(href, options.signal)
             : await (await import('./ndarray/netcdf-metadata.js')).readNetCDFMetadata(href, { signal: options.signal, maxDownloadBytes: options.maxDownloadBytes });
-        nodes = read.nodes.map(({ path, node }) => ({ path, name: typeof node.name === 'string' ? node.name : path.slice(path.lastIndexOf('/') + 1),
-            nodeType: node.node_type === 'variable' ? 'variable' : 'group', metadata: node }));
+        nodes = readerNodes(read.nodes, 'group', 'variable');
     }
     options.signal?.throwIfAborted();
 

@@ -86,6 +86,7 @@
     "netcdfjs": "^4.0.0",
     "papaparse": "^5.7.0",
     "read-excel-file": "^9.3.10",
+    "stac-schema-explorer": "workspace:*",
     "zarrita": "0.7.5",
     "zstddec": "^0.2.0"
   }

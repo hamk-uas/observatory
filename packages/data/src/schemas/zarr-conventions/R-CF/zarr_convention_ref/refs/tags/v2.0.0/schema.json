@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/R-CF/zarr_convention_ref/refs/tags/v2.0.0/schema.json",
+  "title": "External Reference Convention",
+  "description": "Schema for referencing Zarr objects external to the current Zarr object",
+  "type": "object",
+  "properties": {
+    "zarr_format": {
+      "type": "integer",
+      "description": "Zarr format version",
+      "title": "Zarr format"
+    },
+    "node_type": {
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "array",
+          "title": "Array",
+          "description": "A Zarr array node that references another node."
+        },
+        {
+          "const": "group",
+          "title": "Group",
+          "description": "A Zarr group node that references another node."
+        }
+      ],
+      "description": "Type of Zarr node",
+      "title": "Node type"
+    },
+    "attributes": {
+      "type": "object",
+      "description": "Zarr attributes containing convention metadata and properties",
+      "properties": {
+        "zarr_conventions": {
+          "type": "array",
+          "description": "Array of convention metadata objects",
+          "contains": {
+            "$ref": "#/$defs/conventionMetadata"
+          },
+          "title": "Declared conventions"
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        }
+      },
+      "required": [
+        "zarr_conventions"
+      ],
+      "title": "Attributes"
+    }
+  },
+  "required": [
+    "zarr_format",
+    "node_type",
+    "attributes"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "conventionMetadata": {
+      "type": "object",
+      "description": "Convention metadata object for use in zarr_conventions array",
+      "properties": {
+        "schema_url": {
+          "type": "string",
+          "pattern": "^https://raw\\.githubusercontent\\.com/R-CF/zarr_convention_ref/refs/tags/v2\\.[0-9]+\\.[0-9]+/schema\\.json$",
+          "description": "URL to the JSON Schema definition for this convention",
+          "title": "Schema URL"
+        },
+        "spec_url": {
+          "type": "string",
+          "pattern": "^https://github\\.com/R-CF/zarr_convention_ref/blob/v2\\.[0-9]+\\.[0-9]+/README\\.md$",
+          "description": "URL to the full specification document",
+          "title": "Specification URL"
+        },
+        "uuid": {
+          "type": "string",
+          "const": "d89b30cf-ed8c-43d5-9a16-b492f0cd8786",
+          "description": "UUID that permanently identifies this convention",
+          "title": "Convention UUID"
+        },
+        "name": {
+          "type": "string",
+          "description": "ref",
+          "title": "Convention name"
+        },
+        "description": {
+          "type": "string",
+          "const": "External Reference Convention",
+          "description": "Schema for referencing external Zarr objects",
+          "title": "Convention description"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "schema_url"
+          ]
+        },
+        {
+          "required": [
+            "spec_url"
+          ]
+        },
+        {
+          "required": [
+            "uuid"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    },
+    "ref": {
+      "type": "object",
+      "description": "External Reference Convention",
+      "properties": {
+        "uri": {
+          "type": "string",
+          "description": "Uniform Resource Identifier for an external store where the referenced object is defined.",
+          "title": "Store URI"
+        },
+        "node": {
+          "type": "string",
+          "description": "Path to the group or array where the referenced object is defined.",
+          "title": "Node path"
+        },
+        "attribute": {
+          "type": "string",
+          "pattern": "^(|(/([^~/]|~[01])*)*)$",
+          "description": "JSON pointer to the attribute being referenced.",
+          "title": "Attribute pointer"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "uri"
+        ]
+      },
+      "then": {
+        "properties": {
+          "node": {
+            "pattern": "^/",
+            "title": "Node path",
+            "description": "With a store URI: the absolute path of the node from the root of that store, starting with \"/\"."
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "node": {
+            "pattern": "^[^/]",
+            "title": "Node path",
+            "description": "Within the current store: the path of the node relative to the referencing node (\"../sibling\"), not starting with \"/\"."
+          }
+        }
+      },
+      "title": "Reference"
+    },
+    "refProperty": {
+      "type": "object",
+      "description": "Object holding a reference to an external object.",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ref",
+          "title": "Reference",
+          "description": "Reference to an external object."
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "additionalProperties": false,
+      "title": "Reference holder"
+    }
+  }
+}

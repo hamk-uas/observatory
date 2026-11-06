@@ -15,14 +15,23 @@ function latest(convention: RegistryConvention) {
     return convention.versions[0]!;
 }
 
+type RegistryVersion = RegistryConvention['versions'][number];
+
 function fromRegistry(convention: RegistryConvention, declaration: EmbeddedConvention['declaration'], nodes: string[],
-    extra: Partial<EmbeddedConvention> = {}): EmbeddedConvention {
-    const version = latest(convention);
+    extra: Partial<EmbeddedConvention> = {}, version: RegistryVersion = latest(convention)): EmbeddedConvention {
     return {
         id: convention.id, title: convention.title, kind: convention.kind, known: true, declaration,
         documentationUri: version.schema, schemaUri: version.schema, specification: version.specification ?? convention.specification,
         nodes, ...extra,
     };
+}
+
+/** The versions of a convention recognised from node keys, with their paths: a version's own, else the convention's for the latest. */
+function versionDetection(convention: RegistryConvention): { version: RegistryVersion; paths: readonly (readonly string[])[] }[] {
+    return convention.versions.flatMap((version, index) => {
+        const paths = version.detection ?? (index === 0 ? convention.detection : undefined);
+        return paths ? [{ version, paths }] : [];
+    });
 }
 
 /** The conventions declared in a node's `zarr_conventions`, identified by UUID, then schema URL, then name. */
@@ -92,8 +101,10 @@ export function findConventions(format: EmbeddedFormatId, nodes: readonly Embedd
     if (format === 'zarr-v3' || format === 'zarr-v2') nodes.flatMap(zarrConventions).forEach(add);
     if (format !== 'tiff') attributeConventions(nodes.find(node => node.path === ''), paths).forEach(add);
     for (const convention of embeddedConventions) {
-        if (!convention.detection || !convention.formats.includes(format)) continue;
-        if (nodes.some(node => convention.detection!.some(path => hasPath(node.metadata, path)))) add(fromRegistry(convention, 'detected', paths));
+        if (!convention.formats.includes(format)) continue;
+        for (const { version, paths: detection } of versionDetection(convention)) {
+            if (nodes.some(node => detection.some(path => hasPath(node.metadata, path)))) add(fromRegistry(convention, 'detected', paths, {}, version));
+        }
     }
     return found;
 }
