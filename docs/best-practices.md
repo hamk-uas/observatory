@@ -96,13 +96,14 @@ Some of the metadata is optional in the core specification but is always needed 
 {
   "dimension_names": [
     "time",
+    "altitude",
     "latitude",
     "longitude"
   ],
 }
 ```
 
-`"dimension_names"` lists the axis names in the native order in the array data. These names will be referred to by "spatial:dimensions" (see later). TODO: Add here other uses as encountered.
+`"dimension_names"` lists the axis names in the native order in the array data. Some of these names will be referred to by "spatial:dimensions" (see later). TODO: Add here other uses as encountered.
 
 #### CF
 
@@ -126,7 +127,9 @@ All of this concerns only the metadata. In data visualizations, units may be sho
 
 Data that can be converted to correspond to a CF standard name by a unit conversion should be converted.
 
-DOTO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
+TODO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
+
+TODO: CF-compatible coordinate variables.
 
 TODO: examples. 
 
@@ -136,26 +139,63 @@ TODO: examples.
 
 Any available uncertainty metadata and data should be included in Zarrs (and legacy NetCDF4) using UNC v0.1 (pending availability of UNC v0.2-draft refence implementations). Example of uncertainty metadata concerning a variable in a Zarr array:
 
+In `"temperature"` Zarr array:
 ```json
 {
   "attributes": {
-    "unc_comps": "temperature_stderr",
+    "unc_comps": ["temperature_std"],
     "pdf_shape": "gaussian",
-    "err_corr_1_dim": "time",
-    "err_corr_1_form": "random",
-    "err_corr_1_params": [],
-    "err_corr_1_units": [],
-    "err_corr_2_dim": "time",
-    "err_corr_2_form": "random",
-    "err_corr_2_params": [],
-    "err_corr_2_units": [],
   },
 }
 ```
 
-Here, the array's variable might be `"temperature"` and the ancillary variable `"temperature_stderr"` in the same Zarr group gives the standard deviation ($1\sigma$). The probability density function of the error is Gaussian based on `"pdf_shape": "gaussian"`.
+Here, the array's variable might be `"temperature"` and the ancillary variable `"temperature_std"` in the same Zarr group gives the standard uncertainty, $\sigma$. If there are multiple ancillary uncertainty variables associated with the primary variable, then the value of `"unc_comps"` should be a list of strings. For a single ancillary variable, the value can be equivalently a plain string or a list containing a single string.
 
-TODO: clarify `"error_corr*"`.
+The probability density function (PDF) of the error is Gaussian based on `"pdf_shape": "gaussian"`. The other possible UNC v0.1 PDF shape `"rectangular"` is not supported by tooling (obsarray) and should not be used.
+
+Further, it is possible to declare correlations in the error (the standard uncertainty of which the ancillary variable describes), within each dimension (not across them) that must have been declared in `"dimension_names"` of the array (see earlier), for example:
+
+In `"temperature_std"` Zarr array:
+```json
+{
+  "attributes": {
+    "err_corr_1_dim": "time",
+    "err_corr_1_form": "random",
+    "err_corr_2_params": [],
+    "err_corr_2_units": [],
+
+    "err_corr_2_dim": "altitude",
+    "err_corr_2_form": "err_corr_matrix",
+    "err_corr_2_params": ["altitude_corr_matrix"],
+    "err_corr_2_units": [],
+
+    "err_corr_2_dim": "latitude",
+    "err_corr_2_form": "systematic",
+    "err_corr_2_params": [],
+    "err_corr_2_units": [],
+
+    "err_corr_2_dim": "longitude",
+    "err_corr_2_form": "systematic",
+    "err_corr_2_params": [],
+    "err_corr_2_units": [],
+  }
+}
+```
+
+Here the error is declared independent across times and fully correlated across latitude and longitude. In the Observatory technology stack computations, reduction using summation would then automatically sum $\sigma^2$ of uncertainties over time and $\sigma$ over latitude and longitude. The fields `"err_corr_*_params"` and `"err_corr_*_units"` should contain empty arrays for random and systematic forms due to tooling (obsarray) requiring them.
+
+For `"altitude"`, the Zarr group should include an array with variable `"altitude_corr_matrix"` that we pass in `"err_corr_2_params"` as the only parameter (`"	
+err_corr_matrix_var"`, not shown as a key here since the parameters are positional, not passed as a dict). Correlation is unitless so `"err_corr_2_units"` is kept empty (We don't need to specify the CF unitless unit `"1"` here). Then we need the matrix as an $N\times N$ 2D array:
+
+In the same group, in a Zarr array corresponding to variable `"altitude_corr_matrix"`:
+```json
+{
+  "dimension_names": [
+    "time0",
+    "time1",
+  ],
+}
+```
 
 The CF convention may soon introduce a more advanced way to communicate uncertainty, see [issue #660](https://github.com/cf-convention/cf-conventions/issues/660). This will likely include a way to describe autocorrelation of errors, which has the potential to improve error estimation in spatial averaging.
 
@@ -184,7 +224,7 @@ There are multiple ways to define the CRS. The simplest is to refer to the EPSG 
 
 #### spatial
 
-The [spatial](https://github.com/zarr-conventions/spatial) convention is a GeoZarr core convention defines the relationship between array indices and spatial coordinates in the CRS defined by proj (see above). The extension can be used in a group or its arrays. Each array `spatial:` attribute overrides the corresponding group-level attribute. For example (only spatial fields are shown):
+The [spatial](https://github.com/zarr-conventions/spatial) convention is a GeoZarr core convention defines the relationship between array indices and non-vertical spatial coordinates in the CRS defined by proj (see above). The extension can be used in a group or its arrays. Each array `spatial:` attribute overrides the corresponding group-level attribute. For example (only spatial fields are shown):
 
 ```json
 {
