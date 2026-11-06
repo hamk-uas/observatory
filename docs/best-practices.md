@@ -92,8 +92,27 @@ The [Zarr v3 core specification](https://github.com/zarr-developers/zarr-specs/b
 
 Some of the metadata is optional in the core specification but is always needed for spatial rasters. Example use of the "optional but necessary" array metadata:
 
+TODO: Finish this JSON.
 ```json
 {
+  "zarr_format": 3,
+  "node_type": "array",
+  "shape": [365, 71, 800, 7200],
+  "data_type": "float16",
+  "chunk_grid": {
+    "name": "regular",
+    "configuration": {
+      "chunk_shape": [
+        1,
+        71,
+        512,
+        512
+      ]
+    }
+  },
+  "chunk_key_encoding",
+  "fill_value",
+  "codecs", 
   "dimension_names": [
     "time",
     "altitude",
@@ -185,7 +204,7 @@ In `"temperature_std"` Zarr array:
 Here the error is declared independent across times and fully correlated across latitude and longitude. In the Observatory technology stack computations, reduction using summation would then automatically sum $\sigma^2$ of uncertainties over time and $\sigma$ over latitude and longitude. The fields `"err_corr_*_params"` and `"err_corr_*_units"` should contain empty arrays for random and systematic forms due to tooling (obsarray) requiring them.
 
 For `"altitude"`, the Zarr group should include an array with variable `"altitude_corr_matrix"` that we pass in `"err_corr_2_params"` as the only parameter (`"	
-err_corr_matrix_var"`, not shown as a key here since the parameters are positional, not passed as a dict). Correlation is unitless so `"err_corr_2_units"` is kept empty (We don't need to specify the CF unitless unit `"1"` here). Then we need the matrix as an $N\times N$ 2D array:
+err_corr_matrix_var"`, not shown as a key here since the parameters are positional, not passed as a dict). Correlation is unitless so `"err_corr_2_units"` is kept empty (We don't need to specify the CF unitless unit `"1"` here). For a time dimension of length $N$, we need the correlation matrix as an $N\times N$ 2D array:
 
 In the same group, in a Zarr array corresponding to variable `"altitude_corr_matrix"`:
 ```json
@@ -318,7 +337,7 @@ TODO: Add a full example on time multiscales.
 
 **Consolidated metadata** (`"consolidated_metadata"` field in a group) is not fully standardized for Zarr v3, and implementations using it are experimental. Using it may cause extra complications with simultaneous array and group metadata updates. However, the multiscales convention documentation says that when using it, metadata should be consolidated and we also recommend consolidating metadata in this case, mainly to reduce the number of read requests targeting separate files when using the data from remote storage. Here is an example of consolidated metadata:
 
-```
+```json
 {
     "must_understand": false,
     "kind": "inline",
