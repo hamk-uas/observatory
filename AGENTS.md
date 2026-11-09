@@ -75,6 +75,9 @@ the views. README, Best practices and API pages are English.
 - Computation is an explicit graph: spatial sums do not implicitly apply area
   weights, masks do not imply regridding, and conversions require compatible
   declared units. Keep temporal bounds, missingness, quality and source rights.
+  Uncertainty is propagated jointly from the original error effects, never stage
+  by stage from intermediate standard uncertainties that lose correlation information between data derived from the same original data; see the
+  [uncertainty plan](docs/uncertainty-propagation-plan.md).
   See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
 - Viewer URLs encode catalog registrations, escaped catalog IDs, layers and
   computations. Use the existing query/site helpers; do not concatenate an

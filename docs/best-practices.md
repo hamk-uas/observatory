@@ -21,23 +21,23 @@ Written only by humans!
 
 * 🔢 ***data* - either numerical or descriptive information.** It may be for example observations, classification, modeling results, quality information, event data, data derived from other data, or any combination of those.
 * 🔗 ***data asset* - an individually addressable unit of stored data**, for example a Zarr store addressable via a `https://` URL.
-
-Some products related to data are:
 * 📦 ***data product* - a collection of data that has been given a single identity, and associated metadata.** Consists of data in data assets and metadata embedded in the data assets or contained in a data catalog. A piece of metadata carries information about the data asset or the whole data product. It may describe what the data is, what its structure and format are, what the rights related to it are, when and how it was produced, among other things.
 * 📚 ***data catalog* - a list or a hierarchical arrangement of metadata records** with links to data products or their assets. Typically a public SpatioTemporal Asset Catalog (STAC). External metadata repositories for research datasets, for example Metax, are considered data catalogs.
 
-* 🧩 ***Observatory ecosystem component*  - A component produced for use in the Observatory ecosystem.** Components other than the Observatory technology stack should follow its upcoming standards and best practices. It may be one of:
-  * 📊 Observatory dashboard
-  * 📜 Observatory technology stack
-  * 📦 ***Observatory ecosystem data product*.** Can be original data, derived data, or external data mirrored as-is. Should be freely accessible and published under an open license and included in at least one Observatory ecosystem data catalog. The license should not restrict use of the data to just Observatory dashboards. These license requirements do not take precedence over conflicting original licenses of derived data and mirrors of external data.
-  * 📚 ***Observatory ecosystem data catalog*.** Should be a STAC. Typically made available through at least one Observatory dashboard. Observatory ecosystem data catalogs should be freely accessible and published under an open license.
-  * 🔀 ***Observatory ecosystem data pipeline* - a system that produces one or more Observatory ecosystem data products and their metadata in one or more Observatory ecosystem data catalogs.** Information about the scientific methodology used to produce the data should be made publicly available, preferably also as a source code release. Input data should preferably come from Observatory ecosystem data products, with the exception of external data mirrored in its original form.
+🧩 ***Observatory ecosystem component*  - A component produced for use in the Observatory ecosystem.** Components other than the Observatory technology stack should follow its upcoming standards and best practices. It may be one of:
+  * 📊 Observatory dashboard. (Possible roles, see below: 🏭🏠)
+  * 📜 Observatory technology stack. (Possible roles, see below: 🏭🏠)
+  * 📦 ***Observatory ecosystem data product*.** Can be original data, derived data, or external data mirrored as-is. Should be freely accessible and published under an open license and included in at least one Observatory ecosystem data catalog. The license should not restrict use of the data to just Observatory dashboards. These license requirements do not take precedence over conflicting original licenses of derived data and mirrors of external data. (Possible roles, see below: 🏭⏳🏠)
+  * 📚 ***Observatory ecosystem data catalog*.** Should be a STAC. Typically made available through at least one Observatory dashboard. Observatory ecosystem data catalogs should be freely accessible and published under an open license. (Possible roles, see below: 🏭⏳🏠)
+  * 🔀 ***Observatory ecosystem data pipeline* - a system that creates one or more Observatory ecosystem data products and their metadata in one or more Observatory ecosystem data catalogs, by producing it or by processing input data.** Information about the scientific methodology used should be made publicly available, preferably also as a source code release. Input data may be Observatory ecosystem data products or external data. Mirroring extenal data in original or modified form both count as its processing. (Possible roles, see below: 🏭🏠)
 
-When a product related to data is not an Observatory ecosystem component, it is considered ***external***.
+When a component is not an Observatory ecosystem component, it is considered ***external***.
 
-A party may have one or more roles. Roles related to external products or Observatory ecosystem components are:
+A party (for example an organization, a research group or a role within an organization, or an individual person) may have one or more roles related to Observatory ecosystem or external components:
+
 * 🏭 ***producer***, for example an Observatory ecosystem data catalog producer.
-* 🏠 ***host***, for example the party that hosts an Observatory dashboard.
+* ⏳ ***processor***, for example an Observatory ecosystem data product and data catalog processor.
+* 🏠 ***host***, for example Observatory dashboard host.
 
 ## Observatory ecosystem data catalog
 

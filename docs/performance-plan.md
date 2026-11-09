@@ -128,7 +128,7 @@ Status legend: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [x] **L4 Parallel and cancellable raster I/O.** A lazily started raster worker pool per client (up to 4 workers, 2 on coarse-pointer devices) with chunk-hash routing, so independent chunks of one file decode in parallel while each chunk keeps one cache home; first chunks carry open options. Worker-level priorities and cancellation were measured as unnecessary for now: callers already bound and prioritise their outstanding reads (OpenLayers `TileQueue`: at most 4 map tiles, nearest the centre first, abandoned tiles never start; reductions: at most 8 tile reads per graph), so worker queues stay short. With the hourly Finland total streaming, map-time steps of the visible source raster took 110–135 ms, the same as with the series hidden. Revisit if map-time scrubbing (4b) or several concurrent series show queueing.
 - [ ] **L5 Asynchronous HDF5 chunk access (investigation).** Options: HDF5 chunk-index extraction (not exposed by h5wasm 0.10.3) feeding async parallel range reads and worker decompression; JSPI-based async file access where supported; or publishing kerchunk/virtual-Zarr references at data hosts.
 - [ ] **L6 XLSX parsing in a worker** if it remains a long task after 1a.
-- [ ] **L7 jax-js fork additions:** uninitialised allocation with a writable slot view, and a read-only view, to reach one copy per direction.
+- [ ] **L7 jax-js fork additions:** uninitialised allocation with a writable slot view, and a read-only view, to reach one copy per direction. The [uncertainty plan](uncertainty-propagation-plan.md) (U10) adds derivative questions to put to the fork with this request.
 
 ### Phase 2 — Cheaper calculation passes
 
