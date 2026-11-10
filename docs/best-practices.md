@@ -36,7 +36,7 @@ When a component is not an Observatory ecosystem component, it is considered ***
 A party (for example an organization, a research group or a role within an organization, or an individual person) may have one or more roles related to Observatory ecosystem or external components:
 
 * 🏭 ***producer***, for example an Observatory ecosystem data catalog producer.
-* ⏳ ***processor***, for example an Observatory ecosystem data product and data catalog processor.
+* ⏳ ***processor***, for example an Observatory ecosystem data product and data catalog processor. A processor may change a data related component or combine multiple such components trivially, which does not warrant the title of a producer for that component.
 * 🏠 ***host***, for example Observatory dashboard host.
 
 ## Observatory ecosystem data catalog
@@ -66,6 +66,10 @@ If best practices are not followed, STAC metadata may be insufficient or incompa
 
 **Asset-embedded or STAC metadata or both?** - At this phase of writing this best practices, we are unsure how to ensure that metadata embedded in a data asset matches the STAC metadata associated with the asset, to prevent the situation that a data user sees conflicting metadata and is unsure which one to believe. This could be resolved by there being a standard single source of truth, one of: metadata embedded in the data asset (when the format supports extensive metadata), explicit STAC metadata embedded in the data asset, or metadata in a STAC provided with the data asset. Or there could be a standard on how a data pipeline must update both the STAC and the embedded metadata, whenever updating metadata. Or, we could eliminate duplicate metadata either in the data asset or in the STAC. We postpone the decision until we have investigated what metadata is needed where for interoperability with existing implementations and standards. We must also weigh other possible reasons such as keeping embedded metadata in data assets so that the two are less likely to be separated.
 
+### Numeric type (dtype)
+
+We recommend to use `float16` whenever the native error in the data is larger than the maximum quantization error of 0.05% valid for float16 values with absolute value between $2^{-14}$ and $2^{16}$. Climate and Forecast (CF) standard further allows to specify `scale_factor` in metadata embedded in data assets (explained in detail later).
+
 ### Gridded rasters
 
 We follow EOPF's example and recommend Zarr v3 as the primary data asset format for satellite rasters. It offers better performance than Zarr v2, including offering sharding that we (might) use. Our recommendations follow the following standards or proposals:
@@ -76,11 +80,15 @@ The following sections detail our general and convention-specific Zarr v3 recomm
 
 #### Chunk size and sharding
 
-Data in each Zarr array is stored in *chunks* that contain compressed data over a rectangular slice. The slices are multi-dimensional for multi-dimensional data. Chunks may further be collected in *shards* containing multiple chunks each. With sharding enabled, the files stored are the shards. Otherwise the files stored are the chunks. Chunks in a shard can be read individually using range read requests. The chunk locations within a shard can be read from the *shard index*, which is located in the beginning or the end of the shard file. If a chunk/shard file doesn't exist in the storage, this implies nodata for the whole chunk/shard. This feature of the Zarr format is useful for sparse yet clustered data and for incremental writing of data.
+Data in each Zarr array is stored in *chunks* that contain compressed data over a rectangular slice. The slices are multi-dimensional for multi-dimensional data. Chunks may further be collected in *shards* containing multiple chunks each. With sharding enabled, the files stored are the shards. Otherwise the files stored are the chunks. Chunks in a shard can be read individually using range read requests. The chunk locations within a shard can be read from the *shard index*, which is located in the beginning or the end of the shard file. If a chunk/shard file doesn't exist in the storage, this implies nodata for the whole chunk/shard, which is useful for sparse yet clustered data and for incremental writing of data.
 
-We recommend use-case specific performance testing to inform the choice of the chunk and shard shapes. For spatial rasters viewed at individual time snapshots we recommend starting benchmarking with a baseline spatial shape `[512, 512]` for chunks and `[4096, 4096]` for shards. Shard index should be located at the start of each shard, to enable reading the shard index with a single byte range read request from storages that do not support negative values in the byte ranges to read from the end of the file. This saves an extra request to obtain the file length for such storages.
+We recommend use-case specific performance testing to inform the choice of the chunk and shard shapes. The main use cases are:
 
-For some data it is important to support also in-browser spatial aggregation computation of region-of-interest (ROI) specific time series with singleton spatial dimensions squeezed. Unlike time snapshot viewing for which a time chunk size of 1 is the most efficient one, the ROI spatial aggregation time series computation will likely benefit from a large time chunk or shard size. Increasing the time shard size can reduce the number of individual read requests as long as the Zarr library used is able to combine the requests to read all chunks from a shard into a single one. With combined chunk reads from a shard available, increasing the chunk size is useful if the data is better compressible as a time series rather than as individual time snapshots. Data sparsity and clustering may have an effect on what the optimal chunking and sharding choice is for this use case. Each empty chunk will consume 16 bytes in the shard index.
+* **Viewing spatial rasters as individual time snapshots** benefits from a time chunk size of `1` and spatial chunk sizes that correspond to the users screen size when viewing the data. The shard index (see above) should be located at the start of each shard to enable reading the shard index with a single byte range read request even from storages that do not support negative values in the byte ranges for reading from the end of the file. This saves an extra request otherwise needed to obtain the file length for such storages, for example for Azure blob storage.
+
+** **In-browser spatial aggregation computation** of region-of-interest (ROI) specific time series with singleton spatial dimensions squeezed -- Unlike time snapshot viewing, for which a time chunk size of 1 is the most efficient one, the ROI spatial aggregation time series computation will likely benefit from a large time chunk or shard size. Increasing the time shard size can reduce the number of individual read requests as long as the Zarr library used is able to combine range requests to read chunks that are stored consecutively in the shard. With combined chunk reads available, increasing the chunk size is only useful for this use case if the data is better compressible as a time series rather than as individual time snapshots. Data sparsity and clustering may have an effect on what the optimal chunking and sharding choice is for this use case. Each empty chunk will consume 16 bytes in the shard index.
+
+TODO: this section is not finished.
 
 Ready-made time or spatially aggregated versions of the data can be provided using the multiscales convention (see later). The use case of in-browser computation of region-of-interest spatially aggregated time series can benefit from this if the multiscales resampling method matches the spatial aggregation method or provides usable intermediate results (for example, sums for calculating averages by dividing by the number of samples).
 
@@ -110,9 +118,31 @@ TODO: Finish this JSON.
       ]
     }
   },
-  "chunk_key_encoding",
-  "fill_value",
-  "codecs", 
+  "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+      "separator": "/"
+    }
+  },
+  "fill_value": "NaN",
+  "codecs": [
+    {
+      "name": "bytes",
+      "configuration": {
+        "endian": "little"
+      }
+    },
+    {
+      "name": "blosc",
+      "configuration": {
+        "cname": "zstd",
+        "clevel": 3,
+        "shuffle": "noshuffle",
+        "typesize": 1,
+        "blocksize": 0
+      }
+    }
+  ]
   "dimension_names": [
     "time",
     "altitude",
@@ -122,7 +152,20 @@ TODO: Finish this JSON.
 }
 ```
 
+Many of these fields are automatically generated by the library that creates the Zarr, but depend on the option choices.
+
+We recommend `"BLOSC"` with options `cname="zstd"` and `clevel=3`, because based on literature it would give (with `shuffle="shuffle"`) a good compression ratio, moderately fast compression, and fast decompression ([Walker et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC9900847/)). However, based on our own testing we recommend Blosc option `shuffle="noshuffle"`. Blosc with zstd is in the [Zarr v3 specification](https://zarr-specs.readthedocs.io/en/latest/v3/codecs/blosc/index.html) and is widely available but might not be the optimal method for natural spatial and time series data. Currently (2026-11-09) there is no perfect choice for data that may contain NaNs, for example TROPOMI data. Zarr's `"Delta"` filter, which acts as simple fixed linear prediction, is not reversible with NaNs. The linear prediction based [`"PCodec"`](https://arxiv.org/abs/2502.06112) is not optimized for multi-dimensional data. The discrete-cosine-like block transform based ([`"ZPFY"`](https://zfp.readthedocs.io/en/develop/algorithm.html#algorithm)) is able to handle NaNs in reversible (that is, lossless) mode. However, in our benchmarking with NaN-rich data (we don't know how the situation is with other data), ZFPY reversible compressed size was very large, ruling out its use here. For benchmarking results refer to [hamk-uas/cards-zarr-optim](https://github.com/hamk-uas/cards-zarr-optim).
+
+We have benchmarked with year 2024 TROPOMI CH4 data some of the considered formats. Of general-purpose codecs and their settings, We benchmarked the codec with different `"shuffle"` options in combination with different chunk sizes, `[1, 512, 512]` and `[16, 128, 128]` with (time, y, x) dimensions.
+
+```Python
+codec = BloscCodec(cname='zstd', clevel=3, shuffle='shuffle')
+```
+
 `"dimension_names"` lists the axis names in the native order in the array data. Some of these names will be referred to by "spatial:dimensions" (see later). TODO: Add here other uses as encountered.
+
+`"fill_value"` is what a Zarr reader will fill a missing chunk with. For float data you can use NaNs with `"fill_value": "NaN"`. Notice that then in the STAC you should correspondingly use `"nodata": "nan"` to indicate that NaNs in the data are understood as missing data. For integer data types only numeric values are available, but a value such as -9999 can be used.
+
 
 #### CF
 
