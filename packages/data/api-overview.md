@@ -416,10 +416,21 @@ probed. `group(path)` and `array(path)` are cached per store, so concurrent read
 index cache. `array.getChunk(coords)` reads one native chunk (the inner chunk of a sharded array) as `{ data, shape,
 stride }`; chunks missing from a shard come back filled with the array's `fill_value`.
 
-Each store has a bounded byte cache (default 96 responses, 24 MiB; `cache: false` disables it) that shares concurrent
+Each store has a bounded byte cache (default 48 responses, 12 MiB; `cache: false` disables it) that shares concurrent
 downloads of the same object or range and does not keep failures. Shared downloads ignore the callers' abort signals.
 `options.fetch` replaces the fetch implementation, e.g. for signed URLs. `options.signal` aborts every request of the
 store, including the metadata reads while opening, so a session can cancel its store when it is closed.
+
+Byte-range reads (inner chunks of shards) are scheduled per store, so that both a few large and many small chunks load
+well (`options.ranges`). At most `maxRequests` (6) range requests are in flight. Further ranges wait, and when a
+request can start it takes the oldest waiting range together with the waiting ranges of the same object around it,
+while they lie within `maxGap` (32 KiB) of each other and the request stays within `maxBytes` (2 MiB). Chunks of
+megabytes therefore keep their own parallel requests, because one connection delivers only so many bytes per second,
+and small neighbouring chunks, whose cost is per request, share one. Nothing is delayed to wait for neighbours:
+requests start in the microtask after they are made, so chunks requested together (`Promise.all` of `getChunk` calls,
+`readZarrRegion`) are merged from the start. A merged request is aborted only when every range in it has been
+abandoned. `store.shards(path)` returns the shard shape of a sharded array (`undefined` otherwise), with which a
+reader can plan which chunks to request together.
 
 Sharded arrays whose index is at the start of the shard (`index_location: "start"`) are read with ordinary range
 requests, which Azure Blob Storage needs because it ignores suffix ranges; this relies on the workspace's zarrita patch

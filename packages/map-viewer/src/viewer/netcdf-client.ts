@@ -61,11 +61,34 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
   const workers: Worker[] = [];
   const configured: Set<string>[] = [];
   const openOptions = new Map<string, RasterOpenOptions | undefined>();
+  const infos = new Map<string, NetCDFInfo>();
+  /**
+   * The routing key of a chunk: its indices, or those of its batch group for variables that declare `readGroup`, so
+   * neighbouring chunks of a shard reach the same worker, whose store can then fetch their byte ranges together.
+   */
+  const routed = (href: string, variable: string, indices: number[], level: number) => {
+    const info = infos.get(href);
+    const group = (level ? info?.overviews?.[level - 1] : info)?.variables.find(candidate => candidate.name === variable)?.readGroup;
+    return group ? indices.map((index, axis) => Math.floor(index / (group[axis] ?? 1))) : indices;
+  };
   let nextId = 0;
   let disposed = false;
   let failure: Error | undefined;
   const pending = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
   const fail = (error: Error) => { pending.forEach(request => request.reject(error)); pending.clear(); };
+  // Requests made together (in one run of microtasks) are posted to a worker as one message, so the worker starts them
+  // together and a Zarr store can fetch the byte ranges of neighbouring chunks in one request.
+  const outbox: NetCDFRequest[][] = [];
+  let flushing = false;
+  const flush = () => {
+    flushing = false;
+    if (disposed) return;
+    outbox.forEach((messages, index) => {
+      if (!messages?.length) return;
+      outbox[index] = [];
+      worker(index).postMessage(messages.length === 1 ? messages[0] : messages);
+    });
+  };
   const worker = (index: number) => {
     if (workers[index]) return workers[index];
     const created = new Worker(new URL('./netcdf.worker.ts', import.meta.url), { type: 'module', name: `observatory-netcdf-${index + 1}` });
@@ -85,13 +108,19 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
     if (disposed) return Promise.reject(new Error('NetCDF client disposed'));
     if (failure) return Promise.reject(failure);
     const id = ++nextId;
-    return new Promise((resolve, reject) => { pending.set(id, { resolve: resolve as (value: never) => void, reject }); worker(index).postMessage({ ...message, id }); });
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve: resolve as (value: never) => void, reject });
+      worker(index);
+      (outbox[index] ??= []).push({ ...message, id } as NetCDFRequest);
+      if (!flushing) { flushing = true; queueMicrotask(flush); }
+    });
   }
   return {
     open: (href: string, options?: RasterOpenOptions) => {
       openOptions.set(href, options);
       // Projected rasters (for example UTM zones from Zarr proj:code) need their projection known to OpenLayers before use.
       const opened = request<NetCDFInfo>(0, { type: 'open', href, options }).then(async info => {
+        infos.set(href, info);
         if (info.projection) await ensureProjection(info.projection);
         return info;
       });
@@ -100,7 +129,7 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
     },
     chunk: (href: string, variable: string, indices: number[], level?: number) => {
       if (disposed || failure) return request<ChunkValue>(0, { type: 'chunk', href, variable, indices });
-      const index = size === 1 ? 0 : hash(JSON.stringify([href, variable, indices, level ?? 0])) % size;
+      const index = size === 1 ? 0 : hash(JSON.stringify([href, variable, routed(href, variable, indices, level ?? 0), level ?? 0])) % size;
       worker(index);
       const configure = configured[index]!.has(href) ? undefined : { options: openOptions.get(href) };
       configured[index]!.add(href);

@@ -1,12 +1,24 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { openZarrRaster } from '../src/viewer/zarr-source';
+import { openZarrRaster, readGroup } from '../src/viewer/zarr-source';
 import type { ZarrMetadataRewrite } from '../src/viewer/netcdf-client';
 
 // A store without dimension names whose time axis is a `date` array of [year, month, day] rows and whose coordinates are (1, y, x) meshes.
 const dateRowLayout = { dateRows: 'date', meshCoordinates: true, defaultDimensions: ['time', 'latitude', 'longitude'] };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('groups consecutive small chunks of a shard into batches of about 2 MiB decoded, last axis first', () => {
+  const group = (shape: number[], dtype: string, window: number[], shards?: number[]) => readGroup({ shape, dtype } as never, window, shards);
+  // One-hour 150 x 180 float32 chunks (108 kB of cells in a padded 256 x 256 chunk): 19 per batch along time.
+  expect(group([8784, 150, 180], 'float32', [1, 256, 256], [1024, 256, 256])).toEqual([19, 1, 1]);
+  // Chunks larger than a batch, and unsharded arrays (each chunk its own object), are read one by one.
+  expect(group([8784, 150, 180], 'float32', [32, 256, 256], [1024, 256, 256])).toBeUndefined();
+  expect(group([8784, 150, 180], 'float32', [1, 256, 256])).toBeUndefined();
+  // 64 kB tiles: both spatial axes of the shard first, then as many time steps as the shard and the budget allow.
+  expect(group([10, 512, 512], 'uint8', [1, 256, 256], [4, 512, 512])).toEqual([4, 2, 2]);
+  expect(group([10, 512, 512], 'uint8', [1, 256, 256], [64, 512, 512])).toEqual([8, 2, 2]);
+});
 
 function fixture(dateRows = false, curvilinear = false, duplicateDates = false, consolidated = false, dateMismatch = false) {
   const files = new Map<string, Uint8Array>();

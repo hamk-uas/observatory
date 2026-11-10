@@ -69,7 +69,11 @@ the views. README, Best practices and API pages are English.
   scientific equivalence from a display name.
 - Preserve cancellation, reference ownership, disposal and bounded caching.
   Large rasters use native chunks/range reads and workers, not eager full-array
-  downloads merely to simplify a UI operation. NetCDF/wasm datasets need disposal.
+  downloads merely to simplify a UI operation. Zarr range requests are scheduled
+  by bytes, never by chunk count or as whole shards: large chunks keep parallel
+  requests and small neighbours share one, which needs their reads to start
+  together (see `readGroup` in the [map-viewer guide](packages/map-viewer/README.md)).
+  NetCDF/wasm datasets need disposal.
   The vendored `jax-js-nonconsuming` fork has its own ownership model; do not
   substitute assumptions from upstream jax-js.
 - Computation is an explicit graph: spatial sums do not implicitly apply area

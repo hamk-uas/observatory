@@ -842,6 +842,51 @@ it('reads reduction tiles concurrently within a bound and emits time chunks in o
   } finally { graph.dispose(); }
 });
 
+it('starts the reads of a batch group together, holds one slot per group and still emits every time chunk in order', async () => {
+  const count = 40;
+  const times = Array.from({ length: count }, (_, index) => index * 10 + 5);
+  const timeAxis = createTimeAxis(times);
+  // The source fetches four consecutive time chunks per request (small chunks of a Zarr shard).
+  const variable = { name: 'v', dims: ['time', 'lat', 'lon'], shape: [count, 2, 2], chunks: [1, 2, 2], nativeChunks: true, attrs: { units: 'mol' }, readGroup: [4, 1, 1] };
+  const info = { variables: [variable], coords: [
+    { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+    { name: 'lat', dim: 'lat', values: Float64Array.from([60, 61]), attrs: {} },
+    { name: 'lon', dim: 'lon', values: Float64Array.from([24, 25]), attrs: {} },
+  ] };
+  const gate = Promise.withResolvers<void>();
+  // Reads requested in one run of microtasks are what the worker client posts as one message.
+  const bursts: number[][] = [];
+  let burst: number[] | undefined;
+  const client = { open: vi.fn(async () => info), dispose: vi.fn(), chunk: vi.fn(async (_href: string, _name: string, indices: number[]) => {
+    if (!burst) { bursts.push(burst = []); queueMicrotask(() => { burst = undefined; }); }
+    burst.push(indices[0]!);
+    await gate.promise;
+    return { values: new Float64Array(4).fill(indices[0]! + 1), shape: [1, 2, 2], origin: [indices[0]!, 0, 0] };
+  }) };
+  const asset = { key: 'data', href: 'https://example.org/batched.zarr', start: 0, end: count * 10, metadata: {}, timeAxis, times };
+  const frame: NetCDFFrame = { asset, info, variable, axes: { x: 2, y: 1, time: 0 }, times, timeAxis, timeIndex: 0, selection: 'data::v', client };
+  const variables = [{ name: 'data::v', metadata: { 'viewer:time-dependent': true } }];
+  const source: NetCDFSource = { groups: [{ id: 'data', label: 'Data', assets: [asset], variables }], variables, client,
+    open: client.open, rewrittenAssets: {}, rewrites: [], compatibility: false, resolveSelection: value => value,
+    frame: async (_selection, instant) => ({ ...frame, timeIndex: Math.max(0, times.findIndex(time => time >= instant)) }) };
+  clearSharedComputationCaches();
+  const graph = new SpatialComputation([{ id: 'a', featureId: 'f', variable: 'data::v' }, { id: 's', compute: { kind: 'sum', input: 'a' } }],
+    new Map([['a', { source, variable: 'data::v', sourceTitle: 'Data' }]]));
+  try {
+    // From the third chunk: a partial first group [2, 3], then whole groups.
+    const collected = (async () => { const parts = []; for await (const part of graph.series('s', [20, count * 10], new AbortController().signal)) parts.push(part); return parts; })();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Eight groups are in flight, not eight chunks, and the reads of each whole group were requested in one go.
+    expect(bursts.flat()).toEqual(Array.from({ length: 30 }, (_, index) => index + 2));
+    for (let group = 1; group < 8; group++) expect(bursts.find(burst => burst.includes(group * 4))).toEqual(expect.arrayContaining([0, 1, 2, 3].map(index => group * 4 + index)));
+    gate.resolve();
+    const parts = await collected;
+    expect(bursts.flat().slice(30)).toEqual([32, 33, 34, 35, 36, 37, 38, 39]);
+    expect(parts.flatMap(part => [...part.axis.values])).toEqual(times.slice(2));
+    expect(parts.flatMap(part => [...part.values])).toEqual(times.slice(2).map((_, index) => 4 * (index + 3)));
+  } finally { graph.dispose(); }
+});
+
 it.each([
   { areaFirst: false, transposed: false }, { areaFirst: true, transposed: false }, { areaFirst: false, transposed: true },
 ])('fuses masked, area-weighted reductions into one kernel per block with elementwise-equal totals (%o)', async ({ areaFirst, transposed }) => {
@@ -1016,7 +1061,16 @@ it.each([true, false])('loads exact samples spread over the range first for long
   vi.spyOn(features, 'inspectFeatureNetCDF').mockResolvedValue(source);
   clearSharedComputationCaches();
   const defaults = { ...computedSeriesPreview };
-  Object.assign(computedSeriesPreview, { threshold: 16, points: 8, concurrency: 2 });
+  Object.assign(computedSeriesPreview, { threshold: 16, points: 8, concurrency: 2, fillConcurrency: 2 });
+  // Gap fills are the requests wider than a preview window (two sample spacings).
+  const original = ContextComputation.prototype.series;
+  let gapFills = 0, peakGapFills = 0;
+  vi.spyOn(ContextComputation.prototype, 'series').mockImplementation(async function* (this: SpatialComputation, id, range, signal) {
+    const gap = range[1] - range[0] > 20;
+    if (gap) peakGapFills = Math.max(peakGapFills, ++gapFills);
+    try { yield* original.call(this, id, range, signal); }
+    finally { if (gap) gapFills--; }
+  });
   const scope = effectScope();
   try {
     const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }],
@@ -1032,6 +1086,8 @@ it.each([true, false])('loads exact samples spread over the range first for long
     expect(Math.max(...emitted.slice(0, 8)) - Math.min(...emitted.slice(0, 8))).toBeGreaterThan(count * 10 / 2);
     expect([...emitted].sort((left, right) => left - right)).toEqual(times);
     expect(parts.flatMap(part => [...part.values]).sort((left, right) => left - right)).toEqual(times.map((_, index) => 4 * (index + 1)));
+    // Short gaps between preview samples are filled several at a time, so the read-ahead window stays in use.
+    expect(peakGapFills).toBe(2);
   } finally { Object.assign(computedSeriesPreview, defaults); scope.stop(); vi.restoreAllMocks(); }
 });
 

@@ -60,8 +60,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('starts four independent chunk reads before any completes, queues the fifth, and routes out-of-order replies', async () => {
   const raster = file();
-  vi.mocked(openZarrRaster).mockResolvedValue(raster);
-  await reply(open());
+  vi.mocked(openCOGRaster).mockResolvedValue(raster);
+  const tiff = 'https://example.org/data.tif';
+  await reply(open(tiff, 'geotiff'));
   const reads = Array.from({ length: 6 }, () => deferred<Chunk>());
   let active = 0;
   let peak = 0;
@@ -71,7 +72,7 @@ it('starts four independent chunk reads before any completes, queues the fifth, 
     try { return await reads[indices[0]!]!.promise; }
     finally { active--; }
   });
-  const ids = reads.map((_, index) => read(index));
+  const ids = reads.map((_, index) => read(index, tiff));
   await vi.waitFor(() => expect(raster.readChunk).toHaveBeenCalledTimes(4));
   expect(active).toBe(4);
   reads[2]!.resolve(chunk(2));
@@ -83,6 +84,29 @@ it('starts four independent chunk reads before any completes, queues the fifth, 
   reads.forEach((pending, index) => pending.resolve(chunk(index)));
   for (const [index, id] of ids.entries()) expect(values(await reply(id))[0]).toBe(index);
   expect(peak).toBe(4);
+});
+
+it('admits Zarr chunk reads beyond the request limit so their byte ranges can wait together, without delaying other reads', async () => {
+  const zarr = file(), tiff = file();
+  vi.mocked(openZarrRaster).mockResolvedValue(zarr);
+  vi.mocked(openCOGRaster).mockResolvedValue(tiff);
+  const tiffHref = 'https://example.org/data.tif';
+  await reply(open());
+  await reply(open(tiffHref, 'geotiff'));
+  const gate = deferred<Chunk>();
+  zarr.readChunk.mockImplementation(() => gate.promise);
+  tiff.readChunk.mockImplementation(() => gate.promise);
+  const ids = [...Array.from({ length: 520 }, (_, index) => read(index)), ...Array.from({ length: 6 }, (_, index) => read(index, tiffHref))];
+  // Requests posted as one message (made together in the page) are all queued and started together.
+  const posted = Array.from({ length: 3 }, (_, index) => ({ id: ++nextId, type: 'chunk' as const, href: tiffHref, variable: 'value', indices: [100 + index] }));
+  (send as (data: NetCDFRequest | NetCDFRequest[]) => void)(posted);
+  ids.push(...posted.map(message => message.id));
+  // Zarr reads up to their own bound, and the other format's four, start although they arrived after 520 Zarr reads.
+  await vi.waitFor(() => expect(tiff.readChunk).toHaveBeenCalledTimes(4));
+  expect(zarr.readChunk).toHaveBeenCalledTimes(512);
+  gate.resolve(chunk(7));
+  for (const id of ids) expect(values(await reply(id))[0]).toBe(7);
+  expect(zarr.readChunk).toHaveBeenCalledTimes(520);
 });
 
 it('shares pending opens and chunks while transferring independent reply buffers and retaining the cache', async () => {

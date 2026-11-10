@@ -323,6 +323,11 @@ export interface NetCDFVariable {
      * every channel of an interleaved storage chunk is decoded to read one. Renderers budget their reads with it.
      */
     readonly readBytes?: number;
+    /**
+     * Zarr shards: how many consecutive chunks along each axis are worth requesting together, because their byte
+     * ranges can share requests. Pools route such a group to one reader and schedulers count it as one unit of work.
+     */
+    readonly readGroup?: readonly number[];
     readonly attrs: NdAttributes;
 }
 

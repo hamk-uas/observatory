@@ -12,6 +12,13 @@ const chunks = new Map<string, RasterChunk>();
 const pendingChunks = new Map<string, Promise<RasterChunk>>();
 const zarrInfos = new Map<string, NetCDFInfo>();
 const maximumRequests = 4;
+/**
+ * Zarr chunk reads are asynchronous, and their store schedules its own range requests, merging the ranges that wait for
+ * a request slot. They are therefore admitted beyond {@link maximumRequests}, so that neighbouring chunks can wait together.
+ * The bound is far above what callers keep outstanding (computed series: eight batch groups over the pool), so a batch
+ * is not split at admission.
+ */
+const maximumZarrReads = 512;
 const maximumFiles = 3;
 const maximumBytes = 16 * 1024 * 1024;
 let bytes = 0;
@@ -97,22 +104,28 @@ async function handle(message: NetCDFRequest) {
   return { values: chunk.values.slice(), origin: chunk.origin, shape: chunk.shape };
 }
 const queue: NetCDFRequest[] = [];
-let active = 0;
+let active = 0, activeZarr = 0;
+const isZarrRead = (message: NetCDFRequest) => message.type === 'chunk'
+  && (options.has(message.href) ? options.get(message.href) : message.configure?.options)?.format === 'zarr';
 function drain() {
-  while (active < maximumRequests && queue.length) {
-    active++;
-    void respond(queue.shift()!);
+  for (let index = 0; index < queue.length && (active < maximumRequests || activeZarr < maximumZarrReads);) {
+    const zarr = isZarrRead(queue[index]!);
+    if (zarr ? activeZarr >= maximumZarrReads : active >= maximumRequests) { index++; continue; }
+    const [message] = queue.splice(index, 1);
+    if (zarr) activeZarr++; else active++;
+    void respond(message!, zarr);
   }
 }
-async function respond(message: NetCDFRequest) {
+async function respond(message: NetCDFRequest, zarr: boolean) {
   try {
     const value = await handle(message);
     const response: NetCDFResponse = { id: message.id, value };
     self.postMessage(response, 'values' in value ? { transfer: [value.values.buffer] } : undefined);
   } catch (error) { self.postMessage({ id: message.id, error: error instanceof Error ? error.message : String(error) } satisfies NetCDFResponse); }
-  finally { active--; drain(); }
+  finally { if (zarr) activeZarr--; else active--; drain(); }
 }
-self.addEventListener('message', (event: MessageEvent<NetCDFRequest>) => {
-  queue.push(event.data);
+self.addEventListener('message', (event: MessageEvent<NetCDFRequest | NetCDFRequest[]>) => {
+  // Requests posted together are started together (see the client).
+  if (Array.isArray(event.data)) queue.push(...event.data); else queue.push(event.data);
   drain();
 });

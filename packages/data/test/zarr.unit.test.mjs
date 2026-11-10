@@ -184,6 +184,116 @@ test('a custom fetch receives the store requests', async () => {
   assert.deepEqual(seen.map(url => url.slice(storeUrl.length)), ['/zarr.json', '/1/a/c/0', '/1/a/c/0']);
 });
 
+/**
+ * A uint8 array in one shard of `count` inner chunks of `size` bytes, chunk `n` filled with `n`, index first. Range
+ * responses for chunk data wait for `release()` when `held`, so tests control which requests are in flight together.
+ */
+function serveShard(count, size) {
+  const indexSize = count * 16;
+  const bytes = new Uint8Array(indexSize + count * size);
+  const view = new DataView(bytes.buffer);
+  for (let chunk = 0; chunk < count; chunk++) {
+    bytes.fill(chunk, indexSize + chunk * size, indexSize + (chunk + 1) * size);
+    view.setBigUint64(chunk * 16, BigInt(indexSize + chunk * size), true);
+    view.setBigUint64(chunk * 16 + 8, BigInt(size), true);
+  }
+  const array = { ...arrayMetadata('start'), shape: [count * size], chunk_grid: { name: 'regular', configuration: { chunk_shape: [count * size] } } };
+  array.codecs[0].configuration.chunk_shape = [size];
+  const rootGroup = { zarr_format: 3, node_type: 'group', attributes: {}, consolidated_metadata: { kind: 'inline', must_understand: false, metadata: { a: array, plain: { ...array, codecs: [{ name: 'bytes' }] } } } };
+  const server = { requests: [], held: false, waiting: [], active: 0, peak: 0, release() { server.waiting.splice(0).forEach(resolve => resolve()); } };
+  server.fetch = async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    if (request.url === `${storeUrl}/zarr.json`) return new Response(JSON.stringify(rootGroup));
+    const [, first, last] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range')).map(Number);
+    if (first >= indexSize) {
+      // Requested chunks, e.g. "4-6" for one request covering chunks 4, 5 and 6.
+      server.requests.push([(first - indexSize) / size, (last + 1 - indexSize) / size - 1].join('-'));
+      server.peak = Math.max(server.peak, ++server.active);
+      if (server.held) await new Promise(resolve => server.waiting.push(resolve));
+      server.active--;
+    }
+    if (request.signal.aborted) throw request.signal.reason;
+    return new Response(bytes.slice(first, last + 1), { status: 206 });
+  };
+  return server;
+}
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const firstValues = chunks => chunks.map(chunk => chunk.data[0]);
+
+test('range requests merge waiting neighbours up to the byte limit, within the request limit', async () => {
+  const server = serveShard(16, 4);
+  const store = await openZarrStore(storeUrl, { fetch: server.fetch, ranges: { maxRequests: 2, maxBytes: 12, maxGap: 0 } });
+  const array = await store.array('a');
+  await array.getChunk([15]);
+  server.requests.length = 0;
+  server.held = true;
+  // Requested together: each request takes the oldest waiting chunk and neighbours up to 12 bytes, two at a time.
+  const together = Promise.all(Array.from({ length: 12 }, (_, chunk) => array.getChunk([chunk])));
+  await tick();
+  assert.deepEqual(server.requests, ['0-2', '3-5']);
+  server.release(); await tick();
+  assert.deepEqual(server.requests.slice(2), ['6-8', '9-11']);
+  server.release();
+  assert.deepEqual(firstValues(await together), Array.from({ length: 12 }, (_, chunk) => chunk));
+  assert.equal(server.peak, 2);
+});
+
+test('range requests arriving while the store is busy wait and are merged around the oldest', async () => {
+  const server = serveShard(16, 4);
+  const store = await openZarrStore(storeUrl, { cache: false, fetch: server.fetch, ranges: { maxRequests: 2, maxBytes: 64, maxGap: 4 } });
+  const array = await store.array('a');
+  await array.getChunk([15]);
+  server.requests.length = 0;
+  server.held = true;
+  const reads = [];
+  // Separate tasks, like chunk requests reaching a worker: nothing is delayed while a request slot is free.
+  for (const chunk of [12, 0, 6, 5, 8, 2, 7]) { reads.push(array.getChunk([chunk])); await tick(); }
+  assert.deepEqual(server.requests, ['12-12', '0-0']);
+  server.release(); await tick();
+  // The oldest waiting chunk (6) with the waiting chunks around it: 5, 7, and 8; 2 is beyond the 4-byte gap.
+  assert.deepEqual(server.requests.slice(2), ['5-8', '2-2']);
+  server.release();
+  assert.deepEqual(firstValues(await Promise.all(reads)), [12, 0, 6, 5, 8, 2, 7]);
+});
+
+test('ranges longer than the byte limit keep their own parallel requests, and abandoned ranges do not fail their neighbours', async () => {
+  const server = serveShard(16, 4);
+  const store = await openZarrStore(storeUrl, { cache: false, fetch: server.fetch, ranges: { maxRequests: 3, maxBytes: 6, maxGap: 0 } });
+  const array = await store.array('a');
+  await array.getChunk([15]);
+  server.requests.length = 0;
+  server.held = true;
+  const large = Promise.all([0, 1, 2, 3].map(chunk => array.getChunk([chunk])));
+  await tick();
+  assert.deepEqual(server.requests, ['0-0', '1-1', '2-2']);
+  server.held = false; server.release();
+  assert.deepEqual(firstValues(await large), [0, 1, 2, 3]);
+
+  const merging = await openZarrStore(storeUrl, { cache: false, fetch: server.fetch, ranges: { maxRequests: 1 } });
+  const merged = await merging.array('a');
+  await merged.getChunk([15]);
+  server.requests.length = 0;
+  server.held = true;
+  const controller = new AbortController();
+  const kept = merged.getChunk([4]), abandoned = merged.getChunk([5], { signal: controller.signal });
+  await tick();
+  controller.abort(new Error('abandoned'));
+  await assert.rejects(abandoned, /abandoned/);
+  server.release();
+  assert.equal((await kept).data[0], 4);
+  assert.deepEqual(server.requests, ['4-5']);
+});
+
+test('shards() reports the shard shape of sharded arrays only, from consolidated metadata', async () => {
+  const server = serveShard(16, 4);
+  const seen = [];
+  const store = await openZarrStore(storeUrl, { fetch: request => { seen.push(request.url); return server.fetch(request); } });
+  assert.deepEqual(await store.shards('a'), [64]);
+  assert.equal(await store.shards('/a/'), await store.shards('a'));
+  assert.equal(await store.shards('plain'), undefined);
+  assert.deepEqual(seen, [`${storeUrl}/zarr.json`]);
+});
+
 test('readZarrMultiscales lists levels from coarsest to finest with layout or group grids', async () => {
   stubFetch(serve().fetch);
   const multiscales = await readZarrMultiscales(await openZarrStore(storeUrl));

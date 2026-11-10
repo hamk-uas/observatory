@@ -33,8 +33,11 @@ const product = (shape: readonly number[]) => shape.reduce((a, b) => a * b, 1);
 const yieldTask = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 const MiB = 1024 * 1024;
 // Reductions keep this many native time chunks in flight ahead of the consumer, sharing this many concurrent tile reads.
+// Where the source declares batch groups (`readGroup`: small chunks of a Zarr shard, fetched several per request), both
+// limits count groups instead: the reads of a group start together and hold one slot.
 const seriesWindow = 8;
 const seriesConcurrency = 8;
+const limitSlack = 1e-9;
 const areaTileSize = 256;
 // Computed frame hrefs are structural descriptions, not layer ids, so equivalent graphs share results.
 const computedHrefPrefix = '["compute"';
@@ -202,8 +205,9 @@ export class SpatialComputation {
   readonly #geometry = new Map<string, Promise<Geometry[]>>();
   readonly #frames = new Map<string, Promise<NetCDFFrame | undefined>>();
   readonly #footprints = new Map<string, Promise<number[] | null>>();
-  #active = 0;
-  readonly #waiting: (() => void)[] = [];
+  readonly #slots = new Map<string, number>();
+  #slot = 0;
+  #waiting: { key: string; start: () => void }[] = [];
   readonly shared: typeof sharedComputationCaches;
   /**
    * @param options.geometries The viewer context's geometries that `builtin(...)` masks name; those of `defaultViewerContext` by default.
@@ -590,24 +594,61 @@ export class SpatialComputation {
       return;
     }
     if (!layer || !isComputeLayer(layer) || !isSpatialReduction(layer.compute.kind) || !('input' in layer.compute)) throw new Error(`${id} is not a spatial reduction`);
-    // Up to `seriesWindow` time chunks are computed ahead of the consumer; parts are still emitted in order.
-    const pending: Promise<TemporalSeries>[] = [];
+    // Up to `seriesWindow` time chunks (or batch groups of them) are computed ahead of the consumer; parts are still emitted in order.
+    type Job = { run: () => Promise<TemporalSeries>; weight: number; group?: string; started?: Promise<TemporalSeries> };
+    const pending: Job[] = [];
+    // The time chunks of one batch group are started together, once all of them are known, so their reads leave together.
+    let held: Job[] = [], heldWeight = 0;
+    const start = (jobs: Job[]) => {
+      for (const job of jobs) {
+        job.started = job.run();
+        job.started.catch(() => {}); // Surfaced in order below; prevents unhandled rejections of look-ahead work.
+      }
+    };
+    const startHeld = () => { start(held); held = []; heldWeight = 0; };
+    let ahead = 0;
     for await (const job of this.#reductionJobs(id, layer, layer.compute.input, layer.compute.kind, range, signal)) {
-      const started = job();
-      started.catch(() => {}); // Surfaced in order below; prevents unhandled rejections of look-ahead work.
-      pending.push(started);
-      if (pending.length >= seriesWindow) yield await pending.shift()!;
+      if (held.length && held[0]!.group !== job.group) startHeld();
+      if (job.group === undefined) start([job]);
+      else {
+        held.push(job);
+        // A complete group starts at once; a partial one (at an edge of the range) when the next group or the end follows.
+        if ((heldWeight += job.weight) >= 1 - limitSlack) startHeld();
+      }
+      pending.push(job);
+      ahead += job.weight;
+      while (pending.length && ahead >= seriesWindow - limitSlack) {
+        const first = pending.shift()!;
+        if (!first.started) startHeld();
+        ahead = pending.length ? ahead - first.weight : 0;
+        yield await first.started!;
+      }
     }
-    while (pending.length) yield await pending.shift()!;
+    startHeld();
+    while (pending.length) yield await pending.shift()!.started!;
   }
 
-  async #limited<T>(run: () => Promise<T>): Promise<T> {
-    if (this.#active >= seriesConcurrency) await new Promise<void>(resolve => this.#waiting.push(resolve));
-    else this.#active++;
+  async #limited<T>(run: () => Promise<T>, group?: string): Promise<T> {
+    // One slot per read, or per batch group: the reads of a group start together, so their source can fetch them together.
+    const key = group ?? `#${this.#slot++}`;
+    const users = this.#slots.get(key);
+    if (users !== undefined) this.#slots.set(key, users + 1);
+    else if (this.#slots.size < seriesConcurrency && !this.#waiting.length) this.#slots.set(key, 1);
+    else await new Promise<void>(start => this.#waiting.push({ key, start }));
     try { return await run(); }
     finally {
-      const next = this.#waiting.shift();
-      if (next) next(); else this.#active--;
+      const left = this.#slots.get(key)! - 1;
+      if (left) this.#slots.set(key, left);
+      else {
+        this.#slots.delete(key);
+        while (this.#slots.size < seriesConcurrency && this.#waiting.length) {
+          const next = this.#waiting[0]!.key;
+          const starting = this.#waiting.filter(waiter => waiter.key === next);
+          this.#waiting = this.#waiting.filter(waiter => waiter.key !== next);
+          this.#slots.set(next, starting.length);
+          for (const waiter of starting) waiter.start();
+        }
+      }
     }
   }
 
@@ -654,8 +695,8 @@ export class SpatialComputation {
     } finally { arrays.forEach(array => array.dispose()); }
   }
 
-  /** Native time chunks of a reduction in time order, each as deferred work. */
-  async *#reductionJobs(id: string, layer: ComputeLayer, input: string, kind: SpatialReductionKind, range: readonly [number, number], signal: AbortSignal): AsyncGenerator<() => Promise<TemporalSeries>> {
+  /** Native time chunks of a reduction in time order, each as deferred work with its share of a read batch as weight. */
+  async *#reductionJobs(id: string, layer: ComputeLayer, input: string, kind: SpatialReductionKind, range: readonly [number, number], signal: AbortSignal): AsyncGenerator<{ run: () => Promise<TemporalSeries>; weight: number; group?: string }> {
     const mean = kind === 'mean' || kind === 'weighted-mean';
     const weighted = kind === 'weighted-sum' || kind === 'weighted-mean';
     const { source, variable } = this.source(input);
@@ -686,6 +727,11 @@ export class SpatialComputation {
       const timeAxis = frame.axes.time;
       const size = timeAxis < 0 ? 1 : frame.variable.chunks[timeAxis]!;
       const { columns, rows } = rasterLayout(frame);
+      // Chunks the source fetches several per request are scheduled by batch group, like the worker pool routes them.
+      const reader = dataFrame ?? frame;
+      const batch = reader.variable.readGroup;
+      const groupKey = (indices: readonly number[]) => batch && JSON.stringify([reader.asset.href, reader.variable.name, indices.map((index, axis) => Math.floor(index / (batch[axis] ?? 1)))]);
+      const span = batch?.[timeAxis] ?? 1;
       const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href] : [frame.asset.href, frame.variable.name];
       const reductionIdentity = dataFrame ? [mean ? 'mean' : 'sum', dataFrame.asset.href, dataFrame.variable.name,
         spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics, this.#geometries), mean && weighted]
@@ -736,8 +782,8 @@ export class SpatialComputation {
               });
             } finally { arrays.forEach(array => array.dispose()); }
           }, AbortSignal.any([signal, this.#controller.signal]));
-        });
-        yield async () => {
+        }, groupKey(indices));
+        yield { weight: 1 / span, ...(span > 1 ? { group: JSON.stringify([reader.asset.href, Math.floor(start / size / span)]) } : {}), run: async () => {
           const reduced = await Promise.all(tiles.map(reduce));
           signal.throwIfAborted();
           // Tiles are added in row-major order whatever order their reads finished in, so totals are deterministic.
@@ -770,7 +816,7 @@ export class SpatialComputation {
             values: Float64Array.from(picks, i => valid[i - start] && (!mean || weights[i - start]! > 0)
               ? sums[i - start]! / (mean ? weights[i - start]! : 1) : NaN),
             attrs };
-        };
+        } };
       }
     }
   }

@@ -7,7 +7,7 @@
  * @module
  */
 import { unreachableError } from './utils.js';
-import { FetchStore, get, open, registry, root, slice, withMaybeConsolidatedMetadata, withRangeCoalescing, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
+import { FetchStore, get, open, registry, root, slice, withMaybeConsolidatedMetadata, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
 
 export type { ZarrArray };
 
@@ -179,12 +179,24 @@ export interface ZarrByteCacheOptions {
   maxBytes?: number;
 }
 
+/** Bounds of the per-store scheduling of byte-range requests (inner chunks of shards). */
+export interface ZarrRangeOptions {
+  /** Maximum concurrent range requests. Default 6, the usual per-host connection limit of browsers over HTTP/1.1. */
+  maxRequests?: number;
+  /** Waiting ranges of one object that are this close (in bytes) can share a request. Default 32 KiB. */
+  maxGap?: number;
+  /** Largest request made by merging ranges, in bytes. Default 2 MiB. A longer single range is requested alone. */
+  maxBytes?: number;
+}
+
 export interface ZarrStoreOptions {
   /**
    * Byte cache shared by every reader of the store: concurrent requests for the same object or range share one
    * download, and completed responses are kept up to the bounds. Failures are not cached. `false` disables it.
    */
   cache?: ZarrByteCacheOptions | false;
+  /** Scheduling of range requests; see {@link ZarrRangeOptions}. */
+  ranges?: ZarrRangeOptions;
   /**
    * Fetch implementation, e.g. for signed URLs. Receives a `Request` with any `Range` header already set. Network
    * failures (rejections with a `TypeError`) are retried up to twice, with `cache: 'no-store'` on the retries.
@@ -217,9 +229,86 @@ export interface ZarrStore {
   group(path?: string): Promise<Group<Readable>>;
   /** Opens an array. Cached, so concurrent readers share one array and its shard index cache. */
   array(path: string): Promise<ZarrArray<DataType, Readable>>;
+  /** Shard shape (in elements) of an array stored with the `sharding_indexed` codec; `undefined` for unsharded arrays. Cached. */
+  shards(path: string): Promise<number[] | undefined>;
 }
 
 const defaultCache = { maxEntries: 48, maxBytes: 12 * 1024 * 1024 } satisfies Required<ZarrByteCacheOptions>;
+const defaultRanges = { maxRequests: 6, maxGap: 32 * 1024, maxBytes: 2 * 1024 * 1024 } satisfies Required<ZarrRangeOptions>;
+
+interface WaitingRange {
+  key: AbsolutePath; offset: number; length: number; signal?: AbortSignal;
+  resolve(bytes: Uint8Array | undefined): void; reject(error: unknown): void;
+}
+
+/**
+ * Schedules range requests so that both few large and many small ranges load efficiently. At most `maxRequests` are in
+ * flight; further ranges wait, and when a request can start it takes the oldest waiting range together with the waiting
+ * ranges of the same object around it, while they are within `maxGap` of each other and the request stays within
+ * `maxBytes`. Large ranges therefore keep their own parallel requests (one connection delivers only so many bytes per
+ * second), and small neighbouring ranges, for which the cost is per request, share one. Nothing is delayed to wait for
+ * neighbours: requests start in the microtask after they are made, so ranges requested together are merged from the start.
+ * Suffix ranges (file size unknown) and whole objects pass through.
+ */
+function withRangeBatching(store: Required<AsyncReadable>, bounds: Required<ZarrRangeOptions>): Required<AsyncReadable> {
+  const waiting = new Set<WaitingRange>();
+  let active = 0, scheduled = false;
+  const fetchGroup = async (group: readonly WaitingRange[], offset: number, length: number) => {
+    // The request is aborted only once every range in it has been abandoned.
+    const controller = new AbortController();
+    let wanted = group.length;
+    const abandon = (range: WaitingRange) => () => { range.reject(range.signal!.reason); if (!--wanted) controller.abort(range.signal!.reason); };
+    const listeners = group.map(range => range.signal ? abandon(range) : undefined);
+    group.forEach((range, index) => range.signal?.addEventListener('abort', listeners[index]!, { once: true }));
+    try {
+      const bytes = await store.getRange(group[0]!.key, { offset, length }, { signal: controller.signal });
+      if (bytes && bytes.length < length) throw new Error(`Short read of ${group[0]!.key}: expected ${length} bytes, received ${bytes.length}`);
+      for (const range of group) range.resolve(bytes && (group.length === 1 ? bytes : bytes.slice(range.offset - offset, range.offset - offset + range.length)));
+    } catch (error) {
+      for (const range of group) range.reject(error);
+    } finally {
+      group.forEach((range, index) => range.signal?.removeEventListener('abort', listeners[index]!));
+    }
+  };
+  const drain = () => {
+    scheduled = false;
+    while (active < bounds.maxRequests && waiting.size) {
+      const oldest: WaitingRange = waiting.values().next().value!;
+      waiting.delete(oldest);
+      if (oldest.signal?.aborted) { oldest.reject(oldest.signal.reason); continue; }
+      const before: WaitingRange[] = [], after: WaitingRange[] = [];
+      for (const range of waiting) if (range.key === oldest.key && !range.signal?.aborted) (range.offset < oldest.offset ? before : after).push(range);
+      after.sort((first, second) => first.offset - second.offset);
+      before.sort((first, second) => second.offset + second.length - first.offset - first.length);
+      const group = [oldest];
+      let start = oldest.offset, end = oldest.offset + oldest.length;
+      for (const range of after) {
+        if (range.offset > end + bounds.maxGap || Math.max(end, range.offset + range.length) - start > bounds.maxBytes) break;
+        end = Math.max(end, range.offset + range.length);
+        group.push(range);
+      }
+      for (const range of before) {
+        if (range.offset + range.length < start - bounds.maxGap || end - range.offset > bounds.maxBytes) break;
+        start = Math.min(start, range.offset);
+        end = Math.max(end, range.offset + range.length);
+        group.push(range);
+      }
+      for (const range of group) waiting.delete(range);
+      active++;
+      void fetchGroup(group, start, end - start).finally(() => { active--; drain(); });
+    }
+  };
+  return {
+    get: (key, options) => store.get(key, options),
+    getRange(key, range, options) {
+      if ('suffixLength' in range) return store.getRange(key, range, options);
+      return new Promise((resolve, reject) => {
+        waiting.add({ key, offset: range.offset, length: range.length, signal: options?.signal, resolve, reject });
+        if (!scheduled) { scheduled = true; queueMicrotask(drain); }
+      });
+    },
+  };
+}
 
 const rangeKey = (range: RangeQuery) => 'suffixLength' in range ? `-${range.suffixLength}` : `${range.offset}+${range.length}`;
 
@@ -304,8 +393,8 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
   const fetchImpl = signal
     ? (request: Request) => retrying(new Request(request, { signal: AbortSignal.any([request.signal, signal]) }))
     : retrying;
-  // Concurrent range reads of one object (inner chunks of a shard) that are adjacent or nearly so share one request.
-  const fetchStore: Required<AsyncReadable> = withRangeCoalescing(new FetchStore(base, { fetch: fetchImpl }));
+  // Range reads (inner chunks of shards) are scheduled per store: large ones in parallel, small neighbours together.
+  const fetchStore: Required<AsyncReadable> = withRangeBatching(new FetchStore(base, { fetch: fetchImpl }) as Required<AsyncReadable>, { ...defaultRanges, ...options.ranges });
   const cached = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
   const reader = options.jpegDecoder ? withJpegDecoder(cached, options.jpegDecoder) : cached;
   const store = await withMaybeConsolidatedMetadata(reader, { format: 'v3' });
@@ -325,6 +414,15 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
     return pending;
   };
   const group = (path = '') => memo(groups, absolute(path), () => open.v3(location.resolve(absolute(path)), { kind: 'group' }));
+  const shards = new Map<string, Promise<number[] | undefined>>();
+  const shardShape = async (path: string) => {
+    const bytes = await store.get(`${absolute(path)}/zarr.json` as AbsolutePath);
+    if (!bytes) return undefined;
+    const metadata = JSON.parse(new TextDecoder().decode(bytes)) as { codecs?: { name?: unknown }[]; chunk_grid?: { configuration?: { chunk_shape?: unknown } } };
+    const shape = metadata.chunk_grid?.configuration?.chunk_shape;
+    return Array.isArray(metadata.codecs) && metadata.codecs.some(codec => codec?.name === 'sharding_indexed')
+      && Array.isArray(shape) && shape.every(size => Number.isSafeInteger(size) && size > 0) ? shape as number[] : undefined;
+  };
   const rootGroup = await group();
   return {
     url: base,
@@ -332,6 +430,7 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
     nodes,
     group,
     array: path => memo(arrays, absolute(path), () => open.v3(location.resolve(absolute(path)), { kind: 'array' })),
+    shards: path => memo(shards, absolute(path), () => shardShape(path)),
   };
 }
 
@@ -343,8 +442,8 @@ export interface ZarrRegion { data: ArrayLike<number | bigint | boolean>; shape:
 
 /**
  * Reads a region of an array: per axis a `[start, stop)` range, or a single index that drops the axis. Only the storage
- * chunks (inner chunks of sharded arrays) overlapping the region are fetched and decoded, all at once, so their byte
- * ranges in one shard coalesce into few requests.
+ * chunks (inner chunks of sharded arrays) overlapping the region are fetched and decoded, all at once, so neighbouring
+ * byte ranges in one shard share requests.
  */
 export async function readZarrRegion(array: ZarrArray<DataType, Readable>, selection: readonly (number | readonly [number, number])[], options: { signal?: AbortSignal } = {}): Promise<ZarrRegion> {
   if (selection.length !== array.shape.length) throw new Error('Zarr region selection must cover every axis');

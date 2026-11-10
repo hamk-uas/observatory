@@ -28,8 +28,11 @@ function defaultColorRange(adapters: readonly RasterSourceAdapter[], feature: Da
     if (range) return range;
   }
 }
-/** Computed series with more native samples than `threshold` in view first load `points` spread-out samples, `concurrency` at a time. */
-export const computedSeriesPreview = { threshold: 2048, points: 64, concurrency: 8 };
+/**
+ * Computed series with more native samples than `threshold` in view first load `points` spread-out samples, `concurrency`
+ * at a time, and then the gaps between them in time order, `fillConcurrency` neighbouring gaps at a time.
+ */
+export const computedSeriesPreview = { threshold: 2048, points: 64, concurrency: 8, fillConcurrency: 4 };
 
 /** Time span represented by an emitted series part: its cell bounds, or its first to last sample. */
 function seriesSupport(part: TemporalSeries): TimeRange {
@@ -419,22 +422,25 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
             // Long native series first get exact samples spread over the visible range, so their overall shape
             // appears within seconds; the remaining gaps are then filled in time order.
             const estimate = runtime.estimateSamples(layer.id, range) ?? 0;
-            if (estimate > computedSeriesPreview.threshold) {
+            const preview = estimate > computedSeriesPreview.threshold;
+            const each = async (spans: readonly TimeRange[], concurrency: number) => {
+              let next = 0;
+              await Promise.all(Array.from({ length: Math.min(concurrency, spans.length) }, async () => {
+                while (next < spans.length && !signal.aborted) {
+                  const span = spans[next++]!;
+                  if (uncoveredRanges(span, entry.coverage).length) await fill(span);
+                }
+              }));
+            };
+            if (preview) {
               // About two average sample spacings, so instantaneous samples without cell bounds are still hit.
               const width = Math.max(1, Math.ceil(2 * (range[1] - range[0]) / estimate));
               const instants = spreadInstants([range[0], Math.max(range[0] + 1, range[1] - width)], computedSeriesPreview.points);
-              let next = 0;
-              await Promise.all(Array.from({ length: computedSeriesPreview.concurrency }, async () => {
-                while (next < instants.length && !signal.aborted) {
-                  const instant = instants[next++]!;
-                  if (uncoveredRanges([instant, instant + width], entry.coverage).length) await fill([instant, instant + width]);
-                }
-              }));
+              await each(instants.map(instant => [instant, instant + width]), computedSeriesPreview.concurrency);
             }
-            for (const gap of uncoveredRanges(range, entry.coverage)) {
-              if (signal.aborted) return;
-              await fill(gap);
-            }
+            // The preview leaves many short gaps, each holding only a few unread chunks: filled one at a time they
+            // would leave most of the read-ahead window idle, so several are filled at once, still taken in time order.
+            await each(uncoveredRanges(range, entry.coverage), preview ? computedSeriesPreview.fillConcurrency : 1);
             if (signal.aborted) return;
             series.computed(id, name, undefined, false, undefined, entry.coverage);
             settle(id);

@@ -15,6 +15,30 @@ const maximumPyramidAxis = 1 << 18;
  * byte ranges of a window coalesce into a few requests.
  */
 const minimumWindow = 256;
+/**
+ * Decoded size of the read windows of a shard that are worth reading together. It equals the store's default limit for
+ * one merged range request, so a batch fits one request whatever its compression. Larger windows are read one by one.
+ */
+const batchBytes = 2 * 1024 * 1024;
+
+/**
+ * How many consecutive read windows along each axis form one batch: last axis first, within one shard, while the
+ * batch decodes to at most {@link batchBytes}. `undefined` for unsharded arrays (every chunk is its own object) and for
+ * windows too large to share a request.
+ */
+export function readGroup(array: ZarrArray, window: readonly number[], shards: readonly number[] | undefined): number[] | undefined {
+  if (!shards || shards.length !== window.length) return undefined;
+  // Cells that exist: a storage chunk extending past the array's edge is padding, which compresses to almost nothing.
+  const bytes = (zarrItemSize(array.dtype) ?? 8) * window.reduce((size, length, axis) => size * Math.min(length, array.shape[axis]!), 1);
+  let budget = Math.floor(batchBytes / bytes);
+  const group = window.map(() => 1);
+  for (let axis = window.length - 1; axis >= 0 && budget > 1; axis--) {
+    const count = Math.min(budget, Math.max(1, Math.floor(shards[axis]! / window[axis]!)), Math.ceil(array.shape[axis]! / window[axis]!));
+    group[axis] = count;
+    budget = Math.floor(budget / count);
+  }
+  return group.some(count => count > 1) ? group : undefined;
+}
 
 /** The read window of an array: its storage chunks, widened along `spatial` axes to at least {@link minimumWindow} cells. */
 function readWindow(array: ZarrArray, spatial: readonly number[]) {
@@ -296,11 +320,13 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
     if (coords.find(coord => coord.dim === variable.dims[axis])?.values.length !== variable.shape[axis]) throw new Error(`${variable.name}: coordinate length disagrees with Zarr shape`);
   }
   const spatialAxes = (dims: readonly string[]) => dims.flatMap((dim, axis) => isSpatialCoordinate(coords.find(coord => coord.dim === dim)!) ? [axis] : []);
-  const windowed = (variable: NetCDFVariable, array: ZarrArray): NetCDFVariable => {
+  const windowed = (variable: NetCDFVariable, array: ZarrArray, shards: readonly number[] | undefined): NetCDFVariable => {
     const window = readWindow(array, spatialAxes(variable.dims));
-    return { ...variable, shape: array.shape, chunks: window, readBytes: windowBytes(array, window) };
+    const group = readGroup(array, window, shards);
+    return { ...variable, shape: array.shape, chunks: window, readBytes: windowBytes(array, window), ...(group ? { readGroup: group } : {}) };
   };
-  variables = variables.map(variable => arrays.has(variable.name) ? windowed(variable, arrays.get(variable.name)!) : variable);
+  const shardShapes = new Map(await Promise.all(names.map(async name => [name, await store.shards(`${prefix}${name}`)] as const)));
+  variables = variables.map(variable => arrays.has(variable.name) ? windowed(variable, arrays.get(variable.name)!, shardShapes.get(variable.name)) : variable);
   const layouts = new Map<string, Layout>();
   const base = levels[0]?.path;
   for (const variable of variables) layouts.set(variable.name, { paths: levels.length ? levels.map(level => `${level.path}/${variable.name}`) : [variable.name] });
@@ -321,6 +347,7 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
       const label = coordinate.values[index] === index ? `${channel.dim} ${index}` : `${channel.dim} ${index} (${coordinate.values[index]})`;
       return { ...variable, name, dims: variable.dims.filter((_, axis) => axis !== channel.axis), shape: variable.shape.filter((_, axis) => axis !== channel.axis),
         chunks: variable.chunks.filter((_, axis) => axis !== channel.axis),
+        ...(variable.readGroup ? { readGroup: variable.readGroup.filter((_, axis) => axis !== channel.axis) } : {}),
         attrs: { ...variable.attrs, long_name: `${typeof variable.attrs.long_name === 'string' ? variable.attrs.long_name : variable.name}, ${label}` } };
     });
   });
@@ -343,7 +370,9 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
       const parentDims = [...variable.dims];
       if (layout.channel) parentDims.splice(layout.channel.axis, 0, array.dimensionNames?.[layout.channel.axis] ?? '');
       const window = readWindow(array, spatialAxes(parentDims));
-      return { ...variable, shape: array.shape.filter(keep), chunks: window.filter(keep), readBytes: windowBytes(array, window) };
+      const group = readGroup(array, window, await store.shards(layout.paths[level]!));
+      const { readGroup: _base, ...rest } = variable;
+      return { ...rest, shape: array.shape.filter(keep), chunks: window.filter(keep), readBytes: windowBytes(array, window), ...(group ? { readGroup: group.filter(keep) } : {}) };
     }));
     overviews.push({ variables: levelVariables, coords: levelCoords, ...(projection ? { projection } : {}) });
   }
