@@ -66,9 +66,18 @@ If best practices are not followed, STAC metadata may be insufficient or incompa
 
 **Asset-embedded or STAC metadata or both?** - At this phase of writing this best practices, we are unsure how to ensure that metadata embedded in a data asset matches the STAC metadata associated with the asset, to prevent the situation that a data user sees conflicting metadata and is unsure which one to believe. This could be resolved by there being a standard single source of truth, one of: metadata embedded in the data asset (when the format supports extensive metadata), explicit STAC metadata embedded in the data asset, or metadata in a STAC provided with the data asset. Or there could be a standard on how a data pipeline must update both the STAC and the embedded metadata, whenever updating metadata. Or, we could eliminate duplicate metadata either in the data asset or in the STAC. We postpone the decision until we have investigated what metadata is needed where for interoperability with existing implementations and standards. We must also weigh other possible reasons such as keeping embedded metadata in data assets so that the two are less likely to be separated.
 
+### Units
+
+For any variable that can be expressed as a variable with a Climate and Forecast (CF, see later) *standard name*, we recommend to replace it with the CF standard name variable and to use its canonical unit from the CF standard, or the same unit with a (different) SI prefix. We recommend to follow the NIST recommendation of choosing the SI prefix that results in the values typically being in the range 0.1 ... 1000. We recommend to keep the unit the same between assets of the same dataset. All derived units that can be constructed as multiplication and division of other units are allowed.
+
+The details on how different units should be declared in the metadata can be found in the sibling CF subsection below.
+
 ### Numeric type (dtype)
 
-We recommend to use `float16` whenever the native error in the data is larger than the maximum quantization error of 0.05% valid for float16 values with absolute value between $2^{-14}$ and $2^{16}$. Climate and Forecast (CF) standard further allows to specify `scale_factor` in metadata embedded in data assets (explained in detail later).
+For data mirrored by an Observatory data product processor, it is recommended to keep the original data type if it is one of: bool, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float16, float32, float64. Support for complex data types Complex64 and Complex128 can be implemented if there is demand.
+
+For very large data we recommend to use a data type that has quantization error of similar level to the native error in the data. This 
+* float16 whenever the native error in the data is larger than the maximum quantization error of 0.05% valid for float16 values with absolute value between $2^{-14}$ and $2^{16}$. Climate and Forecast (CF) standard further allows to specify `scale_factor` and `add_offset` in metadata embedded in data assets or their arrays (explained in detail later). These should be used with float16 when the unit or bias of the data is such that float16 degrades accuracy. 
 
 ### Gridded rasters
 
@@ -80,11 +89,11 @@ The following sections detail our general and convention-specific Zarr v3 recomm
 
 #### Chunk size and sharding
 
-Data in each Zarr array is stored in *chunks* that contain compressed data over a rectangular slice. The slices are multi-dimensional for multi-dimensional data. Chunks may further be collected in *shards* containing multiple chunks each. With sharding enabled, the files stored are the shards. Otherwise the files stored are the chunks. Chunks in a shard can be read individually using range read requests. The chunk locations within a shard can be read from the *shard index*, which is located in the beginning or the end of the shard file. If a chunk/shard file doesn't exist in the storage, this implies nodata for the whole chunk/shard, which is useful for sparse yet clustered data and for incremental writing of data.
+Data in each Zarr array is stored in *chunks* that contain compressed data over a rectangular slice. The slices are multi-dimensional for multi-dimensional data. Chunks may further be collected in *shards* containing multiple chunks each. With sharding enabled, the files stored are the shards. Otherwise the files stored are the chunks. Chunks in a shard can be read individually using range read requests. The chunk locations within a shard can be read from the *shard index*, the location of which should be configured to be the start of each shard to enable reading the shard index with a single byte range read request even from storages that do not support negative values in the byte ranges for reading from the end of the file. This saves an extra request otherwise needed to obtain the file length for such storages, for example for Azure blob storage. If a chunk/shard file doesn't exist in the storage, this should usually be configured (fill value) to imply nodata for the whole chunk/shard, which is useful for sparse yet clustered data and for incremental writing of data.
 
 We recommend use-case specific performance testing to inform the choice of the chunk and shard shapes. The main use cases are:
 
-* **Viewing spatial rasters as individual time snapshots** benefits from a time chunk size of `1` and spatial chunk sizes that correspond to the users screen size when viewing the data. The shard index (see above) should be located at the start of each shard to enable reading the shard index with a single byte range read request even from storages that do not support negative values in the byte ranges for reading from the end of the file. This saves an extra request otherwise needed to obtain the file length for such storages, for example for Azure blob storage.
+* **Viewing spatial rasters as individual time snapshots** benefits from a time chunk size of `1` and spatial chunk sizes that correspond to the users screen size when viewing the data.
 
 ** **In-browser spatial aggregation computation** of region-of-interest (ROI) specific time series with singleton spatial dimensions squeezed -- Unlike time snapshot viewing, for which a time chunk size of 1 is the most efficient one, the ROI spatial aggregation time series computation will likely benefit from a large time chunk or shard size. Increasing the time shard size can reduce the number of individual read requests as long as the Zarr library used is able to combine range requests to read chunks that are stored consecutively in the shard. With combined chunk reads available, increasing the chunk size is only useful for this use case if the data is better compressible as a time series rather than as individual time snapshots. Data sparsity and clustering may have an effect on what the optimal chunking and sharding choice is for this use case. Each empty chunk will consume 16 bytes in the shard index.
 
@@ -175,15 +184,48 @@ codec = BloscCodec(cname='zstd', clevel=3, shuffle='shuffle')
 * Patrick Van Laake: [CF‐on‐Zarr: from principles to zarr.json](https://drive.google.com/file/d/1GlgLpqW6xHJOP1a9i3SDF_R_RRgGriOk/view?usp=sharing)
 * Sam Hunt, Pieter de Vis, Owen Embury, and David Hassell: [Uncertainty metadata in CF](https://drive.google.com/file/d/14zo79oCV7hamEnDoVZQK0TDIwwU79c21/view?usp=sharing)
 
-We recommend using CF standard names and their canonical units wherever they are applicable. Some CF rules:
-* Use only ASCII characters. (The canonical units are UDUNITS ASCII-compatible.)
-* Do NOT use any of `/`, `*`, `^`, `**`, `.`, and `·`.
-* Use unit symbols: `1`, `%`, `A`, `Bq`, `cd`, `day`, `dB`, `dbar`, `dBZ`, `degree` (generally preferred), `degrees`, `degree_C`, `degree_east`, `degree_north`, `Hz`, `J`, `K`, `kg`, `m`, `mol`, `N`, `Pa`, `rad`, `s`, `S`, `sr`, `W`, `year`. Only use `degrees`, `degree_east`, `degree_north` for standard names for which CF requires those units.
-* Use space (` `) for multiplication.
-* Use bare integer exponents as in `kg m-2 s-1`. Positive powers should not include the `+`. 
-* Write scale factors in the style of: `1e-6`.
-* Only use parentheses for spectral radiance `W m-2 sr-1 (m-1)-1`.
-* The ratio of like units should be `"1"` in the metadata.
+We recommend to use the following conventions to keep units compatible with CF:
+* Use only ASCII characters.
+* Use Observatory technology stack supported symbols that are CF canonical units or from the subset of what UDUNITS-2 recognizes: (TODO implement support) 
+ General:
+ * `A` -- ampere
+ * `Bq` -- becquerel
+ * `cd` -- candela
+ * `dbar`
+ * `degree_C`
+ * `Hz`
+ * `J`
+ * `K`
+ * `kg`
+ * `m`
+ * `mol`
+ * `N`
+ * `Pa`
+ * `S`
+ * `W`
+ Time:
+ * `s`
+ * `day`
+ Scales and angles:
+ * `dB`
+ * `dBZ`
+ * `degree` (recommended) or `degrees`
+ * `rad`
+ * `sr`
+ For latitude and longitude:
+ *  `degree_east`, `degree_north`
+ 
+ TODO: Finish this reorganization
+ 
+ ,  `year`. Only use `degrees`, `degree_east`, `degree_north` for standard names for which CF requires those units.
+* Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
+* Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers. 
+* Write scale factors in the style of: `1`, `1e-6`, or `%`. These can also appear alone.
+* Parentheses can be used, when purposeful. For example the CF canonical unit of spectral radiance is `W m-2 sr-1 (m-1)-1`.
+* Use an empty string only for enumerations, labels, and identifiers. For unitless quantities, counts, and ratios of units use a scale factor (or just `1`), or an explicitly written ratio such as `kg kg-1`.
+
+The unit symbols recognized by the Observatory technology stack are: TODO: ensure that this is true.
+* 
 
 All of this concerns only the metadata. In data visualizations, units may be shown differently if justified by the variable sematics -- another reason to unambiguously include those semantics in metadata.
 
