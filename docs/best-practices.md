@@ -188,41 +188,57 @@ We recommend to use the following conventions to keep units compatible with CF:
 * Use only ASCII characters.
 * Use Observatory technology stack supported symbols that are CF canonical units or from the subset of what UDUNITS-2 recognizes: (TODO implement support) 
  General:
- * `A` -- ampere
- * `Bq` -- becquerel
- * `cd` -- candela
- * `dbar`
- * `degree_C`
- * `Hz`
- * `J`
- * `K`
- * `kg`
- * `m`
- * `mol`
- * `N`
- * `Pa`
- * `S`
- * `W`
+ * `A` -- ampere (current)
+ * `Bq` -- becquerel (radioactivity)
+ * `cd` -- candela (luminous intensity)
+ * `bar` -- bar (pressure)
+ * `degree_C` -- degrees Celsius (thermodynamic temperature)
+ * `Hz` -- hertz (frequency)
+ * `J` -- joule (energy)
+ * `K` -- kelvin (thermodynamic temperature)
+ * `g` -- gram (mass)
+ * `m` -- meter (length)
+ * `mol` -- mole (amount of substance)
+ * `N` -- newton (force)
+ * `Pa` -- pascal (pressure)
+ * `S` -- siemens (electrical conductance)
+ * `W` -- watt (power)
  Time:
- * `s`
- * `day`
+ * `s` -- second
+ * `min` -- minute
+ * `h` -- hour
+ * `day` -- day 
+ * `year` -- year
  Scales and angles:
- * `dB`
- * `dBZ`
- * `degree` (recommended) or `degrees`
- * `rad`
- * `sr`
+ * `degree` (recommended) or `degrees` -- degree (angle)
+ * `rad` -- radian (angle)
+ * `sr` -- steradian (solid angle)
+ Logarithmic:
+ * `dB` -- decibel (ratio)
+ * `dBZ` -- decibel of radar reflectivity factor (ratio)
  For latitude and longitude:
  *  `degree_east`, `degree_north`
- 
- TODO: Finish this reorganization
- 
- ,  `year`. Only use `degrees`, `degree_east`, `degree_north` for standard names for which CF requires those units.
+* TODO
+ * potential extra units we might want to add
+  * check spellings for `degree_C`, latitude and longitude
+  * `ppm`, `ppb`
+  * litre
+ * policy around years and months?
+ * empty string vs. omit field for categorical variables?
+ * restrict prefixes further (esp. around time and angles)
+ * explicitly include kilogram?
+ * reference time coordinates (e.g. days since 2000-01-01)?
+* Units may be paired with SI prefixes. The prefixes must be attached to the unit symbol without a space. Multiple prefixes may appear in a compound unit but unless denoting ratios such as `mg kg-1` or due to some other specific semantic reason, prefixes should not be used redundantly.
+* The only unit of time that can be prefixed is `s`.
+* The prefix micro should be denoted with `u` like in `umol`.
+* The SI base unit for mass is the prefixed `kg`. It should be used where practical, but the list above contains `g` to explicitly denote support for its use with other prefixes such as `mg`.
+* The logarithmic units `dB` and `dBZ` are not treated as having the SI-prefix `d`, but are singular symbols and do not support further prefixing. Computations involving these units also only have limited support.
+* Prefixes should not be used with degrees Celsius. Kelvin should be used for absolute temperatures and degrees Celsius only with temperature differences.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
 * Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers. 
-* Write scale factors in the style of: `1`, `1e-6`, or `%`. These can also appear alone.
-* Parentheses can be used, when purposeful. For example the CF canonical unit of spectral radiance is `W m-2 sr-1 (m-1)-1`.
-* Use an empty string only for enumerations, labels, and identifiers. For unitless quantities, counts, and ratios of units use a scale factor (or just `1`), or an explicitly written ratio such as `kg kg-1`.
+* Write scale factors in the style of `1e-6`, or using special symbols `1`, `%`. These can only appear alone and cannot be prefixed.
+* Parentheses can be used when purposeful. For example, the CF canonical unit of spectral radiance is `W m-2 sr-1 (m-1)-1`.
+* Use an empty string only for enumerations, labels, and identifiers. For unitless quantities, counts, and ratios of units use a scale factor (or just `1`), or an explicitly written ratio such as `mg kg-1`.
 
 The unit symbols recognized by the Observatory technology stack are: TODO: ensure that this is true.
 * 
