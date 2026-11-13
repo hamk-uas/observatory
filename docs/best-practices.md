@@ -68,9 +68,15 @@ If best practices are not followed, STAC metadata may be insufficient or incompa
 
 ### Units
 
-For any variable that can be expressed as a variable with a Climate and Forecast (CF, see later) *standard name*, we recommend to replace it with the CF standard name variable and to use its canonical unit from the CF standard, or the same unit with a (different) SI prefix. We recommend to follow the NIST recommendation of choosing the SI prefix that results in the values typically being in the range 0.1 ... 1000. We recommend to keep the unit the same between assets of the same dataset. All derived units that can be constructed as multiplication and division of other units are allowed.
+This section gives overall guidance on the choice of units (a primary concern), which together with additional numerical scale and offset metadata (a secondary concern) also affects the scale of numerical values in the data. See the sibling CF subsection below on how to define the unit in metadata.
 
-The details on how different units should be declared in the metadata can be found in the sibling CF subsection below.
+Prefer units that support scientific reuse.
+
+Any data variable that can be converted to a Climate and Forecast (CF) *standard name* should be converted, and the resulting unit should be constructed as advised in the sibling CF subsection below and should only differ by a scale factor or SI prefix from the canonical unit of the CF standard name. This way, the resulting variable will have a unit that can be converted to the CF canonical unit by automated "unit arithmetic", guaranteeing that further automated conversions to canonical or other units are possible.
+
+If a cannot be converted to a CF standard name, a matching term definition should be identified in another shared vocabulary. If no matching term exists, publish a shared vocabulary with the definition. Define also the canonical unit. The metadata conventions (see the CF subsection) impose some restrictions on which units can be used. See subsection Semantics on how to cite the definition and how to create and publish the shared terminology. (TODO: missing subsection.)
+
+Data visualizations may use arbitrary units with custom conversions from data product units. TODO: clarify how semantic metadata associated with the variable may be used by a data visualization to choose the unit.
 
 ### Numeric type (dtype)
 
@@ -199,7 +205,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `Bq` -- becquerel (radioactivity)
  * `cd` -- candela (luminous intensity)
  * `bar` -- bar (pressure)
- * `degree_C` -- degrees Celsius (thermodynamic temperature). Aliases accepted but not recommended: `celsius`, `degC`, `degreeC`.
+ * `degree_C` -- degrees Celsius (thermodynamic temperature). Aliases accepted: `celsius`, `degC`, `deg_C`, `degreeC`, `°C`.
  * `Hz` -- hertz (frequency)
  * `J` -- joule (energy)
  * `K` -- kelvin (thermodynamic temperature)
@@ -212,28 +218,23 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  Length, area, or volume:
  * `m` -- meter (length)
  * `L` -- litre or liter (volume). Volumes based on `m3` are recommended.
- Time:
+ Time (TODO: write a separate section giving unambiguous definitions, possibly via additional metadata. Also consider https://en.wikipedia.org/wiki/ISO_8601):
  * `s` -- second
  * `min` -- minute
  * `h` -- hour
  * `day` -- day 
  * `year` -- year
  Scales and angles:
- * `degree` (recommended) or `degrees` -- degree (angle)
+ * `degree` -- degree (angle). Aliases accepted: `degrees`, `°`, `angular_degree`, `arc_degree`, `arcdeg`
  * `rad` -- radian (angle)
  * `sr` -- steradian (solid angle)
  Logarithmic:
  * `dB` -- decibel (ratio)
  * `dBZ` -- decibel of radar reflectivity factor (ratio)
  For latitude and longitude:
- *  `degree_east` -- for 
- *  `degree_north`
+ *  `degree_east` - degrees unit for longitude. Aliases accepted: `degrees_east`, `degree_E`, `degreeE`, `degreesE`
+ *  `degree_north` - degrees unit for latitude. Aliases accepted: `degrees_north`, `degree_N`, `degreeN`, `degreesN`
 * TODO
- * potential extra units we might want to add
-  * check spellings for `degree_C`, latitude and longitude
-  * `ppm`, `ppb`
-  * litre
- * policy around years and months?
  * empty string vs. omit field for categorical variables?
  * restrict prefixes further (esp. around time and angles)
  * explicitly include kilogram?
@@ -241,26 +242,18 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
 
 * Prefixes should not be used with degrees Celsius. Kelvin should be used for absolute temperatures and degrees Celsius only with temperature differences.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
-* Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers. 
-* Write scale factors in the style of `1e-6`, or using special symbols `1`, `%`, `ppm` or `ppb`. These can only appear alone and cannot be prefixed.
+* Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers.
+* Write scale factors in units as plain numbers (for example `1`, `0.001`, or `1000`) or in scientific notation (`1e-6`), or using special symbols `%`, `ppm` or `ppb` for percentage ($\frac{1}{100}$), parts per million ($\frac{1}{{10}^6}$) or parts per billion ($\frac{1}{{10}^9}$). These can only appear alone and cannot be prefixed.
 * `ppmv` or `ppbv` may be used as units for volume ratios only if the quantity does not have a cf:standard_name. These may not be prefixed.
 * Parentheses can be used when purposeful. For example, the CF canonical unit of spectral radiance is `W m-2 sr-1 (m-1)-1`.
-* Use an empty string only for enumerations, labels, and identifiers. For unitless quantities, counts, and ratios of units use a scale factor (or just `1`), or an explicitly written ratio such as `mg kg-1`.
-
-The unit symbols recognized by the Observatory technology stack are: TODO: ensure that this is true.
-* 
-
-All of this concerns only the metadata. In data visualizations, units may be shown differently if justified by the variable sematics -- another reason to unambiguously include those semantics in metadata.
-
-Data that can be converted to correspond to a CF standard name by a unit conversion should be converted.
+* For dimensionless quantities such as ratios of units we recommend to use a lone scale factor such as `1` for which an empty string is accepted as an alias. A pure scale factor can also be written as a ratio of units where the base unit cancels, for example `mg kg-1` for `1e-6`.
+* For a categorical variable, leave out the field that would define the unit.
 
 TODO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
 
 TODO: CF-compatible coordinate variables.
 
 TODO: examples. 
-
-**Time** - TODO: write more about this. See: https://en.wikipedia.org/wiki/ISO_8601
 
 ### UNC
 
