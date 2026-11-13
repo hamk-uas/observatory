@@ -192,7 +192,7 @@ We recommend to use the following conventions to keep units compatible with CF:
  * `Bq` -- becquerel (radioactivity)
  * `cd` -- candela (luminous intensity)
  * `bar` -- bar (pressure)
- * `degree_C` -- degrees Celsius (thermodynamic temperature)
+ * `degree_C` -- degrees Celsius (thermodynamic temperature). Aliases accepted but not recommended: `celsius`, `degC`, `degreeC`.
  * `Hz` -- hertz (frequency)
  * `J` -- joule (energy)
  * `K` -- kelvin (thermodynamic temperature)
@@ -217,7 +217,8 @@ We recommend to use the following conventions to keep units compatible with CF:
  * `dB` -- decibel (ratio)
  * `dBZ` -- decibel of radar reflectivity factor (ratio)
  For latitude and longitude:
- *  `degree_east`, `degree_north`
+ *  `degree_east` -- for 
+ *  `degree_north`
 * TODO
  * potential extra units we might want to add
   * check spellings for `degree_C`, latitude and longitude
