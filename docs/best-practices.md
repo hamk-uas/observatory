@@ -200,7 +200,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
 
 * Use only ASCII characters.
 * Use Observatory technology stack supported symbols that are CF canonical units or a from a subset of what UDUNITS-2 recognizes: (TODO implement support) 
- General:
+ #### General:
  * `A` -- ampere (current)
  * `Bq` -- becquerel (radioactivity)
  * `cd` -- candela (luminous intensity)
@@ -215,23 +215,25 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `Pa` -- pascal (pressure)
  * `S` -- siemens (electrical conductance)
  * `W` -- watt (power)
- Length, area, or volume:
+ #### Length, area, or volume:
  * `m` -- meter (length)
  * `L` -- litre or liter (volume). Volumes based on `m3` are recommended.
- Time (TODO: write a separate section giving unambiguous definitions, possibly via additional metadata. Also consider https://en.wikipedia.org/wiki/ISO_8601):
+ #### Time (TODO: write a separate section giving unambiguous definitions, possibly via additional metadata. Also consider https://en.wikipedia.org/wiki/ISO_8601):
  * `s` -- second
  * `min` -- minute
  * `h` -- hour
- * `day` -- day 
- * `year` -- year
- Scales and angles:
+ * `day` -- day. Aliases accepted: `days`
+ * `common_year` -- 365 days
+ * `Julian_year` -- 365.25 days
+ * `Gregorian_year` -- 365.2425 days (long term average length of the calendar year)
+ #### Scales and angles:
  * `degree` -- degree (angle). Aliases accepted: `degrees`, `°`, `angular_degree`, `arc_degree`, `arcdeg`
  * `rad` -- radian (angle)
  * `sr` -- steradian (solid angle)
- Logarithmic:
+ #### Logarithmic:
  * `dB` -- decibel (ratio)
  * `dBZ` -- decibel of radar reflectivity factor (ratio)
- For latitude and longitude:
+ #### For latitude and longitude:
  *  `degree_east` - degrees unit for longitude. Aliases accepted: `degrees_east`, `degree_E`, `degreeE`, `degreesE`
  *  `degree_north` - degrees unit for latitude. Aliases accepted: `degrees_north`, `degree_N`, `degreeN`, `degreesN`
 * TODO
@@ -249,12 +251,41 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
 * For dimensionless quantities such as ratios of units we recommend to use a lone scale factor such as `1` for which an empty string is accepted as an alias. A pure scale factor can also be written as a ratio of units where the base unit cancels, for example `mg kg-1` for `1e-6`.
 * For a categorical variable, leave out the field that would define the unit.
 
+TODO: temperature relative/absolute field
+
 TODO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
 
 TODO: CF-compatible coordinate variables.
 
 TODO: examples. 
 
+### Time
+
+* UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the CF-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
+* Datetimes should be written using ISO-8601-compliant strings using the format `YYYY-MM-DD HH:MM:SSZ`, where `Z` is a literal. The time may be omitted, for example `2026-11-13`. In standalone datetimes the date and time may be separated by a `T` instead of a space, for example `2026-11-13T12:00:00Z`, but a space must be used in reference time strings.
+* The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), interval (denoted via start and end datetimes) and time coordinate (denoted via a reference time string).
+* Intervals between two datetimes should be written as e.g. `2026-01-01T00:00:00Z/2026-02-01T00:00:00Z`
+* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case UTC+0 and `standard` calendar are assumed.
+* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since` and a datetime, for example `ms since 2000-01-01`
+* The terms `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
+* Recurring calendar periods such as "first of month" are not explicitly supported and must be written out using a coordinate array, e.g. (CONCEPTUAL ONLY)
+```json
+{
+  "time": {
+    "attributes": {
+      "standard_name": "time",
+      "units": "days since 2026-01-01 00:00:00Z",
+      "calendar": "proleptic_gregorian"
+    },
+    "values": [0, 31, 59, 90, 120]
+  }
+}
+```
+#### Unanswered questions
+* Should intervals use the slash notation, or the CF-native interval strings (bounds)?
+* Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
+* Make calendar recommendation
+* Make time zone recommendation (local vs. UTC+0)
 ### UNC
 
 Any available uncertainty metadata and data should be included in Zarrs (and legacy NetCDF4) using UNC v0.1 (pending availability of UNC v0.2-draft refence implementations). Example of uncertainty metadata concerning a variable in a Zarr array:
