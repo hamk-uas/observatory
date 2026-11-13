@@ -185,8 +185,15 @@ codec = BloscCodec(cname='zstd', clevel=3, shuffle='shuffle')
 * Sam Hunt, Pieter de Vis, Owen Embury, and David Hassell: [Uncertainty metadata in CF](https://drive.google.com/file/d/14zo79oCV7hamEnDoVZQK0TDIwwU79c21/view?usp=sharing)
 
 We recommend to use the following conventions to keep units compatible with CF:
+
+Units may be paired with SI prefixes. The prefixes must be attached to the unit symbol without a space. Multiple prefixes may appear in a compound unit but unless denoting ratios such as `mg kg-1` or due to some other specific semantic reason, prefixes should not be used redundantly.
+* The only unit of time that can be prefixed is `s`.
+* The prefix micro should be denoted with `u` like in `umol`.
+* The SI base unit for mass is the prefixed `kg`. It should be used where practical, but the list above contains `g` to explicitly denote support for its use with other prefixes such as `mg`.
+* The logarithmic units `dB` and `dBZ` are not treated as having the SI-prefix `d`, but are singular symbols and do not support further prefixing. Computations involving these units also only have limited support.
+
 * Use only ASCII characters.
-* Use Observatory technology stack supported symbols that are CF canonical units or from the subset of what UDUNITS-2 recognizes: (TODO implement support) 
+* Use Observatory technology stack supported symbols that are CF canonical units or a from a subset of what UDUNITS-2 recognizes: (TODO implement support) 
  General:
  * `A` -- ampere (current)
  * `Bq` -- becquerel (radioactivity)
@@ -197,12 +204,14 @@ We recommend to use the following conventions to keep units compatible with CF:
  * `J` -- joule (energy)
  * `K` -- kelvin (thermodynamic temperature)
  * `g` -- gram (mass)
- * `m` -- meter (length)
  * `mol` -- mole (amount of substance)
  * `N` -- newton (force)
  * `Pa` -- pascal (pressure)
  * `S` -- siemens (electrical conductance)
  * `W` -- watt (power)
+ Length, area, or volume:
+ * `m` -- meter (length)
+ * `L` -- litre or liter (volume). Volumes based on `m3` are recommended.
  Time:
  * `s` -- second
  * `min` -- minute
@@ -229,11 +238,7 @@ We recommend to use the following conventions to keep units compatible with CF:
  * restrict prefixes further (esp. around time and angles)
  * explicitly include kilogram?
  * reference time coordinates (e.g. days since 2000-01-01)?
-* Units may be paired with SI prefixes. The prefixes must be attached to the unit symbol without a space. Multiple prefixes may appear in a compound unit but unless denoting ratios such as `mg kg-1` or due to some other specific semantic reason, prefixes should not be used redundantly.
-* The only unit of time that can be prefixed is `s`.
-* The prefix micro should be denoted with `u` like in `umol`.
-* The SI base unit for mass is the prefixed `kg`. It should be used where practical, but the list above contains `g` to explicitly denote support for its use with other prefixes such as `mg`.
-* The logarithmic units `dB` and `dBZ` are not treated as having the SI-prefix `d`, but are singular symbols and do not support further prefixing. Computations involving these units also only have limited support.
+
 * Prefixes should not be used with degrees Celsius. Kelvin should be used for absolute temperatures and degrees Celsius only with temperature differences.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
 * Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers. 
