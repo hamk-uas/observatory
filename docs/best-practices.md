@@ -237,7 +237,8 @@ We recommend to use the following conventions to keep units compatible with CF:
 * Prefixes should not be used with degrees Celsius. Kelvin should be used for absolute temperatures and degrees Celsius only with temperature differences.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
 * Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers. 
-* Write scale factors in the style of `1e-6`, or using special symbols `1`, `%`. These can only appear alone and cannot be prefixed.
+* Write scale factors in the style of `1e-6`, or using special symbols `1`, `%`, `ppm` or `ppb`. These can only appear alone and cannot be prefixed.
+* `ppmv` or `ppbv` may be used as units for volume ratios only if the quantity does not have a cf:standard_name. These may not be prefixed.
 * Parentheses can be used when purposeful. For example, the CF canonical unit of spectral radiance is `W m-2 sr-1 (m-1)-1`.
 * Use an empty string only for enumerations, labels, and identifiers. For unitless quantities, counts, and ratios of units use a scale factor (or just `1`), or an explicitly written ratio such as `mg kg-1`.
 
