@@ -217,14 +217,14 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `W` -- watt (power)
  #### Length, area, or volume:
  * `m` -- meter (length)
- * `L` -- litre or liter (volume). Volumes based on `m3` are recommended.
+ * `L` -- litre or liter (volume). Volumes based on `m3` are recommended. Alises accepted: `l`
  #### Time (TODO: write a separate section giving unambiguous definitions, possibly via additional metadata. Also consider https://en.wikipedia.org/wiki/ISO_8601):
  * `s` -- second
  * `min` -- minute
  * `h` -- hour
  * `day` -- day. Aliases accepted: `days`
- * `common_year` -- 365 days
- * `Julian_year` -- 365.25 days
+ * `common_year` -- 365 days (fixed years without leap days)
+ * `Julian_year` -- 365.25 days (fixed years with leap days)
  * `Gregorian_year` -- 365.2425 days (long term average length of the calendar year)
  #### Scales and angles:
  * `degree` -- degree (angle). Aliases accepted: `degrees`, `°`, `angular_degree`, `arc_degree`, `arcdeg`
@@ -261,31 +261,72 @@ TODO: examples.
 
 ### Time
 
-* UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the CF-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
+* UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the UDUNITS-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit of time. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
 * Datetimes should be written using ISO-8601-compliant strings using the format `YYYY-MM-DD HH:MM:SSZ`, where `Z` is a literal. The time may be omitted, for example `2026-11-13`. In standalone datetimes the date and time may be separated by a `T` instead of a space, for example `2026-11-13T12:00:00Z`, but a space must be used in reference time strings.
 * The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), interval (denoted via start and end datetimes) and time coordinate (denoted via a reference time string).
-* Intervals between two datetimes should be written as e.g. `2026-01-01T00:00:00Z/2026-02-01T00:00:00Z`
-* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case UTC+0 and `standard` calendar are assumed.
-* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since` and a datetime, for example `ms since 2000-01-01`
-* The terms `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
-* Recurring calendar periods such as "first of month" are not explicitly supported and must be written out using a coordinate array, e.g. (CONCEPTUAL ONLY)
+* Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval.
 ```json
 {
   "time": {
+    "values": [15.5],
     "attributes": {
       "standard_name": "time",
       "units": "days since 2026-01-01 00:00:00Z",
-      "calendar": "proleptic_gregorian"
-    },
-    "values": [0, 31, 59, 90, 120]
+      "calendar": "standard",
+      "bounds": "time_bnds"
+    }
+  },
+  "time_bnds": {
+    "values": [[0, 31]]
+  },
+  "temperature": {
+    "attributes": {
+      "cell_methods": "time: mean"
+    }
+  }
+}
+```
+* Alternative way to express the interval of an entire dataset using STAC core fields only. This is useful for discovery but doesn't specify the interval of individual measurements. (illustrative example)
+```json
+{
+  "datetime": null,
+  "start_datetime": "2026-01-01T00:00:00Z",
+  "end_datetime": "2026-02-01T00:00:00Z"
+}
+```
+* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case no time zone offset and the `standard` calendar are assumed. In 
+* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since` and a datetime, for example `ms since 2000-01-01`
+* The terms `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
+* STAC documentation: "Timestamps consist of a date and time in UTC and MUST be formatted according to RFC 3339, section 5.6. The temporal reference system is the Gregorian calendar." Thus, there is a potential for confusion between native STAC fields (that assume Gregorian) and CF fields (where calendar can be specified with an argument). Furthermore, STAC ``start_datetime`` and ``end_datetime`` are inclusive instead of half open. Due to these slight differences, STAC fields should only be used for discovery, and the authoritative exact time information is the CF time information.
+*  We recommend the use of `standard` calendar in observations and `proleptic_gregorian` for model-generated data without leap seconds. The `standard` calendar is equivalent with the (STAC-assumed) Greogrian calendar from 1582-10-15 onwards. https://docs.ogc.org/cs/25-004/25-004.html
+* Recurring calendar periods such as "first of month" are not supported by CF without an exhaustive list of time coordinates, but are supported by the datacube extension. Below is an illustrative example of a dataset with monthly values. The `values` array can be omitted to keep metadata compact, in which case the values can inferred from `step`. In this case, `P1M` means calendar month (irregular length). ISO-8601-compliant durations are supported in this field. This pattern should not be used with missing steps or an irregular sequence, in which case a complete time coordinate sequence should be provided instead. Note that establishing the temporal support of each value (monthly total, mean, snapshot at interval start etc.) requires further use of `bounds` and `cell_methods`.
+```json
+{
+  "datetime": null,
+  "start_datetime": "2026-01-01T00:00:00Z",
+  "end_datetime": "2026-04-01T00:00:00Z",
+  "cube:dimensions": {
+    "time": {
+      "type": "temporal",
+      "extent": [
+        "2026-01-01T00:00:00Z",
+        "2026-03-01T00:00:00Z"
+      ],
+      "step": "P1M",
+      "values": [
+        "2026-01-01T00:00:00Z",
+        "2026-02-01T00:00:00Z",
+        "2026-03-01T00:00:00Z"
+      ]
+    }
   }
 }
 ```
 #### Unanswered questions
-* Should intervals use the slash notation, or the CF-native interval strings (bounds)?
 * Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
-* Make calendar recommendation
-* Make time zone recommendation (local vs. UTC+0)
+* Make time zone recommendation. Time zones in metadata vs. dataset values? Can of worms!
+* CF climatological periods?
+* RFC 3339: a standard for time stamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
 ### UNC
 
 Any available uncertainty metadata and data should be included in Zarrs (and legacy NetCDF4) using UNC v0.1 (pending availability of UNC v0.2-draft refence implementations). Example of uncertainty metadata concerning a variable in a Zarr array:
