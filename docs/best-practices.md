@@ -72,7 +72,7 @@ This section gives overall guidance on the choice of units (a primary concern), 
 
 Prefer units that support scientific reuse.
 
-Any data variable that can be converted to a Climate and Forecast (CF) *standard name* should be converted, and the resulting unit should be constructed as advised in the sibling CF subsection below and should only differ by a scale factor or SI prefix from the canonical unit of the CF standard name. This way, the resulting variable will have a unit that can be converted to the CF canonical unit by automated "unit arithmetic", guaranteeing that further automated conversions to canonical or other units are possible.
+Any data variable that can be converted to a Climate and Forecast (CF) *standard name* should be converted (TODO: clarify, converting quantities, units or renaming only?), and the resulting unit should be constructed as advised in the sibling CF subsection below and should only differ by a scale factor or SI prefix from the canonical unit of the CF standard name, with the exception of the affine temperature unit degrees Celsius. (TODO: consider cell_methods altering dimensionality, e.g. variance being squared) This way, the resulting variable will have a unit that can be converted to the CF canonical unit by automated "unit arithmetic", guaranteeing that further automated conversions to canonical or other units are possible.
 
 If a cannot be converted to a CF standard name, a matching term definition should be identified in another shared vocabulary. If no matching term exists, publish a shared vocabulary with the definition. Define also the canonical unit. The metadata conventions (see the CF subsection) impose some restrictions on which units can be used. See subsection Semantics on how to cite the definition and how to create and publish the shared terminology. (TODO: missing subsection.)
 
@@ -184,7 +184,7 @@ codec = BloscCodec(cname='zstd', clevel=3, shuffle='shuffle')
 
 #### CF
 
-[CF](https://github.com/zarr-conventions/CF) is a Zarr convention for the same-name [Climate and Forecast Metadata conventions](https://cfconventions.org/) (CF) that originally target NetCDF4 files, it seems. Also see: [CF discussions and decisions](https://cfconventions.org/discussion.html). CF organizes workshops, with useful slidesets from the [latest CF Conventions Community Workshop in September 2026](https://cfconventions.org/Meetings/2026-Workshop.html) which have also informed and provided examples for the present best practices:
+[CF](https://github.com/zarr-conventions/CF) is a Zarr convention for the same-name [Climate and Forecast Metadata conventions](https://cfconventions.org/) (CF) that originally target NetCDF files, it seems. Also see: [CF discussions and decisions](https://cfconventions.org/discussion.html). CF organizes workshops, with useful slidesets from the [latest CF Conventions Community Workshop in September 2026](https://cfconventions.org/Meetings/2026-Workshop.html) which have also informed and provided examples for the present best practices:
 
 * Lars Bärring: [Units of measure in CF and elsewhere](https://drive.google.com/file/d/1ILaYk1GgUg5bGVFJsn_IswHDKRHMA1Lz/view?usp=sharing)
 * Patrick Van Laake: [CF‐on‐Zarr: from principles to zarr.json](https://drive.google.com/file/d/1GlgLpqW6xHJOP1a9i3SDF_R_RRgGriOk/view?usp=sharing)
@@ -197,6 +197,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
 * The prefix micro should be denoted with `u` like in `umol`.
 * The SI base unit for mass is the prefixed `kg`. It should be used where practical, but the list above contains `g` to explicitly denote support for its use with other prefixes such as `mg`.
 * The logarithmic units `dB` and `dBZ` are not treated as having the SI-prefix `d`, but are singular symbols and do not support further prefixing. Computations involving these units also only have limited support.
+* The units in the `Scales and angles` category cannot be prefixed.
 
 * Use only ASCII characters.
 * Use Observatory technology stack supported symbols that are CF canonical units or a from a subset of what UDUNITS-2 recognizes: (TODO implement support) 
@@ -218,7 +219,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  #### Length, area, or volume:
  * `m` -- meter (length)
  * `L` -- litre or liter (volume). Volumes based on `m3` are recommended. Alises accepted: `l`
- #### Time (TODO: write a separate section giving unambiguous definitions, possibly via additional metadata. Also consider https://en.wikipedia.org/wiki/ISO_8601):
+ #### Time:
  * `s` -- second
  * `min` -- minute
  * `h` -- hour
@@ -230,17 +231,11 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `degree` -- degree (angle). Aliases accepted: `degrees`, `°`, `angular_degree`, `arc_degree`, `arcdeg`
  * `rad` -- radian (angle)
  * `sr` -- steradian (solid angle)
+ *  `degree_east` - degrees for use with longitude. Aliases accepted: `degrees_east`, `degree_E`, `degreeE`, `degreesE`
+ *  `degree_north` - degrees for use with latitude. Aliases accepted: `degrees_north`, `degree_N`, `degreeN`, `degreesN`
  #### Logarithmic:
  * `dB` -- decibel (ratio)
  * `dBZ` -- decibel of radar reflectivity factor (ratio)
- #### For latitude and longitude:
- *  `degree_east` - degrees unit for longitude. Aliases accepted: `degrees_east`, `degree_E`, `degreeE`, `degreesE`
- *  `degree_north` - degrees unit for latitude. Aliases accepted: `degrees_north`, `degree_N`, `degreeN`, `degreesN`
-* TODO
- * empty string vs. omit field for categorical variables?
- * restrict prefixes further (esp. around time and angles)
- * explicitly include kilogram?
- * reference time coordinates (e.g. days since 2000-01-01)?
 
 * Prefixes should not be used with degrees Celsius. Kelvin should be used for absolute temperatures and degrees Celsius only with temperature differences.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
@@ -251,7 +246,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
 * For dimensionless quantities such as ratios of units we recommend to use a lone scale factor such as `1` for which an empty string is accepted as an alias. A pure scale factor can also be written as a ratio of units where the base unit cancels, for example `mg kg-1` for `1e-6`.
 * For a categorical variable, leave out the field that would define the unit.
 
-TODO: temperature relative/absolute field
+TODO: temperature relative/absolute field, use of scale_factor and add_offset?
 
 TODO: How to handle ancillary data, for example `"standard_name": "cell_area"`.
 
@@ -262,8 +257,8 @@ TODO: examples.
 ### Time
 
 * UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the UDUNITS-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit of time. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
-* Datetimes should be written using ISO-8601-compliant strings using the format `YYYY-MM-DD HH:MM:SSZ`, where `Z` is a literal. The time may be omitted, for example `2026-11-13`. In standalone datetimes the date and time may be separated by a `T` instead of a space, for example `2026-11-13T12:00:00Z`, but a space must be used in reference time strings.
-* The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), interval (denoted via start and end datetimes) and time coordinate (denoted via a reference time string).
+* Standalone datetimes are written as ISO 8601/RFC 3339 datetime strings, formatted as `YYYY-MM-DDTHH:MM:SSZ`, where `T` and `Z` are literals. Date-only strings formatted as `YYYY-MM-DD` may be used only cases where the applicable field explicitly allows them.
+* The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), interval (denoted using start and end datetimes) and time coordinate (denoted using a reference time string).
 * Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval.
 ```json
 {
@@ -295,11 +290,14 @@ TODO: examples.
 }
 ```
 * Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case no time zone offset and the `standard` calendar are assumed. In 
-* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since` and a datetime, for example `ms since 2000-01-01`
-* The terms `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
-* STAC documentation: "Timestamps consist of a date and time in UTC and MUST be formatted according to RFC 3339, section 5.6. The temporal reference system is the Gregorian calendar." Thus, there is a potential for confusion between native STAC fields (that assume Gregorian) and CF fields (where calendar can be specified with an argument). Furthermore, STAC ``start_datetime`` and ``end_datetime`` are inclusive instead of half open. Due to these slight differences, STAC fields should only be used for discovery, and the authoritative exact time information is the CF time information.
-*  We recommend the use of `standard` calendar in observations and `proleptic_gregorian` for model-generated data without leap seconds. The `standard` calendar is equivalent with the (STAC-assumed) Greogrian calendar from 1582-10-15 onwards. https://docs.ogc.org/cs/25-004/25-004.html
-* Recurring calendar periods such as "first of month" are not supported by CF without an exhaustive list of time coordinates, but are supported by the datacube extension. Below is an illustrative example of a dataset with monthly values. The `values` array can be omitted to keep metadata compact, in which case the values can inferred from `step`. In this case, `P1M` means calendar month (irregular length). ISO-8601-compliant durations are supported in this field. This pattern should not be used with missing steps or an irregular sequence, in which case a complete time coordinate sequence should be provided instead. Note that establishing the temporal support of each value (monthly total, mean, snapshot at interval start etc.) requires further use of `bounds` and `cell_methods`.
+* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since`, and a custom datetime string. The datetime string differs from the standalone ISO 8601 in that the date and time are separated by a space instead of `T`, for example `ms since 2000-01-01 00:00:00Z`. The omission of leading zeros and the trailing `Z` in these custom datetimes, e.g. `1990-1-1 0:0:0`, is also supported for legacy datasets. The time unit may also be one of the natural language aliases `seconds`, `minutes`, `hours` or `days` for compatibility reasons, but this is not recommended.
+* Time zone offsets are appended to datetimes by replacing the final `Z` with the signed offset `+HH:MM` or `-HH:MM`, such as `2000-01-01 00:00:00+02:00` for UTC+2. UTC is assumed when this is omitted. Metadata should use datetimes and reference time strings without a time zone offset except where particular grounds call for it. Datetimes expressed in the data assets using a time zone offset does not necessarily constitute such a reason on its own.
+* Terms like `daily`, `monthly`, `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
+* STAC core fields assume a Gregorian calendar while in CF fields calendar can be specified with an argument. Furthermore, STAC ``start_datetime`` and ``end_datetime`` are inclusive instead of half open. Due to these slight differences, STAC core fields should only be used for discovery, and the authoritative exact time information is the CF time information or embedded metadata. TODO: double-check CF half-open claim
+* The `proleptic_gregorian` calendar extends the Gregorian calendar backward beyond its intruduction, creating a consistent dating system. The `standard` calendar uses Gregorian until its introduction in 1582-10-15, and Julian calendar for earlier dates, preserving compatibility with historical dates. STAC fields that do not have a calendar parameter state Gregorian calendar, which is equivalent to the `proleptic_gregorian` calendar as defined by CF. All of these are equivalent from 1582-10-15 onwards and as such for most modern data, the choice does not matter. CF recommends `standard` for observations and `proleptic_gregorian` for model-derived data.
+* All of the previously mentioned calendars ignore leap seconds and any datetime with seconds equal to or greater than 60 is considered invalid. Real-world datasets with UTC datetimes that require accuracy down to the second should use the leap-second aware `utc` calendar. This has various implications, see [CF conventions Appendix M](https://cfconventions.org/cf-conventions/release/v1.13.0/cf-conventions.html#appendix-leap-seconds) for more detail. TODO: consider whether `utc` needs to be supported
+* Recurring calendar periods such as "first of month" are not supported by CF without an exhaustive list of time coordinates, but are supported as a shorthand by the datacube extension. Below is an illustrative example of a dataset with monthly values. The `values` array can be omitted to keep metadata compact, in which case the values can inferred from `step`. In this case, `P1M` means calendar month (irregular length). ISO-8601-compliant durations are supported in this field. In cases of missing steps or an irregular sequence this pattern should not be used, and a complete time coordinate sequence should be provided instead. Note that establishing the temporal support of each value (monthly total, mean, snapshot at interval start etc.) requires further use of `bounds` and `cell_methods`.
+* To describe statistics calculated over recurring (non-contiguous) periods of the calendar, such as the average January temperature between 1990 and 2020, CF's climatological statistics allow this to be described in the `cell_methods` field. TODO: expand
 ```json
 {
   "datetime": null,
@@ -313,6 +311,7 @@ TODO: examples.
         "2026-03-01T00:00:00Z"
       ],
       "step": "P1M",
+      "count": 3,
       "values": [
         "2026-01-01T00:00:00Z",
         "2026-02-01T00:00:00Z",
@@ -322,11 +321,10 @@ TODO: examples.
   }
 }
 ```
-#### Unanswered questions
+#### TODO for time
 * Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
-* Make time zone recommendation. Time zones in metadata vs. dataset values? Can of worms!
-* CF climatological periods?
 * RFC 3339: a standard for time stamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
+* create a table of fields with clear categories (required, preferred, accepted legacy etc.)
 ### UNC
 
 Any available uncertainty metadata and data should be included in Zarrs (and legacy NetCDF4) using UNC v0.1 (pending availability of UNC v0.2-draft refence implementations). Example of uncertainty metadata concerning a variable in a Zarr array:
@@ -390,6 +388,11 @@ In the same group, in a Zarr array corresponding to variable `"altitude_corr_mat
 ```
 
 The CF convention may soon introduce a more advanced way to communicate uncertainty, see [issue #660](https://github.com/cf-convention/cf-conventions/issues/660). This will likely include a way to describe autocorrelation of errors, which has the potential to improve error estimation in spatial averaging.
+
+### Computations
+
+TODO:
+* special support for self-contained conversions between quantities using constants (e.g. moles of CO2 -> grams of CO2)
 
 #### proj
 
