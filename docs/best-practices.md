@@ -325,6 +325,33 @@ TODO: examples.
 * Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
 * RFC 3339: a standard for time stamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
 * create a table of fields with clear categories (required, preferred, accepted legacy etc.)
+
+#### Additional unit and quantity semantics
+
+* 'To describe the characteristic of a field that is represented by cell values, the cell_methods attribute of the variable is used. This is a string attribute that says the cell values representing the field have been determined or derived by the specified method. The list of the allowable method strings is provided in [Appendix E](https://cfconventions.org/cf-conventions/cf-conventions.html#appendix-cell-methods) of the CF metadata conventions.
+* An example of the field's use in STAC, where the methods `null` and `"minimum"` have been used to derive the axes `"vertical_dimension1"` and `"time_interval2"` respectively:
+```json
+"wind_speed_at_10m": {
+  "type": "data",
+  "cf:standard_name": "wind_speed",
+  "description": "minimum wind speed in 1 hour at 10 m agl",
+  "unit": "kt",
+  "cf:cell_methods": [
+    null,
+    "minimum"
+  ],
+  "dimensions": [
+    "vertical_dimension1",
+    "time_interval2"
+  ]
+},
+```
+* These fields should not be interpreted to describe the entire physical process of measurement. For example, optical satellite images are commonly a scan along the orbital path with some specific photon summation period for each pixel in the output. These types of details in the instrument operation and acquisition geometry don't necessitate the use of "time: mean". Sometimes this is expressed separately in acquisition metadata, e.g. "sensing_time" in S2 L1C metadata or "exposure_time" or "integration_time" for some instruments.
+* From the extension readme: 'If a data value is representative of variation over a combination of axes this approach is not sufficient (e.g. the standard deviation of topographic height within a longitude-latitude gridbox would have cell_methods="latitude: longitude: standard_deviation"). Such cell_methods cannot be described as per dimension methods in an array and would need a plain string representation.' TODO: do we need to support the plain string representation to avoid the loss of ordered operations?
+* CF defines a `units_metadata` field to be used for temperature variables only, that describes whether the temperature is absolute, difference or unknown. This field is not a part of the CF STAC extension. TODO: implement custom field
+
+
+
 ### UNC
 
 Any available uncertainty metadata and data should be included in Zarrs (and legacy NetCDF4) using UNC v0.1 (pending availability of UNC v0.2-draft refence implementations). Example of uncertainty metadata concerning a variable in a Zarr array:
@@ -392,7 +419,7 @@ The CF convention may soon introduce a more advanced way to communicate uncertai
 ### Computations
 
 TODO:
-* special support for self-contained conversions between quantities using constants (e.g. moles of CO2 -> grams of CO2)
+* special support for self-contained conversions between quantities using physical relationships (e.g. moles of CO2 -> grams of CO2, light frequency -> wavelength) -- potentially useful [pint contexts](https://pint.readthedocs.io/en/0.24.3/user/contexts.html)
 
 #### proj
 
