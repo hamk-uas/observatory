@@ -72,7 +72,7 @@ This section gives overall guidance on the choice of units (a primary concern), 
 
 Prefer units that support scientific reuse.
 
-Any data variable that can be converted to a Climate and Forecast (CF) *standard name* should be converted (TODO: clarify, converting quantities, units or renaming only?), and the resulting unit should be constructed as advised in the sibling CF subsection below and should only differ by a scale factor or SI prefix from the canonical unit of the CF standard name, with the exception of the affine temperature unit degrees Celsius. (TODO: consider cell_methods altering dimensionality, e.g. variance being squared) This way, the resulting variable will have a unit that can be converted to the CF canonical unit by automated "unit arithmetic", guaranteeing that further automated conversions to canonical or other units are possible.
+Any data variable that can be converted to a Climate and Forecast (CF) *standard name* should be converted (TODO: clarify, converting quantities, units or renaming only, include discussion on roles and responsibilities. producer has authority to make decisions, processor might need to avoid making undue changes due to lossy processes or licensing), and the resulting unit should be constructed as advised in the sibling CF subsection below and should only differ by a scale factor or SI prefix from the canonical unit of the CF standard name, with the exception of the affine temperature unit degrees Celsius. (TODO: consider cell_methods altering dimensionality, e.g. variance being squared, or just alternate units e.g. litre vs. m3) This way, the resulting variable will have a unit that can be converted to the CF canonical unit by automated "unit arithmetic", guaranteeing that further automated conversions to canonical or other units are possible.
 
 If a cannot be converted to a CF standard name, a matching term definition should be identified in another shared vocabulary. If no matching term exists, publish a shared vocabulary with the definition. Define also the canonical unit. The metadata conventions (see the CF subsection) impose some restrictions on which units can be used. See subsection Semantics on how to cite the definition and how to create and publish the shared terminology. (TODO: missing subsection.)
 
@@ -197,7 +197,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
 * The prefix micro should be denoted with `u` like in `umol`.
 * The SI base unit for mass is the prefixed `kg`. It should be used where practical, but the list above contains `g` to explicitly denote support for its use with other prefixes such as `mg`.
 * The logarithmic units `dB` and `dBZ` are not treated as having the SI-prefix `d`, but are singular symbols and do not support further prefixing. Computations involving these units also only have limited support.
-* The units in the `Scales and angles` category cannot be prefixed.
+* Degree-based units cannot be prefixed.
 
 * Use only ASCII characters.
 * Use Observatory technology stack supported symbols that are CF canonical units or a from a subset of what UDUNITS-2 recognizes: (TODO implement support) 
@@ -218,19 +218,21 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `W` -- watt (power)
  #### Length, area, or volume:
  * `m` -- meter (length)
- * `L` -- litre or liter (volume). Volumes based on `m3` are recommended. Alises accepted: `l`
+ * `L` -- litre or liter (volume). Volumes based on `m3` are recommended. Aliases accepted: `l`
  #### Time:
  * `s` -- second
- * `min` -- minute
- * `h` -- hour
- * `day` -- day. Aliases accepted: `days`
+ * `min` -- minute = 60 seconds
+ * `h` -- hour = 60 minutes
+ * `day` -- day = 24 hours. Aliases accepted: `days`
  * `common_year` -- 365 days (fixed years without leap days)
  * `Julian_year` -- 365.25 days (fixed years with leap days)
  * `Gregorian_year` -- 365.2425 days (long term average length of the calendar year)
+ * for treatment of calendar periods (days, months and years), see the below section "Time"
  #### Scales and angles:
  * `degree` -- degree (angle). Aliases accepted: `degrees`, `°`, `angular_degree`, `arc_degree`, `arcdeg`
  * `rad` -- radian (angle)
  * `sr` -- steradian (solid angle)
+ #### Latitudes and longitudes:
  *  `degree_east` - degrees for use with longitude. Aliases accepted: `degrees_east`, `degree_E`, `degreeE`, `degreesE`
  *  `degree_north` - degrees for use with latitude. Aliases accepted: `degrees_north`, `degree_N`, `degreeN`, `degreesN`
  #### Logarithmic:
@@ -254,11 +256,63 @@ TODO: CF-compatible coordinate variables.
 
 TODO: examples. 
 
-### Time
+### Time (unfinished section)
+
+#### Time TODO
+
+* policy and code implementation for leap seconds when aligning standard/proleptic_gregorian with utc or tai
+* code implementation for leap days when aligning standard and proleptic_gregorian pre 1582 (unambiguous policy comes from calendar standards)
+* code implementation for leap seconds when aligning tai and utc (unambiguous policy comes from leap second introduction schedule), tai is converted to other calendars via utc
+* policy and code implementation for leap days when aligning 360/365/366 calendars with standard/proleptic_gregorian
+* UTC and TAI are unambiguously and losslessly alignable via a conversion formula. The same goes for all combinations of Julian, proleptic Gregorian and standard, because all of these definitions and sync epochs come from explicit standards. However, the other types of conversions are not because they require either a synchronization epoch to be decided or they contain built-in losses. These cases are:
+1. Conversion between UTC and standard/proleptic_gregorian. This comes with two sub-cases:
+2. Conversion between 360/365/366 calendars and standard/proleptic_gregorian. These could be treated as fully equivalent algorithmically to case 1, or they could be instead treated more like TAI vs. UTC, where information is preserved but there is a growing alignment discrepancy eminating from some arbitrarily chosen sync epoch. This is probably semantically wrong though unless the producers specifically intended this interpretation, so they should probably just be computed like 1a and 1b.
+
+#### Terms and definitions
+
+* UTC is the international reference time scale maintained by the BIPM using measurements from atomic clocks around the world. It is derived from International Atomic Time (TAI). TAI provides the baseline physical time scale and progresses at the same rate as UTC between leap-second adjustments. UTC differs from TAI by an integer number of seconds.
+* A specific point in time (datetime) needs to be anchored to a calendar. Below is a condensed overview of the most important calendars specified by CF. For the full definitions, see [CF metadata conventions](https://cfconventions.org/cf-conventions/cf-conventions.html#calendar).
+    * `standard` The Gregorian—​Julian calendar as defined by UDUNITS and default calendar when no calendar is specified. Uses a Julian calendar before 1582-10-05 and the Gregorian calendar after 1582-10-15, maintaining equivalence to historical dates. Datetimes after 1972-01-01 are UTC, but leap seconds are ignored in a non-surjective fashion, which causes this calendar to be non-isometric (distance preserving) such that `dt =/= t2 - t1` iff a leap second occured between `t1` and `t2`.
+    * `proleptic_gregorian` A calendar with the Gregorian rule for leap years, extended to dates before 1582-10-15. All dates consistent with these rules are allowed, both before and after 1582-10-15. CF is ambiguous on whether the leap second interval nonlinearity from `standard` applies to this calendar, but in practice many software libraries implement it this way. Due to this, we also define `proleptic_gregorian` as exactly equal to `standard` for datetimes after 1582-10-15.
+    * `julian` Follows the Julian rule for leap years. Should not be used for modern data.
+    * `utc` follows the international reference time scale. Like standard, but explicitly includes leap seconds by allowing the value of seconds in datetime strings to be `60`. Only allowed for datetimes between 1972-01-01 and current time. Note that leap seconds will stop being added to `utc` in May 2027.
+    * `tai` follows the international atomic time. Only allowed for datetimes after 1958-01-01. The difference between the two datetimes (`tai` minus `utc`) for a given instant of time is 10 seconds plus the net number of leap seconds introduced since the instant with the datetime 1972-01-01 00:00:10 in the `tai` calendar, when the current definition of UTC came into force. Time zone offsets are not permitted in this calendar.
+    * `noleap` or `365_day` A model calendar with no leap years, i.e., all years are 365 days long.
+    * `all_leap` or `366_day` A model calendar in which every year is a leap year, i.e., all years are 366 days long.
+    * `360_day` A model calendar in which all years are 360 days, and divided into 30 day months.
+* Note that reference to UTC in this document, such as in the context of time zone offsets or lack of offset as specified by `Z` in datetime strings doesn't mean the use of the CF specified `utc` calendar. Time zone offsets and ISO-8601 formatting are used with all calendars.
+
+#### Conversions
+
+* `utc` and `tai` can be converted losslessly due to the exact definitions being standardized. The same is true for the family of `standard`, `proleptic_gregorian` and `julian`.
+* The non-surjectivity of `standard` leads to two different kinds of leap second discrepancies depending on what kind of conversion is done.
+1. If we convert an interval of two timestamps in `standard` to two timestamps in `utc`, alignment is preserved but the intervals durations will disagree by the number of leap seconds that occured in the interval. The same is true for conversions in the other direction, except that conversion from a leap second timestamp with seconds at 60 is an undefined operation. An example of this is below, with `tai` provided for reference. Timestamps are accurate for the introduction of the most recent UTC leap second on 2016-12-31.
+
+| Physical second          | `utc`    | `standard`        | `tai`    |
+|-------------------------:|----------|-------------------|----------|
+| 0                        | 23:59:58 | 23:59:58          | 00:00:34 |
+| 1                        | 23:59:59 | 23:59:59          | 00:00:35 |
+| 2                        | 23:59:60 | Not representable | 00:00:36 |
+| 3                        | 00:00:00 | 00:00:00          | 00:00:37 |
+| 4                        | 00:00:01 | 00:00:01          | 00:00:38 |
+
+2. If we instead convert a timestamp sequence whose first entry is anchored by a timestamp, the intervals will be exactly preserved but timestamps will get misaligned at each introduction of a leap second.
+
+| s since 2016-12-31 23:59:58 | `utc`    | `standard` | `tai`    |
+|---------------:|----------|------------|----------|
+| 0              | 23:59:58 | 23:59:58   | 23:59:58 |
+| 1              | 23:59:59 | 23:59:59   | 23:59:59 |
+| 2              | 23:59:60 | 00:00:00   | 00:00:00 |
+| 3              | 00:00:00 | 00:00:01   | 00:00:01 |
+| 4              | 00:00:01 | 00:00:02   | 00:00:02 |
+
+* TODO: conversion policy between `365_day`, `366_day`, `360_day` and `standard`. Naive option: map exactly, with extra leap days getting erased in the case of `366_day`
+
+#### Metadata recommendations
 
 * UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the UDUNITS-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit of time. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
-* Standalone datetimes are written as ISO 8601/RFC 3339 datetime strings, formatted as `YYYY-MM-DDTHH:MM:SSZ`, where `T` and `Z` are literals. Date-only strings formatted as `YYYY-MM-DD` may be used only cases where the applicable field explicitly allows them.
-* The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), interval (denoted using start and end datetimes) and time coordinate (denoted using a reference time string).
+* Standalone datetimes are written as ISO 8601/RFC 3339 datetime strings, formatted as `YYYY-MM-DDTHH:MM:SSZ`, where `T` and `Z` are literals. Fractional seconds may be written as `YYYY-MM-DDTHH:MM:SS.SSSZ`. Date-only strings formatted as `YYYY-MM-DD` may be used only cases where the applicable field explicitly allows them.
+* The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), instant (represented using a datetime, or a numeric time coordinate relative to a reference datetime) and interval (a period delimited by start and end instants).
 * Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval.
 ```json
 {
@@ -289,9 +343,10 @@ TODO: examples.
   "end_datetime": "2026-02-01T00:00:00Z"
 }
 ```
-* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case no time zone offset and the `standard` calendar are assumed. In 
-* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since`, and a custom datetime string. The datetime string differs from the standalone ISO 8601 in that the date and time are separated by a space instead of `T`, for example `ms since 2000-01-01 00:00:00Z`. The omission of leading zeros and the trailing `Z` in these custom datetimes, e.g. `1990-1-1 0:0:0`, is also supported for legacy datasets. The time unit may also be one of the natural language aliases `seconds`, `minutes`, `hours` or `days` for compatibility reasons, but this is not recommended.
+* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case no time zone offset and the `standard` calendar are assumed.
+* Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since`, and a custom datetime string. The datetime string differs from the standalone ISO-8601 in that the date and time are separated by a space instead of `T`, for example `ms since 2000-01-01 00:00:00Z`. The omission of leading zeros and the trailing `Z` in these custom datetimes, e.g. `1990-1-1 0:0:0`, is also supported for legacy datasets. The time unit may also be one of the natural language aliases `seconds`, `minutes`, `hours` or `days`, e.g. `seconds since 2000-01-01 00:00:00Z` for compatibility reasons, but this is not recommended.
 * Time zone offsets are appended to datetimes by replacing the final `Z` with the signed offset `+HH:MM` or `-HH:MM`, such as `2000-01-01 00:00:00+02:00` for UTC+2. UTC is assumed when this is omitted. Metadata should use datetimes and reference time strings without a time zone offset except where particular grounds call for it. Datetimes expressed in the data assets using a time zone offset does not necessarily constitute such a reason on its own.
+
 * Terms like `daily`, `monthly`, `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
 * STAC core fields assume a Gregorian calendar while in CF fields calendar can be specified with an argument. Furthermore, STAC ``start_datetime`` and ``end_datetime`` are inclusive instead of half open. Due to these slight differences, STAC core fields should only be used for discovery, and the authoritative exact time information is the CF time information or embedded metadata. TODO: double-check CF half-open claim
 * The `proleptic_gregorian` calendar extends the Gregorian calendar backward beyond its intruduction, creating a consistent dating system. The `standard` calendar uses Gregorian until its introduction in 1582-10-15, and Julian calendar for earlier dates, preserving compatibility with historical dates. STAC fields that do not have a calendar parameter state Gregorian calendar, which is equivalent to the `proleptic_gregorian` calendar as defined by CF. All of these are equivalent from 1582-10-15 onwards and as such for most modern data, the choice does not matter. CF recommends `standard` for observations and `proleptic_gregorian` for model-derived data.
@@ -323,10 +378,12 @@ TODO: examples.
 ```
 #### TODO for time
 * Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
-* RFC 3339: a standard for time stamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
+* Investigate relevance of RFC 3339: a standard for timestamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
 * create a table of fields with clear categories (required, preferred, accepted legacy etc.)
+* Do not use calendar year as a unit in e.g. annual bar graphs
+* recurring calendar periods (daily, monthly, annual etc.)
 
-#### Additional unit and quantity semantics
+#### Additional unit and quantity semantics (unfinished section)
 
 * 'To describe the characteristic of a field that is represented by cell values, the cell_methods attribute of the variable is used. This is a string attribute that says the cell values representing the field have been determined or derived by the specified method. The list of the allowable method strings is provided in [Appendix E](https://cfconventions.org/cf-conventions/cf-conventions.html#appendix-cell-methods) of the CF metadata conventions.
 * An example of the field's use in STAC, where the methods `null` and `"minimum"` have been used to derive the axes `"vertical_dimension1"` and `"time_interval2"` respectively:
@@ -416,7 +473,7 @@ In the same group, in a Zarr array corresponding to variable `"altitude_corr_mat
 
 The CF convention may soon introduce a more advanced way to communicate uncertainty, see [issue #660](https://github.com/cf-convention/cf-conventions/issues/660). This will likely include a way to describe autocorrelation of errors, which has the potential to improve error estimation in spatial averaging.
 
-### Computations
+### Computations (unfinished section)
 
 TODO:
 * special support for self-contained conversions between quantities using physical relationships (e.g. moles of CO2 -> grams of CO2, light frequency -> wavelength) -- potentially useful [pint contexts](https://pint.readthedocs.io/en/0.24.3/user/contexts.html)
