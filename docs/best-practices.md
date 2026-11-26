@@ -224,9 +224,9 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `min` -- minute = 60 seconds
  * `h` -- hour = 60 minutes
  * `day` -- day = 24 hours. Aliases accepted: `days`
- * `common_year` -- 365 days (fixed years without leap days)
- * `Julian_year` -- 365.25 days (fixed years with leap days)
- * `Gregorian_year` -- 365.2425 days (long term average length of the calendar year)
+ * `common_year` -- 365 days (fixed years without leap days) Aliases accepted: `common_years`
+ * `Julian_year` -- 365.25 days (fixed years with leap days) Aliases accepted: `Julian_years`
+ * `Gregorian_year` -- 365.2425 days (long term average length of the calendar year) Aliases accepted: `Gregorian_years`
  * for treatment of calendar periods (days, months and years), see the below section "Time"
  #### Scales and angles:
  * `degree` -- degree (angle). Aliases accepted: `degrees`, `°`, `angular_degree`, `arc_degree`, `arcdeg`
@@ -239,7 +239,7 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `dB` -- decibel (ratio)
  * `dBZ` -- decibel of radar reflectivity factor (ratio)
 
-* Prefixes should not be used with degrees Celsius. Kelvin should be used for absolute temperatures and degrees Celsius only with temperature differences.
+* Prefixes should not be used with degrees Celsius. Whether temperature fields describe absolute values or differences can be further indicated via the `units_metadata` field.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
 * Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers.
 * Write scale factors in units as plain numbers (for example `1`, `0.001`, or `1000`) or in scientific notation (`1e-6`), or using special symbols `%`, `ppm` or `ppb` for percentage ($\frac{1}{100}$), parts per million ($\frac{1}{{10}^6}$) or parts per billion ($\frac{1}{{10}^9}$). These can only appear alone and cannot be prefixed.
@@ -267,6 +267,11 @@ TODO: examples.
 * UTC and TAI are unambiguously and losslessly alignable via a conversion formula. The same goes for all combinations of Julian, proleptic Gregorian and standard, because all of these definitions and sync epochs come from explicit standards. However, the other types of conversions are not because they require either a synchronization epoch to be decided or they contain built-in losses. These cases are:
 1. Conversion between UTC and standard/proleptic_gregorian. This comes with two sub-cases:
 2. Conversion between 360/365/366 calendars and standard/proleptic_gregorian. These could be treated as fully equivalent algorithmically to case 1, or they could be instead treated more like TAI vs. UTC, where information is preserved but there is a growing alignment discrepancy eminating from some arbitrarily chosen sync epoch. This is probably semantically wrong though unless the producers specifically intended this interpretation, so they should probably just be computed like 1a and 1b.
+* Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
+* Investigate relevance of RFC 3339: a standard for timestamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
+* create a table of fields with clear categories (required, preferred, accepted legacy etc.)
+* Do not use calendar year as a unit in e.g. annual bar graphs
+* recurring calendar periods (daily, monthly, annual etc.)
 
 #### Terms and definitions
 
@@ -280,13 +285,16 @@ TODO: examples.
     * `noleap` or `365_day` A model calendar with no leap years, i.e., all years are 365 days long.
     * `all_leap` or `366_day` A model calendar in which every year is a leap year, i.e., all years are 366 days long.
     * `360_day` A model calendar in which all years are 360 days, and divided into 30 day months.
+* ISO-8601 Durations are expressed using the following format, where (n) is replaced by the value for each of the date and time elements that follow the (n):
+    `P(n)Y(n)M(n)DT(n)H(n)M(n)S`
+Note that durations including years, months or days in this notation are calendar periods of irregular length that depend on the choice of calendar. To avoid ambiguity stemming from this, expressions using this format are referred to as "calendar periods" while "duration" is reserved for the physical quantity of time, e.g. `1 ms` or `5 gregorian_years`
 * Note that reference to UTC in this document, such as in the context of time zone offsets or lack of offset as specified by `Z` in datetime strings doesn't mean the use of the CF specified `utc` calendar. Time zone offsets and ISO-8601 formatting are used with all calendars.
 
 #### Conversions
 
 * `utc` and `tai` can be converted losslessly due to the exact definitions being standardized. The same is true for the family of `standard`, `proleptic_gregorian` and `julian`.
 * The non-surjectivity of `standard` leads to two different kinds of leap second discrepancies depending on what kind of conversion is done.
-1. If we convert an interval of two timestamps in `standard` to two timestamps in `utc`, alignment is preserved but the intervals durations will disagree by the number of leap seconds that occured in the interval. The same is true for conversions in the other direction, except that conversion from a leap second timestamp with seconds at 60 is an undefined operation. An example of this is below, with `tai` provided for reference. Timestamps are accurate for the introduction of the most recent UTC leap second on 2016-12-31.
+1. If we convert an interval of two timestamps in `standard` to two timestamps in `utc`, alignment is preserved but the intervals durations will disagree by the number of leap seconds that occured in the interval. The same is true for conversions in the other direction, except that conversion from a leap second timestamp with seconds at 60 is an undefined operation. An example of this is below, with `tai` provided for reference. In this example, each row represents the same physical instant. The datetime representation varies by calendar. Timestamps are real and accurate for the introduction of the most recent UTC leap second on 2016-12-31.
 
 | Physical second          | `utc`    | `standard`        | `tai`    |
 |-------------------------:|----------|-------------------|----------|
@@ -296,7 +304,7 @@ TODO: examples.
 | 3                        | 00:00:00 | 00:00:00          | 00:00:37 |
 | 4                        | 00:00:01 | 00:00:01          | 00:00:38 |
 
-2. If we instead convert a timestamp sequence whose first entry is anchored by a timestamp, the intervals will be exactly preserved but timestamps will get misaligned at each introduction of a leap second.
+2. If we instead convert a time sequence whose first entry is anchored by a reference timestamp, the intervals will be exactly preserved but timestamps will get misaligned at each introduction of a leap second. In this example, each row represents the same numerical offset from a reference datetime that is interpreted to be in the same calendar as each column. The resulting physical instants are not necessarily the same.
 
 | s since 2016-12-31 23:59:58 | `utc`    | `standard` | `tai`    |
 |---------------:|----------|------------|----------|
@@ -312,6 +320,7 @@ TODO: examples.
 
 * UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the UDUNITS-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit of time. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
 * Standalone datetimes are written as ISO 8601/RFC 3339 datetime strings, formatted as `YYYY-MM-DDTHH:MM:SSZ`, where `T` and `Z` are literals. Fractional seconds may be written as `YYYY-MM-DDTHH:MM:SS.SSSZ`. Date-only strings formatted as `YYYY-MM-DD` may be used only cases where the applicable field explicitly allows them.
+* The validity of a datetime string depends on the calendar in addition to the formatting. For example, `2001-02-30` is valid in the `360_day` calendar but no other. Leap second valued datetimes such as `2016-12-31T23:59:60Z` are valid in the `utc` calendar only. TODO: policy on calendar-incompatible datetimes
 * The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), instant (represented using a datetime, or a numeric time coordinate relative to a reference datetime) and interval (a period delimited by start and end instants).
 * Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval.
 ```json
@@ -376,12 +385,6 @@ TODO: examples.
   }
 }
 ```
-#### TODO for time
-* Incorporate temporal support (time:mean, time:sum, time:maximum etc.) and cf:cell_methods
-* Investigate relevance of RFC 3339: a standard for timestamps based on ISO-8601, https://www.rfc-editor.org/info/rfc3339/
-* create a table of fields with clear categories (required, preferred, accepted legacy etc.)
-* Do not use calendar year as a unit in e.g. annual bar graphs
-* recurring calendar periods (daily, monthly, annual etc.)
 
 #### Additional unit and quantity semantics (unfinished section)
 
