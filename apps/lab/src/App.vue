@@ -9,6 +9,7 @@ import { deploymentBase, localizedHref, locales } from './site';
 const route = useRoute();
 // API docs are static TypeDoc pages next to the app (outside the router), shared by all languages.
 const apiHref = computed(() => `${deploymentBase(window.location.pathname)}api/`);
+const schemaExplorerHref = 'https://hamk-uas.github.io/stac-schema-explorer/?ext=https://sklvarjo.github.io/observatory-stac-extension/schema.json';
 const languageHref = (target: typeof locales[number]) => `${localizedHref(target, route.path, window.location.pathname)}${window.location.search}`;
 </script>
 
@@ -21,6 +22,7 @@ const languageHref = (target: typeof locales[number]) => `${localizedHref(target
         <a class="site-nav-link" :href="apiHref">{{ messages.nav.api }}</a>
         <RouterLink class="site-nav-link" :to="{ name: 'catalog' }">{{ messages.nav.catalog }}</RouterLink>
         <RouterLink class="site-nav-link" :to="{ name: 'viewer' }">{{ messages.nav.viewer }}</RouterLink>
+        <a class="site-nav-link" :href="schemaExplorerHref" target="_blank" rel="noopener">{{ messages.nav.schemaExplorer }} ↗</a>
       </nav>
       <!-- Share links of the STAC Browser and Data viewer; the viewer also teleports its edit (pen) toggle here. -->
       <ViewerHeaderActions v-if="route.name === 'viewer' || route.name === 'catalog'" />
