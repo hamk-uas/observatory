@@ -181,7 +181,6 @@ codec = BloscCodec(cname='zstd', clevel=3, shuffle='shuffle')
 
 `"fill_value"` is what a Zarr reader will fill a missing chunk with. For float data you can use NaNs with `"fill_value": "NaN"`. Notice that then in the STAC you should correspondingly use `"nodata": "nan"` to indicate that NaNs in the data are understood as missing data. For integer data types only numeric values are available, but a value such as -9999 can be used.
 
-
 #### CF
 
 [CF](https://github.com/zarr-conventions/CF) is a Zarr convention for the same-name [Climate and Forecast Metadata conventions](https://cfconventions.org/) (CF) that originally target NetCDF files, it seems. Also see: [CF discussions and decisions](https://cfconventions.org/discussion.html). CF organizes workshops, with useful slidesets from the [latest CF Conventions Community Workshop in September 2026](https://cfconventions.org/Meetings/2026-Workshop.html) which have also informed and provided examples for the present best practices:
@@ -190,7 +189,7 @@ codec = BloscCodec(cname='zstd', clevel=3, shuffle='shuffle')
 * Patrick Van Laake: [CF‐on‐Zarr: from principles to zarr.json](https://drive.google.com/file/d/1GlgLpqW6xHJOP1a9i3SDF_R_RRgGriOk/view?usp=sharing)
 * Sam Hunt, Pieter de Vis, Owen Embury, and David Hassell: [Uncertainty metadata in CF](https://drive.google.com/file/d/14zo79oCV7hamEnDoVZQK0TDIwwU79c21/view?usp=sharing)
 
-We recommend to use the following conventions to keep units compatible with CF:
+We recommend to use the following conventions to keep units compatible with CF (based on metadata conventions v1.13.0 unless otherwise specified):
 
 Units may be paired with SI prefixes. The prefixes must be attached to the unit symbol without a space. Multiple prefixes may appear in a compound unit but unless denoting ratios such as `mg kg-1` or due to some other specific semantic reason, prefixes should not be used redundantly.
 * The only unit of time that can be prefixed is `s`.
@@ -239,6 +238,34 @@ Units may be paired with SI prefixes. The prefixes must be attached to the unit 
  * `dB` -- decibel (ratio)
  * `dBZ` -- decibel of radar reflectivity factor (ratio)
 
+ #### SI prefixes:
+ | Prefix | Symbol | Factor |
+|--------|--------|--------|
+| quetta  | Q  | 10^30  |
+| ronna   | R  | 10^27  |
+| yotta   | Y  | 10^24  |
+| zetta   | Z  | 10^21  |
+| exa     | E  | 10^18  |
+| peta    | P  | 10^15  |
+| tera    | T  | 10^12  |
+| giga    | G  | 10^9   |
+| mega    | M  | 10^6   |
+| kilo    | k  | 10^3   |
+| hecto   | h  | 10^2   |
+| deca    | da | 10^1   |
+| deci    | d  | 10^-1  |
+| centi   | c  | 10^-2  |
+| milli   | m  | 10^-3  |
+| micro   | u  | 10^-6  |
+| nano    | n  | 10^-9  |
+| pico    | p  | 10^-12 |
+| femto   | f  | 10^-15 |
+| atto    | a  | 10^-18 |
+| zepto   | z  | 10^-21 |
+| yocto   | y  | 10^-24 |
+| ronto   | r  | 10^-27 |
+| quecto  | q  | 10^-30 |
+
 * Prefixes should not be used with degrees Celsius. Whether temperature fields describe absolute values or differences can be further indicated via the `units_metadata` field.
 * Use space (` `) for multiplication. Do not use `*`, `.`, or `·` for multiplication.
 * Use bare integer exponents as in `m2 s-2 K-1`. Do not use `/` for division, `^` or `**` for exponentiation, or `+` to indicate positive powers.
@@ -276,6 +303,11 @@ TODO: examples.
 #### Terms and definitions
 
 * UTC is the international reference time scale maintained by the BIPM using measurements from atomic clocks around the world. It is derived from International Atomic Time (TAI). TAI provides the baseline physical time scale and progresses at the same rate as UTC between leap-second adjustments. UTC differs from TAI by an integer number of seconds.
+* We distinguish four temporal concepts/quantities:
+    1. duration -- a fixed amount of elapsed time, measured in ordinary units of time as listed above, such as `s`
+    2. instant -- a position on a timeline, represented using a datetime or a numeric time coordinate relative to a reference datetime
+    3. interval (a period delimited by start and end instants)
+    4. calendar period (represented by ISO-8601 duration strings)
 * A specific point in time (datetime) needs to be anchored to a calendar. Below is a condensed overview of the most important calendars specified by CF. For the full definitions, see [CF metadata conventions](https://cfconventions.org/cf-conventions/cf-conventions.html#calendar).
     * `standard` The Gregorian—​Julian calendar as defined by UDUNITS and default calendar when no calendar is specified. Uses a Julian calendar before 1582-10-05 and the Gregorian calendar after 1582-10-15, maintaining equivalence to historical dates. Datetimes after 1972-01-01 are UTC, but leap seconds are ignored in a non-surjective fashion, which causes this calendar to be non-isometric (distance preserving) such that `dt =/= t2 - t1` iff a leap second occured between `t1` and `t2`.
     * `proleptic_gregorian` A calendar with the Gregorian rule for leap years, extended to dates before 1582-10-15. All dates consistent with these rules are allowed, both before and after 1582-10-15. CF is ambiguous on whether the leap second interval nonlinearity from `standard` applies to this calendar, but in practice many software libraries implement it this way. Due to this, we also define `proleptic_gregorian` as exactly equal to `standard` for datetimes after 1582-10-15.
@@ -287,7 +319,7 @@ TODO: examples.
     * `360_day` A model calendar in which all years are 360 days, and divided into 30 day months.
 * ISO-8601 Durations are expressed using the following format, where (n) is replaced by the value for each of the date and time elements that follow the (n):
     `P(n)Y(n)M(n)DT(n)H(n)M(n)S`
-Note that durations including years, months or days in this notation are calendar periods of irregular length that depend on the choice of calendar. To avoid ambiguity stemming from this, expressions using this format are referred to as "calendar periods" while "duration" is reserved for the physical quantity of time, e.g. `1 ms` or `5 gregorian_years`
+Note that durations including years, months or days in this notation are calendar periods of irregular length that depend on the choice of calendar. To avoid ambiguity stemming from this, expressions using this format are referred to as "calendar periods" while "duration" is reserved for the physical quantity of time, e.g. `1 ms` or `5 gregorian_years`. [ISO 8601 durations](https://docs.digi.com/resources/documentation/digidocs/90001488-13/reference/r_iso_8601_duration_format.htm)
 * Note that reference to UTC in this document, such as in the context of time zone offsets or lack of offset as specified by `Z` in datetime strings doesn't mean the use of the CF specified `utc` calendar. Time zone offsets and ISO-8601 formatting are used with all calendars.
 
 #### Conversions
@@ -321,7 +353,6 @@ Note that durations including years, months or days in this notation are calenda
 * UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the UDUNITS-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit of time. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
 * Standalone datetimes are written as ISO 8601/RFC 3339 datetime strings, formatted as `YYYY-MM-DDTHH:MM:SSZ`, where `T` and `Z` are literals. Fractional seconds may be written as `YYYY-MM-DDTHH:MM:SS.SSSZ`. Date-only strings formatted as `YYYY-MM-DD` may be used only cases where the applicable field explicitly allows them.
 * The validity of a datetime string depends on the calendar in addition to the formatting. For example, `2001-02-30` is valid in the `360_day` calendar but no other. Leap second valued datetimes such as `2016-12-31T23:59:60Z` are valid in the `utc` calendar only. TODO: policy on calendar-incompatible datetimes
-* The principal time quantities supported by CF are duration (measured in ordinary units of time such as `s`), instant (represented using a datetime, or a numeric time coordinate relative to a reference datetime) and interval (a period delimited by start and end instants).
 * Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval.
 ```json
 {
@@ -352,13 +383,14 @@ Note that durations including years, months or days in this notation are calenda
   "end_datetime": "2026-02-01T00:00:00Z"
 }
 ```
-* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case no time zone offset and the `standard` calendar are assumed.
+* Durations are naive and calendar-agnostic. Time coordinates require time zone and calendar information to be interpreted, but these can be omitted, in which case no time zone offset and the `standard` calendar are assumed. Recommendations follow [CF metadata conventions](https://cfconventions.org/cf-conventions/release/v1.13.0/cf-conventions.html#calendar)
+    * data product producer: use `standard` calendar for observations and `proleptic_gregorian` for model-derived data, except when leap seconds specifically need to be taken into account explicitly, in which `utc` can be used.
+    * data product processor: assume unlabelled data uses `standard` calendar unless 60-valued leap second timestamps are present or some other specific reason (such as the prevailing use of a specific calendar in a particular domain) suggests the use of a different calendar.
 * Reference time is a string composed of a time unit adhering to the definitions outlined above (e.g. `ms` or `h`), the string literal `since`, and a custom datetime string. The datetime string differs from the standalone ISO-8601 in that the date and time are separated by a space instead of `T`, for example `ms since 2000-01-01 00:00:00Z`. The omission of leading zeros and the trailing `Z` in these custom datetimes, e.g. `1990-1-1 0:0:0`, is also supported for legacy datasets. The time unit may also be one of the natural language aliases `seconds`, `minutes`, `hours` or `days`, e.g. `seconds since 2000-01-01 00:00:00Z` for compatibility reasons, but this is not recommended.
-* Time zone offsets are appended to datetimes by replacing the final `Z` with the signed offset `+HH:MM` or `-HH:MM`, such as `2000-01-01 00:00:00+02:00` for UTC+2. UTC is assumed when this is omitted. Metadata should use datetimes and reference time strings without a time zone offset except where particular grounds call for it. Datetimes expressed in the data assets using a time zone offset does not necessarily constitute such a reason on its own.
-
+* Time zone offsets are appended to datetimes by replacing the final `Z` with the signed offset `+HH:MM` or `-HH:MM`, such as `2000-01-01T00:00:00+02:00` for UTC+2. UTC is assumed when this is omitted. Metadata should use datetimes and reference time strings without a time zone offset except where particular grounds call for it. Datetimes expressed in the data assets using a time zone offset does not necessarily constitute such a reason on its own.
 * Terms like `daily`, `monthly`, `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
 * STAC core fields assume a Gregorian calendar while in CF fields calendar can be specified with an argument. Furthermore, STAC ``start_datetime`` and ``end_datetime`` are inclusive instead of half open. Due to these slight differences, STAC core fields should only be used for discovery, and the authoritative exact time information is the CF time information or embedded metadata. TODO: double-check CF half-open claim
-* The `proleptic_gregorian` calendar extends the Gregorian calendar backward beyond its intruduction, creating a consistent dating system. The `standard` calendar uses Gregorian until its introduction in 1582-10-15, and Julian calendar for earlier dates, preserving compatibility with historical dates. STAC fields that do not have a calendar parameter state Gregorian calendar, which is equivalent to the `proleptic_gregorian` calendar as defined by CF. All of these are equivalent from 1582-10-15 onwards and as such for most modern data, the choice does not matter. CF recommends `standard` for observations and `proleptic_gregorian` for model-derived data.
+* The `proleptic_gregorian` calendar extends the Gregorian calendar backward beyond its intruduction, creating a consistent dating system. The `standard` calendar uses Gregorian until its introduction in 1582-10-15, and Julian calendar for earlier dates, preserving compatibility with historical dates. STAC fields that do not have a calendar parameter state Gregorian calendar, which is equivalent to the `proleptic_gregorian` calendar as defined by CF. All of these are equivalent from 1582-10-15 onwards and as such for most modern data, the choice does not matter. CF recommends `standard` for observations and `proleptic_gregorian` for model-derived data. `utc` should only be used for data that requires leap-second accuracy due to its limited software support.
 * All of the previously mentioned calendars ignore leap seconds and any datetime with seconds equal to or greater than 60 is considered invalid. Real-world datasets with UTC datetimes that require accuracy down to the second should use the leap-second aware `utc` calendar. This has various implications, see [CF conventions Appendix M](https://cfconventions.org/cf-conventions/release/v1.13.0/cf-conventions.html#appendix-leap-seconds) for more detail. TODO: consider whether `utc` needs to be supported
 * Recurring calendar periods such as "first of month" are not supported by CF without an exhaustive list of time coordinates, but are supported as a shorthand by the datacube extension. Below is an illustrative example of a dataset with monthly values. The `values` array can be omitted to keep metadata compact, in which case the values can inferred from `step`. In this case, `P1M` means calendar month (irregular length). ISO-8601-compliant durations are supported in this field. In cases of missing steps or an irregular sequence this pattern should not be used, and a complete time coordinate sequence should be provided instead. Note that establishing the temporal support of each value (monthly total, mean, snapshot at interval start etc.) requires further use of `bounds` and `cell_methods`.
 * To describe statistics calculated over recurring (non-contiguous) periods of the calendar, such as the average January temperature between 1990 and 2020, CF's climatological statistics allow this to be described in the `cell_methods` field. TODO: expand
@@ -409,8 +441,6 @@ Note that durations including years, months or days in this notation are calenda
 * These fields should not be interpreted to describe the entire physical process of measurement. For example, optical satellite images are commonly a scan along the orbital path with some specific photon summation period for each pixel in the output. These types of details in the instrument operation and acquisition geometry don't necessitate the use of "time: mean". Sometimes this is expressed separately in acquisition metadata, e.g. "sensing_time" in S2 L1C metadata or "exposure_time" or "integration_time" for some instruments.
 * From the extension readme: 'If a data value is representative of variation over a combination of axes this approach is not sufficient (e.g. the standard deviation of topographic height within a longitude-latitude gridbox would have cell_methods="latitude: longitude: standard_deviation"). Such cell_methods cannot be described as per dimension methods in an array and would need a plain string representation.' TODO: do we need to support the plain string representation to avoid the loss of ordered operations?
 * CF defines a `units_metadata` field to be used for temperature variables only, that describes whether the temperature is absolute, difference or unknown. This field is not a part of the CF STAC extension. TODO: implement custom field
-
-
 
 ### UNC
 
@@ -534,6 +564,10 @@ The [spatial](https://github.com/zarr-conventions/spatial) convention is a GeoZa
 `"spatial:transform"` should be a transformation matrix for transforming from spatial array indices to the CRS. Axis-oriented data with just scale factors (diagonal) and constants (the last column) is preferred.
 
 `"spatial:registration": "pixel"` should be used for data in which each pixel (cell) corresponds to a rectangular area. With the example, the array data at indices `[0, 0]` corresponds to the axis-oriented rectangular cell with opposing (y, x) corners (50°, -180°) and (50.05°, -179.95°) in the WGS84 (EPSG:4326) CRS defined using proj in the previous section. `"spatial:bbox"` flips the axis order to x, y.
+
+#### datacube
+
+datacube allows for regularly spaced temporal or spatial values to be indicated by the `step` field in the dimension objects
 
 #### multiscales
 
@@ -777,7 +811,15 @@ How to express computational graphs:
 
 This section is for -- hopefully temporary -- freeform notes and is not part of the best practices recommendations.
 
-## embedded vs. catalog metadata
+### Observatory extension changes
+
+* some fields might be required in table:columns to explain things about poorly formatted csv-files (e.g. time zone offset)
+
+### missing/incomplete metadata treatment
+
+* as a general rule, the default interpretation for a missing or blank field is given in each section (e.g. missing calendar implies `standard`)
+
+### embedded vs. catalog metadata
   - metadata belongs embedded in files when possible, to support the interpretation and use of data by keeping relevant information close
   - embedded data also supports sharing of data assets as self-contained objects
   - exceptions (fields that perhaps belong in the catalog instead):
@@ -810,3 +852,12 @@ This section is for -- hopefully temporary -- freeform notes and is not part of 
     - changing embedded metadata might break optimization -> rewrites required
     - limited supported fields for embedded metadata
 
+
+### Notes on metadata standardization
+
+* In projects (e.g. Hiket) where there is control over the data producers, the best practices can be enforced at the root
+* In other cases some translation layer is needed to convert varied data product metadata to observatory-compatible format
+
+### Misc.
+
+* STAC metadata might be useful to bake into Zarr assets when the data producer specifically wants to make the STAC
