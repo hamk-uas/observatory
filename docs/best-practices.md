@@ -353,7 +353,7 @@ Note that durations including years, months or days in this notation are calenda
 * UDUNITS defines a year to be exactly 365.242198781 days (the interval between 2 successive passages of the sun through vernal equinox). It is not a calendar year. UDUNITS defines a month to be exactly year/12, which is not a calendar month. To avoid ambiguity stemming from this, the unit `year` is not supported and metadata must specify between the UDUNITS-specified `common_year`, `Julian_year` and `Gregorian_year`. For the same reason, `month` is also not a supported unit of time. Using any of `common_year`, `Julian_year` and `Gregorian_year` is not permitted in reference time strings.
 * Standalone datetimes are written as ISO 8601/RFC 3339 datetime strings, formatted as `YYYY-MM-DDTHH:MM:SSZ`, where `T` and `Z` are literals. Fractional seconds may be written as `YYYY-MM-DDTHH:MM:SS.SSSZ`. Date-only strings formatted as `YYYY-MM-DD` may be used only cases where the applicable field explicitly allows them.
 * The validity of a datetime string depends on the calendar in addition to the formatting. For example, `2001-02-30` is valid in the `360_day` calendar but no other. Leap second valued datetimes such as `2016-12-31T23:59:60Z` are valid in the `utc` calendar only. TODO: policy on calendar-incompatible datetimes
-* Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval.
+* Intervals between two datetimes should be written using the CF fields as shown below. In this example (illustrative), `time` is the midpoint of the interval and `time_bnds` is the start and end of the interval. The following example listing is conceptual, and may confuse data and metadata. TODO: fix/clarify.
 ```json
 {
   "time": {
@@ -654,11 +654,15 @@ TODO: finish this section
 * Keep data axes oriented to CRS axes
 * Recommended multiscale levels (TODO)
 
-#### Example: TROPOMI CH4 Level-3, daily (Zarr v3)
+## Data product examples
 
-TODO: Move, absorb, delete or finish this section.
+### TROPOMI CH4 Level-3, daily (Zarr v3)
+
+TODO: Finish this section.
 
 Based on https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/index.html?container=arctic-tropomi-ch4-l3&prefix=arctic_tropomi_ch4_l3_2021.zarr%2F.
+
+The STAC metadata will be derived from Zarr metadata in an automated fashion, collecting annual Zarr metadatas to a single metadata entry at the STAC Collection level.
 
 Zarr v3 structure:
 ```
@@ -680,6 +684,26 @@ arctic_tropomi_ch4_l3_2021.zarr/
     └── zarr.json
 ```
 
+Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https://arctic-tropomi-ch4-l3.lake.fmi.fi/arctic_tropomi_ch4_l3_2021.zarr/zarr.json) listing:
+```JSON
+{
+  "attributes": {
+    "Conventions": "CF-1.13",
+    "title": "Arctic TROPOMI CH4 Level 3, 2021",
+    "comment": "TODO",
+    "history": "TODO",
+    "institution": "ESA? TODO",
+    "references": "TODO",
+    "source": "TODO",
+  },
+  "zarr_format": 3,
+  "node_type": "group",
+}
+```
+
+In the above, the `Conventions` attribute value indicates the CF 1.13 attribute convention being used. CF defines the `comment`, `history`, `institution`, and `references` attributes.
+
+
 <!--
 ---
 | Data | Format | Description |
@@ -689,6 +713,10 @@ arctic_tropomi_ch4_l3_2021.zarr/
 
 Chunk sizes are listed in [time, y, x] order.
 -->
+
+# Thoughts and sketches
+
+This section is for -- hopefully temporary -- sketches and freeform notes. Anything here may be unfinished without a specific mention.
 
 ## Observatory ecosystem data catalogs and Observatory ecosystem data product embedded metadata
 
@@ -806,10 +834,6 @@ Observatory ecosystem data pipelines:
 
 How to express computational graphs:
 - OpenEO, see example at https://github.com/Open-EO/openeo-community-examples/blob/main/python/60_geospatial-embeddings/tessera/tessera-embedding.ipynb
-
-## Thoughts
-
-This section is for -- hopefully temporary -- freeform notes and is not part of the best practices recommendations.
 
 ### Observatory extension changes
 
