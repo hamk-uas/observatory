@@ -285,3 +285,82 @@ export function spatialFrame(geometries: Geometry[], targetProjection?: string):
   if (!selectedProjection) throw new Error(`Unknown map projection: ${targetProjection}. Register the projection before using it.`);
   return { extent: inFinland ? [...finlandExtent] : extent, projection: selectedProjection };
 }
+
+/**
+ * Dissolves axis-aligned rectangles in a shared CRS into their exact outer boundary (`Polygon` or `MultiPolygon`),
+ * removing interior seams while preserving non-rectangular outlines, disconnected parts and holes.
+ */
+export function unionExtents(extents: readonly Extent[]): Polygon | MultiPolygon {
+  const valid = extents.filter(extent => extent.length >= 4 && extent[2]! > extent[0]! && extent[3]! > extent[1]!);
+  if (valid.length <= 1) return fromExtent(valid[0] ?? extents[0]!);
+  const xs = [...new Set(valid.flatMap(extent => [extent[0]!, extent[2]!]))].sort((a, b) => a - b);
+  const ys = [...new Set(valid.flatMap(extent => [extent[1]!, extent[3]!]))].sort((a, b) => a - b);
+  const nx = xs.length - 1, ny = ys.length - 1, stride = nx + 1;
+  const xIndex = new Map(xs.map((value, index) => [value, index]));
+  const yIndex = new Map(ys.map((value, index) => [value, index]));
+  const filled = new Uint8Array(nx * ny);
+  for (const [x0, y0, x1, y1] of valid) {
+    const ix0 = xIndex.get(x0!)!, ix1 = xIndex.get(x1!)!, iy0 = yIndex.get(y0!)!, iy1 = yIndex.get(y1!)!;
+    for (let iy = iy0; iy < iy1; iy++) filled.fill(1, iy * nx + ix0, iy * nx + ix1);
+  }
+  const has = (ix: number, iy: number) => ix >= 0 && ix < nx && iy >= 0 && iy < ny && filled[iy * nx + ix] === 1;
+  // Directed boundary edges keep filled cells on the left (CCW outer rings, CW holes).
+  type Edge = { from: number; to: number; dir: number; used: boolean };
+  const outgoing = new Map<number, Edge[]>();
+  const add = (fx: number, fy: number, tx: number, ty: number, dir: number) => {
+    const from = fy * stride + fx, to = ty * stride + tx;
+    const list = outgoing.get(from);
+    const edge: Edge = { from, to, dir, used: false };
+    if (list) list.push(edge); else outgoing.set(from, [edge]);
+  };
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+    if (!filled[iy * nx + ix]) continue;
+    if (!has(ix, iy - 1)) add(ix, iy, ix + 1, iy, 0);
+    if (!has(ix + 1, iy)) add(ix + 1, iy, ix + 1, iy + 1, 1);
+    if (!has(ix, iy + 1)) add(ix + 1, iy + 1, ix, iy + 1, 2);
+    if (!has(ix - 1, iy)) add(ix, iy + 1, ix, iy, 3);
+  }
+  const outers: { ring: number[][]; area: number; polygon: Polygon; holes: number[][][] }[] = [];
+  const holes: { ring: number[][]; probe: [number, number] }[] = [];
+  for (const edges of outgoing.values()) for (const start of edges) {
+    if (start.used) continue;
+    const loop: Edge[] = [];
+    let current: Edge | undefined = start;
+    while (current && !current.used) {
+      current.used = true;
+      loop.push(current);
+      const next: Edge[] | undefined = outgoing.get(current.to)?.filter(edge => !edge.used);
+      if (!next?.length) break;
+      // At a diagonal-touch vertex (out-degree 2), turning left keeps the two touching components separate and simple.
+      const left: number = (current.dir + 1) & 3;
+      current = next.length === 1 ? next[0] : next.find(edge => edge.dir === left) ?? next[0];
+    }
+    const ring: number[][] = [];
+    for (let index = 0; index < loop.length; index++) {
+      const edge = loop[index]!, previous = loop[(index - 1 + loop.length) % loop.length]!;
+      if (edge.dir !== previous.dir) ring.push([xs[edge.from % stride]!, ys[Math.floor(edge.from / stride)]!]);
+    }
+    if (ring.length < 3) continue;
+    ring.push([...ring[0]!]);
+    let twiceArea = 0;
+    for (let index = 0; index < ring.length - 1; index++) {
+      const [ax, ay] = ring[index]!, [bx, by] = ring[index + 1]!;
+      twiceArea += ax! * by! - bx! * ay!;
+    }
+    if (twiceArea > 0) outers.push({ ring, area: twiceArea / 2, polygon: new Polygon([ring]), holes: [] });
+    else if (twiceArea < 0) {
+      const first = loop[0]!;
+      const fx = first.from % stride, fy = Math.floor(first.from / stride);
+      const cx = first.dir === 0 || first.dir === 1 ? fx : fx - 1;
+      const cy = first.dir === 1 || first.dir === 2 ? fy : fy - 1;
+      holes.push({ ring, probe: [(xs[cx]! + xs[cx + 1]!) / 2, (ys[cy]! + ys[cy + 1]!) / 2] });
+    }
+  }
+  outers.sort((left, right) => left.area - right.area);
+  for (const hole of holes) {
+    const parent = outers.find(outer => outer.polygon.intersectsCoordinate(hole.probe));
+    parent?.holes.push(hole.ring);
+  }
+  return outers.length === 1 ? new Polygon([outers[0]!.ring, ...outers[0]!.holes])
+    : new MultiPolygon(outers.map(outer => [outer.ring, ...outer.holes]));
+}

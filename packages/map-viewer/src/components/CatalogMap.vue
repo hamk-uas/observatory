@@ -16,7 +16,7 @@ import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style, Text } from 'ol/style';
 import { Map as MapIcon } from '@lucide/vue';
-import { geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries } from '../catalog/spatial';
+import { geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries, unionExtents } from '../catalog/spatial';
 import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
@@ -46,7 +46,7 @@ function rasterGeometries(entry: NonNullable<typeof props.records>[number]): { g
   if (!entry.raster) return undefined;
   const displays = (props.rasters ?? []).filter(display => display.id === entry.key && display.frame.footprint === undefined);
   if (!displays.length) return undefined;
-  const result: { geometry: Geometry; sourceProjection: string }[] = [];
+  const byProjection = new globalThis.Map<string, number[][]>();
   for (const display of displays) {
     const sourceProjection = display.frame.info.projection ?? 'EPSG:4326';
     if (!getProjection(sourceProjection)) return undefined;
@@ -54,10 +54,11 @@ function rasterGeometries(entry: NonNullable<typeof props.records>[number]): { g
       const { extent } = rasterLayout(display.frame);
       if (props.interactive && sourceProjection === 'EPSG:4326'
         && extent[2]! - extent[0]! >= 360 - 1e-8 && extent[1]! <= -90 && extent[3]! >= 90) continue;
-      result.push({ geometry: fromExtent(extent), sourceProjection });
+      const group = byProjection.get(sourceProjection);
+      if (group) group.push(extent); else byProjection.set(sourceProjection, [extent]);
     } catch { return undefined; }
   }
-  return result;
+  return [...byProjection].map(([sourceProjection, extents]) => ({ geometry: unionExtents(extents), sourceProjection }));
 }
 function recordGeometries(entry: NonNullable<typeof props.records>[number]): { geometry: Geometry; sourceProjection: string }[] {
   if (props.interactive && isGlobalSpatialRecord(entry.record)) return [];

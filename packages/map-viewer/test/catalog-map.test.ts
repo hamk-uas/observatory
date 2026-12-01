@@ -704,5 +704,33 @@ it('replaces a raster STAC footprint with the true rectangle in the raster CRS o
     });
     const masked = footprintFeatures().find(feature => feature.get('nodeKey') === 'm')!;
     expect(masked.get('sourceProjection')).toBe('EPSG:4326');
+
+    // Multiple tiles of one Collection mosaic dissolve into a single outer boundary in the raster CRS.
+    const tile = (x0: number, x1: number, y0: number, y1: number): RasterDisplay => ({
+      ...makeRaster('mosaic'),
+      frame: {
+        ...makeRaster('mosaic').frame,
+        asset: { key: 'tiff', href: `https://example.test/mosaic-${x0}-${y0}.tif`, start: 0, end: 1, metadata: {} },
+        info: {
+          projection: 'EPSG:3067',
+          coords: [
+            { name: 'x', dim: 'x', values: new Float64Array([x0 + (x1 - x0) / 4, x1 - (x1 - x0) / 4]), attrs: { axis: 'X' } },
+            { name: 'y', dim: 'y', values: new Float64Array([y0 + (y1 - y0) / 4, y1 - (y1 - y0) / 4]), attrs: { axis: 'Y' } },
+          ],
+          variables: [],
+        },
+      },
+    });
+    await wrapper.setProps({
+      projection: 'EPSG:3067',
+      records: [{ key: 'mosaic', record: { type: 'Collection', extent: { spatial: { bbox: [[20, 60, 30, 70]] } } }, raster: true, order: 0 }],
+      rasters: [tile(300000, 400000, 6700000, 6800000), tile(400000, 500000, 6700000, 6800000), tile(300000, 400000, 6800000, 6900000)],
+    });
+    const mosaicFeatures = footprintFeatures().filter(feature => feature.get('nodeKey') === 'mosaic');
+    expect(mosaicFeatures).toHaveLength(1);
+    expect(mosaicFeatures[0]!.get('sourceProjection')).toBe('EPSG:3067');
+    const dissolved = mosaicFeatures[0]!.getGeometry() as Polygon;
+    expect(dissolved.getCoordinates()[0]).toHaveLength(7);
+    expect(dissolved.getArea()).toBe(3e10);
   } finally { wrapper.unmount(); }
 });

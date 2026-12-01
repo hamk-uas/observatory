@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import GeoJSON from 'ol/format/GeoJSON';
-import { finlandExtent, isGlobalSpatialRecord, mapGeometryKey, spatialFrame, spatialGeometries } from '../src/catalog/spatial';
+import { finlandExtent, isGlobalSpatialRecord, mapGeometryKey, spatialFrame, spatialGeometries, unionExtents } from '../src/catalog/spatial';
+import Polygon from 'ol/geom/Polygon';
+import MultiPolygon from 'ol/geom/MultiPolygon';
 
 it('groups Pallas points by their displayed location, not their measurement altitude', () => {
   const keys = [undefined, 567, 572, 574, 577].map(altitude => {
@@ -125,4 +127,36 @@ it('derives a projected raster footprint from shape and affine transform', () =>
   expect(shapes).toHaveLength(1);
   expect(shapes[0]!.getExtent()[0]).toBeCloseTo(27, 1);
   expect(shapes[0]!.getExtent()[1]).toBeCloseTo(60, 1);
+});
+
+it('dissolves axis-aligned tile extents into exact outer boundaries, handling staircases, holes and disconnected parts', () => {
+  // 2x2 grid of touching tiles collapses to a single 4-corner rectangle with no collinear seam vertices.
+  const grid = unionExtents([[0, 0, 10, 10], [10, 0, 20, 10], [0, 10, 10, 20], [10, 10, 20, 20]]);
+  expect(grid).toBeInstanceOf(Polygon);
+  expect((grid as Polygon).getCoordinates()[0]).toHaveLength(5);
+  expect(grid.getExtent()).toEqual([0, 0, 20, 20]);
+  expect((grid as Polygon).getArea()).toBe(400);
+
+  // L-shaped staircase preserves the 6-vertex outline (excludes the empty corner).
+  const lShape = unionExtents([[0, 0, 10, 10], [10, 0, 20, 10], [0, 10, 10, 20]]);
+  expect(lShape).toBeInstanceOf(Polygon);
+  expect((lShape as Polygon).getCoordinates()[0]).toHaveLength(7);
+  expect((lShape as Polygon).getArea()).toBe(300);
+  expect(lShape.intersectsCoordinate([15, 15])).toBe(false);
+  expect(lShape.intersectsCoordinate([5, 15])).toBe(true);
+
+  // Ring of tiles around an empty center produces a Polygon with one hole.
+  const donut = unionExtents([
+    [0, 0, 30, 10], [0, 20, 30, 30], [0, 10, 10, 20], [20, 10, 30, 20],
+  ]);
+  expect(donut).toBeInstanceOf(Polygon);
+  expect((donut as Polygon).getCoordinates()).toHaveLength(2);
+  expect((donut as Polygon).getArea()).toBe(800);
+  expect(donut.intersectsCoordinate([15, 15])).toBe(false);
+
+  // Disconnected and diagonally-touching tiles become separate simple parts in a MultiPolygon.
+  const diagonal = unionExtents([[0, 0, 10, 10], [10, 10, 20, 20]]);
+  expect(diagonal).toBeInstanceOf(MultiPolygon);
+  expect((diagonal as MultiPolygon).getPolygons()).toHaveLength(2);
+  expect((diagonal as MultiPolygon).getArea()).toBe(200);
 });
