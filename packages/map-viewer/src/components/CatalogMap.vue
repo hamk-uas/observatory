@@ -9,10 +9,10 @@ import { defaults as defaultInteractions, type DefaultsOptions } from 'ol/intera
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
-import { transform, transformExtent } from 'ol/proj';
+import { get as getProjection, transform, transformExtent } from 'ol/proj';
 import type Geometry from 'ol/geom/Geometry';
 import MultiPolygon from 'ol/geom/MultiPolygon';
-import Polygon from 'ol/geom/Polygon';
+import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style, Text } from 'ol/style';
 import { Map as MapIcon } from '@lucide/vue';
@@ -21,7 +21,7 @@ import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
 import './map-controls.css';
-import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterReadBudget, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
+import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterLayout, rasterReadBudget, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { unByKey } from 'ol/Observable';
 import type { EventsKey } from 'ol/events';
 import { registerDebugMap } from '../viewer/debug';
@@ -42,10 +42,31 @@ function isCollection(record: unknown): boolean {
 function visibleGeometries(record: unknown, inherited?: unknown) {
   return props.interactive && isGlobalSpatialRecord(record) ? [] : spatialGeometries(record, inherited);
 }
+function rasterGeometries(entry: NonNullable<typeof props.records>[number]): { geometry: Geometry; sourceProjection: string }[] | undefined {
+  if (!entry.raster) return undefined;
+  const displays = (props.rasters ?? []).filter(display => display.id === entry.key && display.frame.footprint === undefined);
+  if (!displays.length) return undefined;
+  const result: { geometry: Geometry; sourceProjection: string }[] = [];
+  for (const display of displays) {
+    const sourceProjection = display.frame.info.projection ?? 'EPSG:4326';
+    if (!getProjection(sourceProjection)) return undefined;
+    try {
+      const { extent } = rasterLayout(display.frame);
+      if (props.interactive && sourceProjection === 'EPSG:4326'
+        && extent[2]! - extent[0]! >= 360 - 1e-8 && extent[1]! <= -90 && extent[3]! >= 90) continue;
+      result.push({ geometry: fromExtent(extent), sourceProjection });
+    } catch { return undefined; }
+  }
+  return result;
+}
+function recordGeometries(entry: NonNullable<typeof props.records>[number]): { geometry: Geometry; sourceProjection: string }[] {
+  if (props.interactive && isGlobalSpatialRecord(entry.record)) return [];
+  return rasterGeometries(entry) ?? spatialGeometries(entry.record).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326' }));
+}
 const shapes = computed(() => [
-  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, selectable: true })),
-  ...(props.records ?? []).flatMap(entry => visibleGeometries(entry.record).map(geometry => ({ geometry, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, selectable: entry.selectable !== false }))),
-].map(shape => ({ ...shape, geometryKey: mapGeometryKey(shape.geometry) })));
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326', key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, selectable: true })),
+  ...(props.records ?? []).flatMap(entry => recordGeometries(entry).map(({ geometry, sourceProjection }) => ({ geometry, sourceProjection, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, selectable: entry.selectable !== false }))),
+].map(shape => ({ ...shape, geometryKey: shape.sourceProjection === 'EPSG:4326' ? mapGeometryKey(shape.geometry) : `${shape.sourceProjection}|${mapGeometryKey(shape.geometry)}` })));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
 const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
@@ -242,7 +263,7 @@ function updateLabels(projection: string) {
     seen.add(shape.geometryKey);
     let feature = available.get(shape.geometryKey);
     if (!feature) {
-      const geometry = outlines.get(shape.geometryKey)?.getGeometry() ?? shape.geometry.clone().transform('EPSG:4326', projection);
+      const geometry = outlines.get(shape.geometryKey)?.getGeometry() ?? shape.geometry.clone().transform(shape.sourceProjection, projection);
       feature = new Feature({ geometry: geometryLabelPoint(geometry), geometryKey: shape.geometryKey, viewProjection: projection });
     }
     if (feature.get('labelText') !== text || feature.get('selectable') !== shape.selectable) {
@@ -334,11 +355,12 @@ function featureStyle(feature: FeatureLike, resolution: number): Style {
 }
 function projectedStyle(feature: FeatureLike, resolution: number, base: Style): Style {
   const source = feature.get('sourceGeometry') as Geometry | undefined;
+  const sourceProjection = (feature.get('sourceProjection') as string | undefined) ?? 'EPSG:4326';
   const code = map?.getView().getProjection().getCode();
-  if (!source || !code || code === 'EPSG:4326' || !(source instanceof Polygon || source instanceof MultiPolygon)) return base;
+  if (!source || !code || code === sourceProjection || !(source instanceof Polygon || source instanceof MultiPolygon)) return base;
   let entry = projected.get(feature);
   if (entry?.resolution !== resolution) {
-    entry = { resolution, geometry: projectGeometry(source, code, resolution) };
+    entry = { resolution, geometry: projectGeometry(source, code, resolution, sourceProjection) };
     projected.set(feature, entry);
   }
   const style = base.clone();
@@ -377,10 +399,10 @@ function updateHighlight() {
   // Hidden outlines are projected only while highlighted; ordinary features share their refinement cache.
   const code = map.getView().getProjection().getCode();
   for (const shape of shapes.value) if (shape.hideFootprint && shape.key !== undefined && keys.has(shape.key)) {
-    let feature = highlightSource.getFeatures().find(candidate => candidate.get('sourceGeometry') === shape.geometry && candidate.get('viewProjection') === code);
+    let feature = highlightSource.getFeatures().find(candidate => candidate.get('geometryKey') === shape.geometryKey && candidate.get('viewProjection') === code);
     if (!feature) feature = new Feature({
-      geometry: shape.geometry.clone().transform('EPSG:4326', code), sourceGeometry: shape.geometry,
-      nodeKey: shape.key, viewProjection: code,
+      geometry: shape.geometry.clone().transform(shape.sourceProjection, code), sourceGeometry: shape.geometry,
+      sourceProjection: shape.sourceProjection, geometryKey: shape.geometryKey, nodeKey: shape.key, viewProjection: code,
     });
     features.push(feature);
   }
@@ -419,7 +441,12 @@ function createView(projection: string) {
 function update() {
   if (!visible || !target.value || (!shapes.value.length && !props.interactive)) return;
   let frame: ReturnType<typeof spatialFrame>;
-  try { frame = spatialFrame(shapes.value.map(shape => shape.geometry), props.projection ?? (props.interactive ? map?.getView().getProjection().getCode() : undefined)); }
+  try {
+    frame = spatialFrame(
+      shapes.value.map(shape => shape.sourceProjection === 'EPSG:4326' ? shape.geometry : fromExtent(transformExtent(shape.geometry.getExtent(), shape.sourceProjection, 'EPSG:4326', 16))),
+      props.projection ?? (props.interactive ? map?.getView().getProjection().getCode() : undefined),
+    );
+  }
   catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); return; }
   const created = !map;
   if (!map) {
@@ -493,8 +520,8 @@ function update() {
       const index = candidates?.findIndex(feature => feature.get('geometryKey') === geometryKey && feature.get('viewProjection') === frame.projection) ?? -1;
       // Retain feature identity: the refined projection cache is keyed by feature.
       const feature = index >= 0 ? candidates!.splice(index, 1)[0]! : new Feature({
-        geometry: shape.geometry.clone().transform('EPSG:4326', frame.projection),
-        sourceGeometry: shape.geometry, geometryKey, viewProjection: frame.projection,
+        geometry: shape.geometry.clone().transform(shape.sourceProjection, frame.projection),
+        sourceGeometry: shape.geometry, sourceProjection: shape.sourceProjection, geometryKey, viewProjection: frame.projection,
       });
       feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, layerOrder, selectable: shape.selectable });
       desired[Math.min(vectorSlot(shape.order), desired.length - 1)]!.add(feature);

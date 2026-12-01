@@ -2,8 +2,9 @@ import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import View from 'ol/View';
 import { containsExtent } from 'ol/extent';
-import { transformExtent } from 'ol/proj';
+import { transform, transformExtent } from 'ol/proj';
 import CatalogMap from '../src/components/CatalogMap.vue';
+import type { RasterDisplay } from '../src/viewer/raster-tiles';
 import { finlandExtent } from '../src/catalog/spatial';
 import VectorSource from 'ol/source/Vector';
 import VectorLayer from 'ol/layer/Vector';
@@ -36,6 +37,7 @@ vi.mock('ol/Map', () => ({ default: class {
   }
   updateSize() {}
   addLayer(layer: BaseLayer) { mapLayers.push(layer); }
+  removeLayer(layer: BaseLayer) { const index = mapLayers.indexOf(layer); if (index >= 0) mapLayers.splice(index, 1); }
   getSize() { return mapSize; }
   getView() { return this.options.view; }
   setView(view: View) { this.options.view = view; }
@@ -625,5 +627,82 @@ it('does not tint the map for highlighted global layers, restore world outlines 
     expect(wrapper.emitted('select')).toBeUndefined();
     await wrapper.setProps({ highlightedKeys: ['local'] });
     expect(highlightedKeys()).toEqual(['local']);
+  } finally { wrapper.unmount(); }
+});
+
+it('replaces a raster STAC footprint with the true rectangle in the raster CRS once the raster is known', async () => {
+  const project = vi.spyOn(spatial, 'projectGeometry');
+  const extent = [60000, 6600000, 740000, 7770000] as const;
+  const corners = [[extent[0], extent[1]], [extent[2], extent[1]], [extent[2], extent[3]], [extent[0], extent[3]], [extent[0], extent[1]]]
+    .map(point => transform(point, 'EPSG:3067', 'EPSG:4326'));
+  const item = { type: 'Feature', geometry: { type: 'Polygon', coordinates: [corners] }, properties: {} };
+  const makeRaster = (id: string, footprint?: number[] | null): RasterDisplay => ({
+    id, maximum: 1, minimum: 0,
+    frame: {
+      asset: { key: 'tiff', href: `https://example.test/${id}.tif`, start: 0, end: 1, metadata: {} },
+      variable: { name: 'band_1', dims: ['y', 'x'], shape: [2, 2], chunks: [2, 2], dtype: 'float32', attrs: {} },
+      info: {
+        projection: 'EPSG:3067',
+        coords: [
+          { name: 'x', dim: 'x', values: new Float64Array([230000, 570000]), attrs: { axis: 'X' } },
+          { name: 'y', dim: 'y', values: new Float64Array([6892500, 7477500]), attrs: { axis: 'Y' } },
+        ],
+        variables: [],
+      },
+      axes: { x: 1, y: 0, time: -1 },
+      times: [], timeIndex: 0, selection: 'tiff::band_1', footprint,
+      client: { inspect: async () => { throw new Error('unused'); }, chunk: async () => { throw new Error('unused'); }, dispose() {} },
+    },
+  });
+  const footprintFeatures = () => mapLayers.filter(layer => layer.getClassName() === 'catalog-footprints')
+    .flatMap(layer => (layer as VectorLayer<VectorSource>).getSource()!.getFeatures());
+  const footprintLayerOf = (feature: Feature) => mapLayers.find(layer => layer.getClassName() === 'catalog-footprints'
+    && (layer as VectorLayer<VectorSource>).getSource()!.hasFeature(feature)) as VectorLayer<VectorSource>;
+
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, projection: 'EPSG:3067',
+    records: [{ key: 'b', record: item, raster: true, order: 0 }] } });
+  try {
+    intersect(true);
+    // Before the raster loads, the STAC WGS84 polygon is projected to EPSG:3067.
+    const initial = footprintFeatures()[0]!;
+    expect(initial.get('sourceProjection')).toBe('EPSG:4326');
+    footprintLayerOf(initial).getStyleFunction()!(initial, 1000);
+    expect(project).toHaveBeenCalledTimes(1);
+
+    // Once the EPSG:3067 raster frame is known, the footprint is the exact EPSG:3067 rectangle.
+    project.mockClear();
+    await wrapper.setProps({ rasters: [makeRaster('b')] });
+    const native = footprintFeatures().find(feature => feature.get('nodeKey') === 'b')!;
+    expect(native.get('sourceProjection')).toBe('EPSG:3067');
+    expect((native.getGeometry() as Polygon).getExtent()).toEqual([...extent]);
+    footprintLayerOf(native).getStyleFunction()!(native, 1000);
+    expect(project).not.toHaveBeenCalled();
+
+    // In a different map CRS (WGS84), the EPSG:3067 rectangle edges are refined from EPSG:3067.
+    await wrapper.setProps({ projection: 'EPSG:4326' });
+    const reprojected = footprintFeatures().find(feature => feature.get('nodeKey') === 'b')!;
+    expect(reprojected.get('sourceProjection')).toBe('EPSG:3067');
+    const style = footprintLayerOf(reprojected).getStyleFunction()!(reprojected, 0.01) as Style;
+    expect(project).toHaveBeenCalledWith(reprojected.get('sourceGeometry'), 'EPSG:4326', 0.01, 'EPSG:3067');
+    expect((style.getGeometry() as Polygon).getCoordinates()[0]!.length).toBeGreaterThan(5);
+
+    // Hidden footprints still highlight with the true raster CRS rectangle.
+    project.mockClear();
+    await wrapper.setProps({ records: [{ key: 'b', record: item, raster: true, order: 0, hideFootprint: true }] });
+    await wrapper.setProps({ highlightedKeys: ['b'] });
+    const preview = highlight().getSource()!.getFeatures().find(feature => feature.get('nodeKey') === 'b')!;
+    expect(preview.get('sourceProjection')).toBe('EPSG:3067');
+    highlight().getStyleFunction()!(preview, 0.01);
+    expect(project).toHaveBeenCalledWith(preview.get('sourceGeometry'), 'EPSG:4326', 0.01, 'EPSG:3067');
+
+    // A computed raster with its own masked footprint keeps that footprint instead of expanding to the full grid.
+    const maskedRecord = { type: 'Feature', geometry: null, bbox: [24, 62, 26, 64], properties: {} };
+    await wrapper.setProps({
+      projection: 'EPSG:3067', highlightedKeys: [],
+      records: [{ key: 'm', record: maskedRecord, raster: true, order: 0 }],
+      rasters: [makeRaster('m', [24, 62, 26, 64])],
+    });
+    const masked = footprintFeatures().find(feature => feature.get('nodeKey') === 'm')!;
+    expect(masked.get('sourceProjection')).toBe('EPSG:4326');
   } finally { wrapper.unmount(); }
 });
