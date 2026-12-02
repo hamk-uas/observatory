@@ -336,7 +336,7 @@ Note that durations including years, months or days in this notation are calenda
 | 3                        | 00:00:00 | 00:00:00          | 00:00:37 |
 | 4                        | 00:00:01 | 00:00:01          | 00:00:38 |
 
-2. If we instead convert a time sequence whose first entry is anchored by a reference timestamp, the intervals will be exactly preserved but timestamps will get misaligned at each introduction of a leap second. In this example, each row represents the same numerical offset from a reference datetime that is interpreted to be in the same calendar as each column. The resulting physical instants are not necessarily the same.
+2. If we instead convert a time sequence whose first entry is anchored by a reference timestamp, the intervals will be exactly preserved but timestamps will get misaligned at each introduction of a leap second. In this example, each row represents the same numerical offset from a reference datetime that is interpreted to be in the same calendar as each column. The resulting physical instants are not the same.
 
 | s since 2016-12-31 23:59:58 | `utc`    | `standard` | `tai`    |
 |---------------:|----------|------------|----------|
@@ -391,9 +391,9 @@ Note that durations including years, months or days in this notation are calenda
 * Terms like `daily`, `monthly`, `annual` or `yearly` may be used informally to refer to calendar-based aggregations e.g. in dataset naming or description fields, and does not imply a fixed duration or exact correspondence to any unit.
 * STAC core fields assume a Gregorian calendar while in CF fields calendar can be specified with an argument. Furthermore, STAC ``start_datetime`` and ``end_datetime`` are inclusive instead of half open. Due to these slight differences, STAC core fields should only be used for discovery, and the authoritative exact time information is the CF time information or embedded metadata. TODO: double-check CF half-open claim
 * The `proleptic_gregorian` calendar extends the Gregorian calendar backward beyond its intruduction, creating a consistent dating system. The `standard` calendar uses Gregorian until its introduction in 1582-10-15, and Julian calendar for earlier dates, preserving compatibility with historical dates. STAC fields that do not have a calendar parameter state Gregorian calendar, which is equivalent to the `proleptic_gregorian` calendar as defined by CF. All of these are equivalent from 1582-10-15 onwards and as such for most modern data, the choice does not matter. CF recommends `standard` for observations and `proleptic_gregorian` for model-derived data. `utc` should only be used for data that requires leap-second accuracy due to its limited software support.
-* All of the previously mentioned calendars ignore leap seconds and any datetime with seconds equal to or greater than 60 is considered invalid. Real-world datasets with UTC datetimes that require accuracy down to the second should use the leap-second aware `utc` calendar. This has various implications, see [CF conventions Appendix M](https://cfconventions.org/cf-conventions/release/v1.13.0/cf-conventions.html#appendix-leap-seconds) for more detail. TODO: consider whether `utc` needs to be supported
+* All of the previously mentioned calendars ignore leap seconds and any datetime with seconds equal to or greater than 60 is considered invalid. Real-world datasets with UTC datetimes that require accuracy down to the second should use the leap-second aware `utc` calendar. This has various implications, see [CF conventions Appendix M](https://cfconventions.org/cf-conventions/release/v1.13.0/cf-conventions.html#appendix-leap-seconds) for more detail.
 * Recurring calendar periods such as "first of month" are not supported by CF without an exhaustive list of time coordinates, but are supported as a shorthand by the datacube extension. Below is an illustrative example of a dataset with monthly values. The `values` array can be omitted to keep metadata compact, in which case the values can inferred from `step`. In this case, `P1M` means calendar month (irregular length). ISO-8601-compliant durations are supported in this field. In cases of missing steps or an irregular sequence this pattern should not be used, and a complete time coordinate sequence should be provided instead. Note that establishing the temporal support of each value (monthly total, mean, snapshot at interval start etc.) requires further use of `bounds` and `cell_methods`.
-* To describe statistics calculated over recurring (non-contiguous) periods of the calendar, such as the average January temperature between 1990 and 2020, CF's climatological statistics allow this to be described in the `cell_methods` field. TODO: expand
+* To describe statistics calculated over recurring (non-contiguous) periods of the calendar, such as the average January temperature between 1990 and 2020, CF's climatological statistics allow this to be described in the `cell_methods` field. TODO: expand. Illustrative example below.
 ```json
 {
   "datetime": null,
@@ -417,30 +417,6 @@ Note that durations including years, months or days in this notation are calenda
   }
 }
 ```
-
-#### Additional unit and quantity semantics (unfinished section)
-
-* 'To describe the characteristic of a field that is represented by cell values, the cell_methods attribute of the variable is used. This is a string attribute that says the cell values representing the field have been determined or derived by the specified method. The list of the allowable method strings is provided in [Appendix E](https://cfconventions.org/cf-conventions/cf-conventions.html#appendix-cell-methods) of the CF metadata conventions.
-* An example of the field's use in STAC, where the methods `null` and `"minimum"` have been used to derive the axes `"vertical_dimension1"` and `"time_interval2"` respectively:
-```json
-"wind_speed_at_10m": {
-  "type": "data",
-  "cf:standard_name": "wind_speed",
-  "description": "minimum wind speed in 1 hour at 10 m agl",
-  "unit": "kt",
-  "cf:cell_methods": [
-    null,
-    "minimum"
-  ],
-  "dimensions": [
-    "vertical_dimension1",
-    "time_interval2"
-  ]
-},
-```
-* These fields should not be interpreted to describe the entire physical process of measurement. For example, optical satellite images are commonly a scan along the orbital path with some specific photon summation period for each pixel in the output. These types of details in the instrument operation and acquisition geometry don't necessitate the use of "time: mean". Sometimes this is expressed separately in acquisition metadata, e.g. "sensing_time" in S2 L1C metadata or "exposure_time" or "integration_time" for some instruments.
-* From the extension readme: 'If a data value is representative of variation over a combination of axes this approach is not sufficient (e.g. the standard deviation of topographic height within a longitude-latitude gridbox would have cell_methods="latitude: longitude: standard_deviation"). Such cell_methods cannot be described as per dimension methods in an array and would need a plain string representation.' TODO: do we need to support the plain string representation to avoid the loss of ordered operations?
-* CF defines a `units_metadata` field to be used for temperature variables only, that describes whether the temperature is absolute, difference or unknown. This field is not a part of the CF STAC extension. TODO: implement custom field
 
 ### UNC
 
@@ -505,11 +481,6 @@ In the same group, in a Zarr array corresponding to variable `"altitude_corr_mat
 ```
 
 The CF convention may soon introduce a more advanced way to communicate uncertainty, see [issue #660](https://github.com/cf-convention/cf-conventions/issues/660). This will likely include a way to describe autocorrelation of errors, which has the potential to improve error estimation in spatial averaging.
-
-### Computations (unfinished section)
-
-TODO:
-* special support for self-contained conversions between quantities using physical relationships (e.g. moles of CO2 -> grams of CO2, light frequency -> wavelength) -- potentially useful [pint contexts](https://pint.readthedocs.io/en/0.24.3/user/contexts.html)
 
 #### proj
 
@@ -834,54 +805,3 @@ Observatory ecosystem data pipelines:
 
 How to express computational graphs:
 - OpenEO, see example at https://github.com/Open-EO/openeo-community-examples/blob/main/python/60_geospatial-embeddings/tessera/tessera-embedding.ipynb
-
-### Observatory extension changes
-
-* some fields might be required in table:columns to explain things about poorly formatted csv-files (e.g. time zone offset)
-
-### missing/incomplete metadata treatment
-
-* as a general rule, the default interpretation for a missing or blank field is given in each section (e.g. missing calendar implies `standard`)
-
-### embedded vs. catalog metadata
-  - metadata belongs embedded in files when possible, to support the interpretation and use of data by keeping relevant information close
-  - embedded data also supports sharing of data assets as self-contained objects
-  - exceptions (fields that perhaps belong in the catalog instead):
-    - published data should to be immutable ->
-      embeddeded fields shouldn't contain values subject to change, like license information etc.
-    - publication- and discovery-related fields like keywords, contacts, DOI, links, etc.
-  - observatory ecosystem data product producer's options:
-    1. ~~makes asset and embeds all metadata into it only~~ (ruled out by definitions)
-       - observatory ecosystem data catalog producer's role is to assimilate the embedded values into their catalog, requires some format-specific script (= observatory ecosystem data pipeline)
-       - issues: fields subject to change, limited fields available in the first place (esp. cog)
-       - simplest for data producer, except when embedded fields not enough and a second method is required for completeness
-    2. provides a separate observatory ecosystem data catalog and and also populates relevant/available embedded fields
-       - observatory offers best practices (or a template) for creating the catalog
-       - close parity is needed between embedded and catalog metadata
-       - to avoid conflicts, best practices should list preferred default vocabularies
-       - creates some format-specific behaviour depending on which fields are available
-    3. provides a separate observatory ecosystem data catalog and and leaves embedded fields blank
-  - stac to embedded metadata conversion script? perhaps belongs with vendored schemas?
-  - zarr stac convention
-    1. stac can be inside zarr.json
-    2. stac.json can be separately inside zarr, referenced in zarr.json
-    3. stac.json can be somewhere else externally, referenced in zarr.json
-    - href compatibility?
-    - central conflict: do we recommend this convention (scalable and simple) or natively zarr-embedded metadata (more mature and supported)
-  - TODO: investigate how libraries support various forms of embedded metadata (informs choice between zarr stac convention and native zarr)
-  - pipeline roles
-    - validate duplicate metadata (catalog vs. embedded)
-    - populate missing embedded fields (external data)
-  - cog issues
-    - changing embedded metadata might break optimization -> rewrites required
-    - limited supported fields for embedded metadata
-
-
-### Notes on metadata standardization
-
-* In projects (e.g. Hiket) where there is control over the data producers, the best practices can be enforced at the root
-* In other cases some translation layer is needed to convert varied data product metadata to observatory-compatible format
-
-### Misc.
-
-* STAC metadata might be useful to bake into Zarr assets when the data producer specifically wants to make the STAC
