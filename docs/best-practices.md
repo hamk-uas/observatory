@@ -6,7 +6,7 @@ This document is intended as guidance for producers of Observatory ecosystem com
 
 It is neutral to matters related to ownership of Observatory ecosystem components and branding. However, the definitions of these can be used elsewhere for specifying ownership boundaries.
 
-Written only by humans!
+Written only by humans (with some small AI-generated snippets copy-pasted)!
 
 ## Definitions
 
@@ -643,22 +643,29 @@ The STAC metadata should be derived from Zarr metadata in an automated fashion, 
 
 Zarr v3 structure:
 ```
-arctic_tropomi_ch4_l3_2021.zarr/
-├── zarr.json
-├── dry_atmosphere_mole_fraction_of_methane/
-│   └── zarr.json
-├── dry_atmosphere_mole_fraction_of_methane_uncertainty/
-│   └── zarr.json
-├── latitude/                                           Zarr group containing an array of latitude coordinates
-│   └── zarr.json
-│   └── zarr.json
-├── longitude/                                          Zarr group containing an array of longitude coordinates
-├── spatial_ref/                                        Zarr group containing only metadata: 
-│   └── zarr.json
-├── time/
-│   └── zarr.json
-└── time_bnds/
-    └── zarr.json
+arctic_tropomi_ch4_l3_2021.zarr/                          Zarr root
+├── zarr.json                                               Root group metadata and consolidated array metadata
+├── dry_atmosphere_mole_fraction_of_methane/              Primary data array. Naming of the folder has no significance -- metadata contains variable CF standard name.
+|   ├── c ...                                               Chunks
+│   └── zarr.json                                           Metadata
+├── dry_atmosphere_mole_fraction_of_methane_uncertainty/  Uncertainty data array. Naming of the folder has no significance -- metadata contains variable CF standard name.
+|   ├── c ...
+│   └── zarr.json and chunks                                 
+├── latitude/                                             Latitude coordinates array
+|   ├── c ...
+│   └── zarr.json and chunks                                 
+├── longitude/                                            Longitude coordinates array
+|   ├── c ...
+│   └── zarr.json and chunks
+├── spatial_ref/                                          Spatial ref array containing only metadata
+|   ├── c ...
+│   └── zarr.json and chunks
+├── time/                                                 Time array TODO: start or mid?
+|   ├── c ...
+│   └── zarr.json and chunks
+└── time_bnds/                                            Time bounds of each sample
+|   ├── c ...
+    └── zarr.json and chunks
 ```
 
 Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/zarr.json) listing (with non-JSON-compatible comments added for the purposes of this Best Practices document):
@@ -682,29 +689,61 @@ Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https:
 }
 ```
 
-The consolidated metadata should exactly replicate the array metadatas, for example `dry_atmosphere_mole_fraction_of_methane/zarr.json`:
+The consolidated metadata should exactly replicate the array metadatas, for example [`arctic_tropomi_ch4_l3_2021.zarr/dry_atmosphere_mole_fraction_of_methane/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/CH4_column_volume_mixing_ratio_dry_air/zarr.json) (TODO: update link after rebuilding Zarr with CF standard names as folder names or with suffix `_uncertainty`):
 
 ```JSON
 {
-  TODO: add more here
-  "variables": {
-    "dry_atmosphere_mole_fraction_of_methane": {
-      TODO: add more
+  "shape": [365, 800, 7200],  // Zarr core field. Data shape: 365 days, a grid of 800x7200 cells (latitude x longitude)
+  "data_type": "float16",  // Zarr core field. Typically float16 is sufficient for mesurement data.
+  "chunk_grid": {  // Zarr core field. Definition of the chunk grid
+    "name": "regular",  // Regular chunk grid.
+    "configuration": {
+      "chunk_shape": [1, 800, 900]  // No time chunking. All latitudes in the same chunk. Longitude in chunks of 900 latitude columns.
     }
-    TODO: add more
-  }
+  },
+  "chunk_key_encoding": {  // Zarr core field. How chunk grid coordinates become storage keys.
+    "name": "default",  // Use defaults
+    "configuration": {
+      "separator": "/"  // Use slash resulting in separation into folders (for regular file systems)
+    }
+  },
+  "fill_value": "NaN",  // Zarr core field. Defines what should be interpreted as a missing value. "NaN" works for float data.
+  "codecs": [  // Zarr core field. Chain of codecs that encode each chunk, applied in order when writing.
+    {
+      "name": "bytes",  // First the bytes codec converts float16 data to bytes
+      "configuration": {
+        "endian": "little"
+      }
+    },
+    {
+      "name": "zstd",  // Then the compression of the bytes is done using zstd.
+      "configuration": {
+        "level": 9,  // This gives a good balance between compression speed and compression ratio
+        "checksum": true  // Checksum enabled to catch errors in local copies. (Not needed for cloud services and HTTPS transfers that have their own integrity management.)
+      }
+    }
+  ],
+  "attributes": {
+    "long_name": "column-averaged dry-air mole fraction of methane (XCH4)",  // CF field. A descriptive name that indicates a variable's content. This name is not standardized.
+    "standard_name": "dry_atmosphere_mole_fraction_of_methane",  // CF field. See: [CF Standard Name Table](https://cfconventions.org/Data/cf-standard-names/current/build/cf-standard-name-table.html)
+    "ancillary_variables": "dry_atmosphere_mole_fraction_of_methane_uncertainty",  // CF field. Identifies a variable that contains closely associated data, e.g., the measurement uncertainties.
+    "units": "ppb",  // CF field. Variables with a standard name should not have unit `"ppbv"` or `"ppmv"`, so the volume (`v`) part is dropped. We don't recommend to use it in any case.
+    "grid_mapping": "spatial_ref",  // CF field. Identifies a variable that defines a (spatial) grid mapping. `"spatial_ref"` is an empty Zarr array only containing metadata in zarr.json.
+    "cell_methods": "area: mean (comment: area-weighted mean of the valid Level 2 ground pixels that overlap the cell, HARP bin_spatial) time: mean (comment: all Level 2 orbit files whose sensing starts on the UTC day)"  // CF field. 
+  },
+  "dimension_names": [
+    "time",
+    "latitude",
+    "longitude"
+  ],
+  "zarr_format": 3,
+  "node_type": "array",
+  "storage_transformers": []
+  
 }
 ```
 
-<!--
----
-| Data | Format | Description |
-|------|--------|-------------|
-| Gridded rasters | Zarr |  |
----
-
-Chunk sizes are listed in [time, y, x] order.
--->
+The `zstd` codec is recommended due to its low library bundle size and fast decompression in web apps, and because other codecs do not offer meaningfully better compression ratios. As of writing there are no lossless codecs suitable for floating-point scientific data that take advantage of data autocorrelation. When such codecs become available, the choice of recommended codec may be revisited. (More information: While Zarr supports the `numcodecs.delta` which gives the residual of a fixed linear predictor, it is not lossless for float data. Pcodec and ZFPY were tested in lossless modes. Data compressed with Pcodec with internal delta were ~4 % smaller than using zstd level=3 which was not enough reason for its adoption given the wide availability of zstd. ZFPY reversible mode had a very poor compression ratio.)
 
 # Thoughts and sketches
 
