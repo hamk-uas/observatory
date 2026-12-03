@@ -625,6 +625,12 @@ TODO: finish this section
 * Keep data axes oriented to CRS axes
 * Recommended multiscale levels (TODO)
 
+## Grid cell areas
+
+When the coordinate reference system is based on the WGS84 ellipsoid, a closed-form WGS84 integral should be used to calculate the cell area. For projected grids, a closed-form or an high-precision iteratively calculated integral should be used.
+
+CF also provides a mechanism to define cell area in an external variable indicated by `"cell_measures": "area: cell_area"` in the array, and the root group (or equivalent) can list these variables as external using CF `external_variables` and the STAC could provide links to these shared external variables, but currently the Observatory technology stack does not support these and simply calculates the cell areas on-the-fly as needed, using the method recommended above.
+
 ## Data product examples
 
 ### TROPOMI CH4 Level-3, daily (Zarr v3)
@@ -633,15 +639,15 @@ TODO: Finish this section.
 
 Based on https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/index.html?container=arctic-tropomi-ch4-l3&prefix=arctic_tropomi_ch4_l3_2021.zarr%2F.
 
-The STAC metadata will be derived from Zarr metadata in an automated fashion, collecting annual Zarr metadatas to a single metadata entry at the STAC Collection level.
+The STAC metadata should be derived from Zarr metadata in an automated fashion, collecting metadatas of annual Zarrs to a single metadata entry at the STAC Collection level, simplifying the STAC Item metadatas which implicitly inherit the Collection level metadata.
 
 Zarr v3 structure:
 ```
 arctic_tropomi_ch4_l3_2021.zarr/
 ├── zarr.json
-├── CH4_column_volume_mixing_ratio_dry_air/
+├── dry_atmosphere_mole_fraction_of_methane/
 │   └── zarr.json
-├── CH4_column_volume_mixing_ratio_dry_air_uncertainty/
+├── dry_atmosphere_mole_fraction_of_methane_uncertainty/
 │   └── zarr.json
 ├── latitude/                                           Zarr group containing an array of latitude coordinates
 │   └── zarr.json
@@ -655,25 +661,40 @@ arctic_tropomi_ch4_l3_2021.zarr/
     └── zarr.json
 ```
 
-Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https://arctic-tropomi-ch4-l3.lake.fmi.fi/arctic_tropomi_ch4_l3_2021.zarr/zarr.json) listing:
+Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/zarr.json) listing (with non-JSON-compatible comments added for the purposes of this Best Practices document):
+
 ```JSON
 {
+  "zarr_format": 3,  // Zarr core field
+  "node_type": "group",  // Zarr core field
   "attributes": {
-    "Conventions": "CF-1.13",
-    "title": "Arctic TROPOMI CH4 Level 3, 2021",
-    "comment": "TODO",
-    "history": "TODO",
-    "institution": "ESA? TODO",
-    "references": "TODO",
-    "source": "TODO",
+    "Conventions": "CF-1.13",  // Declares CF v1.13 conventions are in use
+    "title": "Arctic TROPOMI CH4 Level 3, 2021",  // A CF attribute
+    "comment": "Each frame is labelled by the start of its UTC day and has nominal bounds of that day. It contains every Level 2 orbit file whose sensing starts on that day, so its last orbit ends about an hour after the following midnight (for example 2021-07-01T00:55:03Z to 2021-07-02T01:00:12Z).",  // A CF attribute
+    "history": "TODO",  // A CF attribute
+    "institution": "ESA? TODO",  // A CF attribute
+    "references": "TODO",  // A CF attribute
+    "source": "Copernicus Sentinel-5P/TROPOMI",  // A CF attribute
   },
-  "zarr_format": 3,
-  "node_type": "group",
+  "consolidated_metadata": {
+    TODO: indicate what goes here
+  }
 }
 ```
 
-In the above, the `Conventions` attribute value indicates the CF 1.13 attribute convention being used. CF defines the `comment`, `history`, `institution`, and `references` attributes.
+The consolidated metadata should exactly replicate the array metadatas, for example `dry_atmosphere_mole_fraction_of_methane/zarr.json`:
 
+```JSON
+{
+  TODO: add more here
+  "variables": {
+    "dry_atmosphere_mole_fraction_of_methane": {
+      TODO: add more
+    }
+    TODO: add more
+  }
+}
+```
 
 <!--
 ---
