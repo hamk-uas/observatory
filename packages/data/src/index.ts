@@ -15,4 +15,4 @@ export { createTesseraCatalog, tesseraStores } from './tessera.js';
 export { rewriteSTACDocument, type STACDocumentRewriter, type STACMetadataRewrite } from './stac-rewrites.js';
 export { fetchSTACDocument, mirroredSTACHref, type MirrorContext, type STACDocumentMirror, type STACDocumentResponse } from './stac-mirrors.js';
 export { createSchemaRegistry, SCHEMA_HOST_ALLOWLIST, SchemaRegistry, type SchemaHosts, type SchemaResolution } from './schema-registry.js';
-export { geographicCellArea, wgs84AreaPrimitive } from './geodesy.js';
+export { ellipsoidAreaPrimitive, geographicCellArea, GRS80, WGS84, type Ellipsoid } from './geodesy.js';

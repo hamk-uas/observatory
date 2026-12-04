@@ -414,7 +414,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { geographicCellArea, resolveS3Href } from '../dist/index.js';
+import { ellipsoidAreaPrimitive, geographicCellArea, GRS80, resolveS3Href, WGS84 } from '../dist/index.js';
 import { regularAxisStep } from '../dist/utils.js';
 import { alignGrid, cellAreaRaster, co2MassRaster, createDataArray, createDataset, gridGeometry, loadGeoTIFF, loadNetCDF, MOLAR_MASS_CO2, selectDisplayVariable, sumMasked } from '../dist/ndarray.js';
 import { writeArrayBuffer } from 'geotiff';
@@ -853,6 +853,57 @@ test('cellAreaRaster integrates WGS84 cells from either latitude orientation', a
   const utm = Float64Array.from({ length: 4 }, (_, index) => Math.fround(7_000_005.3 + index * 10.3));
   assert.equal(regularAxisStep(utm, 'y'), (utm[3] - utm[0]) / 3);
   assert.throws(() => regularAxisStep(Float64Array.from([1]), 'x'), /at least two/);
+});
+
+test('geodesy and cellAreaRaster support GRS 80, arbitrary ellipsoids and spheres', async () => {
+  // GRS 80 vs WGS 84 differ slightly in flattening (298.257222101 vs 298.257223563); GRS 80 has a slightly smaller semi-minor axis and surface area.
+  const wgs84Total = geographicCellArea(-180, -90, 180, 90, WGS84);
+  const grs80Total = geographicCellArea(-180, -90, 180, 90, GRS80);
+  assert.ok(grs80Total < wgs84Total);
+  assert.ok(Math.abs(grs80Total / 510065621718491.25 - 1) < 1e-14);
+
+  // Spherical Earth (e = 0): exact 4 * pi * R^2 total area and exact band area, whether f=0 via omitted/0/Infinity/semiMinorAxis.
+  const R = 6371007.181;
+  const expectedSphere = 4 * Math.PI * R * R;
+  for (const sphere of [
+    { semiMajorAxis: R },
+    { semiMajorAxis: R, inverseFlattening: 0 },
+    { semiMajorAxis: R, inverseFlattening: Infinity },
+    { semiMajorAxis: R, semiMinorAxis: R },
+  ]) {
+    assert.ok(Math.abs(geographicCellArea(-180, -90, 180, 90, sphere) / expectedSphere - 1) < 1e-14);
+    assert.ok(Math.abs(ellipsoidAreaPrimitive(30, sphere) / (R * R * 0.5) - 1) < 1e-14);
+  }
+
+  // Near-spherical ellipsoid (e < 1e-7) matches Taylor expansion without cancellation or NaN.
+  const nearSphere = { semiMajorAxis: R, inverseFlattening: 1e16 };
+  assert.ok(Math.abs(geographicCellArea(-180, -90, 180, 90, nearSphere) / expectedSphere - 1) < 1e-14);
+
+  // Arbitrary oblate ellipsoid specified via semiMinorAxis matches inverseFlattening.
+  const intlByRf = { name: 'International 1924', semiMajorAxis: 6378388, inverseFlattening: 297 };
+  const intlByB = { semiMajorAxis: 6378388, semiMinorAxis: 6378388 * (1 - 1 / 297) };
+  assert.ok(Math.abs(geographicCellArea(20, 60, 21, 61, intlByRf) / geographicCellArea(20, 60, 21, 61, intlByB) - 1) < 1e-12);
+
+  // cellAreaRaster threads the ellipsoid argument through.
+  const template = await createDataArray({ name: 'flux', dims: ['lat', 'lon'], shape: [2, 2], values: new Float32Array(4), coords: [
+    { name: 'lat', dim: 'lat', values: Float64Array.from([60.5, 59.5]), attrs: {} },
+    { name: 'lon', dim: 'lon', values: Float64Array.from([24.5, 25.5]), attrs: {} },
+  ] });
+  const sphereArea = await cellAreaRaster(template, { semiMajorAxis: R });
+  try {
+    const values = await sphereArea.toTypedArray();
+    const expected = geographicCellArea(24, 60, 25, 61, { semiMajorAxis: R });
+    assert.ok(Math.abs(values[0] / expected - 1) < 1e-14);
+  } finally {
+    sphereArea.dispose();
+    template.dispose();
+  }
+
+  // Invalid ellipsoid definitions fail explicitly.
+  assert.throws(() => geographicCellArea(0, 0, 1, 1, { semiMajorAxis: 0 }), /semiMajorAxis/);
+  assert.throws(() => geographicCellArea(0, 0, 1, 1, { semiMajorAxis: 6378137, inverseFlattening: 0.5 }), /inverseFlattening/);
+  assert.throws(() => geographicCellArea(0, 0, 1, 1, { semiMajorAxis: 6378137, semiMinorAxis: 7000000 }), /semiMinorAxis/);
+  assert.throws(() => geographicCellArea(0, 0, 1, 1, { semiMajorAxis: 6378137, inverseFlattening: 298.257223563, semiMinorAxis: 6300000 }), /inconsistent/);
 });
 
 test('co2MassRaster and sumMasked derive ellipsoidal cell areas and align them with the ascending-latitude flux', async () => {

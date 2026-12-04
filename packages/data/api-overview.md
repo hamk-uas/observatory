@@ -550,7 +550,7 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 	<dt style="margin:0;">{@link ndarray.loadGeoTIFF}</dt><dd style="margin:0;">Decodes a single-band GeoTIFF into an <code>NdDataset</code> with cell-centre coordinates.</dd>
 	<dt style="margin:0;">{@link ndarray.createDataArray}</dt><dd style="margin:0;">Uploads a typed array to the backend as a labelled array; <code>createDataset</code> groups arrays.</dd>
 	<dt style="margin:0;">{@link ndarray.alignGrid}</dt><dd style="margin:0;">Re-orients one grid to broadcast against another by comparing coordinates.</dd>
-	<dt style="margin:0;">{@link ndarray.co2MassRaster}</dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using WGS84 ellipsoidal cell areas derived from the flux's grid.</dd>
+	<dt style="margin:0;">{@link ndarray.co2MassRaster}</dt><dd style="margin:0;">Converts an areal CO2 flux to mass per cell (Mt a-1) using ellipsoidal cell areas (WGS 84 by default) derived from the flux's grid.</dd>
 	<dt style="margin:0;">{@link ndarray.sumMasked}</dt><dd style="margin:0;">Multiplies by a mask and sums over its dimensions, treating NaN as 0.</dd>
 	<dt style="margin:0;">{@link ndarray.gridGeometry}</dt><dd style="margin:0;">Derives the cell-edge extent and row order of a 2-D array from its coordinate variables; irregular coordinates are rejected with the same rule as <code>regularAxisStep</code> in <code>@observatory/data/utils</code> (a thousandth of a step, or float32 rounding of the value).</dd>
 	<dt style="margin:0;">{@link ndarray.selectDisplayVariable}</dt><dd style="margin:0;">Picks the first variable with exactly two non-trivial dimensions.</dd>

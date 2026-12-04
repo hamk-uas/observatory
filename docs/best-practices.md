@@ -6,7 +6,7 @@ This document is intended as guidance for producers of Observatory ecosystem com
 
 It is neutral to matters related to ownership of Observatory ecosystem components and branding. However, the definitions of these can be used elsewhere for specifying ownership boundaries.
 
-Written only by humans (with some small AI-generated snippets copy-pasted)!
+Written by humans, with minor human-reviewed and approved AI edits. AI agents should consult humans before editing.
 
 ## Definitions
 
@@ -625,11 +625,19 @@ TODO: finish this section
 * Keep data axes oriented to CRS axes
 * Recommended multiscale levels (TODO)
 
-## Grid cell areas
+## Supported coordinate reference systems
 
-When the coordinate reference system is based on the WGS84 ellipsoid, a closed-form WGS84 integral should be used to calculate the cell area. For projected grids, a closed-form or an high-precision iteratively calculated integral should be used.
+Any coordinate reference system based on the reference ellipsoid WGS84 or GRS 80 is supported in all computations and in raster and geometry rendering. CF conventions support arbitrary reference ellipsoids (spherical too) but these metadata are only supported for the purposes of grid cell area calculation.
 
-CF also provides a mechanism to define cell area in an external variable indicated by `"cell_measures": "area: cell_area"` in the array, and the root group (or equivalent) can list these variables as external using CF `external_variables` and the STAC could provide links to these shared external variables, but currently the Observatory technology stack does not support these and simply calculates the cell areas on-the-fly as needed, using the method recommended above.
+Non-static datums are also not supported, and data producers should convert to a WGS84 or ETRS89 (which uses the GRS 80 reference ellipsoid) based CRS. If cm-level accuracy becomes a requirement due to addition of for example lidar datasets or precision farming data, this Observatory technology stack design choice may be re-evaluated.
+
+## Grid cell areas (Observatory vs. CF)
+
+When the coordinate reference system is geographic (on WGS 84, GRS 80, or another oblate ellipsoid or sphere), a closed-form ellipsoidal integral should be used to calculate the area of each grid cell. For projected grids, a closed-form or a high-precision iteratively calculated integral on the CRS's reference ellipsoid should be used.
+
+Note, however, that this is an Observatory convention and not unambiguous in CF conventions. CF provides a mechanism to define cell area in an external variable indicated by `"cell_measures": "area: cell_area"` in the array, and the root group (or equivalent) can list these variables as external using CF `external_variables` and the STAC could provide links to these shared external variables, but currently the Observatory technology stack does not support these and simply calculates the cell areas on-the-fly as needed, using the method recommended above.
+
+The recommendations in this section may be revised if evidence accumulates that the current approach is too ambiguous from the perspective of users of CF conventions that do not follow Observatory conventions, or if the Observatory way of calculation of grid cell areas for data following CF conventions is found to be too inaccurate.
 
 ## Data product examples
 
@@ -668,7 +676,7 @@ arctic_tropomi_ch4_l3_2021.zarr/                          Zarr root
     └── zarr.json and chunks
 ```
 
-Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/zarr.json) listing (with non-JSON-compatible comments added for the purposes of this Best Practices document):
+Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/zarr.json) listing (with non-JSON-compatible comments added for in-line Best Practices documentation):
 
 ```JSON
 {
@@ -689,7 +697,9 @@ Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https:
 }
 ```
 
-The consolidated metadata should exactly replicate the array metadatas, for example [`arctic_tropomi_ch4_l3_2021.zarr/dry_atmosphere_mole_fraction_of_methane/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/CH4_column_volume_mixing_ratio_dry_air/zarr.json) (TODO: update link after rebuilding Zarr with CF standard names as folder names or with suffix `_uncertainty`):
+The consolidated metadata should exactly replicate the array metadatas.
+
+Primary variable metadata [`arctic_tropomi_ch4_l3_2021.zarr/dry_atmosphere_mole_fraction_of_methane/zarr.json`](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/CH4_column_volume_mixing_ratio_dry_air/zarr.json): (TODO: update link after rebuilding Zarr with CF standard names as folder names or with suffix `_uncertainty`):
 
 ```JSON
 {
@@ -729,11 +739,11 @@ The consolidated metadata should exactly replicate the array metadatas, for exam
     "ancillary_variables": "dry_atmosphere_mole_fraction_of_methane_uncertainty",  // CF field. Identifies a variable that contains closely associated data, e.g., the measurement uncertainties.
     "units": "ppb",  // CF field. Variables with a standard name should not have unit `"ppbv"` or `"ppmv"`, so the volume (`v`) part is dropped. We don't recommend to use it in any case.
     "grid_mapping": "spatial_ref",  // CF field. Identifies a variable that defines a (spatial) grid mapping. `"spatial_ref"` is an empty Zarr array only containing metadata in zarr.json.
-    "cell_methods": "area: mean (comment: area-weighted mean of the valid Level 2 ground pixels that overlap the cell, HARP bin_spatial) time: mean (comment: all Level 2 orbit files whose sensing starts on the UTC day)"  // CF field. 
+    "cell_methods": "area: mean (comment: area-weighted mean of the valid Level 2 ground pixels that overlap the cell, HARP bin_spatial) time: mean (comment: all Level 2 orbit files whose sensing starts on the UTC day)"  // CF field. The notation here is machine-readable and indicates that per-cell values of the variable are averaged over the cell area and over the time interval defined using the time bounds. See: CF v1.13 [Cell Methods](https://cfconventions.org/Data/cf-conventions/cf-conventions-1.13/cf-conventions.html#cell-methods) and [Appendix E: Cell Methods](https://cfconventions.org/Data/cf-conventions/cf-conventions-1.13/cf-conventions.html#appendix-cell-methods). When a name such as "time" here match both a CF standard name and a dimension name in `dimension_names` below, it is understood to refer to the dimension name. "area" has a special meaning and refers to all spatial dimensions as defined in the "spatial_ref" metadata.
   },
-  "dimension_names": [
-    "time",
-    "latitude",
+  "dimension_names": [  // Zarr core field. Name of each dimension, or null for an unnamed one. The naming can be arbitrary.
+    "time",  // The time dimension.
+    "latitude",  // 
     "longitude"
   ],
   "zarr_format": 3,
@@ -744,6 +754,60 @@ The consolidated metadata should exactly replicate the array metadatas, for exam
 ```
 
 The `zstd` codec is recommended due to its low library bundle size and fast decompression in web apps, and because other codecs do not offer meaningfully better compression ratios. As of writing there are no lossless codecs suitable for floating-point scientific data that take advantage of data autocorrelation. When such codecs become available, the choice of recommended codec may be revisited. (More information: While Zarr supports the `numcodecs.delta` which gives the residual of a fixed linear predictor, it is not lossless for float data. Pcodec and ZFPY were tested in lossless modes. Data compressed with Pcodec with internal delta were ~4 % smaller than using zstd level=3 which was not enough reason for its adoption given the wide availability of zstd. ZFPY reversible mode had a very poor compression ratio.)
+
+
+
+```json
+{
+  "shape": [],
+  "data_type": "int32",
+  "chunk_grid": {
+    "name": "regular",
+    "configuration": {
+      "chunk_shape": []
+    }
+  },
+  "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+      "separator": "/"
+    }
+  },
+  "fill_value": 0,
+  "codecs": [
+    {
+      "name": "bytes",
+      "configuration": {
+        "endian": "little"
+      }
+    },
+    {
+      "name": "zstd",
+      "configuration": {
+        "level": 0,
+        "checksum": false
+      }
+    }
+  ],
+  "attributes": {
+    "crs_wkt": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]",
+    "semi_major_axis": 6378137,
+    "semi_minor_axis": 6356752.314245179,
+    "inverse_flattening": 298.257223563,
+    "reference_ellipsoid_name": "WGS 84",
+    "longitude_of_prime_meridian": 0,
+    "prime_meridian_name": "Greenwich",
+    "geographic_crs_name": "WGS 84",
+    "horizontal_datum_name": "World Geodetic System 1984 ensemble",
+    "grid_mapping_name": "latitude_longitude",
+    "spatial_ref": "GEOGCRS[\"WGS 84\",ENSEMBLE[\"World Geodetic System 1984 ensemble\",MEMBER[\"World Geodetic System 1984 (Transit)\"],MEMBER[\"World Geodetic System 1984 (G730)\"],MEMBER[\"World Geodetic System 1984 (G873)\"],MEMBER[\"World Geodetic System 1984 (G1150)\"],MEMBER[\"World Geodetic System 1984 (G1674)\"],MEMBER[\"World Geodetic System 1984 (G1762)\"],MEMBER[\"World Geodetic System 1984 (G2139)\"],MEMBER[\"World Geodetic System 1984 (G2296)\"],ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1]],ENSEMBLEACCURACY[2.0]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433]],CS[ellipsoidal,2],AXIS[\"geodetic latitude (Lat)\",north,ORDER[1],ANGLEUNIT[\"degree\",0.0174532925199433]],AXIS[\"geodetic longitude (Lon)\",east,ORDER[2],ANGLEUNIT[\"degree\",0.0174532925199433]],USAGE[SCOPE[\"Horizontal component of 3D system.\"],AREA[\"World.\"],BBOX[-90,-180,90,180]],ID[\"EPSG\",4326]]",
+    "GeoTransform": "-180.0 0.05 0.0 50.0 0.0 0.05"
+  },
+  "zarr_format": 3,
+  "node_type": "array",
+  "storage_transformers": []
+}
+```
 
 # Thoughts and sketches
 

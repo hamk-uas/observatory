@@ -3,7 +3,7 @@ import { jit, numpy as np, type Array as JaxArray } from '@hamk-uas/jax-js-nonco
 import type { NdAttributes, NdAttributeValue, NdBackendArray, NdCoordinate, NdDataArray } from './types.js';
 import { ensureArrayBackend } from './backend.js';
 import { wrapBackendArray, createDataArray } from './data-array.js';
-import { geographicCellArea } from '../geodesy.js';
+import { geographicCellArea, WGS84, type Ellipsoid } from '../geodesy.js';
 import { multiplyUnitExpressions } from '../units.js';
 import { REGULAR_AXIS_TOLERANCE, regularAxisStep, regularAxisTolerance } from '../utils.js';
 
@@ -75,13 +75,13 @@ export function alignGrid(source: NdDataArray, target: NdDataArray): JaxArray {
 }
 
 /**
- * Converts an areal CO2 flux (mol m-2 a-1) into a mass flux per cell (Mt a-1), using WGS84
- * ellipsoidal cell areas derived from the flux's own geographic grid. NaN cells stay NaN.
+ * Converts an areal CO2 flux (mol m-2 a-1) into a mass flux per cell (Mt a-1), using ellipsoidal
+ * cell areas (WGS 84 by default) derived from the flux's own geographic grid. NaN cells stay NaN.
  */
-export async function co2MassRaster(flux: NdDataArray): Promise<NdDataArray> {
+export async function co2MassRaster(flux: NdDataArray, ellipsoid: Ellipsoid = WGS84): Promise<NdDataArray> {
     await ensureArrayBackend();
     // Areas are pre-scaled to Mt per mol and share the flux's precision.
-    const cellArea = await cellAreas(flux, MOLAR_MASS_CO2 / GRAMS_PER_MEGATONNE, flux.dtype);
+    const cellArea = await cellAreas(flux, MOLAR_MASS_CO2 / GRAMS_PER_MEGATONNE, flux.dtype, ellipsoid);
     let area: JaxArray | undefined;
     try {
         area = alignGrid(cellArea, flux);
@@ -103,12 +103,12 @@ export async function co2MassRaster(flux: NdDataArray): Promise<NdDataArray> {
 const LATITUDE_DIMS = ['lat', 'latitude'];
 const LONGITUDE_DIMS = ['lon', 'longitude'];
 
-/** WGS84 ellipsoidal cell areas (m2) of the regular lat/lon grid of `template`, as a `[lat, lon]` array. */
-export function cellAreaRaster(template: NdDataArray): Promise<NdDataArray> {
-    return cellAreas(template, 1, 'float64');
+/** Ellipsoidal cell areas (m2) of the regular lat/lon grid of `template`, as a `[lat, lon]` array. Defaults to WGS 84. */
+export function cellAreaRaster(template: NdDataArray, ellipsoid: Ellipsoid = WGS84): Promise<NdDataArray> {
+    return cellAreas(template, 1, 'float64', ellipsoid);
 }
 
-async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArray['dtype']): Promise<NdDataArray> {
+async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArray['dtype'], ellipsoid: Ellipsoid): Promise<NdDataArray> {
     const latDim = template.dims.find(dim => LATITUDE_DIMS.includes(dim));
     const lonDim = template.dims.find(dim => LONGITUDE_DIMS.includes(dim));
     const latitude = latDim && template.coords.get(latDim);
@@ -121,7 +121,7 @@ async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArra
         if (!Number.isFinite(centre) || Math.abs(centre) > 90 + 1e-6) throw new Error('Cell area requires valid geographic cell edges');
         const south = Math.max(-90, Math.min(90, centre - halfLat));
         const north = Math.max(-90, Math.min(90, centre + halfLat));
-        const area = geographicCellArea(0, south, 2 * halfLon, north) * scale;
+        const area = geographicCellArea(0, south, 2 * halfLon, north, ellipsoid) * scale;
         values.fill(area, row * longitude.values.length, (row + 1) * longitude.values.length);
     }
     return createDataArray({ name: 'cell_area', dims: [latDim, lonDim], shape: [latitude.values.length, longitude.values.length], values,

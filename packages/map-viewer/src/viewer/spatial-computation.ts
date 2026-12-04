@@ -489,7 +489,13 @@ export class SpatialComputation {
       attrs.standard_name = 'cell_area';
       attrs['viewer:color-scale'] = 'sequential';
       attrs['viewer:color-range'] = [0, cellAreas.maximum];
-      attrs.description = 'WGS84 ellipsoidal cell area; geometry masks retained, source missing values ignored. No terrain correction.';
+      const { ellipsoid } = cellAreas;
+      const surface = ellipsoid.name ?? (ellipsoid.inverseFlattening
+        ? `a=${ellipsoid.semiMajorAxis} m, 1/f=${ellipsoid.inverseFlattening}`
+        : ellipsoid.semiMinorAxis && ellipsoid.semiMinorAxis !== ellipsoid.semiMajorAxis
+          ? `a=${ellipsoid.semiMajorAxis} m, b=${ellipsoid.semiMinorAxis} m`
+          : `sphere R=${ellipsoid.semiMajorAxis} m`);
+      attrs.description = `Ellipsoidal cell area (${surface}); geometry masks retained, source missing values ignored. No terrain correction.`;
     }
     const variable = { ...left.variable, name: id, attrs,
       shape: left.variable.shape.map((size, axis) => cellAreas && axis !== left.axes.x && axis !== left.axes.y ? 1 : Math.max(size, right?.variable.shape[axis] ?? size)),
