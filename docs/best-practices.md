@@ -53,6 +53,12 @@ An Observatory ecosystem data catalog should be a STAC containing links to asset
 
 TODO: add recommendations on STAC and its generic metadata.
 
+### Assets in object storage
+
+Amazon S3, Azure Blob storage, and Google Cloud Storage (GCS) are object storage services that have the capability to serve objects (files) directly and without authentication over plain HTTPS. However, from the perspective of storing multi-file assets such as Zarrs, there is the problem that the object storage services do not provide a single standardized mechanism for listing objects using HTTPS. The client must know which kind of object storage it is, so a plain HTTPS address is not enough information. There is the Storage Extension for STAC which together with Alternate Assets Extension for STAC support storing metadata for both forms of access. This hybrid approach is the recommended approach. For the plain HTTPS access, it has to be indicated in the STAC metadata which asset files exist, or alternatively an asset file linked to from the STAC must contain metadata with references to the other associated asset files.
+
+TODO: Add examples of the hybrid object storage and plain HTTPS approach.
+
 ## Observatory ecosystem data products and related metadata
 
 This section gives exampels of various data and gives for each recommendations on:
@@ -603,17 +609,17 @@ When time is one of the array dimensions, for example with hourly satellite imag
 
 TODO: Add a full example on time multiscales.
 
-**Consolidated metadata** (`"consolidated_metadata"` field in a group) is not fully standardized for Zarr v3, and implementations using it are experimental. Using it may cause extra complications with simultaneous array and group metadata updates. However, the multiscales convention documentation says that when using it, metadata should be consolidated and we also recommend consolidating metadata in this case, mainly to reduce the number of read requests targeting separate files when using the data from remote storage. Here is an example of consolidated metadata:
+**Consolidated metadata** (`"consolidated_metadata"` field in a group) is not fully standardized for Zarr v3, and implementations using it are experimental. Using it may cause extra complications with simultaneous array and group metadata updates. However, the multiscales convention documentation says that when using it, metadata should be consolidated and we also recommend consolidating metadata for plain HTTPS discovery of Zarr arrays via Zarr root group metadata. It also reduces the number of read requests as zarr.json files of arrays within a group do not need to be read. Here is an example of consolidated metadata:
 
 ```json
 {
     "must_understand": false,
     "kind": "inline",
-    "metadata": {}
+    "metadata": { TODO: add consolidated metadata}
 }
 ```
 
-The `"metadata"` field would contain the metadata of the arrays in the group. TODO: give a complete example (fill in `{}`).
+The `"metadata"` field would contain the metadata of the arrays in the group.
 
 #### CF Conventions
 
@@ -755,19 +761,19 @@ Primary variable metadata [`arctic_tropomi_ch4_l3_2021.zarr/dry_atmosphere_mole_
 
 The `zstd` codec is recommended due to its low library bundle size and fast decompression in web apps, and because other codecs do not offer meaningfully better compression ratios. As of writing there are no lossless codecs suitable for floating-point scientific data that take advantage of data autocorrelation. When such codecs become available, the choice of recommended codec may be revisited. (More information: While Zarr supports the `numcodecs.delta` which gives the residual of a fixed linear predictor, it is not lossless for float data. Pcodec and ZFPY were tested in lossless modes. Data compressed with Pcodec with internal delta were ~4 % smaller than using zstd level=3 which was not enough reason for its adoption given the wide availability of zstd. ZFPY reversible mode had a very poor compression ratio.)
 
-
+[arctic_tropomi_ch4_l3_2021.zarr/spatial_ref/zarr.json](https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr/spatial_ref/zarr.json):
 
 ```json
 {
-  "shape": [],
-  "data_type": "int32",
-  "chunk_grid": {
+  "shape": [],  // Zarr core field. Empty data shape (there is no data)
+  "data_type": "int32",  // Zarr core field. Dummy data type (there is no data)
+  "chunk_grid": {  // Zarr core field. Dummy chunk grid (there is no data)
     "name": "regular",
     "configuration": {
       "chunk_shape": []
     }
   },
-  "chunk_key_encoding": {
+  "chunk_key_encoding": {  // Zarr core field. Dummy chunk key encoding (there is no data)
     "name": "default",
     "configuration": {
       "separator": "/"
