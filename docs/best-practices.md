@@ -55,9 +55,42 @@ TODO: add recommendations on STAC and its generic metadata.
 
 ### Assets in object storage
 
-Amazon S3, Azure Blob storage, and Google Cloud Storage (GCS) are object storage services that have the capability to serve objects (files) directly and without authentication over plain HTTPS. However, from the perspective of storing multi-file assets such as Zarrs, there is the problem that the object storage services do not provide a single standardized mechanism for listing objects using HTTPS. The client must know which kind of object storage it is, so a plain HTTPS address is not enough information. There is the Storage Extension for STAC which together with Alternate Assets Extension for STAC support storing metadata for both forms of access. This hybrid approach is the recommended approach. For the plain HTTPS access, it has to be indicated in the STAC metadata which asset files exist, or alternatively an asset file linked to from the STAC must contain metadata with references to the other associated asset files.
+Amazon S3, Azure Blob storage, and Google Cloud Storage (GCS) are object storage services that have the capability to serve objects (files) directly and without authentication over plain HTTPS. However, from the perspective of storing multi-file assets such as Zarrs, there is the problem that the object storage services do not provide a single standardized mechanism for listing objects using HTTPS. The client must know which kind of object storage it is, so a plain HTTPS address is not enough information. There is the Storage Extension for STAC which together with Alternate Assets Extension for STAC support storing metadata for object storage access alongside the main plain HTTPS access. This hybrid approach is the recommended approach. For the plain HTTPS access, it has to be indicated in the STAC metadata which asset files exist, or alternatively an asset file linked to from the STAC must contain metadata with references to the other associated asset files, for example using Zarr consolidated metadata.
 
-TODO: Add examples of the hybrid object storage and plain HTTPS approach.
+Example STAC Item (For brevity, only some other fields outside Storage and Alternate Assets related fields are included):
+
+```json
+{
+  "stac_extensions": [  // STAC core field. Used STAC extensions
+    "https://stac-extensions.github.io/zarr/v1.1.0/schema.json",  // Zarr Extension
+    "https://stac-extensions.github.io/alternate-assets/v1.1.0/schema.json",  // Alternate Assets Extension
+    "https://stac-extensions.github.io/storage/v2.0.0/schema.json" // Storage Extension 
+  ],
+  "properties": {
+    "storage:schemes": {  // Storage Extension field. Storage schemes used by assets (and links not included in this example)
+      "FMI-S3": {  // The storage name from which the data can be obtained
+        "type": "custom-s3",  // Platforme. "aws-s3", "custom-s3", and "ms-azure" have best practices defined by Storage Extension
+        "platform": "https://{bucket}.lake.fmi.fi",  // URL template. Resolves to for example https://arctic-tropomi-ch4-l3.lake.fmi.fi/arctic_tropomi_ch4_l3_2020.zarr/zarr.json
+        "bucket": "arctic-tropomi-ch4-l3"  // Bucket name, as needed by the "platform" URL template
+      }
+    }
+  },
+  "assets": {
+    "data": {
+      "href": "https://arctic-tropomi-ch4-l3.lake.fmi.fi/arctic_tropomi_ch4_l3_2020.zarr/",  // STAC core field. Plain HTTPS URL to data (Zarr specific: does not include "zarr.json" at the end)
+      "type": "application/vnd.zarr; version=3",  // STAC core field. Indicates a Zarr v3 asset
+      "zarr:consolidated": true,  // Zarr Extension field. Indicates that the root group contains consolidated metadata. Enables array discovery from Zarr root group without relying on non-standard plain HTTPS file index listing mechanisms.
+      "storage:refs": ["FMI-S3"],  // Storage Extension field. Identifies the 
+      "alternate": {
+        "s3": {
+          "href": "s3://my-allas-bucket/arctic_tropomi_ch4_l3_2021.zarr/",
+          "storage:refs": ["FMI-S3"]
+        }
+      }
+    }
+  }
+}
+```
 
 ## Observatory ecosystem data products and related metadata
 
