@@ -982,3 +982,5 @@ Observatory ecosystem data pipelines:
 
 How to express computational graphs:
 - OpenEO, see example at https://github.com/Open-EO/openeo-community-examples/blob/main/python/60_geospatial-embeddings/tessera/tessera-embedding.ipynb
+
+- Polygon winding rules and geojson RFC 7946 compliance
