@@ -725,8 +725,8 @@ Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https:
     "Conventions": "CF-1.13",  // Declares CF v1.13 conventions are in use
     "title": "Arctic TROPOMI CH4 Level 3, 2021",  // A CF attribute
     "comment": "Each frame is labelled by the start of its UTC day and has nominal bounds of that day. It contains every Level 2 orbit file whose sensing starts on that day, so its last orbit ends about an hour after the following midnight (for example 2021-07-01T00:55:03Z to 2021-07-02T01:00:12Z).",  // A CF attribute
-    "history": "TODO",  // A CF attribute
-    "institution": "ESA? TODO",  // A CF attribute
+    "history": "2023-11-12T17:27:36Z [harp-1.18] harp.import_product('/data/tropomi/S3_ch4-offl/S5P_RPRO_L2__CH4____20210722*.nc',operations='CH4_column_volume_mixing_ratio_dry_air_validity>50;keep(latitude_bounds,longitude_bounds,datetime_start,datetime_length,CH4_column_volume_mixing_ratio_dry_air,CH4_column_volume_mixing_ratio_dry_air_uncertainty);derive(CH4_column_volume_mixing_ratio_dry_air float [ppbv]);derive(CH4_column_volume_mixing_ratio_dry_air_uncertainty float [ppbv]);derive(datetime_stop {time} [days since 2000-01-01]);derive(datetime_start [days since 2000-01-01]);exclude(datetime_length);bin_spatial(3601, -90, 0.05, 7201, -180, 0.05);derive(latitude float {latitude});derive(longitude float {longitude})',reduce_operations='squash(time, (latitude, longitude, latitude_bounds, longitude_bounds));set(\"propagate_uncertainty\", \"correlated\");bin()',post_operations='exclude(longitude_bounds, latitude_bounds)')",  // A CF attribute. TODO: add any further processing to this Sampo metadata.
+    "institution": "European Space Agency",  // A CF attribute. It is recommended to use the name registered in [ROR](https://ror.org/)
     "references": "TODO",  // A CF attribute
     "source": "Copernicus Sentinel-5P/TROPOMI",  // A CF attribute
   },
@@ -735,6 +735,20 @@ Recommended Zarr root group [`arctic_tropomi_ch4_l3_2021.zarr/zarr.json`](https:
   }
 }
 ```
+
+TODO: add anything what's left from here:
+
+  "global_attributes": {
+    "Conventions": "HARP-1.0",
+    "datetime_start": 7873.041487152777,
+    "datetime_stop": 7874.044835138889,
+    "data_provider": "Finnish Meteorological Institute",
+    "data_origin": "Copernicus Sentinel-5P/TROPOMI",
+    "legal_notice": "Contains modified Copernicus Sentinel data processed by Finnish Meteorological Institute.",
+    "processor_version": "2.4.0"
+
+
+
 
 The consolidated metadata should exactly replicate the array metadatas.
 
