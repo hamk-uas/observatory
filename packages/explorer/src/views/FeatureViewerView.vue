@@ -72,13 +72,13 @@ watch(() => `${JSON.stringify(parsed.value.features)}|${registrations.value}`, a
 }, { immediate: true });
 onBeforeUnmount(() => { request?.abort(); document.title = previousTitle; });
 const localized = {
-  en: { ...viewerTimeLabels.en, source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', showLayer: 'Show', hideLayer: 'Hide',
+  en: { ...viewerTimeLabels.en, source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', downloadLayer: 'Download current time as GeoTIFF', showLayer: 'Show', hideLayer: 'Hide',
     addLayer: addLayerLabels.en },
-  fi: { ...viewerTimeLabels.fi, source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', showLayer: 'Näytä', hideLayer: 'Piilota',
+  fi: { ...viewerTimeLabels.fi, source: 'Lähde', variables: 'Muuttujat', layers: 'Tasot', removeLayer: 'Poista taso', downloadLayer: 'Lataa nykyinen ajanhetki GeoTIFF-tiedostona', showLayer: 'Näytä', hideLayer: 'Piilota',
     editLayers: 'Muokkaa tasoja', zoomIn: 'Lähennä ladataksesi tasot: {layers}.',
     customView: { title: 'Oma näkymä käyttäjän määrittelemällä laskennalla', info: 'Tietoa omasta näkymästä', close: 'Sulje', disclaimer: 'Näkymän tulokset eivät ole julkaistuja datatuotteita, vaan käyttäjän määrittelemien laskentojen tuloksia. Palvelu ei hyväksy eikä vahvista laskentoja tai niiden tuloksia. Lähteiden lisenssit ja rajoitukset ovat edelleen voimassa; näkymä ei anna lupaa julkaista tai jakaa johdettua dataa. Tarkista lähdedata, yksiköt, menetelmät ja oikeudet ennen tulosten käyttöä tai jakamista.' },
     addLayer: addLayerLabels.fi },
-  sv: { ...viewerTimeLabels.sv, source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', showLayer: 'Visa', hideLayer: 'Dölj',
+  sv: { ...viewerTimeLabels.sv, source: 'Källa', variables: 'Variabler', layers: 'Lager', removeLayer: 'Ta bort lager', downloadLayer: 'Ladda ner aktuell tidpunkt som GeoTIFF', showLayer: 'Visa', hideLayer: 'Dölj',
     editLayers: 'Redigera lager', zoomIn: 'Zooma in för att läsa in lager: {layers}.',
     customView: { title: 'Anpassad vy med användardefinierad beräkning', info: 'Om denna anpassade vy', close: 'Stäng', disclaimer: 'Resultaten i denna vy är inte publicerade dataprodukter utan resultat av användardefinierade beräkningar. Beräkningarna och resultaten är inte godkända eller validerade av tjänsten. Källornas licenser och begränsningar gäller fortfarande; vyn ger inte tillstånd att publicera eller distribuera härledda data. Kontrollera källdata, enheter, metoder och rättigheter innan resultaten används eller delas.' },
     addLayer: addLayerLabels.sv },

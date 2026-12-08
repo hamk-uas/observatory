@@ -26,6 +26,7 @@
     "./viewer/collection-metadata": "./src/viewer/collection-metadata.ts",
     "./viewer/catalog-navigation": "./src/viewer/catalog-navigation.ts",
     "./viewer/raster-tiles": "./src/viewer/raster-tiles.ts",
+    "./viewer/geotiff-export": "./src/viewer/geotiff-export.ts",
     "./viewer/unit-conversion": "./src/viewer/unit-conversion.ts",
     "./viewer/display-presets": "./src/viewer/display-presets.ts",
     "./viewer/geometry": "./src/viewer/geometry.ts",

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Calculator, ChartNoAxesColumnIncreasing, Info, Globe, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
+import { Calculator, ChartNoAxesColumnIncreasing, Download, Info, Globe, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
 import MapSelector from './MapSelector.vue';
 import AddLayerPanel from './AddLayerPanel.vue';
 import CustomPolygonDialog from './CustomPolygonDialog.vue';
@@ -13,9 +13,9 @@ import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type 
 import type { BuiltinLayerOption } from '../viewer/geometry';
 import type { CustomPolygonMode, CustomPolygonPreview, LonLat } from '../viewer/custom-polygon';
 
-const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string; showLabel?: string; hideLabel?: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; hoverPoint?: LonLat }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, showLabel: 'Show', hideLabel: 'Hide' });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
+const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string; downloadLabel?: string; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; hoverPoint?: LonLat }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, showLabel: 'Show', hideLabel: 'Hide' });
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 // Hosts let an expanded Layers control shrink (its list then scrolls) instead of growing the map.
@@ -126,6 +126,8 @@ const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !ro
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
   kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && !isSeriesLayer(layer, props.layers)) ? 'raster' as const : 'series' as const })));
+const isComputedRaster = (row: LayerRow) => row.raster && row.layers.some(isComputeLayer);
+const isDownloadDisabled = (row: LayerRow) => props.downloading.includes(row.id) || (props.downloadable !== undefined && !props.downloadable.includes(row.id));
 const hasDependents = (row: LayerRow) => props.layers.some(layer => isComputeLayer(layer) && computeInputs(layer.compute).some(id => row.layers.some(input => input.id === id)));
 const names = (row: LayerRow) => row.geometry ? sourceTitle(row) : row.layers.map(variable).join(', ');
 const rowLabel = (row: LayerRow) => row.geometry ? names(row) : `${sourceTitle(row)}: ${names(row)}`;
@@ -193,6 +195,7 @@ function remove(row: LayerRow) {
           </span>
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
+        <button v-if="isComputedRaster(row)" class="control-button download-layer" type="button" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${downloadLabel}: ${names(row)}`" :aria-label="`${downloadLabel}: ${names(row)}`" @click="emit('download', row.id)"><Download :size="16" aria-hidden="true" /></button>
         <button class="control-button layer-info" type="button" aria-haspopup="dialog" :aria-expanded="inspecting === row.id" :title="`${infoLabels.open}: ${names(row)}`" :aria-label="`${infoLabels.open}: ${names(row)}`" @click="showInfo(row, $event)"><Info :size="16" aria-hidden="true" /></button>
         <button v-if="editable" class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
       </li>
@@ -238,5 +241,5 @@ span.layer-icon { width: 16px; height: 16px; }
 .layer-name { display: grid; gap: 0.15rem; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 strong { font-size: 0.8125rem; }
 small { font-size: 0.75rem; }
-.remove-layer { flex: none; width: 2rem; height: 2rem; }
+.download-layer, .remove-layer { flex: none; width: 2rem; height: 2rem; }
 </style>

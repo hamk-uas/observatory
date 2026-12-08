@@ -6,7 +6,8 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, layerVariableName, rasterScaleId, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
 import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import { provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
 import TimeSeriesChart from './components/TimeSeriesChart.vue';
@@ -365,6 +366,47 @@ const overlays = computed<OverlayItem[]>(() => [
   ...rasterLegends.value.map(legend => ({ id: `legend-${legend.id}`, label: legend.raster.frame.variable.name, region: 'right' as const, alignment: 'end' as const, maxWidth: '19rem', minHeight: '10rem' })),
   ...charts.value.map(chart => ({ id: `series-${chart.id}`, label: chart.title, region: 'charts' as const, alignment: 'center' as const, kind: 'chart' as const, maxWidth: '64rem' })),
 ]);
+const downloadingLayers = ref<string[]>([]);
+const downloadControllers = new Map<string, AbortController>();
+onBeforeUnmount(() => { downloadControllers.forEach(controller => controller.abort()); downloadControllers.clear(); });
+const downloadableLayers = computed(() => layers.value.flatMap(layer => {
+  if (!isComputeLayer(layer) || isSeriesLayer(layer, layers.value) || rasterLoading.value || rasterErrors.value[layer.id]) return [];
+  if (rasters.value.some(raster => raster.id === layer.id)) return [layer.id];
+  return hiddenLayers.value.includes(layer.id) && viewer.canReadRaster(layer.id) ? [layer.id] : [];
+}));
+async function downloadComputedRaster(id: string) {
+  if (downloadingLayers.value.includes(id)) return;
+  const layer = layers.value.find(candidate => candidate.id === id);
+  if (!layer || !isComputeLayer(layer) || isSeriesLayer(layer, layers.value)) return;
+  const controller = new AbortController();
+  downloadControllers.set(id, controller);
+  downloadingLayers.value = [...downloadingLayers.value, id];
+  tileError.value = '';
+  try {
+    const frame = rasters.value.find(raster => raster.id === id)?.frame ?? await viewer.rasterFrame(id);
+    if (controller.signal.aborted) return;
+    if (!frame) throw new Error('No raster data available for the currently viewed time.');
+    const name = layer.name ?? (layerVariableName(layer, layers.value) || layer.id);
+    const annual = rasterLayers.value.some(candidate => candidate.id === id
+      && candidate.source.groups.some(group => annualGroups.value.has(group)
+        && group.assets.some(asset => asset.href === sourceAssetHref(frame))));
+    const buffer = await exportFrameGeoTIFF(frame, { name, signal: controller.signal });
+    if (controller.signal.aborted) return;
+    const url = URL.createObjectURL(new Blob([buffer], { type: 'image/tiff' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = geoTIFFFilename(name, frame, annual);
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (error) {
+    if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
+      tileError.value = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (downloadControllers.get(id) === controller) downloadControllers.delete(id);
+    downloadingLayers.value = downloadingLayers.value.filter(item => item !== id);
+  }
+}
 function updateLayers(next: ViewerLayer[]) {
   if (!editable.value) return;
   publishLayers(next);
@@ -379,7 +421,7 @@ function publishLayers(next: ViewerLayer[]) {
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
     <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" :draw-mode="polygonDraft?.mode" :polygon-preview="polygonDraft?.preview"><CatalogMap :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" :draw-mode="polygonDraft?.mode" :polygon-preview="polygonDraft?.preview" @draw-rectangle="drawnRectangle = $event" @draw-point="onDrawPoint" @draw-hover="hoverPoint = $event" @loading="tilesLoading = $event" @raster-error="tileError = $event" @over-budget="overBudget = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /><p v-if="zoomInNotice" class="map-zoom-in" role="status">{{ zoomInNotice }}</p></template>
-    <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :show-label="labels.showLayer" :hide-label="labels.hideLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" :drawn-rectangle="drawnRectangle" :drawn-point="drawnPoint" :hover-point="hoverPoint" @highlight="highlightedKeys = $event" @polygon-draft="updatePolygonDraft" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @expanded="layersExpanded = $event" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #layers><div class="layer-controls"><ViewerLayers :editable="editable" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :details="layerDetails" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :download-label="labels.downloadLayer" :downloadable="downloadableLayers" :downloading="downloadingLayers" :show-label="labels.showLayer" :hide-label="labels.hideLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" :drawn-rectangle="drawnRectangle" :drawn-point="drawnPoint" :hover-point="hoverPoint" @highlight="highlightedKeys = $event" @polygon-draft="updatePolygonDraft" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @expanded="layersExpanded = $event" @download="downloadComputedRaster" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><p v-for="error in geometryErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
     <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport>    <div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">

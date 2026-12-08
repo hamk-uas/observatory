@@ -513,6 +513,10 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     });
     return records;
   });
+  const canReadRaster = (id: string) => Boolean(computation.value?.dependenciesReady(id));
+  const rasterFrame = (id: string) => computation.value?.dependenciesReady(id)
+    ? computation.value.frame(id, mapTime.value ?? 0)
+    : Promise.resolve(undefined);
   onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs };
+  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, canReadRaster, rasterFrame };
 }

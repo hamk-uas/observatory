@@ -206,6 +206,7 @@ export interface ViewerLabels {
   variables: string;
   layers: string;
   removeLayer: string;
+  downloadLayer: string;
   showLayer: string;
   hideLayer: string;
   addLayer: AddLayerLabels;
@@ -239,7 +240,7 @@ export const defaultViewerLabels: ViewerLabels = {
   notices: defaultViewerNoticeLabels,
   sampling: defaultSamplingLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
-  layers: 'Layers', removeLayer: 'Remove layer', showLayer: 'Show', hideLayer: 'Hide',
+  layers: 'Layers', removeLayer: 'Remove layer', downloadLayer: 'Download current time as GeoTIFF', showLayer: 'Show', hideLayer: 'Hide',
   addLayer: {
     open: 'Add layer', title: 'Add layer', close: 'Close', catalog: 'Open STAC Catalog',
     catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Built-in layers',
