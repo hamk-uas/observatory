@@ -21,11 +21,15 @@ const layer = computed(() => props.row.layers.find(isComputeLayer));
 const geometryLayer = computed(() => props.row.layers.find(isGeometryLayer));
 const geometryDefinition = computed(() => geometryLayer.value && parseGeometryDefinition(geometryLayer.value.geometry));
 const builtinLayers = useViewerContext().geometries.list();
-const geometryBuiltin = computed(() => builtinLayers.find(builtin => builtin.name === geometryDefinition.value?.name));
+const geometryBuiltin = computed(() => {
+  const definition = geometryDefinition.value;
+  return definition?.type === 'builtin' ? builtinLayers.find(builtin => builtin.name === definition.name) : undefined;
+});
 const geometrySelection = ref('');
-watch(geometryDefinition, value => { geometrySelection.value = value?.selection ?? ''; }, { immediate: true });
+watch(geometryDefinition, value => { geometrySelection.value = value?.type === 'builtin' ? value.selection ?? '' : ''; }, { immediate: true });
 const computation = ref<ComputeOperation>({ kind: 'sum', input: '' });
 const name = ref('');
+const geometryName = ref('');
 const unit = ref('');
 const keepListed = ref<Record<string, boolean>>({});
 const hideFootprint = ref<Record<string, boolean>>({});
@@ -36,11 +40,16 @@ watch(() => props.row.layers, values => {
   hideLabel.value = Object.fromEntries(values.map(value => [value.id, !!value.hideLabel]));
 }, { immediate: true });
 watch(layer, value => { if (value) { computation.value = { ...value.compute }; name.value = value.name ?? ''; unit.value = value.unit ?? ''; } }, { immediate: true });
+watch(geometryLayer, value => { geometryName.value = value?.name ?? ''; }, { immediate: true });
 const inputs = computed(() => props.inputs.filter(input => !layer.value || !layerDependsOn(input.id, layer.value.id, props.layers)));
 const candidate = computed(() => props.editable ? props.layers.map(value => {
   const next = layer.value?.id === value.id ? { ...layer.value, compute: computation.value, name: name.value.trim() || undefined, unit: unit.value.trim() || undefined }
-    : geometryLayer.value?.id === value.id && geometryBuiltin.value?.selector
-      ? { ...geometryLayer.value, geometry: `builtin(${geometryBuiltin.value.name},${geometrySelection.value})` } : value;
+    : geometryLayer.value?.id === value.id
+      ? {
+        ...geometryLayer.value,
+        ...(geometryBuiltin.value?.selector ? { geometry: `builtin(${geometryBuiltin.value.name},${geometrySelection.value})` } : {}),
+        ...(geometryDefinition.value?.type === 'polygon' || geometryDefinition.value?.type === 'geojson' ? { name: geometryName.value.trim() || undefined } : {}),
+      } : value;
   if (keepListed.value[value.id] === undefined) return next;
   const { keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, ...rest } = next;
   return { ...rest, ...(keepListed.value[value.id] ? { keepListed: true } : {}), ...(hideFootprint.value[value.id] ? { hideFootprint: true } : {}), ...(hideLabel.value[value.id] ? { hideLabel: true } : {}) };
@@ -70,7 +79,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
     </template>
     <template v-if="!editable">
-      <p v-if="geometryBuiltin?.selector">{{ geometryBuiltin.selector.label }}: {{ geometryBuiltin.selector.options.find(option => option.value === geometryDefinition?.selection)?.title ?? geometryDefinition?.selection }}</p>
+      <p v-if="geometryBuiltin?.selector">{{ geometryBuiltin.selector.label }}: {{ geometryBuiltin.selector.options.find(option => option.value === (geometryDefinition?.type === 'builtin' ? geometryDefinition.selection : undefined))?.title ?? (geometryDefinition?.type === 'builtin' ? geometryDefinition.selection : undefined) }}</p>
       <p v-for="value in row.layers.filter(value => value.keepListed)" :key="value.id" class="keep-listed">{{ labels.keepListed }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
       <p v-for="value in row.layers.filter(value => value.hideFootprint)" :key="value.id" class="hide-footprint">{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
       <p v-for="value in row.layers.filter(value => value.hideLabel)" :key="value.id" class="hide-label">{{ labels.hideLabel }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
@@ -81,6 +90,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
           <option v-for="option in geometryBuiltin.selector.options" :key="option.value" :value="option.value">{{ option.title }}</option>
         </select>
       </label>
+      <label v-if="geometryDefinition?.type === 'polygon' || geometryDefinition?.type === 'geojson'" class="name">{{ computeLabels.name }}<input v-model="geometryName" type="text" /></label>
       <template v-if="layer">
         <h3>{{ labels.computation }}</h3>
         <code class="expression">{{ expression }}</code>

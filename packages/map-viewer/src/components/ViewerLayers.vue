@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Calculator, ChartNoAxesColumnIncreasing, Info, Globe, Map as MapIcon, Pentagon, Plus, X } from '@lucide/vue';
 import MapSelector from './MapSelector.vue';
 import AddLayerPanel from './AddLayerPanel.vue';
+import CustomPolygonDialog from './CustomPolygonDialog.vue';
 import LayerInfoPanel from './LayerInfoPanel.vue';
 import type { LayerDetails } from '../viewer/layer-info';
 import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, isSeriesLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
@@ -10,29 +11,46 @@ import { layerColor } from '../viewer/series-data';
 import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
+import type { CustomPolygonMode, CustomPolygonPreview, LonLat } from '../viewer/custom-polygon';
 
 const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string; showLabel?: string; hideLabel?: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, showLabel: 'Show', hideLabel: 'Hide' });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean] }>();
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; hoverPoint?: LonLat }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, showLabel: 'Show', hideLabel: 'Hide' });
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 // Hosts let an expanded Layers control shrink (its list then scrolls) instead of growing the map.
 watch(expanded, value => emit('expanded', value), { immediate: true });
 watch(() => props.layers.length === 0, empty => { if (empty) expanded.value = true; });
 const adding = ref(false);
+const creatingPolygon = ref<CustomPolygonMode>();
 const addButton = ref<HTMLButtonElement>();
 const inspecting = ref<string>();
 let infoButton: HTMLButtonElement | undefined;
 function closeInfo() { inspecting.value = undefined; infoButton?.focus(); }
 function showInfo(row: LayerRow, event: MouseEvent) {
   adding.value = false;
+  clearPolygonDraft();
   infoButton = event.currentTarget as HTMLButtonElement;
   inspecting.value = inspecting.value === row.id ? undefined : row.id;
 }
 function saveInfo(layers: ViewerLayer[]) { if (props.editable) emit('update:layers', layers); closeInfo(); }
+function clearPolygonDraft() {
+  if (creatingPolygon.value !== undefined) {
+    creatingPolygon.value = undefined;
+    emit('polygon-draft', undefined);
+  }
+}
 function closeAdd() {
   adding.value = false;
+  clearPolygonDraft();
   addButton.value?.focus();
+}
+function startPolygon(mode: CustomPolygonMode) {
+  adding.value = false;
+  creatingPolygon.value = mode;
+}
+function onPolygonPreview(preview: CustomPolygonPreview) {
+  if (creatingPolygon.value) emit('polygon-draft', { mode: creatingPolygon.value, preview });
 }
 function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
   if (!props.editable) return;
@@ -45,7 +63,7 @@ function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
 }
 function onExpanded(value: boolean) {
   finish(true);
-  if (!value) { adding.value = false; inspecting.value = undefined; hovered.value = undefined; }
+  if (!value) { adding.value = false; clearPolygonDraft(); inspecting.value = undefined; hovered.value = undefined; }
 }
 function openCatalog(event: MouseEvent) {
   emit('open-catalog', event);
@@ -62,7 +80,7 @@ watch(() => rows.value.find(row => row.id === hovered.value)?.layers.map(layer =
 });
 watch(() => props.editable, editable => {
   if (!editable) excluded.value = new Set(props.hidden);
-  adding.value = false; inspecting.value = undefined; finish(true);
+  adding.value = false; clearPolygonDraft(); inspecting.value = undefined; finish(true);
 });
 // A new layer set in view mode (history navigation, host updates) resets visibility from the layers, as the viewer does;
 // hiding a layer in view mode keeps the same layers, so it stays listed to be shown again.
@@ -103,7 +121,7 @@ watch(list, (element, previous) => {
   if (element) listResize?.observe(element);
 });
 function observeRow(element: unknown) { if (element instanceof Element) listResize?.observe(element); }
-onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); emit('highlight', []); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
+onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); emit('highlight', []); emit('polygon-draft', undefined); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
 const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
@@ -154,9 +172,9 @@ function remove(row: LayerRow) {
 </script>
 
 <template>
-  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!infoRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
+  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!creatingPolygon || !!infoRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
     <template v-if="editable && addLabels && expanded" #actions>
-      <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding" :title="addLabels.open" @click="inspecting = undefined; expanded = true; adding ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
+      <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding || !!creatingPolygon" :title="addLabels.open" @click="inspecting = undefined; expanded = true; (adding || creatingPolygon) ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
     </template>
     <ol v-if="rows.length" ref="list">
       <li v-for="row in rows" :key="row.id" :ref="observeRow" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
@@ -180,7 +198,8 @@ function remove(row: LayerRow) {
       </li>
     </ol>
     <template v-if="editable && addLabels">
-      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @close="closeAdd" @open-catalog="openCatalog" />
+      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
+      <CustomPolygonDialog v-if="creatingPolygon" :mode="creatingPolygon" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :hover-point="hoverPoint" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
     <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" @close="closeInfo" @save="saveInfo" />
   </MapSelector>
@@ -194,7 +213,7 @@ function remove(row: LayerRow) {
 .viewer-layers.is-expanded { width: max-content; min-width: 12rem; }
 .viewer-layers :deep(.selector-toggle) { flex: none; grid-template-columns: auto 20px; }
 .viewer-layers :deep(.selector-heading) { justify-content: space-between; }
-.viewer-layers :deep(.add-layer-panel), .viewer-layers :deep(.layer-info-panel) { top: 3.25rem; bottom: auto; }
+.viewer-layers :deep(.add-layer-panel), .viewer-layers :deep(.custom-polygon-dialog), .viewer-layers :deep(.layer-info-panel) { top: 3.25rem; bottom: auto; }
 .add-layer { display: flex; align-items: center; gap: 0.4rem; flex: none; min-height: 2.25rem; padding: 0.35rem 0.5rem; border: 1px dashed color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .layer-computed { display: inline; vertical-align: -0.15em; color: var(--text-muted); }
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }

@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
-import { ArrowUpRight, Calculator, FolderTree, Pentagon, Plus, X } from '@lucide/vue';
+import { ArrowUpRight, Calculator, FileUp, FolderTree, Pentagon, Plus, Square, X } from '@lucide/vue';
 // Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
 import '../theme.css';
 import './map-controls.css';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
+import type { CustomPolygonMode } from '../viewer/custom-polygon';
 import { validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
 import ComputeInputs from './ComputeInputs.vue';
 import { validateUnitConversion } from '../viewer/unit-conversion';
 
 const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly ComputeInputOption[]; labels: AddLayerLabels; catalogHref?: string }>();
-const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>]; close: []; 'open-catalog': [event: MouseEvent] }>();
+const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>]; 'create-polygon': [mode: CustomPolygonMode]; close: []; 'open-catalog': [event: MouseEvent] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
 const choice = ref(props.builtins[0] ? `builtin:${props.builtins[0].name}` : 'compute');
 const builtin = computed(() => props.builtins.find(option => choice.value === `builtin:${option.name}`));
+const customPolygonMode = computed<CustomPolygonMode | undefined>(() =>
+  choice.value === 'custom:rectangle' ? 'rectangle'
+    : choice.value === 'custom:polygon' ? 'polygon'
+    : choice.value === 'custom:geojson' ? 'geojson' : undefined);
 const selection = ref('');
 watch(builtin, option => { selection.value = option?.selector?.options[0]?.value ?? ''; }, { immediate: true });
 const selectedOption = computed(() => builtin.value?.selector?.options.find(option => option.value === selection.value));
@@ -29,10 +34,14 @@ const conversionError = computed(() => {
   catch (error) { return error instanceof Error ? error.message : String(error); }
 });
 watch(preset, value => { if (!nameEdited.value) name.value = value; });
-const canAdd = computed(() => !!name.value.trim() && ((!!builtin.value && (!builtin.value.selector || !!selectedOption.value)) || (choice.value === 'compute'
-  && !conversionError.value && validComputeSelection(computation.value, props.layers))));
+const canAdd = computed(() => !!customPolygonMode.value || (!!name.value.trim() && ((!!builtin.value && (!builtin.value.selector || !!selectedOption.value)) || (choice.value === 'compute'
+  && !conversionError.value && validComputeSelection(computation.value, props.layers)))));
 function submit() {
   if (!canAdd.value) return;
+  if (customPolygonMode.value) {
+    emit('create-polygon', customPolygonMode.value);
+    return;
+  }
   const value = name.value.trim();
   if (!builtin.value) {
     emit('add', { compute: { ...computation.value }, name: value });
@@ -69,6 +78,21 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
         </label>
       </fieldset>
       <fieldset>
+        <legend>{{ labels.customGeometry }}</legend>
+        <label class="option">
+          <input v-model="choice" type="radio" :name="`${id}-choice`" value="custom:rectangle" />
+          <Square :size="16" aria-hidden="true" /><span>{{ labels.rectangle }}</span>
+        </label>
+        <label class="option">
+          <input v-model="choice" type="radio" :name="`${id}-choice`" value="custom:polygon" />
+          <Pentagon :size="16" aria-hidden="true" /><span>{{ labels.polygon }}</span>
+        </label>
+        <label class="option">
+          <input v-model="choice" type="radio" :name="`${id}-choice`" value="custom:geojson" />
+          <FileUp :size="16" aria-hidden="true" /><span>{{ labels.geojson }}</span>
+        </label>
+      </fieldset>
+      <fieldset>
         <legend>{{ labels.compute }}</legend>
         <label class="option">
           <input v-model="choice" type="radio" :name="`${id}-choice`" value="compute" />
@@ -80,8 +104,8 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
           <p class="pending" role="status">{{ labels.computePending }}</p>
         </div>
       </fieldset>
-      <label class="name">{{ labels.name }}<input v-model="name" type="text" required @input="nameEdited = true" /></label>
-      <button class="add-button" type="submit" :disabled="!canAdd"><Plus :size="16" aria-hidden="true" />{{ labels.add }}</button>
+      <label v-if="!customPolygonMode" class="name">{{ labels.name }}<input v-model="name" type="text" required @input="nameEdited = true" /></label>
+      <button class="add-button" type="submit" :disabled="!canAdd"><Plus v-if="!customPolygonMode" :size="16" aria-hidden="true" />{{ customPolygonMode ? labels.continueAction : labels.add }}</button>
     </form>
   </section>
 </template>

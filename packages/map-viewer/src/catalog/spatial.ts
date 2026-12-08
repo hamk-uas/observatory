@@ -3,6 +3,7 @@ import type Geometry from 'ol/geom/Geometry';
 import GeometryCollection from 'ol/geom/GeometryCollection';
 import SimpleGeometry from 'ol/geom/SimpleGeometry';
 import Point from 'ol/geom/Point';
+import LineString from 'ol/geom/LineString';
 import MultiPolygon from 'ol/geom/MultiPolygon';
 import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import { containsExtent, createEmpty, extend, getCenter, type Extent } from 'ol/extent';
@@ -200,7 +201,8 @@ export function isGlobalSpatialRecord(value: unknown): boolean {
 export function projectGeometry(geometry: Geometry, target: string, resolution: number, source = 'EPSG:4326'): Geometry {
   const polygons = geometry instanceof Polygon ? [geometry.getCoordinates()]
     : geometry instanceof MultiPolygon ? geometry.getCoordinates() : undefined;
-  if (!polygons || source === target || !(resolution > 0)) return geometry.clone().transform(source, target);
+  const line = geometry instanceof LineString ? geometry.getCoordinates() : undefined;
+  if ((!polygons && !line) || source === target || !(resolution > 0)) return geometry.clone().transform(source, target);
   const project = getTransform(source, target);
   const at = (coordinate: number[]) => project([coordinate[0]!, coordinate[1]!], undefined, 2);
   const refine = (from: number[], projectedFrom: number[], to: number[], projectedTo: number[], depth: number, out: number[][]) => {
@@ -227,7 +229,8 @@ export function projectGeometry(geometry: Geometry, target: string, resolution: 
     }
     return out;
   };
-  const projected = polygons.map(rings => rings.map(ring));
+  if (line) return new LineString(ring(line));
+  const projected = polygons!.map(rings => rings.map(ring));
   return geometry instanceof Polygon ? new Polygon(projected[0]!) : new MultiPolygon(projected);
 }
 

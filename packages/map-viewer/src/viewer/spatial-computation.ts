@@ -14,7 +14,7 @@ import { rasterCellAreas } from './raster-cell-area';
 import { rasterizePolygonMask } from './mask-raster';
 import { conversionFactor } from './unit-conversion';
 import { ndarray } from './ndarray';
-import '../catalog/spatial';
+import { projectGeometry } from '../catalog/spatial';
 
 type Chunk = Awaited<ReturnType<NetCDFFrame['client']['chunk']>>;
 /** Cell-centre selection for one spatial block, with a summary that lets readers skip empty or fully selected blocks. */
@@ -385,15 +385,15 @@ export class SpatialComputation {
   #shared<T extends { values: { byteLength: number }; weights?: { byteLength: number } }>(tier: BlockCache, key: string, run: () => Promise<T>, signal = this.#controller.signal): Promise<T> {
     return tier.get(key, run, signal, value => value.values.byteLength + (value.weights?.byteLength ?? 0));
   }
-  async #polygons(definition: string, projection: string): Promise<Geometry[]> {
-    const key = JSON.stringify([definition, projection]);
+  async #polygons(definition: string, projection: string, resolution: number): Promise<Geometry[]> {
+    const key = JSON.stringify([definition, projection, projection === 'EPSG:4326' ? 0 : resolution]);
     let pending = this.#geometry.get(key);
     if (!pending) {
       pending = this.#geometries.load(definition).then(result => new GeoJSON().readFeatures({ type: 'FeatureCollection', features: result.features },
-        { dataProjection: 'EPSG:4326', featureProjection: projection }).map(feature => {
+        { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:4326' }).map(feature => {
           const geometry = feature.getGeometry();
           if (!geometry || !['Polygon', 'MultiPolygon'].includes(geometry.getType())) throw new Error('Binary masking requires polygon or multipolygon geometry');
-          return geometry;
+          return projection === 'EPSG:4326' ? geometry : projectGeometry(geometry, projection, resolution, 'EPSG:4326');
         }));
       this.#geometry.set(key, pending);
       pending.catch(() => this.#geometry.delete(key));
@@ -404,7 +404,9 @@ export class SpatialComputation {
     const masks = [...new Set(definitions)].sort();
     const key = JSON.stringify(['mask', spatialGridKey(frame), masks.map(mask => [mask, this.#geometries.revision(mask)]), column, row, width, height]);
     return this.#shared(this.shared.grid, key, async () => {
-      const groups = await Promise.all(masks.map(mask => this.#polygons(mask, frame.info.projection ?? 'EPSG:4326')));
+      const { dx, dy } = rasterLayout(frame);
+      const resolution = Math.min(Math.abs(dx), Math.abs(dy)) * 0.25;
+      const groups = await Promise.all(masks.map(mask => this.#polygons(mask, frame.info.projection ?? 'EPSG:4326', resolution)));
       this.#controller.signal.throwIfAborted();
       const x = frame.info.coords.find(coord => coord.dim === frame.variable.dims[frame.axes.x])!.values;
       const y = frame.info.coords.find(coord => coord.dim === frame.variable.dims[frame.axes.y])!.values;

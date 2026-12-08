@@ -6,17 +6,21 @@ import View, { type ViewOptions } from 'ol/View';
 import Feature from 'ol/Feature';
 import Attribution from 'ol/control/Attribution';
 import { defaults as defaultInteractions, type DefaultsOptions } from 'ol/interaction/defaults';
+import PointerInteraction from 'ol/interaction/Pointer';
 import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
-import { get as getProjection, transform, transformExtent } from 'ol/proj';
+import { get as getProjection, toLonLat, transform, transformExtent } from 'ol/proj';
 import type Geometry from 'ol/geom/Geometry';
+import LineString from 'ol/geom/LineString';
 import MultiPolygon from 'ol/geom/MultiPolygon';
+import Point from 'ol/geom/Point';
 import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style, Text } from 'ol/style';
 import { Map as MapIcon } from '@lucide/vue';
 import { geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries, unionExtents } from '../catalog/spatial';
+import { clampLonLat, type CustomPolygonMode, type CustomPolygonPreview } from '../viewer/custom-polygon';
 import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
@@ -29,9 +33,9 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
 /** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
-const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]] }>();
+const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]]; 'draw-rectangle': [bounds: [number, number, number, number]]; 'draw-point': [point: [number, number]]; 'draw-hover': [point: [number, number] | undefined] }>();
 // The pointer cursor promises a click action, so it is shown only when the host handles selection.
 const instance = getCurrentInstance();
 const selectsOnClick = () => !!instance?.vnode.props?.onSelect;
@@ -333,6 +337,138 @@ const highlightStyle = new Style({
   fill: new Fill({ color: 'rgb(255 243 106 / 18%)' }),
   image: new Circle({ radius: 8, fill: new Fill({ color: 'rgb(255 243 106 / 35%)' }) }),
 });
+const previewPolygonStyle = new Style({
+  stroke: new Stroke({ color: '#ffd600', width: 2.5, lineDash: [6, 4] }),
+  fill: new Fill({ color: 'rgb(255 214 0 / 16%)' }),
+});
+const previewHoverOuterStyle = new Style({
+  stroke: new Stroke({ color: 'rgb(255 255 255 / 85%)', width: 2, lineDash: [4, 4] }),
+  fill: new Fill({ color: 'rgb(255 214 0 / 10%)' }),
+});
+const previewHoverHoleStyle = new Style({
+  stroke: new Stroke({ color: '#ff8a65', width: 2, lineDash: [4, 4] }),
+  fill: new Fill({ color: 'rgb(255 87 34 / 12%)' }),
+});
+const previewPointStyle = new Style({
+  image: new Circle({ radius: 6, stroke: new Stroke({ color: '#fff', width: 2 }), fill: new Fill({ color: '#ffd600' }) }),
+  zIndex: 1,
+});
+const previewHighlightPointStyle = new Style({
+  image: new Circle({ radius: 9, stroke: new Stroke({ color: '#fff', width: 3 }), fill: new Fill({ color: '#ff5722' }) }),
+  zIndex: 2,
+});
+const previewSource = new VectorSource();
+const previewLayer = new VectorLayer({
+  source: previewSource,
+  className: 'custom-polygon-preview',
+  zIndex: 1000,
+  style: (feature, resolution) => {
+    if (feature.getGeometry()?.getType() === 'Point') {
+      return feature.get('highlighted') ? previewHighlightPointStyle : previewPointStyle;
+    }
+    const base = feature.get('hoverPreview')
+      ? (feature.get('hoverHole') ? previewHoverHoleStyle : previewHoverOuterStyle)
+      : previewPolygonStyle;
+    return projectedStyle(feature, resolution, base);
+  },
+});
+let drawInteraction: PointerInteraction | undefined;
+
+function updatePolygonPreview() {
+  previewSource.clear();
+  if (!map || !props.polygonPreview) return;
+  const code = map.getView().getProjection().getCode();
+  const polygons = props.polygonPreview.polygons;
+  if (polygons?.length) {
+    for (const rings of polygons) {
+      const closed = rings.map(ring => [...ring.map(([lon, lat]) => [lon, lat]), [ring[0]![0], ring[0]![1]]]);
+      const sourceGeometry = new Polygon(closed);
+      previewSource.addFeature(new Feature({
+        geometry: sourceGeometry.clone().transform('EPSG:4326', code),
+        sourceGeometry,
+        sourceProjection: 'EPSG:4326',
+        viewProjection: code,
+      }));
+    }
+  }
+  const line = props.polygonPreview.polyline;
+  if (line && line.length >= 2) {
+    const sourceGeometry = new LineString(line.map(([lon, lat]) => [lon, lat]));
+    previewSource.addFeature(new Feature({
+      geometry: sourceGeometry.clone().transform('EPSG:4326', code),
+      sourceGeometry,
+      sourceProjection: 'EPSG:4326',
+      viewProjection: code,
+    }));
+  }
+  const hoverRing = props.polygonPreview.hoverRing;
+  if (hoverRing && hoverRing.length >= 2) {
+    const sourceGeometry = hoverRing.length >= 3
+      ? new Polygon([[...hoverRing.map(([lon, lat]) => [lon, lat]), [hoverRing[0]![0], hoverRing[0]![1]]]])
+      : new LineString(hoverRing.map(([lon, lat]) => [lon, lat]));
+    previewSource.addFeature(new Feature({
+      geometry: sourceGeometry.clone().transform('EPSG:4326', code),
+      sourceGeometry,
+      sourceProjection: 'EPSG:4326',
+      viewProjection: code,
+      hoverPreview: true,
+      hoverHole: !!props.polygonPreview.hoverIsHole,
+    }));
+  }
+  const highlighted = props.polygonPreview.highlightedPoint;
+  for (const [lon, lat] of props.polygonPreview.points) {
+    previewSource.addFeature(new Feature({
+      geometry: new Point(transform([lon, lat], 'EPSG:4326', code)),
+      highlighted: !!highlighted && highlighted[0] === lon && highlighted[1] === lat,
+    }));
+  }
+}
+
+function updateDrawInteraction() {
+  if (drawInteraction) {
+    map?.removeInteraction(drawInteraction);
+    drawInteraction = undefined;
+  }
+  if (map && props.interactive && props.drawMode === 'rectangle') {
+    let start: [number, number] | undefined;
+    drawInteraction = new PointerInteraction({
+      handleDownEvent: event => {
+        const original = event.originalEvent as PointerEvent | MouseEvent;
+        if ('button' in original && original.button !== 0) return false;
+        const code = map?.getView().getProjection().getCode();
+        if (!code) return false;
+        hideTooltip();
+        start = clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
+        return true;
+      },
+      handleDragEvent: event => {
+        if (!start || !map) return;
+        const code = map.getView().getProjection().getCode();
+        const current = clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
+        emit('draw-rectangle', [start[0], start[1], current[0], current[1]]);
+      },
+      handleUpEvent: event => {
+        if (!start || !map) return false;
+        const code = map.getView().getProjection().getCode();
+        const current = clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
+        if (current[0] !== start[0] || current[1] !== start[1]) {
+          emit('draw-rectangle', [start[0], start[1], current[0], current[1]]);
+        }
+        start = undefined;
+        return false;
+      },
+    });
+    map.addInteraction(drawInteraction);
+    if (target.value) target.value.style.cursor = 'crosshair';
+  } else if (map && props.interactive && props.drawMode === 'polygon') {
+    if (target.value) target.value.style.cursor = 'crosshair';
+  } else {
+    emit('draw-hover', undefined);
+    if (target.value && target.value.style.cursor === 'crosshair') {
+      target.value.style.cursor = '';
+    }
+  }
+}
 const rasterStyles = new globalThis.Map<string, Style>();
 function colorStyle(key: string) {
   const color = layerColor(key, dark, props.colors);
@@ -358,7 +494,7 @@ function projectedStyle(feature: FeatureLike, resolution: number, base: Style): 
   const source = feature.get('sourceGeometry') as Geometry | undefined;
   const sourceProjection = (feature.get('sourceProjection') as string | undefined) ?? 'EPSG:4326';
   const code = map?.getView().getProjection().getCode();
-  if (!source || !code || code === sourceProjection || !(source instanceof Polygon || source instanceof MultiPolygon)) return base;
+  if (!source || !code || code === sourceProjection || !(source instanceof Polygon || source instanceof MultiPolygon || source instanceof LineString)) return base;
   let entry = projected.get(feature);
   if (entry?.resolution !== resolution) {
     entry = { resolution, geometry: projectGeometry(source, code, resolution, sourceProjection) };
@@ -420,9 +556,12 @@ function updateHighlight() {
   }
   refreshHighlightAnimation();
 }
+const isDrawingOnMap = () => props.drawMode === 'rectangle' || props.drawMode === 'polygon';
+
 function clearHover() {
   hoverPixel = undefined;
-  if (target.value) target.value.style.cursor = '';
+  if (props.drawMode === 'polygon') emit('draw-hover', undefined);
+  if (target.value) target.value.style.cursor = isDrawingOnMap() ? 'crosshair' : '';
   updateHighlight();
 }
 
@@ -464,9 +603,10 @@ function update() {
     ensureVectorSlots(1);
     map.addLayer(highlightLayer);
     map.addLayer(labelLayer);
+    map.addLayer(previewLayer);
     bindView();
     if (props.interactive) unregisterDebug = registerDebugMap(map, () => activeRasters.map(layer => ({ label: rasterLabels.get(layer) ?? '', layer, readBytes: () => viewReadBytes(layer) })));
-    map.on('change:view', () => { bindView(); applyReadBudget(); });
+    map.on('change:view', () => { bindView(); applyReadBudget(); updatePolygonPreview(); });
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
     map.on('movestart', () => { hideTooltip(); clearHover(); });
     map.on('change:size', event => {
@@ -479,12 +619,32 @@ function update() {
     });
     placeAttribution();
     updateRasters();
+    updatePolygonPreview();
+    updateDrawInteraction();
     map.on('singleclick', event => {
+      if (props.drawMode === 'polygon' && map) {
+        const code = map.getView().getProjection().getCode();
+        hideTooltip();
+        emit('draw-point', clampLonLat(toLonLat(event.coordinate, code) as [number, number]));
+        return;
+      }
+      if (isDrawingOnMap()) return;
       if (consumeDismissal(event.originalEvent as PointerEvent)) return;
       const keys = selectionAtPixel(event.pixel);
       if (keys.length) emit('select', keys);
     });
     map.on('pointermove', event => {
+      if (isDrawingOnMap()) {
+        if (target.value) target.value.style.cursor = 'crosshair';
+        if (props.drawMode === 'polygon' && map) {
+          if (event.dragging) emit('draw-hover', undefined);
+          else {
+            const code = map.getView().getProjection().getCode();
+            emit('draw-hover', clampLonLat(toLonLat(event.coordinate, code) as [number, number]));
+          }
+        }
+        return;
+      }
       hoverPixel = event.dragging ? undefined : event.pixel;
       if (target.value) target.value.style.cursor = !event.dragging && selectsOnClick() && geometryAtPixel(event.pixel) !== undefined ? 'pointer' : '';
       updateHighlight();
@@ -532,10 +692,11 @@ function update() {
       for (const feature of source.getFeatures()) if (!features.has(feature)) source.removeFeature(feature);
       for (const feature of features) if (!source.hasFeature(feature)) source.addFeature(feature);
     });
-    target.value.style.cursor = '';
+    target.value.style.cursor = isDrawingOnMap() ? 'crosshair' : '';
     dirty = false;
     updateLabels(frame.projection);
     updateHighlight();
+    updatePolygonPreview();
   }
   const fitView = (requireSize = false) => {
     // A requested initial view (longitude/latitude centre and zoom) replaces fitting, once; later the user controls the view.
@@ -579,6 +740,8 @@ watch([() => JSON.stringify(props.selectedKeys), () => props.colors, () => props
   updateHighlight();
 });
 watch(() => props.highlightedKeys, updateHighlight);
+watch(() => props.polygonPreview, updatePolygonPreview, { deep: true });
+watch(() => props.drawMode, updateDrawInteraction);
 watch(() => props.rasters, updateRasters);
 watch(() => props.rasters?.map(display => display.id).join('\n'), () => { dirty = true; update(); }, { flush: 'post' });
 watch(() => props.projection, () => { dirty = true; update(); });
@@ -609,6 +772,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearTimeout(fitTimer);
+  if (drawInteraction) { map?.removeInteraction(drawInteraction); drawInteraction = undefined; }
+  previewSource.clear();
   unByKey(viewKeys);
   unregisterDebug();
   window.removeEventListener('resize', resizeViewport);

@@ -12,6 +12,44 @@ export interface AddLayerLabels {
   catalog: string;
   catalogHint: string;
   builtins: string;
+  customGeometry: string;
+  rectangle: string;
+  rectangleTitle: string;
+  rectangleHint: string;
+  rectangleName: string;
+  polygon: string;
+  polygonTitle: string;
+  polygonHint: string;
+  polygonName: string;
+  vertex: string;
+  addCorner: string;
+  removeCorner: string;
+  reorderCorner: string;
+  addPart: string;
+  addHole: string;
+  part: string;
+  hole: string;
+  removePart: string;
+  removeHole: string;
+  geojson: string;
+  geojsonTitle: string;
+  geojsonHint: string;
+  geojsonName: string;
+  geojsonFile: string;
+  geojsonUrl: string;
+  loadUrl: string;
+  loadingGeojson: string;
+  invalidGeojson: string;
+  geojsonLoaded: string;
+  longitude: string;
+  latitude: string;
+  minLongitude: string;
+  maxLongitude: string;
+  minLatitude: string;
+  maxLatitude: string;
+  invalidPolygon: string;
+  cancel: string;
+  continueAction: string;
   compute: string;
   computeInputs: string;
   computePending: string;
@@ -205,6 +243,24 @@ export const defaultViewerLabels: ViewerLabels = {
   addLayer: {
     open: 'Add layer', title: 'Add layer', close: 'Close', catalog: 'Open STAC Catalog',
     catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Built-in layers',
+    customGeometry: 'Custom geometry', rectangle: 'Rectangle', rectangleTitle: 'Create custom rectangle',
+    rectangleHint: 'Input WGS84 bounds or drag a rectangle on the map.',
+    rectangleName: 'Custom rectangle',
+    polygon: 'Freeform polygon', polygonTitle: 'Create custom polygon',
+    polygonHint: 'Input WGS84 coordinates or click on the map to add corners.',
+    polygonName: 'Custom polygon', vertex: 'Corner {index}', addCorner: 'Add corner', removeCorner: 'Remove corner {index}',
+    reorderCorner: 'Drag to reorder corner {index}', addPart: 'Add part', addHole: 'Add hole',
+    part: 'Part {index}', hole: 'Hole {index}', removePart: 'Remove part {index}', removeHole: 'Remove hole {index}',
+    geojson: 'GeoJSON file or URL', geojsonTitle: 'Import GeoJSON polygon',
+    geojsonHint: 'Upload a GeoJSON file or provide a direct URL containing WGS84 polygon geometries.',
+    geojsonName: 'GeoJSON polygon', geojsonFile: 'Upload GeoJSON file', geojsonUrl: 'GeoJSON URL',
+    loadUrl: 'Load', loadingGeojson: 'Loading GeoJSON...',
+    invalidGeojson: 'The GeoJSON must contain at least one valid WGS84 Polygon or MultiPolygon.',
+    geojsonLoaded: '{count} polygon(s) ready.',
+    longitude: 'Longitude (°)', latitude: 'Latitude (°)',
+    minLongitude: 'Min longitude (°)', maxLongitude: 'Max longitude (°)', minLatitude: 'Min latitude (°)', maxLatitude: 'Max latitude (°)',
+    invalidPolygon: 'Enter valid WGS84 coordinates (−180…180° lon, −90…90° lat) with non-zero area.',
+    cancel: 'Cancel', continueAction: 'Continue',
     compute: 'Compute from layers', computeInputs: 'Input layers', computePending: 'Native matching grids only. Masks sample polygon cell centres; spatial sums and means remove x/y, skip missing cells and retain time.',
     operation: 'Operation', mask: 'Binary geometry mask', multiply: 'Elementwise multiplication', sum: 'Spatial reduction (sum)',
     mean: 'Spatial reduction (mean)', weightedSum: 'Cell-area-weighted spatial sum', weightedMean: 'Cell-area-weighted spatial mean',

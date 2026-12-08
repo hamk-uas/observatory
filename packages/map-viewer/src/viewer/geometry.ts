@@ -1,11 +1,15 @@
 import { isRecord as record } from '@observatory/data/utils';
+import { customGeometryToFeature, geoJsonDisplayName, parseCustomGeometryDefinition, parseGeoJsonPolygons, parseGeoJsonUrlDefinition, type PolygonRings } from './custom-polygon';
 /** A GeoJSON Feature with a WGS84 (CRS84) geometry. */
 export interface GeometryFeature { type: 'Feature'; geometry: Record<string, unknown>; properties?: Record<string, unknown> | null }
 export interface LoadedGeometry { title: string; features: GeometryFeature[] }
 /** A host-provided loader returning GeoJSON in WGS84. A selector loads one named subset at a time. */
 export interface BuiltinGeometrySelector { label: string; options: readonly { value: string; title: string }[] }
 export interface BuiltinGeometry { title?: string; load: (selection?: string) => unknown; selector?: BuiltinGeometrySelector; metadata?: Readonly<Record<string, unknown>>; href?: string }
-export type GeometryDefinition = { type: 'builtin'; name: string; selection?: string };
+export type GeometryDefinition =
+  | { type: 'builtin'; name: string; selection?: string }
+  | { type: 'polygon'; polygons: readonly PolygonRings[] }
+  | { type: 'geojson'; href: string };
 
 const namePattern = /^[A-Za-z0-9_-]+$/;
 let libraries = 0;
@@ -13,10 +17,14 @@ let libraries = 0;
 /** A builtin layer offered for adding. Only geometries exist so far; rasters may follow. */
 export interface BuiltinLayerOption { name: string; title: string; kind: 'geometry'; definition: string; selector?: BuiltinGeometrySelector }
 
-/** Parses `builtin(name)` or `builtin(name,selection)`; both identifiers use letters, digits, hyphens or underscores. */
+/** Parses `builtin(name)`, `builtin(name,selection)`, inline `polygon(...)`/`multipolygon(...)`, or `geojson(<url>)`. */
 export function parseGeometryDefinition(definition: string): GeometryDefinition | undefined {
   const match = /^builtin\(([A-Za-z0-9_-]+)(?:,([A-Za-z0-9_-]+))?\)$/.exec(definition);
-  return match ? { type: 'builtin', name: match[1]!, ...(match[2] ? { selection: match[2] } : {}) } : undefined;
+  if (match) return { type: 'builtin', name: match[1]!, ...(match[2] ? { selection: match[2] } : {}) };
+  const polygons = parseCustomGeometryDefinition(definition);
+  if (polygons) return { type: 'polygon', polygons };
+  const href = parseGeoJsonUrlDefinition(definition);
+  return href ? { type: 'geojson', href } : undefined;
 }
 
 /**
@@ -56,7 +64,9 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
   /** Identifies the geometry behind a definition in derived-result cache keys; 0 for unknown geometries. */
   revision(definition: string): number {
     const parsed = parseGeometryDefinition(definition);
-    return parsed && this.#builtins.has(parsed.name) ? this.#revision : 0;
+    if (!parsed) return 0;
+    if (parsed.type === 'polygon' || parsed.type === 'geojson') return 1;
+    return this.#builtins.has(parsed.name) ? this.#revision : 0;
   }
 
   /** The geometries offered for adding as layers. */
@@ -67,20 +77,43 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
 
   title(definition: string): string {
     const parsed = parseGeometryDefinition(definition);
-    const builtin = parsed && this.#builtins.get(parsed.name);
-    return (parsed?.selection ? builtin?.selector?.options.find(option => option.value === parsed.selection)?.title
-      : builtin?.title) || (parsed?.selection ? `${builtin?.title || parsed.name} (${parsed.selection})` : parsed?.name) || definition;
+    if (!parsed) return definition;
+    if (parsed.type === 'polygon') return 'Custom polygon';
+    if (parsed.type === 'geojson') return geoJsonDisplayName(parsed.href) ?? 'GeoJSON';
+    const builtin = this.#builtins.get(parsed.name);
+    return (parsed.selection ? builtin?.selector?.options.find(option => option.value === parsed.selection)?.title
+      : builtin?.title) || (parsed.selection ? `${builtin?.title || parsed.name} (${parsed.selection})` : parsed.name) || definition;
   }
 
   source(definition: string): Pick<BuiltinGeometry, 'metadata' | 'href'> | undefined {
     const parsed = parseGeometryDefinition(definition);
-    return parsed ? this.#builtins.get(parsed.name) : undefined;
+    if (parsed?.type === 'geojson') return { href: parsed.href };
+    return parsed?.type === 'builtin' ? this.#builtins.get(parsed.name) : undefined;
   }
 
   /** Loads WGS84 features, cached separately per selection. */
   async load(definition: string): Promise<LoadedGeometry> {
     const parsed = parseGeometryDefinition(definition);
     if (!parsed) throw new Error(`Invalid geometry definition: ${definition}`);
+    if (parsed.type === 'polygon') {
+      return { title: this.title(definition), features: [customGeometryToFeature(parsed.polygons)] };
+    }
+    if (parsed.type === 'geojson') {
+      let pending = this.#loaded.get(definition);
+      if (!pending) {
+        pending = fetch(parsed.href).then(async response => {
+          if (!response.ok) throw new Error(`Failed to fetch GeoJSON (${response.status} ${response.statusText})`);
+          const data: unknown = await response.json();
+          const polygons = parseGeoJsonPolygons(data);
+          if (!polygons.length) throw new Error('GeoJSON contains no valid WGS84 Polygon or MultiPolygon geometries.');
+          return [customGeometryToFeature(polygons)];
+        });
+        const entry = pending;
+        entry.catch(() => { if (this.#loaded.get(definition) === entry) this.#loaded.delete(definition); });
+        this.#loaded.set(definition, pending);
+      }
+      return { title: this.title(definition), features: await pending };
+    }
     const builtin = this.#builtins.get(parsed.name);
     if (!builtin) throw new Error(`Unknown built-in geometry: ${parsed.name}`);
     if (builtin.selector ? !builtin.selector.options.some(option => option.value === parsed.selection) : parsed.selection !== undefined) {

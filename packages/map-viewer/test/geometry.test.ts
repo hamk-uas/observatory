@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { GeometryLibrary, parseGeometryDefinition } from '../src/viewer/geometry';
+import { isCoveredByPolygons, normalizeCustomPolygons, type PolygonRings } from '../src/viewer/polygon-normalize';
 import { createViewerContext } from '../src/viewer/context';
 import { groupLayerRows, reorderLayerRows, type ViewerLayer } from '../src/viewer/layers';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
@@ -20,11 +21,56 @@ const collection = { type: 'FeatureCollection', features: [
   { type: 'Feature', properties: {}, geometry: null },
 ] };
 
-it('parses builtin geometry definitions only', () => {
+it('parses builtin and inline polygon/multipolygon geometry definitions', async () => {
   expect(parseGeometryDefinition('builtin(finland_administrative)')).toEqual({ type: 'builtin', name: 'finland_administrative' });
   expect(parseGeometryDefinition('builtin(finland_regions,01)')).toEqual({ type: 'builtin', name: 'finland_regions', selection: '01' });
-  for (const value of ['builtin()', 'builtin(a b)', 'builtin(a)(b)', 'other(finland)', 'a.flux', 'builtin(a', 'builtin(a,)', 'builtin(a,01,02)', 'builtin(a,../01)']) expect(parseGeometryDefinition(value)).toBeUndefined();
+  expect(parseGeometryDefinition('polygon(20,60,30,60,30,65,20,65)')).toEqual({
+    type: 'polygon',
+    polygons: [[[[20, 60], [30, 60], [30, 65], [20, 65]]]],
+  });
+  expect(parseGeometryDefinition('polygon(20,60,30,60,30,65,20,65;22,61,28,61,28,64,22,64)')).toEqual({
+    type: 'polygon',
+    polygons: [[[[20, 60], [30, 60], [30, 65], [20, 65]], [[22, 61], [28, 61], [28, 64], [22, 64]]]],
+  });
+  expect(parseGeometryDefinition('multipolygon(20,60,25,60,25,65,20,65|26,60,30,60,30,65,26,65)')).toEqual({
+    type: 'polygon',
+    polygons: [
+      [[[20, 60], [25, 60], [25, 65], [20, 65]]],
+      [[[26, 60], [30, 60], [30, 65], [26, 65]]],
+    ],
+  });
+  for (const value of [
+    'builtin()', 'builtin(a b)', 'builtin(a)(b)', 'other(finland)', 'a.flux', 'builtin(a', 'builtin(a,)', 'builtin(a,01,02)', 'builtin(a,../01)',
+    'polygon()', 'polygon(20,60,30,60)', 'polygon(20,60,30,60,30)', 'polygon(200,60,30,60,30,65)', 'polygon(20,95,30,60,30,65)', 'polygon(20,60,20,60,20,65)',
+    'multipolygon()', 'multipolygon(20,60,25,60,25,65|)',
+  ]) expect(parseGeometryDefinition(value)).toBeUndefined();
   expect(() => new GeometryLibrary({ 'bad name': { load: () => square } })).toThrow();
+
+  const library = new GeometryLibrary();
+  const definition = 'polygon(20,60,30,60,30,65,20,65)';
+  expect(library.revision(definition)).toBe(1);
+  expect(library.source(definition)).toBeUndefined();
+  const loaded = await library.load(definition);
+  expect(loaded.features).toEqual([{
+    type: 'Feature',
+    geometry: { type: 'Polygon', coordinates: [[[20, 60], [30, 60], [30, 65], [20, 65], [20, 60]]] },
+    properties: null,
+  }]);
+  const multi = await library.load('multipolygon(20,60,25,60,25,65|26,60,30,60,30,65)');
+  expect(multi.features[0]!.geometry.type).toBe('MultiPolygon');
+
+  const urlDef = 'geojson(https%3A%2F%2Fexample.org%2Fregions%2Fnorth.geojson)';
+  expect(parseGeometryDefinition(urlDef)).toEqual({ type: 'geojson', href: 'https://example.org/regions/north.geojson' });
+  expect(parseGeometryDefinition('geojson(javascript%3Aalert(1))')).toBeUndefined();
+  expect(parseGeometryDefinition('geojson(file%3A%2F%2F%2Fetc%2Fpasswd)')).toBeUndefined();
+  expect(library.revision(urlDef)).toBe(1);
+  expect(library.title(urlDef)).toBe('north');
+  expect(library.source(urlDef)).toEqual({ href: 'https://example.org/regions/north.geojson' });
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({ type: 'Feature', geometry: square, properties: {} })));
+  vi.stubGlobal('fetch', fetcher);
+  const fetched = await library.load(urlDef);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetched.features[0]!.geometry).toEqual(square);
 });
 
 it('validates selections, caches each separately per library, and identifies its libraries in cache keys', async () => {
@@ -172,5 +218,263 @@ it('opens an empty viewer with Layers expanded and adds a named builtin on top t
     await wrapper.setProps({ layers: [{ id: 'h', geometry: 'builtin(test_panel)', name: 'My region' }] });
     await flushPromises();
     expect(wrapper.get('[data-layer-id="h"] .layer-title strong').text()).toBe('My region');
+  } finally { wrapper.unmount(); }
+});
+
+it('creates a custom WGS84 rectangle with min/max bounds, live preview, map drag sync, and rename', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const CatalogMapStub = { name: 'CatalogMap', props: ['drawMode', 'polygonPreview'], emits: ['draw-rectangle'], template: '<div />' };
+  const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [] }, global: { stubs: { CatalogMap: CatalogMapStub } } });
+  try {
+    await flushPromises();
+    const layers = wrapper.get('.viewer-layers');
+    await layers.get('.add-layer').trigger('click');
+    const panel = wrapper.get('.add-layer-panel');
+    expect(panel.text()).toContain('Custom geometry');
+    await panel.get('input[value="custom:rectangle"]').setValue(true);
+    expect(panel.find('.name input').exists()).toBe(false);
+    await panel.get('form').trigger('submit');
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
+
+    const dialog = wrapper.get('.custom-polygon-dialog');
+    expect(dialog.text()).toContain('drag a rectangle on the map');
+    const mapStub = wrapper.getComponent({ name: 'CatalogMap' });
+    expect(mapStub.props('drawMode')).toBe('rectangle');
+
+    // Typing min lon and min lat previews that corner point immediately.
+    await dialog.get('[data-bound="minLon"]').setValue('20');
+    await dialog.get('[data-bound="minLat"]').setValue('60');
+    expect(mapStub.props('polygonPreview')).toEqual({ mode: 'rectangle', points: [[20, 60]] });
+
+    // Completing max lon and max lat previews all 4 corners and the rectangle polygon.
+    await dialog.get('[data-bound="maxLon"]').setValue('30');
+    await dialog.get('[data-bound="maxLat"]').setValue('65');
+    expect(mapStub.props('polygonPreview')).toEqual({
+      mode: 'rectangle',
+      points: [[20, 65], [30, 65], [30, 60], [20, 60]],
+      polygons: [[[[20, 60], [30, 60], [30, 65], [20, 65]]]],
+    });
+
+    // Dragging a rectangle on the map updates all 4 bound fields.
+    mapStub.vm.$emit('draw-rectangle', [21.5, 64.25, 25.5, 61.25]);
+    await flushPromises();
+    expect((dialog.get('[data-bound="minLon"]').element as HTMLInputElement).value).toBe('21.5');
+    expect((dialog.get('[data-bound="maxLon"]').element as HTMLInputElement).value).toBe('25.5');
+    expect((dialog.get('[data-bound="minLat"]').element as HTMLInputElement).value).toBe('61.25');
+    expect((dialog.get('[data-bound="maxLat"]').element as HTMLInputElement).value).toBe('64.25');
+
+    // Rename and submit.
+    await dialog.get('.name input').setValue('Study box');
+    await dialog.get('form').trigger('submit');
+    expect(wrapper.emitted('update:layers')?.at(-1)?.[0]).toEqual([
+      { id: 'layer-1', geometry: 'polygon(21.5,61.25,25.5,61.25,25.5,64.25,21.5,64.25)', name: 'Study box' },
+    ]);
+    expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(false);
+    expect(mapStub.props('drawMode')).toBeUndefined();
+    expect(mapStub.props('polygonPreview')).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});
+
+it('creates a freeform WGS84 multipolygon with hover preview, corner reordering, parts, holes, and rename', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const CatalogMapStub = { name: 'CatalogMap', props: ['drawMode', 'polygonPreview'], emits: ['draw-rectangle', 'draw-point', 'draw-hover'], template: '<div />' };
+  const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [] }, global: { stubs: { CatalogMap: CatalogMapStub } } });
+  try {
+    await flushPromises();
+    const layers = wrapper.get('.viewer-layers');
+    await layers.get('.add-layer').trigger('click');
+    const panel = wrapper.get('.add-layer-panel');
+    await panel.get('input[value="custom:polygon"]').setValue(true);
+    await panel.get('form').trigger('submit');
+
+    const dialog = wrapper.get('.custom-polygon-dialog');
+    const mapStub = wrapper.getComponent({ name: 'CatalogMap' });
+    expect(mapStub.props('drawMode')).toBe('polygon');
+    expect(dialog.findAll('[data-vertex$="-lon"]')).toHaveLength(3);
+
+    // Typing vertex 1 previews point 1; hovering the map previews the edge to the cursor.
+    await dialog.get('[data-vertex="0-lon"]').setValue('20');
+    await dialog.get('[data-vertex="0-lat"]').setValue('60');
+    mapStub.vm.$emit('draw-hover', [23, 62]);
+    await flushPromises();
+    expect(mapStub.props('polygonPreview')).toEqual({
+      mode: 'polygon',
+      points: [[20, 60]],
+      hoverRing: [[20, 60], [23, 62]],
+      hoverIsHole: false,
+    });
+    mapStub.vm.$emit('draw-hover', undefined);
+    await flushPromises();
+
+    // Map click 1 fills row 2 and previews the edge from point 1 to point 2.
+    mapStub.vm.$emit('draw-point', [26, 60]);
+    await flushPromises();
+    expect(mapStub.props('polygonPreview')).toEqual({
+      mode: 'polygon',
+      points: [[20, 60], [26, 60]],
+      polyline: [[20, 60], [26, 60]],
+    });
+
+    // Map click 2 fills row 3 and closes the triangle preview.
+    mapStub.vm.$emit('draw-point', [26, 66]);
+    await flushPromises();
+    expect(mapStub.props('polygonPreview')).toEqual({
+      mode: 'polygon',
+      points: [[20, 60], [26, 60], [26, 66]],
+      polygons: [[[[20, 60], [26, 60], [26, 66]]]],
+    });
+
+    // Map click 3 appends a 4th corner row automatically.
+    mapStub.vm.$emit('draw-point', [20, 66]);
+    await flushPromises();
+    expect(dialog.findAll('[data-vertex$="-lon"]')).toHaveLength(4);
+
+    // Reorder corner 2 down to corner 3 via keyboard on its drag handle, then back up.
+    await dialog.get('[data-drag-vertex="1"]').trigger('keydown', { key: 'ArrowDown' });
+    expect((dialog.get('[data-vertex="2-lon"]').element as HTMLInputElement).value).toBe('26');
+    expect((dialog.get('[data-vertex="2-lat"]').element as HTMLInputElement).value).toBe('60');
+    await dialog.get('[data-drag-vertex="2"]').trigger('keydown', { key: 'ArrowUp' });
+
+    // Hovering a corner row highlights that corner on the map preview.
+    await dialog.get('[data-vertex-row="1"]').trigger('pointerenter');
+    expect(mapStub.props('polygonPreview')?.highlightedPoint).toEqual([26, 60]);
+    await dialog.get('[data-vertex-row="1"]').trigger('pointerleave');
+    expect(mapStub.props('polygonPreview')?.highlightedPoint).toBeUndefined();
+
+    // Add a hole inside Part 1.
+    await dialog.get('.add-hole-button').trigger('click');
+    for (const pt of [[22, 62], [24, 62], [24, 64], [22, 64]]) {
+      mapStub.vm.$emit('draw-point', pt);
+      await flushPromises();
+    }
+
+    // Add a second disjoint part.
+    await dialog.get('.add-part-button').trigger('click');
+    for (const pt of [[28, 60], [30, 60], [30, 62]]) {
+      mapStub.vm.$emit('draw-point', pt);
+      await flushPromises();
+    }
+
+    // Rename and submit -> normalized multipolygon with hole on part 1 and disjoint part 2.
+    await dialog.get('.name input').setValue('Watershed');
+    await dialog.get('form').trigger('submit');
+    const added = wrapper.emitted('update:layers')?.at(-1)?.[0] as ViewerLayer[];
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ id: 'layer-1', name: 'Watershed' });
+    const parsed = parseGeometryDefinition((added[0] as { geometry: string }).geometry);
+    expect(parsed?.type).toBe('polygon');
+    if (parsed?.type === 'polygon') {
+      expect(parsed.polygons).toHaveLength(2);
+      expect(parsed.polygons.some(rings => rings.length === 2)).toBe(true);
+    }
+    expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(false);
+    expect(mapStub.props('drawMode')).toBeUndefined();
+    expect(mapStub.props('polygonPreview')).toBeUndefined();
+  } finally { wrapper.unmount(); }
+});
+
+it('removes uninformative interior segments (pentagram & Star of David) without altering coverage', () => {
+  const assertSameCoverage = (before: readonly PolygonRings[], after: readonly PolygonRings[], bounds: [number, number, number, number]) => {
+    const [minX, minY, maxX, maxY] = bounds;
+    const steps = 41;
+    let insideCount = 0;
+    for (let ix = 0; ix < steps; ix++) {
+      for (let iy = 0; iy < steps; iy++) {
+        const pt: [number, number] = [minX + (ix + 0.37) / steps * (maxX - minX), minY + (iy + 0.61) / steps * (maxY - minY)];
+        const a = isCoveredByPolygons(pt, before);
+        const b = isCoveredByPolygons(pt, after);
+        expect(b, `point ${pt.join(',')}`).toBe(a);
+        if (a) insideCount++;
+      }
+    }
+    expect(insideCount).toBeGreaterThan(20);
+  };
+
+  // Pentagram: 5-pointed star drawn in one self-intersecting stroke -> 10-vertex simple boundary.
+  const pentagram: PolygonRings[] = [[Array.from({ length: 5 }, (_, k) => {
+    const angle = Math.PI / 2 + (k * 4 * Math.PI) / 5;
+    return [25 + 4 * Math.cos(angle), 63 + 4 * Math.sin(angle)] as const;
+  })]];
+  const cleanPentagram = normalizeCustomPolygons(pentagram);
+  expect(cleanPentagram).toHaveLength(1);
+  expect(cleanPentagram[0]).toHaveLength(1);
+  expect(cleanPentagram[0]![0]).toHaveLength(10);
+  assertSameCoverage(pentagram, cleanPentagram, [20, 58, 30, 68]);
+
+  // Star of David: two overlapping equilateral triangles -> single 12-vertex simple boundary.
+  const triUp = Array.from({ length: 3 }, (_, k) => {
+    const angle = Math.PI / 2 + (k * 2 * Math.PI) / 3;
+    return [25 + 4 * Math.cos(angle), 63 + 4 * Math.sin(angle)] as const;
+  });
+  const triDown = Array.from({ length: 3 }, (_, k) => {
+    const angle = -Math.PI / 2 + (k * 2 * Math.PI) / 3;
+    return [25 + 4 * Math.cos(angle), 63 + 4 * Math.sin(angle)] as const;
+  });
+  const starOfDavid: PolygonRings[] = [[[...triUp]], [[...triDown]]];
+  const cleanStar = normalizeCustomPolygons(starOfDavid);
+  expect(cleanStar).toHaveLength(1);
+  expect(cleanStar[0]).toHaveLength(1);
+  expect(cleanStar[0]![0]).toHaveLength(12);
+  assertSameCoverage(starOfDavid, cleanStar, [20, 58, 30, 68]);
+});
+
+it('creates a geometry layer from an uploaded GeoJSON file or a direct GeoJSON URL', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const CatalogMapStub = { name: 'CatalogMap', props: ['drawMode', 'polygonPreview'], template: '<div />' };
+  const geojsonDoc = {
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: square }],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (href: string) =>
+    href === 'https://example.org/study-area.geojson'
+      ? new Response(JSON.stringify(geojsonDoc), { status: 200 })
+      : new Response(JSON.stringify({ type: 'Point', coordinates: [24, 60] }), { status: 200 })));
+
+  const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [] }, global: { stubs: { CatalogMap: CatalogMapStub } } });
+  try {
+    await flushPromises();
+    const layers = wrapper.get('.viewer-layers');
+    await layers.get('.add-layer').trigger('click');
+    const panel = wrapper.get('.add-layer-panel');
+    await panel.get('input[value="custom:geojson"]').setValue(true);
+    await panel.get('form').trigger('submit');
+
+    const dialog = wrapper.get('.custom-polygon-dialog');
+    const mapStub = wrapper.getComponent({ name: 'CatalogMap' });
+
+    // Direct URL without polygon geometries shows validation error.
+    await dialog.get('[data-geojson-url]').setValue('https://example.org/point-only.geojson');
+    await dialog.get('[data-geojson-load]').trigger('click');
+    await flushPromises();
+    expect(dialog.get('[role="alert"]').text()).toContain('Polygon or MultiPolygon');
+    expect(dialog.get('.add-button').attributes('disabled')).toBeDefined();
+
+    // Valid direct URL previews polygon, derives default name, and emits geojson(...) layer.
+    await dialog.get('[data-geojson-url]').setValue('https://example.org/study-area.geojson');
+    await dialog.get('[data-geojson-load]').trigger('click');
+    await flushPromises();
+    expect(mapStub.props('polygonPreview')?.polygons).toEqual([[[[24, 60], [25, 60], [25, 61], [24, 61]]]]);
+    expect((dialog.get('.name input').element as HTMLInputElement).value).toBe('study-area');
+    await dialog.get('form').trigger('submit');
+    expect(wrapper.emitted('update:layers')?.at(-1)?.[0]).toEqual([
+      { id: 'layer-1', geometry: 'geojson(https%3A%2F%2Fexample.org%2Fstudy-area.geojson)', name: 'study-area' },
+    ]);
+
+    // Upload a local GeoJSON file -> previews polygon, derives name, and emits inline polygon(...) layer.
+    await layers.get('.add-layer').trigger('click');
+    await wrapper.get('.add-layer-panel input[value="custom:geojson"]').setValue(true);
+    await wrapper.get('.add-layer-panel form').trigger('submit');
+    const uploadDialog = wrapper.get('.custom-polygon-dialog');
+    const fileInput = uploadDialog.get('[data-geojson-file]').element as HTMLInputElement;
+    const file = new File([JSON.stringify(geojsonDoc)], 'my-basin.geojson', { type: 'application/geo+json' });
+    Object.defineProperty(file, 'text', { value: async () => JSON.stringify(geojsonDoc) });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    await uploadDialog.get('[data-geojson-file]').trigger('change');
+    await flushPromises();
+    expect((uploadDialog.get('.name input').element as HTMLInputElement).value).toBe('my-basin');
+    await uploadDialog.get('form').trigger('submit');
+    expect(wrapper.emitted('update:layers')?.at(-1)?.[0]).toEqual([
+      { id: 'layer-1', geometry: 'polygon(24,60,25,60,25,61,24,61)', name: 'my-basin' },
+    ]);
   } finally { wrapper.unmount(); }
 });

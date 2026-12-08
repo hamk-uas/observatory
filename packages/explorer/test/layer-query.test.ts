@@ -39,6 +39,38 @@ it('persists region codes, Unicode display names and masks without confusing sel
     expect(() => parseLayerQuery({ c: value })).toThrow('Invalid geometry definition');
   }
 });
+
+it('round-trips inline WGS84 custom polygon, multipolygon, and geojson URL definitions with holes and masks', () => {
+  const query = {
+    a: 'catalog.item',
+    b: 'a.flux',
+    c: 'polygon(-10.5,60.25,25.5,60.25,25.5,68.75,-10.5,68.75;0,62,10,62,10,66,0,66).Arctic%20box',
+    d: 'multipolygon(20,60,25,60,25,65|26,60,30,60,30,65).Two%20parts',
+    e: 'geojson(https%3A%2F%2Fexample.org%2Farea.geojson).Remote%20GeoJSON',
+    f: 'mask(b,c)',
+    g: 'mask(b,e)',
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers[1]).toEqual({
+    id: 'c',
+    geometry: 'polygon(-10.5,60.25,25.5,60.25,25.5,68.75,-10.5,68.75;0,62,10,62,10,66,0,66)',
+    name: 'Arctic box',
+  });
+  expect(parsed.layers[2]).toEqual({
+    id: 'd',
+    geometry: 'multipolygon(20,60,25,60,25,65|26,60,30,60,30,65)',
+    name: 'Two parts',
+  });
+  expect(parsed.layers[3]).toEqual({
+    id: 'e',
+    geometry: 'geojson(https%3A%2F%2Fexample.org%2Farea.geojson)',
+    name: 'Remote GeoJSON',
+  });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+  for (const value of ['polygon()', 'polygon(20,60,30,60)', 'polygon(200,60,30,60,30,65)', 'multipolygon()', 'geojson()', 'geojson(file%3A%2F%2F%2Fa.geojson)']) {
+    expect(() => parseLayerQuery({ c: value })).toThrow('Invalid geometry definition');
+  }
+});
 it('round-trips visibility and per-computation unit overrides, rejecting stale or invalid aliases', () => {
   const query = { a: 'catalog.item', b: 'a.flux', c: 'builtin(finland_administrative)', d: 'mask(b,c)', e: 'sum(d)',
     hidden: 'b,c,e', listed: 'b,c,d,e', noOutline: 'b,c,d,e', noLabels: 'b,c,d,e', units: JSON.stringify({ d: 'mol(CO2) / m2 / s', e: 'kg' }) };
