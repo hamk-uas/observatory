@@ -1,8 +1,8 @@
 import { isRecord as record } from '@observatory/data/utils';
 import type { GeometryFeature } from './geometry';
-import { normalizeCustomPolygons, type PolygonRings } from './polygon-normalize';
+import { normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './polygon-normalize';
 
-export { normalizeCustomPolygons, type PolygonRings } from './polygon-normalize';
+export { hasSelfIntersection, normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './polygon-normalize';
 
 /** Supported custom geometry creation modes. */
 export type CustomPolygonMode = 'rectangle' | 'polygon' | 'geojson';
@@ -32,6 +32,12 @@ export interface ActivePolygonTarget {
   holeIndex?: number;
 }
 
+export interface MapHoverTarget {
+  kind: 'corner' | 'edge';
+  /** Index into the active ring's valid vertices (or edges). */
+  index: number;
+}
+
 /** Live WGS84 preview state rendered on the map while authoring a custom geometry. */
 export interface CustomPolygonPreview {
   mode: CustomPolygonMode;
@@ -46,6 +52,8 @@ export interface CustomPolygonPreview {
   hoverIsHole?: boolean;
   /** Currently hovered/focused corner coordinate to emphasize on the map. */
   highlightedPoint?: LonLat;
+  /** Index of an edge on the active ring highlighted for click-to-insert. */
+  highlightedEdgeIndex?: number;
 }
 
 export function isValidLon(value: number): boolean {
@@ -120,6 +128,32 @@ function closeRing(coordinates: readonly LonLat[]): number[][] {
   return first[0] === last[0] && first[1] === last[1]
     ? coordinates.map(([lon, lat]) => [lon, lat])
     : [...coordinates.map(([lon, lat]) => [lon, lat]), [first[0], first[1]]];
+}
+
+/** Formats a WGS84 rectangle as `rect(minLon,minLat,maxLon,maxLat)` so editing reopens rectangle mode. */
+export function formatRectDefinition(bounds: readonly [number, number, number, number], precision = 6): string {
+  const [minLon, minLat, maxLon, maxLat] = bounds;
+  return `rect(${[minLon, minLat, maxLon, maxLat].map(value => formatCoordinate(value, precision)).join(',')})`;
+}
+
+/** Parses `rect(minLon,minLat,maxLon,maxLat)` into validated WGS84 bounds. */
+export function parseRectDefinition(definition: string): readonly [number, number, number, number] | undefined {
+  const match = /^rect\(([^()]+)\)$/.exec(definition);
+  if (!match) return undefined;
+  const parts = match[1]!.split(',');
+  if (parts.length !== 4) return undefined;
+  const nums = parts.map(parseCoordinate);
+  if (nums.some(value => value === undefined)) return undefined;
+  const [minLon, minLat, maxLon, maxLat] = nums as [number, number, number, number];
+  if (!isValidLon(minLon) || !isValidLon(maxLon) || !isValidLat(minLat) || !isValidLat(maxLat)
+    || !(minLon < maxLon) || !(minLat < maxLat)) return undefined;
+  return [minLon, minLat, maxLon, maxLat];
+}
+
+/** Converts `[minLon, minLat, maxLon, maxLat]` to a CCW WGS84 4-vertex ring. */
+export function rectToRing(bounds: readonly [number, number, number, number]): readonly LonLat[] {
+  const [minLon, minLat, maxLon, maxLat] = bounds;
+  return [[minLon, minLat], [maxLon, minLat], [maxLon, maxLat], [minLon, maxLat]];
 }
 
 /** Formats one or more WGS84 polygons (with optional holes) as `polygon(...)` or `multipolygon(...)`. */
@@ -320,6 +354,18 @@ export function rectanglePreview(bounds: RectangleBoundsInput): CustomPolygonPre
   return { mode: 'rectangle', points };
 }
 
+/** Returns the validated `[minLon, minLat, maxLon, maxLat]` bounds for a rectangle, or `undefined` if invalid. */
+export function rectangleBounds(bounds: RectangleBoundsInput): readonly [number, number, number, number] | undefined {
+  const minLon = parseCoordinate(bounds.minLon);
+  const maxLon = parseCoordinate(bounds.maxLon);
+  const minLat = parseCoordinate(bounds.minLat);
+  const maxLat = parseCoordinate(bounds.maxLat);
+  if (minLon === undefined || maxLon === undefined || minLat === undefined || maxLat === undefined
+    || !isValidLon(minLon) || !isValidLon(maxLon) || !isValidLat(minLat) || !isValidLat(maxLat)
+    || !(minLon < maxLon) || !(minLat < maxLat)) return undefined;
+  return [minLon, minLat, maxLon, maxLat];
+}
+
 /** Returns the validated 4-vertex WGS84 ring for a rectangle, or `undefined` if incomplete or invalid. */
 export function rectangleCoordinates(bounds: RectangleBoundsInput): readonly LonLat[] | undefined {
   return rectanglePreview(bounds).polygons?.[0]?.[0];
@@ -334,13 +380,71 @@ export function emptyPolygonParts(): PolygonPartDraft[] {
   return [{ outer: emptyPolygonVertices(3), holes: [] }];
 }
 
-/** Moves the vertex at `from` to index `to` without mutating the input array. */
-export function reorderVertices(vertices: readonly CornerInput[], from: number, to: number): CornerInput[] {
-  if (from === to || from < 0 || to < 0 || from >= vertices.length || to >= vertices.length) return [...vertices];
+/** Converts stored polygon rings back into editable `PolygonPartDraft[]` inputs. */
+export function polygonPartsFromRings(polygons: readonly PolygonRings[], precision = 6): PolygonPartDraft[] {
+  const toInputs = (ring: readonly LonLat[]): CornerInput[] =>
+    ring.map(([lon, lat]) => ({ lon: formatCoordinate(lon, precision), lat: formatCoordinate(lat, precision) }));
+  return polygons.map(rings => ({
+    outer: toInputs(rings[0]!),
+    holes: rings.slice(1).map(toInputs),
+  }));
+}
+
+/**
+ * Inserts a clicked WGS84 coordinate at `insertAt` (above the movable "+ Add corner" button):
+ * - When `insertAt` is at the end (`>= vertices.length`), fills the first empty row if any, else appends.
+ * - Otherwise, if the row immediately above `insertAt` is empty, fills it; else splices a new row at `insertAt`.
+ * Returns the updated vertices and the new button slot position (`nextSlot`).
+ */
+export function insertPolygonPointAt(
+  vertices: readonly CornerInput[],
+  point: LonLat,
+  insertAt: number,
+  precision = 5,
+): { vertices: CornerInput[]; nextSlot: number } {
+  const [lon, lat] = clampLonLat(point);
+  const entry: CornerInput = { lon: formatCoordinate(lon, precision), lat: formatCoordinate(lat, precision) };
+  const clamped = Math.max(0, Math.min(vertices.length, insertAt));
+  if (clamped === vertices.length) {
+    const emptyIndex = vertices.findIndex(vertex => vertex.lon.trim() === '' && vertex.lat.trim() === '');
+    if (emptyIndex >= 0) {
+      return {
+        vertices: vertices.map((vertex, index) => index === emptyIndex ? entry : vertex),
+        nextSlot: vertices.length,
+      };
+    }
+    return { vertices: [...vertices, entry], nextSlot: vertices.length + 1 };
+  }
+  const above = clamped > 0 ? vertices[clamped - 1] : undefined;
+  if (above && above.lon.trim() === '' && above.lat.trim() === '') {
+    return {
+      vertices: vertices.map((vertex, index) => index === clamped - 1 ? entry : vertex),
+      nextSlot: clamped,
+    };
+  }
   const next = [...vertices];
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved!);
-  return next;
+  next.splice(clamped, 0, entry);
+  return { vertices: next, nextSlot: clamped + 1 };
+}
+
+/** Updates the valid vertex at `validIndex` (matching `polygonPreview.points[validIndex]`) to `point`. */
+export function moveValidPolygonPoint(
+  vertices: readonly CornerInput[],
+  validIndex: number,
+  point: LonLat,
+  precision = 5,
+): CornerInput[] {
+  const [lon, lat] = clampLonLat(point);
+  let seen = 0;
+  return vertices.map(vertex => {
+    const pLon = parseCoordinate(vertex.lon), pLat = parseCoordinate(vertex.lat);
+    if (pLon !== undefined && pLat !== undefined && isValidLon(pLon) && isValidLat(pLat)) {
+      if (seen++ === validIndex) {
+        return { lon: formatCoordinate(lon, precision), lat: formatCoordinate(lat, precision) };
+      }
+    }
+    return vertex;
+  });
 }
 
 /**
@@ -384,15 +488,18 @@ function parseRingInputs(vertices: readonly CornerInput[], highlightedIndex?: nu
   return { points, ring, highlightedPoint, hasPartial, hasInvalid };
 }
 
-/** Builds a live WGS84 map preview for a multipolygon draft (all parts/holes, active ring points/edges, hover rubber-band, and highlighted corner). */
+/** Builds a live WGS84 map preview for a multipolygon draft (all parts/holes, active ring points/edges, hover rubber-band, and highlighted corner/edge). */
 export function multipolygonPreview(
   parts: readonly PolygonPartDraft[],
   target: ActivePolygonTarget,
   highlightedIndex?: number,
   hoverPoint?: LonLat,
+  insertIndex?: number,
+  highlightedEdgeIndex?: number,
 ): CustomPolygonPreview {
   const completedPolygons: PolygonRings[] = [];
   let activePoints: [number, number][] = [];
+  let activeVerticesRaw: readonly CornerInput[] = [];
   let activeRingComplete = false;
   let highlightedPoint: [number, number] | undefined;
 
@@ -401,6 +508,7 @@ export function multipolygonPreview(
     const outerParsed = parseRingInputs(part.outer, isOuterActive ? highlightedIndex : undefined);
     if (isOuterActive) {
       activePoints = outerParsed.points;
+      activeVerticesRaw = part.outer;
       activeRingComplete = !!outerParsed.ring;
       highlightedPoint = outerParsed.highlightedPoint;
     }
@@ -410,6 +518,7 @@ export function multipolygonPreview(
       const holeParsed = parseRingInputs(hole, isHoleActive ? highlightedIndex : undefined);
       if (isHoleActive) {
         activePoints = holeParsed.points;
+        activeVerticesRaw = hole;
         activeRingComplete = !!holeParsed.ring;
         highlightedPoint = holeParsed.highlightedPoint;
       }
@@ -419,7 +528,22 @@ export function multipolygonPreview(
   });
 
   const polyline = !activeRingComplete && activePoints.length >= 2 ? activePoints : undefined;
-  const hoverRing = hoverPoint && activePoints.length >= 1 ? [...activePoints, hoverPoint] : undefined;
+  let hoverRing: LonLat[] | undefined;
+  if (hoverPoint && activePoints.length >= 1) {
+    if (insertIndex !== undefined) {
+      // Map raw row index to the count of valid vertices before it.
+      let validBefore = 0;
+      for (let i = 0; i < Math.min(insertIndex, activeVerticesRaw.length); i++) {
+        const v = activeVerticesRaw[i]!;
+        const lon = parseCoordinate(v.lon), lat = parseCoordinate(v.lat);
+        if (lon !== undefined && lat !== undefined && isValidLon(lon) && isValidLat(lat)) validBefore++;
+      }
+      hoverRing = [...activePoints];
+      hoverRing.splice(validBefore, 0, hoverPoint);
+    } else {
+      hoverRing = [...activePoints, hoverPoint];
+    }
+  }
   return {
     mode: 'polygon',
     points: activePoints,
@@ -427,6 +551,7 @@ export function multipolygonPreview(
     ...(completedPolygons.length ? { polygons: completedPolygons } : {}),
     ...(hoverRing ? { hoverRing, hoverIsHole: target.holeIndex !== undefined } : {}),
     ...(highlightedPoint ? { highlightedPoint } : {}),
+    ...(highlightedEdgeIndex !== undefined ? { highlightedEdgeIndex } : {}),
   };
 }
 
@@ -448,12 +573,12 @@ export function multipolygonCoordinates(parts: readonly PolygonPartDraft[]): Pol
   return result;
 }
 
-/** Normalizes validated multipolygon parts by removing uninformative interior/exterior segments without altering coverage. */
-export function finalizeCustomPolygons(parts: readonly PolygonPartDraft[]): PolygonRings[] | undefined {
+/** Normalizes validated multipolygon parts using `rule` (`'nonzero'` by default). */
+export function finalizeCustomPolygons(parts: readonly PolygonPartDraft[], rule: WindingRule = 'nonzero'): PolygonRings[] | undefined {
   const raw = multipolygonCoordinates(parts);
   if (!raw) return undefined;
-  const normalized = normalizeCustomPolygons(raw);
-  return normalized.length ? normalized : undefined;
+  const { polygons } = toRfcOgcPolygons(raw, rule);
+  return polygons.length ? polygons : undefined;
 }
 
 /** Builds a live WGS84 map preview for a single polygon ring. */

@@ -17,7 +17,7 @@ import type { MarkdownSource } from '../markdown';
 import type { TemporalSeries } from '@observatory/data/computation';
 import { floorSampleIndex, sampleTime } from '@observatory/data/temporal';
 
-export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; error?: string }
+export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; convertedEvenOdd?: boolean; error?: string }
 export type ComputedSeriesTransform = (range: TimeRange, read: (range: TimeRange) => AsyncIterable<TemporalSeries>) => AsyncIterable<TemporalSeries>;
 const annualMolarFluxMaximum = 15;
 
@@ -353,7 +353,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       const loading: GeometryState = { status: 'loading', title: source.context.geometries.title(definition), features: [] };
       next[definition] = loading;
       source.context.geometries.load(definition).then(
-        result => ({ status: 'ready' as const, title: result.title, features: markRaw(result.features) }),
+        result => ({ status: 'ready' as const, title: result.title, features: markRaw(result.features), ...(result.convertedEvenOdd ? { convertedEvenOdd: true } : {}) }),
         error => ({ status: 'error' as const, title: loading.title, features: [], error: `${loading.title}: ${error instanceof Error ? error.message : String(error)}` }),
       ).then(state => {
         if (geometries.value[definition] === loading) geometries.value = { ...geometries.value, [definition]: state };

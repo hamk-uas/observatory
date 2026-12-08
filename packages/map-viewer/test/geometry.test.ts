@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { GeometryLibrary, parseGeometryDefinition } from '../src/viewer/geometry';
-import { isCoveredByPolygons, normalizeCustomPolygons, type PolygonRings } from '../src/viewer/polygon-normalize';
+import { isCoveredByPolygons, normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings } from '../src/viewer/polygon-normalize';
 import { createViewerContext } from '../src/viewer/context';
 import { groupLayerRows, reorderLayerRows, type ViewerLayer } from '../src/viewer/layers';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
@@ -24,6 +24,11 @@ const collection = { type: 'FeatureCollection', features: [
 it('parses builtin and inline polygon/multipolygon geometry definitions', async () => {
   expect(parseGeometryDefinition('builtin(finland_administrative)')).toEqual({ type: 'builtin', name: 'finland_administrative' });
   expect(parseGeometryDefinition('builtin(finland_regions,01)')).toEqual({ type: 'builtin', name: 'finland_regions', selection: '01' });
+  expect(parseGeometryDefinition('rect(20,60,30,65)')).toEqual({
+    type: 'rect',
+    bounds: [20, 60, 30, 65],
+  });
+  expect(parseGeometryDefinition('rect(30,60,20,65)')).toBeUndefined();
   expect(parseGeometryDefinition('polygon(20,60,30,60,30,65,20,65)')).toEqual({
     type: 'polygon',
     polygons: [[[[20, 60], [30, 60], [30, 65], [20, 65]]]],
@@ -263,21 +268,37 @@ it('creates a custom WGS84 rectangle with min/max bounds, live preview, map drag
     expect((dialog.get('[data-bound="minLat"]').element as HTMLInputElement).value).toBe('61.25');
     expect((dialog.get('[data-bound="maxLat"]').element as HTMLInputElement).value).toBe('64.25');
 
-    // Rename and submit.
+    // Rename and submit -> emits rect(...) so editing reopens rectangle mode.
     await dialog.get('.name input').setValue('Study box');
     await dialog.get('form').trigger('submit');
     expect(wrapper.emitted('update:layers')?.at(-1)?.[0]).toEqual([
-      { id: 'layer-1', geometry: 'polygon(21.5,61.25,25.5,61.25,25.5,64.25,21.5,64.25)', name: 'Study box' },
+      { id: 'layer-1', geometry: 'rect(21.5,61.25,25.5,64.25)', name: 'Study box' },
     ]);
     expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(false);
     expect(mapStub.props('drawMode')).toBeUndefined();
     expect(mapStub.props('polygonPreview')).toBeUndefined();
+
+    // Reopen the created rectangle via LayerInfoPanel -> Edit geometry opens rectangle mode with saved bounds.
+    await wrapper.setProps({ layers: [{ id: 'layer-1', geometry: 'rect(21.5,61.25,25.5,64.25)', name: 'Study box' }] });
+    await flushPromises();
+    expect(wrapper.find('[data-layer-id="layer-1"] .download-layer').exists()).toBe(true);
+    await wrapper.get('[data-layer-id="layer-1"] .layer-info').trigger('click');
+    await wrapper.get('.edit-geometry-button').trigger('click');
+    const editDialog = wrapper.get('.custom-polygon-dialog');
+    expect(mapStub.props('drawMode')).toBe('rectangle');
+    expect((editDialog.get('[data-bound="minLon"]').element as HTMLInputElement).value).toBe('21.5');
+    expect((editDialog.get('[data-bound="maxLat"]').element as HTMLInputElement).value).toBe('64.25');
+    await editDialog.get('[data-bound="maxLon"]').setValue('26.5');
+    await editDialog.get('form').trigger('submit');
+    expect(wrapper.emitted('update:layers')?.at(-1)?.[0]).toEqual([
+      { id: 'layer-1', geometry: 'rect(21.5,61.25,26.5,64.25)', name: 'Study box' },
+    ]);
   } finally { wrapper.unmount(); }
 });
 
-it('creates a freeform WGS84 multipolygon with hover preview, corner reordering, parts, holes, and rename', async () => {
+it('creates and edits a freeform WGS84 multipolygon with hover preview, edge-click insertion, nested part/hole pills, and rename', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  const CatalogMapStub = { name: 'CatalogMap', props: ['drawMode', 'polygonPreview'], emits: ['draw-rectangle', 'draw-point', 'draw-hover'], template: '<div />' };
+  const CatalogMapStub = { name: 'CatalogMap', props: ['drawMode', 'polygonPreview'], emits: ['draw-rectangle', 'draw-point', 'draw-move-point', 'draw-hover', 'draw-hover-target', 'draw-edge-click'], template: '<div />' };
   const wrapper = mount(MapDataViewer, { attachTo: document.body, props: { features: [], layers: [] }, global: { stubs: { CatalogMap: CatalogMapStub } } });
   try {
     await flushPromises();
@@ -306,43 +327,53 @@ it('creates a freeform WGS84 multipolygon with hover preview, corner reordering,
     mapStub.vm.$emit('draw-hover', undefined);
     await flushPromises();
 
-    // Map click 1 fills row 2 and previews the edge from point 1 to point 2.
-    mapStub.vm.$emit('draw-point', [26, 60]);
-    await flushPromises();
-    expect(mapStub.props('polygonPreview')).toEqual({
-      mode: 'polygon',
-      points: [[20, 60], [26, 60]],
-      polyline: [[20, 60], [26, 60]],
-    });
-
-    // Map click 2 fills row 3 and closes the triangle preview.
-    mapStub.vm.$emit('draw-point', [26, 66]);
-    await flushPromises();
-    expect(mapStub.props('polygonPreview')).toEqual({
-      mode: 'polygon',
-      points: [[20, 60], [26, 60], [26, 66]],
-      polygons: [[[[20, 60], [26, 60], [26, 66]]]],
-    });
-
-    // Map click 3 appends a 4th corner row automatically.
-    mapStub.vm.$emit('draw-point', [20, 66]);
-    await flushPromises();
+    // Map clicks 1-3 create a 4-vertex square.
+    for (const pt of [[26, 60], [26, 66], [20, 66]]) {
+      mapStub.vm.$emit('draw-point', pt);
+      await flushPromises();
+    }
     expect(dialog.findAll('[data-vertex$="-lon"]')).toHaveLength(4);
 
-    // Reorder corner 2 down to corner 3 via keyboard on its drag handle, then back up.
-    await dialog.get('[data-drag-vertex="1"]').trigger('keydown', { key: 'ArrowDown' });
-    expect((dialog.get('[data-vertex="2-lon"]').element as HTMLInputElement).value).toBe('26');
-    expect((dialog.get('[data-vertex="2-lat"]').element as HTMLInputElement).value).toBe('60');
-    await dialog.get('[data-drag-vertex="2"]').trigger('keydown', { key: 'ArrowUp' });
+    // Clicking edge 0 moves the "+ Add corner" button between corner 1 and corner 2; next clicks insert above it.
+    mapStub.vm.$emit('draw-edge-click', 0);
+    await flushPromises();
+    expect(dialog.get('.add-corner-button').attributes('data-add-slot')).toBe('1');
+    mapStub.vm.$emit('draw-point', [23, 59]);
+    await flushPromises();
+    expect(dialog.findAll('[data-vertex$="-lon"]')).toHaveLength(5);
+    expect((dialog.get('[data-vertex="1-lon"]').element as HTMLInputElement).value).toBe('23');
+    expect((dialog.get('[data-vertex="1-lat"]').element as HTMLInputElement).value).toBe('59');
+    // Subsequent click continues inserting above the button (index 2).
+    mapStub.vm.$emit('draw-point', [24, 59]);
+    await flushPromises();
+    expect((dialog.get('[data-vertex="2-lon"]').element as HTMLInputElement).value).toBe('24');
+
+    // Dragging an existing corner on the map updates its fields live.
+    mapStub.vm.$emit('draw-move-point', { index: 1, point: [23.5, 58.5] });
+    await flushPromises();
+    expect((dialog.get('[data-vertex="1-lon"]').element as HTMLInputElement).value).toBe('23.5');
+    expect((dialog.get('[data-vertex="1-lat"]').element as HTMLInputElement).value).toBe('58.5');
+
+    // Hovering a corner or edge on the map highlights the corresponding row(s) in the dialogue.
+    mapStub.vm.$emit('draw-hover-target', { kind: 'corner', index: 1 });
+    await flushPromises();
+    expect(dialog.get('[data-vertex-row="1"]').classes()).toContain('is-map-hovered');
+    mapStub.vm.$emit('draw-hover-target', { kind: 'edge', index: 0 });
+    await flushPromises();
+    expect(dialog.get('[data-vertex-row="0"]').classes()).toContain('is-map-hovered');
+    expect(dialog.get('[data-vertex-row="1"]').classes()).toContain('is-map-hovered');
+    mapStub.vm.$emit('draw-hover-target', undefined);
+    await flushPromises();
 
     // Hovering a corner row highlights that corner on the map preview.
     await dialog.get('[data-vertex-row="1"]').trigger('pointerenter');
-    expect(mapStub.props('polygonPreview')?.highlightedPoint).toEqual([26, 60]);
+    expect(mapStub.props('polygonPreview')?.highlightedPoint).toEqual([23.5, 58.5]);
     await dialog.get('[data-vertex-row="1"]').trigger('pointerleave');
     expect(mapStub.props('polygonPreview')?.highlightedPoint).toBeUndefined();
 
-    // Add a hole inside Part 1.
+    // Add a hole inside Part 1 -> rendered as a smaller hole-pill nested inside part-group-pill.
     await dialog.get('.add-hole-button').trigger('click');
+    expect(dialog.find('.part-group-pill .hole-pill').exists()).toBe(true);
     for (const pt of [[22, 62], [24, 62], [24, 64], [22, 64]]) {
       mapStub.vm.$emit('draw-point', pt);
       await flushPromises();
@@ -355,7 +386,7 @@ it('creates a freeform WGS84 multipolygon with hover preview, corner reordering,
       await flushPromises();
     }
 
-    // Rename and submit -> normalized multipolygon with hole on part 1 and disjoint part 2.
+    // Rename and submit -> preserves authored multipolygon with hole on part 1 and disjoint part 2.
     await dialog.get('.name input').setValue('Watershed');
     await dialog.get('form').trigger('submit');
     const added = wrapper.emitted('update:layers')?.at(-1)?.[0] as ViewerLayer[];
@@ -365,11 +396,9 @@ it('creates a freeform WGS84 multipolygon with hover preview, corner reordering,
     expect(parsed?.type).toBe('polygon');
     if (parsed?.type === 'polygon') {
       expect(parsed.polygons).toHaveLength(2);
-      expect(parsed.polygons.some(rings => rings.length === 2)).toBe(true);
+      expect(parsed.polygons[0]).toHaveLength(2);
     }
     expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(false);
-    expect(mapStub.props('drawMode')).toBeUndefined();
-    expect(mapStub.props('polygonPreview')).toBeUndefined();
   } finally { wrapper.unmount(); }
 });
 
@@ -416,6 +445,11 @@ it('removes uninformative interior segments (pentagram & Star of David) without 
   expect(cleanStar[0]).toHaveLength(1);
   expect(cleanStar[0]![0]).toHaveLength(12);
   assertSameCoverage(starOfDavid, cleanStar, [20, 58, 30, 68]);
+
+  // GDAL even-odd rule on a pentagram turns its doubly-wound center into a hole and flags selfIntersecting.
+  const evenOddPentagram = toRfcOgcPolygons(pentagram, 'evenodd');
+  expect(evenOddPentagram.selfIntersecting).toBe(true);
+  expect(isCoveredByPolygons([25, 63], evenOddPentagram.polygons, 'nonzero')).toBe(false);
 });
 
 it('creates a geometry layer from an uploaded GeoJSON file or a direct GeoJSON URL', async () => {

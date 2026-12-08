@@ -23,7 +23,7 @@ export function sourceCatalogHref(source: ViewerFeature | undefined, catalogLink
 export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean; colorMinimum?: number; colorMaximum?: number }
 export interface DataLayer extends LayerState { featureId: string; variable: string }
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
-export interface GeometryLayer extends LayerState { geometry: string; name?: string }
+export interface GeometryLayer extends LayerState { geometry: string; name?: string; geojsonNormalized?: boolean }
 export type SpatialReductionKind = 'sum' | 'mean' | 'weighted-sum' | 'weighted-mean';
 export function isSpatialReduction(kind: ComputeOperation['kind']): kind is SpatialReductionKind {
   return kind === 'sum' || kind === 'mean' || kind === 'weighted-sum' || kind === 'weighted-mean';

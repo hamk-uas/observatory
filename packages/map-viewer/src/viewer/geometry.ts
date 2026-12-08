@@ -1,13 +1,14 @@
 import { isRecord as record } from '@observatory/data/utils';
-import { customGeometryToFeature, geoJsonDisplayName, parseCustomGeometryDefinition, parseGeoJsonPolygons, parseGeoJsonUrlDefinition, type PolygonRings } from './custom-polygon';
+import { customGeometryToFeature, geoJsonDisplayName, parseCustomGeometryDefinition, parseGeoJsonPolygons, parseGeoJsonUrlDefinition, parseRectDefinition, rectToRing, toRfcOgcPolygons, type PolygonRings } from './custom-polygon';
 /** A GeoJSON Feature with a WGS84 (CRS84) geometry. */
 export interface GeometryFeature { type: 'Feature'; geometry: Record<string, unknown>; properties?: Record<string, unknown> | null }
-export interface LoadedGeometry { title: string; features: GeometryFeature[] }
+export interface LoadedGeometry { title: string; features: GeometryFeature[]; convertedEvenOdd?: boolean }
 /** A host-provided loader returning GeoJSON in WGS84. A selector loads one named subset at a time. */
 export interface BuiltinGeometrySelector { label: string; options: readonly { value: string; title: string }[] }
 export interface BuiltinGeometry { title?: string; load: (selection?: string) => unknown; selector?: BuiltinGeometrySelector; metadata?: Readonly<Record<string, unknown>>; href?: string }
 export type GeometryDefinition =
   | { type: 'builtin'; name: string; selection?: string }
+  | { type: 'rect'; bounds: readonly [number, number, number, number] }
   | { type: 'polygon'; polygons: readonly PolygonRings[] }
   | { type: 'geojson'; href: string };
 
@@ -17,10 +18,12 @@ let libraries = 0;
 /** A builtin layer offered for adding. Only geometries exist so far; rasters may follow. */
 export interface BuiltinLayerOption { name: string; title: string; kind: 'geometry'; definition: string; selector?: BuiltinGeometrySelector }
 
-/** Parses `builtin(name)`, `builtin(name,selection)`, inline `polygon(...)`/`multipolygon(...)`, or `geojson(<url>)`. */
+/** Parses `builtin(...)`, `rect(...)`, inline `polygon(...)`/`multipolygon(...)`, or `geojson(<url>)`. */
 export function parseGeometryDefinition(definition: string): GeometryDefinition | undefined {
   const match = /^builtin\(([A-Za-z0-9_-]+)(?:,([A-Za-z0-9_-]+))?\)$/.exec(definition);
   if (match) return { type: 'builtin', name: match[1]!, ...(match[2] ? { selection: match[2] } : {}) };
+  const bounds = parseRectDefinition(definition);
+  if (bounds) return { type: 'rect', bounds };
   const polygons = parseCustomGeometryDefinition(definition);
   if (polygons) return { type: 'polygon', polygons };
   const href = parseGeoJsonUrlDefinition(definition);
@@ -45,7 +48,7 @@ export interface GeometryLibrary {
 // Typed by the GeometryLibrary interface: instances stay assignable across copies of this package and through Vue's reactive types.
 export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinGeometry>>) => GeometryLibrary = class implements GeometryLibrary {
   readonly #builtins: ReadonlyMap<string, BuiltinGeometry>;
-  readonly #loaded = new Map<string, Promise<GeometryFeature[]>>();
+  readonly #loaded = new Map<string, Promise<{ features: GeometryFeature[]; convertedEvenOdd?: boolean }>>();
   // Unique per library, so derived results cached across computations never mix geometries of two libraries.
   readonly #revision = ++libraries;
 
@@ -65,7 +68,7 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
   revision(definition: string): number {
     const parsed = parseGeometryDefinition(definition);
     if (!parsed) return 0;
-    if (parsed.type === 'polygon' || parsed.type === 'geojson') return 1;
+    if (parsed.type === 'rect' || parsed.type === 'polygon' || parsed.type === 'geojson') return 1;
     return this.#builtins.has(parsed.name) ? this.#revision : 0;
   }
 
@@ -78,6 +81,7 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
   title(definition: string): string {
     const parsed = parseGeometryDefinition(definition);
     if (!parsed) return definition;
+    if (parsed.type === 'rect') return 'Custom rectangle';
     if (parsed.type === 'polygon') return 'Custom polygon';
     if (parsed.type === 'geojson') return geoJsonDisplayName(parsed.href) ?? 'GeoJSON';
     const builtin = this.#builtins.get(parsed.name);
@@ -91,12 +95,24 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
     return parsed?.type === 'builtin' ? this.#builtins.get(parsed.name) : undefined;
   }
 
-  /** Loads WGS84 features, cached separately per selection. */
+  /** Loads WGS84 features, cached separately per selection. User-drawn polygons are consolidated to RFC+OGC (non-zero) on demand; remote GeoJSONs use GDAL even-odd. */
   async load(definition: string): Promise<LoadedGeometry> {
     const parsed = parseGeometryDefinition(definition);
     if (!parsed) throw new Error(`Invalid geometry definition: ${definition}`);
+    if (parsed.type === 'rect') {
+      return { title: this.title(definition), features: [customGeometryToFeature([[rectToRing(parsed.bounds)]])] };
+    }
     if (parsed.type === 'polygon') {
-      return { title: this.title(definition), features: [customGeometryToFeature(parsed.polygons)] };
+      let pending = this.#loaded.get(definition);
+      if (!pending) {
+        pending = Promise.resolve().then(() => {
+          const { polygons } = toRfcOgcPolygons(parsed.polygons, 'nonzero');
+          return { features: [customGeometryToFeature(polygons)] };
+        });
+        this.#loaded.set(definition, pending);
+      }
+      const loaded = await pending;
+      return { title: this.title(definition), features: loaded.features };
     }
     if (parsed.type === 'geojson') {
       let pending = this.#loaded.get(definition);
@@ -104,15 +120,17 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
         pending = fetch(parsed.href).then(async response => {
           if (!response.ok) throw new Error(`Failed to fetch GeoJSON (${response.status} ${response.statusText})`);
           const data: unknown = await response.json();
-          const polygons = parseGeoJsonPolygons(data);
-          if (!polygons.length) throw new Error('GeoJSON contains no valid WGS84 Polygon or MultiPolygon geometries.');
-          return [customGeometryToFeature(polygons)];
+          const raw = parseGeoJsonPolygons(data);
+          if (!raw.length) throw new Error('GeoJSON contains no valid WGS84 Polygon or MultiPolygon geometries.');
+          const { polygons, selfIntersecting } = toRfcOgcPolygons(raw, 'evenodd');
+          return { features: [customGeometryToFeature(polygons)], ...(selfIntersecting ? { convertedEvenOdd: true } : {}) };
         });
         const entry = pending;
         entry.catch(() => { if (this.#loaded.get(definition) === entry) this.#loaded.delete(definition); });
         this.#loaded.set(definition, pending);
       }
-      return { title: this.title(definition), features: await pending };
+      const loaded = await pending;
+      return { title: this.title(definition), features: loaded.features, ...(loaded.convertedEvenOdd ? { convertedEvenOdd: true } : {}) };
     }
     const builtin = this.#builtins.get(parsed.name);
     if (!builtin) throw new Error(`Unknown built-in geometry: ${parsed.name}`);
@@ -124,13 +142,13 @@ export const GeometryLibrary: new (geometries?: Readonly<Record<string, BuiltinG
       pending = Promise.resolve().then(() => builtin.load(parsed.selection)).then(value => {
         const features = toFeatures(value);
         if (!features.length) throw new Error(`Built-in geometry ${parsed.name} has no GeoJSON geometries.`);
-        return features;
+        return { features };
       });
       const entry = pending;
       entry.catch(() => { if (this.#loaded.get(definition) === entry) this.#loaded.delete(definition); });
       this.#loaded.set(definition, pending);
     }
-    return { title: this.title(definition), features: await pending };
+    return { title: this.title(definition), features: (await pending).features };
   }
 };
 

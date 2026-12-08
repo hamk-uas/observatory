@@ -10,11 +10,11 @@ import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, isSerie
 import { layerColor } from '../viewer/series-data';
 import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
-import type { BuiltinLayerOption } from '../viewer/geometry';
-import type { CustomPolygonMode, CustomPolygonPreview, LonLat } from '../viewer/custom-polygon';
+import { parseGeometryDefinition, type BuiltinLayerOption } from '../viewer/geometry';
+import type { CustomPolygonMode, CustomPolygonPreview, LonLat, MapHoverTarget } from '../viewer/custom-polygon';
 
-const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string }[]; label: string; removeLabel: string; downloadLabel?: string; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; hoverPoint?: LonLat }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, showLabel: 'Show', hideLabel: 'Hide' });
+const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; label: string; removeLabel: string; downloadLabel?: string; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; movedPoint?: { index: number; point: LonLat; seq: number }; clickedEdge?: { edgeIndex: number; seq: number }; hoverPoint?: LonLat; mapHoverTarget?: MapHoverTarget }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, showLabel: 'Show', hideLabel: 'Hide' });
 const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
@@ -23,6 +23,7 @@ watch(expanded, value => emit('expanded', value), { immediate: true });
 watch(() => props.layers.length === 0, empty => { if (empty) expanded.value = true; });
 const adding = ref(false);
 const creatingPolygon = ref<CustomPolygonMode>();
+const editingGeometry = ref<GeometryLayer>();
 const addButton = ref<HTMLButtonElement>();
 const inspecting = ref<string>();
 let infoButton: HTMLButtonElement | undefined;
@@ -34,9 +35,21 @@ function showInfo(row: LayerRow, event: MouseEvent) {
   inspecting.value = inspecting.value === row.id ? undefined : row.id;
 }
 function saveInfo(layers: ViewerLayer[]) { if (props.editable) emit('update:layers', layers); closeInfo(); }
+function editGeometry(id: string) {
+  if (!props.editable) return;
+  const layer = props.layers.find(candidate => candidate.id === id);
+  if (!layer || !isGeometryLayer(layer)) return;
+  const parsed = parseGeometryDefinition(layer.geometry);
+  if (!parsed || parsed.type === 'builtin') return;
+  inspecting.value = undefined;
+  adding.value = false;
+  editingGeometry.value = layer;
+  creatingPolygon.value = parsed.type === 'rect' ? 'rectangle' : parsed.type === 'geojson' ? 'geojson' : 'polygon';
+}
 function clearPolygonDraft() {
   if (creatingPolygon.value !== undefined) {
     creatingPolygon.value = undefined;
+    editingGeometry.value = undefined;
     emit('polygon-draft', undefined);
   }
 }
@@ -47,6 +60,7 @@ function closeAdd() {
 }
 function startPolygon(mode: CustomPolygonMode) {
   adding.value = false;
+  editingGeometry.value = undefined;
   creatingPolygon.value = mode;
 }
 function onPolygonPreview(preview: CustomPolygonPreview) {
@@ -54,6 +68,13 @@ function onPolygonPreview(preview: CustomPolygonPreview) {
 }
 function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
   if (!props.editable) return;
+  if (editingGeometry.value && isGeometryLayer(layer as ViewerLayer)) {
+    const targetId = editingGeometry.value.id;
+    emit('update:layers', props.layers.map(existing =>
+      existing.id === targetId ? { ...existing, ...(layer as Omit<GeometryLayer, 'id'>), id: targetId } : existing));
+    closeAdd();
+    return;
+  }
   const used = new Set(props.layers.map(existing => existing.id));
   let index = 1;
   while (used.has(`layer-${index}`)) index++;
@@ -127,6 +148,11 @@ const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
   kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && !isSeriesLayer(layer, props.layers)) ? 'raster' as const : 'series' as const })));
 const isComputedRaster = (row: LayerRow) => row.raster && row.layers.some(isComputeLayer);
+const isCustomGeometryRow = (row: LayerRow) => row.geometry && row.layers.some(layer => {
+  if (!isGeometryLayer(layer)) return false;
+  const parsed = parseGeometryDefinition(layer.geometry);
+  return !!parsed && parsed.type !== 'builtin';
+});
 const isDownloadDisabled = (row: LayerRow) => props.downloading.includes(row.id) || (props.downloadable !== undefined && !props.downloadable.includes(row.id));
 const hasDependents = (row: LayerRow) => props.layers.some(layer => isComputeLayer(layer) && computeInputs(layer.compute).some(id => row.layers.some(input => input.id === id)));
 const names = (row: LayerRow) => row.geometry ? sourceTitle(row) : row.layers.map(variable).join(', ');
@@ -195,16 +221,16 @@ function remove(row: LayerRow) {
           </span>
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
-        <button v-if="isComputedRaster(row)" class="control-button download-layer" type="button" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${downloadLabel}: ${names(row)}`" :aria-label="`${downloadLabel}: ${names(row)}`" @click="emit('download', row.id)"><Download :size="16" aria-hidden="true" /></button>
+        <button v-if="isComputedRaster(row) || isCustomGeometryRow(row)" class="control-button download-layer" type="button" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${downloadLabel}: ${names(row)}`" :aria-label="`${downloadLabel}: ${names(row)}`" @click="emit('download', row.id)"><Download :size="16" aria-hidden="true" /></button>
         <button class="control-button layer-info" type="button" aria-haspopup="dialog" :aria-expanded="inspecting === row.id" :title="`${infoLabels.open}: ${names(row)}`" :aria-label="`${infoLabels.open}: ${names(row)}`" @click="showInfo(row, $event)"><Info :size="16" aria-hidden="true" /></button>
         <button v-if="editable" class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
       </li>
     </ol>
     <template v-if="editable && addLabels">
       <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
-      <CustomPolygonDialog v-if="creatingPolygon" :mode="creatingPolygon" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :hover-point="hoverPoint" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
+      <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
-    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" @close="closeInfo" @save="saveInfo" />
+    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" />
   </MapSelector>
 </template>
 <style scoped>

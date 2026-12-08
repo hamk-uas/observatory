@@ -23,8 +23,8 @@ export interface AddLayerLabels {
   polygonName: string;
   vertex: string;
   addCorner: string;
+  addCornerHint: string;
   removeCorner: string;
-  reorderCorner: string;
   addPart: string;
   addHole: string;
   part: string;
@@ -41,6 +41,10 @@ export interface AddLayerLabels {
   loadingGeojson: string;
   invalidGeojson: string;
   geojsonLoaded: string;
+  editRectangleTitle: string;
+  editPolygonTitle: string;
+  editGeojsonTitle: string;
+  saveChanges: string;
   longitude: string;
   latitude: string;
   minLongitude: string;
@@ -95,6 +99,7 @@ export interface LayerInfoLabels {
   open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
   catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
+  editGeometry?: string; geojsonEvenOddNotice?: string;
 }
 export const defaultLayerInfoLabels: LayerInfoLabels = {
   providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' }, collection: 'Collection',
@@ -107,6 +112,8 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   keepListed: 'Keep listed in viewing mode even when hidden',
   hideFootprint: 'Hide bounding box / geometry',
   hideLabel: 'Hide map label',
+  editGeometry: 'Edit geometry',
+  geojsonEvenOddNotice: 'This imported GeoJSON contained self-intersecting rings and was converted to a valid RFC 7946 / OGC Simple Features polygon using the GDAL standard even-odd winding rule.',
   unitHint: 'Changes unit metadata only; numerical values are not converted. Leave blank to calculate automatically.',
 };
 
@@ -249,8 +256,9 @@ export const defaultViewerLabels: ViewerLabels = {
     rectangleName: 'Custom rectangle',
     polygon: 'Freeform polygon', polygonTitle: 'Create custom polygon',
     polygonHint: 'Input WGS84 coordinates or click on the map to add corners.',
-    polygonName: 'Custom polygon', vertex: 'Corner {index}', addCorner: 'Add corner', removeCorner: 'Remove corner {index}',
-    reorderCorner: 'Drag to reorder corner {index}', addPart: 'Add part', addHole: 'Add hole',
+    polygonName: 'Custom polygon', vertex: 'Corner {index}', addCorner: 'Add corner',
+    addCornerHint: 'Click to insert above or drag to reposition',
+    removeCorner: 'Remove corner {index}', addPart: 'Add part', addHole: 'Add hole',
     part: 'Part {index}', hole: 'Hole {index}', removePart: 'Remove part {index}', removeHole: 'Remove hole {index}',
     geojson: 'GeoJSON file or URL', geojsonTitle: 'Import GeoJSON polygon',
     geojsonHint: 'Upload a GeoJSON file or provide a direct URL containing WGS84 polygon geometries.',
@@ -258,6 +266,8 @@ export const defaultViewerLabels: ViewerLabels = {
     loadUrl: 'Load', loadingGeojson: 'Loading GeoJSON...',
     invalidGeojson: 'The GeoJSON must contain at least one valid WGS84 Polygon or MultiPolygon.',
     geojsonLoaded: '{count} polygon(s) ready.',
+    editRectangleTitle: 'Edit custom rectangle', editPolygonTitle: 'Edit custom polygon',
+    editGeojsonTitle: 'Edit GeoJSON geometry', saveChanges: 'Save',
     longitude: 'Longitude (°)', latitude: 'Latitude (°)',
     minLongitude: 'Min longitude (°)', maxLongitude: 'Max longitude (°)', minLatitude: 'Min latitude (°)', maxLatitude: 'Max latitude (°)',
     invalidPolygon: 'Enter valid WGS84 coordinates (−180…180° lon, −90…90° lat) with non-zero area.',

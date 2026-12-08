@@ -1,35 +1,38 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
-import { GripVertical, Plus, X } from '@lucide/vue';
+import { Check, Plus, X } from '@lucide/vue';
 import '../theme.css';
 import './map-controls.css';
 import { formatLabel, type AddLayerLabels } from '../labels';
 import type { GeometryLayer } from '../viewer/layers';
+import { parseGeometryDefinition } from '../viewer/geometry';
 import {
-  appendPolygonPoint,
   emptyPolygonParts,
   emptyPolygonVertices,
   emptyRectangleBounds,
-  finalizeCustomPolygons,
   formatCustomGeometryDefinition,
   formatGeoJsonUrlDefinition,
-  formatPolygonDefinition,
+  formatRectDefinition,
   geoJsonDisplayName,
+  insertPolygonPointAt,
   isValidLat,
   isValidLon,
+  moveValidPolygonPoint,
   multipolygonCoordinates,
   multipolygonPreview,
   parseCoordinate,
   parseGeoJsonPolygons,
+  polygonPartsFromRings,
+  rectangleBounds,
   rectangleBoundsFromDrag,
-  rectangleCoordinates,
   rectanglePreview,
-  reorderVertices,
+  toRfcOgcPolygons,
   type ActivePolygonTarget,
   type CornerInput,
   type CustomPolygonMode,
   type CustomPolygonPreview,
   type LonLat,
+  type MapHoverTarget,
   type PolygonPartDraft,
   type PolygonRings,
   type RectangleBoundsInput,
@@ -37,10 +40,14 @@ import {
 
 const props = defineProps<{
   mode: CustomPolygonMode;
+  initialLayer?: GeometryLayer;
   labels: AddLayerLabels;
   drawnBounds?: readonly [number, number, number, number];
   drawnPoint?: { point: LonLat; seq: number };
+  movedPoint?: { index: number; point: LonLat; seq: number };
+  clickedEdge?: { edgeIndex: number; seq: number };
   hoverPoint?: LonLat;
+  mapHoverTarget?: MapHoverTarget;
 }>();
 
 const emit = defineEmits<{
@@ -51,21 +58,37 @@ const emit = defineEmits<{
 
 const id = useId();
 const panel = ref<HTMLElement>();
+const isEditing = computed(() => !!props.initialLayer);
 const bounds = ref<RectangleBoundsInput>(emptyRectangleBounds());
 const parts = ref<PolygonPartDraft[]>(emptyPolygonParts());
 const activeTarget = ref<ActivePolygonTarget>({ partIndex: 0 });
 const hoveredVertex = ref<number>();
+const addButtonSlot = ref<number>(3);
 const submitError = ref('');
 const geojsonUrl = ref('');
 const geojsonSourceUrl = ref<string>();
 const geojsonPolygons = ref<PolygonRings[]>([]);
+const geojsonSelfIntersecting = ref(false);
 const geojsonLoading = ref(false);
 const geojsonError = ref('');
 const defaultName = computed(() =>
   props.mode === 'rectangle' ? props.labels.rectangleName
     : props.mode === 'geojson' ? props.labels.geojsonName : props.labels.polygonName);
-const name = ref(defaultName.value);
-const nameEdited = ref(false);
+const name = ref(props.initialLayer?.name ?? defaultName.value);
+const nameEdited = ref(!!props.initialLayer?.name);
+
+// Populate draft state when editing an existing custom geometry layer.
+if (props.initialLayer) {
+  const parsed = parseGeometryDefinition(props.initialLayer.geometry);
+  if (parsed?.type === 'rect') {
+    bounds.value = rectangleBoundsFromDrag(parsed.bounds);
+  } else if (parsed?.type === 'polygon') {
+    parts.value = polygonPartsFromRings(parsed.polygons);
+    addButtonSlot.value = parts.value[0]?.outer.length ?? 3;
+  } else if (parsed?.type === 'geojson') {
+    geojsonUrl.value = parsed.href;
+  }
+}
 
 watch(defaultName, value => {
   if (!nameEdited.value) name.value = value;
@@ -77,12 +100,16 @@ async function onGeoJsonFile(event: Event) {
   geojsonError.value = '';
   geojsonSourceUrl.value = undefined;
   geojsonPolygons.value = [];
+  geojsonSelfIntersecting.value = false;
   geojsonLoading.value = true;
   try {
     const data: unknown = JSON.parse(await file.text());
-    const polygons = parseGeoJsonPolygons(data);
+    const raw = parseGeoJsonPolygons(data);
+    if (!raw.length) throw new Error(props.labels.invalidGeojson);
+    const { polygons, selfIntersecting } = toRfcOgcPolygons(raw, 'evenodd');
     if (!polygons.length) throw new Error(props.labels.invalidGeojson);
     geojsonPolygons.value = polygons;
+    geojsonSelfIntersecting.value = selfIntersecting;
     if (!nameEdited.value) {
       const derived = geoJsonDisplayName(file.name);
       if (derived) name.value = derived;
@@ -100,6 +127,7 @@ async function loadGeoJsonUrl() {
   geojsonError.value = '';
   geojsonSourceUrl.value = undefined;
   geojsonPolygons.value = [];
+  geojsonSelfIntersecting.value = false;
   try {
     formatGeoJsonUrlDefinition(href);
   } catch (error) {
@@ -111,9 +139,12 @@ async function loadGeoJsonUrl() {
     const response = await fetch(href);
     if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
     const data: unknown = await response.json();
-    const polygons = parseGeoJsonPolygons(data);
+    const raw = parseGeoJsonPolygons(data);
+    if (!raw.length) throw new Error(props.labels.invalidGeojson);
+    const { polygons, selfIntersecting } = toRfcOgcPolygons(raw, 'evenodd');
     if (!polygons.length) throw new Error(props.labels.invalidGeojson);
     geojsonPolygons.value = polygons;
+    geojsonSelfIntersecting.value = selfIntersecting;
     geojsonSourceUrl.value = href;
     if (!nameEdited.value) {
       const derived = geoJsonDisplayName(href);
@@ -132,13 +163,62 @@ watch(() => props.drawnBounds, value => {
 
 watch(() => props.drawnPoint, entry => {
   if (props.mode === 'polygon' && entry) {
-    setActiveVertices(appendPolygonPoint(activeVertices.value, entry.point));
+    const { vertices, nextSlot } = insertPolygonPointAt(activeVertices.value, entry.point, addButtonSlot.value);
+    setActiveVertices(vertices);
+    addButtonSlot.value = nextSlot;
   }
 });
 
-const title = computed(() =>
-  props.mode === 'rectangle' ? props.labels.rectangleTitle
-    : props.mode === 'geojson' ? props.labels.geojsonTitle : props.labels.polygonTitle);
+watch(() => props.movedPoint, entry => {
+  if (props.mode === 'polygon' && entry) {
+    setActiveVertices(moveValidPolygonPoint(activeVertices.value, entry.index, entry.point));
+  }
+});
+
+function validRowIndices(vertices: readonly CornerInput[]): number[] {
+  const rows: number[] = [];
+  for (let i = 0; i < vertices.length; i++) {
+    const v = vertices[i]!;
+    const lon = parseCoordinate(v.lon), lat = parseCoordinate(v.lat);
+    if (lon !== undefined && lat !== undefined && isValidLon(lon) && isValidLat(lat)) rows.push(i);
+  }
+  return rows;
+}
+
+watch(() => props.clickedEdge, entry => {
+  if (props.mode !== 'polygon' || !entry) return;
+  const rows = validRowIndices(activeVertices.value);
+  const startRow = rows[entry.edgeIndex];
+  if (startRow !== undefined) {
+    // Move the "+ Add corner" button directly between the two corners of the clicked edge.
+    addButtonSlot.value = startRow + 1;
+  }
+});
+
+const mapHoveredRows = computed<ReadonlySet<number>>(() => {
+  const target = props.mapHoverTarget;
+  if (props.mode !== 'polygon' || !target) return new Set();
+  const rows = validRowIndices(activeVertices.value);
+  if (target.kind === 'corner') {
+    const row = rows[target.index];
+    return row !== undefined ? new Set([row]) : new Set();
+  }
+  const startRow = rows[target.index];
+  const endRow = rows[(target.index + 1) % rows.length];
+  const set = new Set<number>();
+  if (startRow !== undefined) set.add(startRow);
+  if (endRow !== undefined) set.add(endRow);
+  return set;
+});
+
+const title = computed(() => {
+  if (isEditing.value) {
+    return props.mode === 'rectangle' ? props.labels.editRectangleTitle
+      : props.mode === 'geojson' ? props.labels.editGeojsonTitle : props.labels.editPolygonTitle;
+  }
+  return props.mode === 'rectangle' ? props.labels.rectangleTitle
+    : props.mode === 'geojson' ? props.labels.geojsonTitle : props.labels.polygonTitle;
+});
 const hint = computed(() =>
   props.mode === 'rectangle' ? props.labels.rectangleHint
     : props.mode === 'geojson' ? props.labels.geojsonHint : props.labels.polygonHint);
@@ -163,8 +243,10 @@ function setActiveVertices(next: CornerInput[]) {
 
 function selectTarget(partIndex: number, holeIndex?: number) {
   hoveredVertex.value = undefined;
-  finishDrag(true);
   activeTarget.value = holeIndex === undefined ? { partIndex } : { partIndex, holeIndex };
+  const part = parts.value[partIndex];
+  const ring = holeIndex === undefined ? part?.outer : part?.holes[holeIndex];
+  addButtonSlot.value = ring?.length ?? 3;
 }
 
 function addPart() {
@@ -205,8 +287,12 @@ function onVertexInput(index: number, axis: 'lon' | 'lat', event: Event) {
   setActiveVertices(activeVertices.value.map((vertex, at) => at === index ? { ...vertex, [axis]: value } : vertex));
 }
 
-function addVertex() {
-  setActiveVertices([...activeVertices.value, { lon: '', lat: '' }]);
+function addVertexAboveButton() {
+  const slot = Math.max(0, Math.min(activeVertices.value.length, addButtonSlot.value));
+  const next = [...activeVertices.value];
+  next.splice(slot, 0, { lon: '', lat: '' });
+  setActiveVertices(next);
+  addButtonSlot.value = slot + 1;
 }
 
 function clearHoveredVertex(index: number) {
@@ -217,65 +303,67 @@ function removeVertex(index: number) {
   if (activeVertices.value.length <= 3) return;
   if (hoveredVertex.value === index) hoveredVertex.value = undefined;
   else if (hoveredVertex.value !== undefined && hoveredVertex.value > index) hoveredVertex.value -= 1;
+  if (addButtonSlot.value > index) addButtonSlot.value -= 1;
   setActiveVertices(activeVertices.value.filter((_, at) => at !== index));
 }
 
-// Drag-to-reorder corners in the active ring (same pointer-capture pattern as ViewerLayers).
-const movingVertex = ref<number>();
-const targetVertex = ref<number>();
-const targetAfter = computed(() =>
-  movingVertex.value !== undefined && targetVertex.value !== undefined && movingVertex.value < targetVertex.value);
-let dragOrigin: { pointer: number; x: number; y: number; element: HTMLElement } | undefined;
+// Dragging the "+ Add corner" button moves the button itself between corner rows;
+// clicking it inserts a new empty row above it, and clicking the map inserts a corner at its position.
+const addDragSlot = ref<number>();
+let addDragOrigin: { pointer: number; x: number; y: number; moved: boolean; element: HTMLElement } | undefined;
+let suppressNextAddClick = false;
 
-function startDrag(index: number, event: PointerEvent) {
-  if (event.button !== 0 || (event.target as Element).closest('input, button.remove-vertex')) return;
-  movingVertex.value = index;
-  targetVertex.value = index;
-  dragOrigin = { pointer: event.pointerId, x: event.clientX, y: event.clientY, element: event.currentTarget as HTMLElement };
-  dragOrigin.element.setPointerCapture?.(event.pointerId);
+function startAddCornerDrag(event: PointerEvent) {
+  if (event.button !== 0) return;
+  addDragOrigin = { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false, element: event.currentTarget as HTMLElement };
+  addDragOrigin.element.setPointerCapture?.(event.pointerId);
 }
 
-function trackDrag(event: PointerEvent) {
-  if (!dragOrigin || event.pointerId !== dragOrigin.pointer || Math.hypot(event.clientX - dragOrigin.x, event.clientY - dragOrigin.y) < 4) return;
-  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-vertex-row]');
-  if (row && dragOrigin.element.parentElement?.contains(row)) {
-    const index = Number(row.dataset.vertexRow);
-    if (Number.isInteger(index)) targetVertex.value = index;
+function trackAddCornerDrag(event: PointerEvent) {
+  if (!addDragOrigin || event.pointerId !== addDragOrigin.pointer) return;
+  if (!addDragOrigin.moved && Math.hypot(event.clientX - addDragOrigin.x, event.clientY - addDragOrigin.y) < 4) return;
+  addDragOrigin.moved = true;
+  const rows = [...(panel.value?.querySelectorAll<HTMLElement>('[data-vertex-row]') ?? [])];
+  if (!rows.length) { addDragSlot.value = 0; return; }
+  let slot = rows.length;
+  for (let i = 0; i < rows.length; i++) {
+    const rect = rows[i]!.getBoundingClientRect();
+    if (event.clientY < rect.top + rect.height / 2) { slot = i; break; }
+  }
+  addDragSlot.value = slot;
+}
+
+function finishAddCornerDrag(cancel = false) {
+  if (!addDragOrigin) return;
+  const { moved } = addDragOrigin;
+  const slot = addDragSlot.value;
+  addDragOrigin = undefined;
+  addDragSlot.value = undefined;
+  if (moved) {
+    suppressNextAddClick = true;
+    if (!cancel && slot !== undefined) addButtonSlot.value = slot;
   }
 }
 
-function finishDrag(cancel = false) {
-  if (!cancel && movingVertex.value !== undefined && targetVertex.value !== undefined && movingVertex.value !== targetVertex.value) {
-    setActiveVertices(reorderVertices(activeVertices.value, movingVertex.value, targetVertex.value));
-    hoveredVertex.value = targetVertex.value;
-  }
-  movingVertex.value = undefined;
-  targetVertex.value = undefined;
-  dragOrigin = undefined;
-}
-
-function onVertexKeydown(index: number, event: KeyboardEvent) {
-  if (event.key === 'Escape' && movingVertex.value !== undefined) {
-    event.stopPropagation();
-    finishDrag(true);
-    return;
-  }
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-  const next = index + (event.key === 'ArrowUp' ? -1 : 1);
-  if (next < 0 || next >= activeVertices.value.length) return;
-  event.preventDefault();
-  setActiveVertices(reorderVertices(activeVertices.value, index, next));
-  hoveredVertex.value = next;
+function onAddCornerClick() {
+  if (suppressNextAddClick) { suppressNextAddClick = false; return; }
+  addVertexAboveButton();
 }
 
 const preview = computed<CustomPolygonPreview>(() => props.mode === 'rectangle'
   ? rectanglePreview(bounds.value)
   : props.mode === 'geojson'
     ? { mode: 'geojson', points: [], ...(geojsonPolygons.value.length ? { polygons: geojsonPolygons.value } : {}) }
-    : multipolygonPreview(parts.value, activeTarget.value, hoveredVertex.value, props.hoverPoint));
+    : multipolygonPreview(
+      parts.value,
+      activeTarget.value,
+      hoveredVertex.value,
+      props.hoverPoint,
+      addButtonSlot.value < activeVertices.value.length ? addButtonSlot.value : undefined,
+    ));
 watch(preview, value => emit('preview', value), { immediate: true });
 
-const rectCoords = computed(() => props.mode === 'rectangle' ? rectangleCoordinates(bounds.value) : undefined);
+const rectValidBounds = computed(() => props.mode === 'rectangle' ? rectangleBounds(bounds.value) : undefined);
 const rawPolygons = computed(() => props.mode === 'polygon' ? multipolygonCoordinates(parts.value) : undefined);
 const canAddHole = computed(() => {
   const part = parts.value[activeTarget.value.partIndex];
@@ -325,13 +413,13 @@ const validationError = computed(() => {
   if (submitError.value) return submitError.value;
   if (!hasInput.value) return '';
   if (hasInvalidField.value) return props.labels.invalidPolygon;
-  if (props.mode === 'rectangle' && allFilled.value && !rectCoords.value) return props.labels.invalidPolygon;
+  if (props.mode === 'rectangle' && allFilled.value && !rectValidBounds.value) return props.labels.invalidPolygon;
   if (props.mode === 'polygon' && allFilled.value && !rawPolygons.value) return props.labels.invalidPolygon;
   return '';
 });
 
 const canAdd = computed(() => !!name.value.trim() && (
-  props.mode === 'rectangle' ? !!rectCoords.value
+  props.mode === 'rectangle' ? !!rectValidBounds.value
     : props.mode === 'geojson' ? !geojsonLoading.value && geojsonPolygons.value.length > 0
     : !!rawPolygons.value
 ));
@@ -339,26 +427,37 @@ const canAdd = computed(() => !!name.value.trim() && (
 function submit() {
   if (!canAdd.value) return;
   if (props.mode === 'rectangle') {
-    if (!rectCoords.value) return;
-    emit('add', { geometry: formatPolygonDefinition(rectCoords.value), name: name.value.trim() });
+    if (!rectValidBounds.value) return;
+    emit('add', { geometry: formatRectDefinition(rectValidBounds.value), name: name.value.trim() });
     return;
   }
   if (props.mode === 'geojson') {
-    const geometry = geojsonSourceUrl.value
-      ? formatGeoJsonUrlDefinition(geojsonSourceUrl.value)
-      : formatCustomGeometryDefinition(geojsonPolygons.value);
-    emit('add', { geometry, name: name.value.trim() });
+    if (geojsonSourceUrl.value) {
+      emit('add', { geometry: formatGeoJsonUrlDefinition(geojsonSourceUrl.value), name: name.value.trim() });
+    } else {
+      emit('add', {
+        geometry: formatCustomGeometryDefinition(geojsonPolygons.value),
+        name: name.value.trim(),
+        ...(geojsonSelfIntersecting.value ? { geojsonNormalized: true } : {}),
+      });
+    }
     return;
   }
-  const normalized = finalizeCustomPolygons(parts.value);
-  if (!normalized) {
+  if (!rawPolygons.value) return;
+  // Store user-drawn parts/holes as authored so editing resumes from the exact inputs;
+  // GeometryLibrary.load converts on demand to RFC+OGC (OpenLayers non-zero winding rule).
+  const { polygons } = toRfcOgcPolygons(rawPolygons.value, 'nonzero');
+  if (!polygons.length) {
     submitError.value = props.labels.invalidPolygon;
     return;
   }
-  emit('add', { geometry: formatCustomGeometryDefinition(normalized), name: name.value.trim() });
+  emit('add', { geometry: formatCustomGeometryDefinition(rawPolygons.value), name: name.value.trim() });
 }
 
-onMounted(() => panel.value?.focus({ preventScroll: true }));
+onMounted(() => {
+  panel.value?.focus({ preventScroll: true });
+  if (props.mode === 'geojson' && geojsonUrl.value) void loadGeoJsonUrl();
+});
 </script>
 
 <template>
@@ -416,8 +515,13 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <div v-else class="polygon-vertices">
         <div class="parts-bar">
           <div class="part-tabs" role="tablist" :aria-label="labels.polygon">
-            <template v-for="(part, partIndex) in parts" :key="partIndex">
-              <span class="part-pill" :class="{ 'is-active': activeTarget.partIndex === partIndex && activeTarget.holeIndex === undefined }">
+            <div
+              v-for="(part, partIndex) in parts"
+              :key="partIndex"
+              class="part-group-pill"
+              :class="{ 'is-active': activeTarget.partIndex === partIndex && activeTarget.holeIndex === undefined }"
+            >
+              <span class="part-pill-head">
                 <button
                   type="button"
                   role="tab"
@@ -442,7 +546,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
               <span
                 v-for="(_, holeIndex) in part.holes"
                 :key="`${partIndex}-hole-${holeIndex}`"
-                class="part-pill is-hole"
+                class="hole-pill"
                 :class="{ 'is-active': activeTarget.partIndex === partIndex && activeTarget.holeIndex === holeIndex }"
               >
                 <button
@@ -462,10 +566,10 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
                   :aria-label="formatLabel(labels.removeHole, { index: holeIndex + 1 })"
                   @click="removeHole(partIndex, holeIndex)"
                 >
-                  <X :size="13" aria-hidden="true" />
+                  <X :size="12" aria-hidden="true" />
                 </button>
               </span>
-            </template>
+            </div>
           </div>
           <div class="part-actions">
             <button class="secondary-action add-part-button" type="button" @click="addPart">
@@ -479,79 +583,89 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
         <div class="vertex-list" role="group" :aria-label="labels.polygon">
           <div class="vertex-row vertex-header" aria-hidden="true">
             <span class="grid-header" />
-            <span class="grid-header" />
             <span class="grid-header">{{ labels.longitude }}</span>
             <span class="grid-header">{{ labels.latitude }}</span>
             <span class="grid-header" />
           </div>
-          <div
-            v-for="(vertex, index) in activeVertices"
-            :key="index"
-            class="vertex-row"
-            :class="{
-              'is-hovered': hoveredVertex === index,
-              'is-dragging': movingVertex === index,
-              'is-target': movingVertex !== undefined && targetVertex === index && movingVertex !== index,
-              'is-target-after': targetVertex === index && targetAfter,
-            }"
-            :data-vertex-row="index"
-            @pointerenter="hoveredVertex = index"
-            @pointerleave="clearHoveredVertex(index)"
-            @focusin="hoveredVertex = index"
-            @focusout="clearHoveredVertex(index)"
-            @pointerdown.stop="startDrag(index, $event)"
-            @pointermove.stop="trackDrag"
-            @pointerup.stop="finishDrag()"
-            @pointercancel.stop="finishDrag(true)"
+          <template v-for="(vertex, index) in activeVertices" :key="index">
+            <button
+              v-if="addButtonSlot === index"
+              class="secondary-action add-corner-button"
+              type="button"
+              :data-add-slot="addButtonSlot"
+              :title="labels.addCornerHint"
+              @pointerdown.stop="startAddCornerDrag"
+              @pointermove.stop="trackAddCornerDrag"
+              @pointerup.stop="finishAddCornerDrag()"
+              @pointercancel.stop="finishAddCornerDrag(true)"
+              @click="onAddCornerClick"
+            >
+              <Plus :size="15" aria-hidden="true" />{{ labels.addCorner }}
+            </button>
+            <div
+              class="vertex-row"
+              :class="{
+                'is-hovered': hoveredVertex === index,
+                'is-map-hovered': mapHoveredRows.has(index),
+                'is-insert-before': addDragSlot === index,
+                'is-insert-after': addDragSlot === activeVertices.length && index === activeVertices.length - 1,
+              }"
+              :data-vertex-row="index"
+              @pointerenter="hoveredVertex = index"
+              @pointerleave="clearHoveredVertex(index)"
+              @focusin="hoveredVertex = index"
+              @focusout="clearHoveredVertex(index)"
+            >
+              <span class="corner-label">{{ formatLabel(labels.vertex, { index: index + 1 }) }}</span>
+              <input
+                :id="`${id}-vertex-${index}-lon`"
+                :value="vertex.lon"
+                type="text"
+                inputmode="decimal"
+                :data-vertex="`${index}-lon`"
+                :aria-label="`${formatLabel(labels.vertex, { index: index + 1 })} ${labels.longitude}`"
+                placeholder="−180…180"
+                @input="onVertexInput(index, 'lon', $event)"
+              />
+              <input
+                :id="`${id}-vertex-${index}-lat`"
+                :value="vertex.lat"
+                type="text"
+                inputmode="decimal"
+                :data-vertex="`${index}-lat`"
+                :aria-label="`${formatLabel(labels.vertex, { index: index + 1 })} ${labels.latitude}`"
+                placeholder="−90…90"
+                @input="onVertexInput(index, 'lat', $event)"
+              />
+              <button
+                v-if="activeVertices.length > 3"
+                class="control-button remove-vertex"
+                type="button"
+                :data-remove-vertex="index"
+                :title="formatLabel(labels.removeCorner, { index: index + 1 })"
+                :aria-label="formatLabel(labels.removeCorner, { index: index + 1 })"
+                @click="removeVertex(index)"
+              >
+                <X :size="15" aria-hidden="true" />
+              </button>
+              <span v-else aria-hidden="true" />
+            </div>
+          </template>
+          <button
+            v-if="addButtonSlot >= activeVertices.length"
+            class="secondary-action add-corner-button"
+            type="button"
+            :data-add-slot="addButtonSlot"
+            :title="labels.addCornerHint"
+            @pointerdown.stop="startAddCornerDrag"
+            @pointermove.stop="trackAddCornerDrag"
+            @pointerup.stop="finishAddCornerDrag()"
+            @pointercancel.stop="finishAddCornerDrag(true)"
+            @click="onAddCornerClick"
           >
-            <button
-              class="drag-handle"
-              type="button"
-              :data-drag-vertex="index"
-              :title="formatLabel(labels.reorderCorner, { index: index + 1 })"
-              :aria-label="formatLabel(labels.reorderCorner, { index: index + 1 })"
-              @keydown="onVertexKeydown(index, $event)"
-            >
-              <GripVertical :size="14" aria-hidden="true" />
-            </button>
-            <span class="corner-label">{{ formatLabel(labels.vertex, { index: index + 1 }) }}</span>
-            <input
-              :id="`${id}-vertex-${index}-lon`"
-              :value="vertex.lon"
-              type="text"
-              inputmode="decimal"
-              :data-vertex="`${index}-lon`"
-              :aria-label="`${formatLabel(labels.vertex, { index: index + 1 })} ${labels.longitude}`"
-              placeholder="−180…180"
-              @input="onVertexInput(index, 'lon', $event)"
-            />
-            <input
-              :id="`${id}-vertex-${index}-lat`"
-              :value="vertex.lat"
-              type="text"
-              inputmode="decimal"
-              :data-vertex="`${index}-lat`"
-              :aria-label="`${formatLabel(labels.vertex, { index: index + 1 })} ${labels.latitude}`"
-              placeholder="−90…90"
-              @input="onVertexInput(index, 'lat', $event)"
-            />
-            <button
-              v-if="activeVertices.length > 3"
-              class="control-button remove-vertex"
-              type="button"
-              :data-remove-vertex="index"
-              :title="formatLabel(labels.removeCorner, { index: index + 1 })"
-              :aria-label="formatLabel(labels.removeCorner, { index: index + 1 })"
-              @click="removeVertex(index)"
-            >
-              <X :size="15" aria-hidden="true" />
-            </button>
-            <span v-else aria-hidden="true" />
-          </div>
+            <Plus :size="15" aria-hidden="true" />{{ labels.addCorner }}
+          </button>
         </div>
-        <button class="secondary-action add-corner-button" type="button" @click="addVertex">
-          <Plus :size="15" aria-hidden="true" />{{ labels.addCorner }}
-        </button>
       </div>
       <p v-if="validationError" class="validation-error" role="alert">{{ validationError }}</p>
       <label class="name">
@@ -560,7 +674,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       </label>
       <div class="actions">
         <button class="cancel-button" type="button" @click="emit('close')">{{ labels.cancel }}</button>
-        <button class="add-button" type="submit" :disabled="!canAdd"><Plus :size="16" aria-hidden="true" />{{ labels.add }}</button>
+        <button class="add-button" type="submit" :disabled="!canAdd"><Check v-if="isEditing" :size="16" aria-hidden="true" /><Plus v-else :size="16" aria-hidden="true" />{{ isEditing ? labels.saveChanges : labels.add }}</button>
       </div>
     </form>
   </section>
@@ -585,23 +699,26 @@ form { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
 .status-text { margin: 0; color: var(--text-muted); }
 .polygon-vertices { display: grid; gap: 0.5rem; }
 .parts-bar { display: grid; gap: 0.4rem; }
-.part-tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-.part-pill { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); overflow: hidden; }
-.part-pill.is-hole { border-style: dashed; }
-.part-pill.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface-raised)); }
-.part-pill > button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.55rem; cursor: pointer; }
-.part-pill .pill-remove { display: grid; place-items: center; padding: 0.2rem 0.35rem 0.2rem 0.1rem; color: var(--text-muted); }
-.part-pill .pill-remove:hover { color: var(--text); }
+.part-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.part-group-pill { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding: 0.2rem 0.35rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-raised); }
+.part-group-pill.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface-raised)); }
+.part-pill-head { display: inline-flex; align-items: center; }
+.part-pill-head > button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 0.78rem; font-weight: 700; padding: 0.15rem 0.35rem; cursor: pointer; }
+.hole-pill { display: inline-flex; align-items: center; border: 1px dashed var(--border); border-radius: 999px; background: var(--surface); padding: 0 0.15rem; }
+.hole-pill.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--surface-raised)); }
+.hole-pill > button { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 0.7rem; font-weight: 600; padding: 0.1rem 0.3rem; cursor: pointer; }
+.pill-remove { display: grid; place-items: center; padding: 0.1rem 0.2rem !important; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
+.pill-remove:hover { color: var(--text); }
 .part-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.insert-status { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; margin: 0; padding: 0.25rem 0.45rem; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, var(--surface-raised)); font-size: 0.75rem; color: var(--text); }
 .vertex-list { display: grid; gap: 0.25rem; max-height: 14rem; overflow-y: auto; }
-.vertex-row { position: relative; display: grid; grid-template-columns: 1.25rem 4.25rem minmax(0, 1fr) minmax(0, 1fr) 1.75rem; gap: 0.3rem; align-items: center; padding: 0.15rem 0.2rem; border-radius: 4px; }
-.vertex-row.is-hovered { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.vertex-row.is-dragging { opacity: 0.55; }
-.vertex-row.is-target::before { content: ''; position: absolute; left: 0.2rem; right: 0.2rem; top: -2px; height: 2px; background: var(--accent); pointer-events: none; }
-.vertex-row.is-target.is-target-after::before { top: auto; bottom: -2px; }
-.drag-handle { display: grid; place-items: center; width: 1.25rem; height: 1.75rem; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-muted); cursor: grab; touch-action: none; }
-.drag-handle:active { cursor: grabbing; }
-.drag-handle:hover { color: var(--text); }
+.vertex-row { position: relative; display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) minmax(0, 1fr) 1.75rem; gap: 0.3rem; align-items: center; padding: 0.15rem 0.2rem; border-radius: 4px; }
+.vertex-row.is-hovered, .vertex-row.is-map-hovered { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.vertex-row.is-map-hovered { outline: 1px solid var(--accent); }
+.vertex-row.is-insert-before::before { content: ''; position: absolute; left: 0.2rem; right: 0.2rem; top: -2px; height: 2px; background: var(--accent); pointer-events: none; }
+.vertex-row.is-insert-after::after { content: ''; position: absolute; left: 0.2rem; right: 0.2rem; bottom: -2px; height: 2px; background: var(--accent); pointer-events: none; }
+.add-corner-button { cursor: grab; touch-action: none; }
+.add-corner-button:active { cursor: grabbing; }
 .grid-header { font-size: 0.75rem; font-weight: 700; color: var(--text-muted); }
 .corner-label { font-weight: 600; white-space: nowrap; }
 .bounds-grid input, .vertex-list input, .name input { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.4rem 0.45rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }

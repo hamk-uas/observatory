@@ -40,15 +40,16 @@ it('persists region codes, Unicode display names and masks without confusing sel
   }
 });
 
-it('round-trips inline WGS84 custom polygon, multipolygon, and geojson URL definitions with holes and masks', () => {
+it('round-trips inline WGS84 custom rect, polygon, multipolygon, and geojson URL definitions with holes and masks', () => {
   const query = {
     a: 'catalog.item',
     b: 'a.flux',
     c: 'polygon(-10.5,60.25,25.5,60.25,25.5,68.75,-10.5,68.75;0,62,10,62,10,66,0,66).Arctic%20box',
     d: 'multipolygon(20,60,25,60,25,65|26,60,30,60,30,65).Two%20parts',
     e: 'geojson(https%3A%2F%2Fexample.org%2Farea.geojson).Remote%20GeoJSON',
-    f: 'mask(b,c)',
-    g: 'mask(b,e)',
+    f: 'rect(20,60,30,65).My%20rect',
+    g: 'mask(b,c)',
+    h: 'mask(b,e)',
   };
   const parsed = parseLayerQuery(query);
   expect(parsed.layers[1]).toEqual({
@@ -66,8 +67,13 @@ it('round-trips inline WGS84 custom polygon, multipolygon, and geojson URL defin
     geometry: 'geojson(https%3A%2F%2Fexample.org%2Farea.geojson)',
     name: 'Remote GeoJSON',
   });
+  expect(parsed.layers[4]).toEqual({
+    id: 'f',
+    geometry: 'rect(20,60,30,65)',
+    name: 'My rect',
+  });
   expect(serializeLayerQuery(parsed)).toEqual(query);
-  for (const value of ['polygon()', 'polygon(20,60,30,60)', 'polygon(200,60,30,60,30,65)', 'multipolygon()', 'geojson()', 'geojson(file%3A%2F%2F%2Fa.geojson)']) {
+  for (const value of ['rect()', 'rect(30,60,20,65)', 'polygon()', 'polygon(20,60,30,60)', 'polygon(200,60,30,60,30,65)', 'multipolygon()', 'geojson()', 'geojson(file%3A%2F%2F%2Fa.geojson)']) {
     expect(() => parseLayerQuery({ c: value })).toThrow('Invalid geometry definition');
   }
 });

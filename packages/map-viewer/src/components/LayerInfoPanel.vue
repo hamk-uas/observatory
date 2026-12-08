@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
-import { X } from '@lucide/vue';
+import { Pencil, X } from '@lucide/vue';
 // Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
 import '../theme.css';
 import './map-controls.css';
@@ -13,14 +13,17 @@ import { useViewerContext } from '../viewer/context';
 import { computationExpression, layerDependsOn, layerRights, type LayerDetails } from '../viewer/layer-info';
 import type { AddLayerLabels, LayerInfoLabels } from '../labels';
 
-const props = withDefaults(defineProps<{ editable?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; labels: LayerInfoLabels; computeLabels: AddLayerLabels }>(), { editable: true });
-const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]] }>();
+const props = withDefaults(defineProps<{ editable?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true });
+const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
+const viewerContext = useViewerContext();
 const layer = computed(() => props.row.layers.find(isComputeLayer));
 const geometryLayer = computed(() => props.row.layers.find(isGeometryLayer));
 const geometryDefinition = computed(() => geometryLayer.value && parseGeometryDefinition(geometryLayer.value.geometry));
-const builtinLayers = useViewerContext().geometries.list();
+const isCustomGeometry = computed(() => !!geometryDefinition.value && geometryDefinition.value.type !== 'builtin');
+const showEvenOddNotice = computed(() => !!(props.geometryEvenOdd || geometryLayer.value?.geojsonNormalized));
+const builtinLayers = viewerContext.geometries.list();
 const geometryBuiltin = computed(() => {
   const definition = geometryDefinition.value;
   return definition?.type === 'builtin' ? builtinLayers.find(builtin => builtin.name === definition.name) : undefined;
@@ -48,7 +51,7 @@ const candidate = computed(() => props.editable ? props.layers.map(value => {
       ? {
         ...geometryLayer.value,
         ...(geometryBuiltin.value?.selector ? { geometry: `builtin(${geometryBuiltin.value.name},${geometrySelection.value})` } : {}),
-        ...(geometryDefinition.value?.type === 'polygon' || geometryDefinition.value?.type === 'geojson' ? { name: geometryName.value.trim() || undefined } : {}),
+        ...(isCustomGeometry.value ? { name: geometryName.value.trim() || undefined } : {}),
       } : value;
   if (keepListed.value[value.id] === undefined) return next;
   const { keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, ...rest } = next;
@@ -71,6 +74,10 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
 <template>
   <section ref="panel" class="layer-info-panel map-floating-panel map-control-surface" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="emit('close')">
     <header><h2 :id="`${id}-title`">{{ labels.title }}: {{ title }}</h2><button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button></header>
+    <p v-if="showEvenOddNotice" class="geometry-notice" role="status">{{ labels.geojsonEvenOddNotice }}</p>
+    <div v-if="isCustomGeometry && editable && geometryLayer" class="geometry-actions">
+      <button class="geometry-action edit-geometry-button" type="button" @click="emit('edit-geometry', geometryLayer.id)"><Pencil :size="14" aria-hidden="true" />{{ labels.editGeometry }}</button>
+    </div>
     <template v-if="layer && !editable">
       <h3>{{ labels.computation }}</h3>
       <code class="expression">{{ expression }}</code>
@@ -90,7 +97,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
           <option v-for="option in geometryBuiltin.selector.options" :key="option.value" :value="option.value">{{ option.title }}</option>
         </select>
       </label>
-      <label v-if="geometryDefinition?.type === 'polygon' || geometryDefinition?.type === 'geojson'" class="name">{{ computeLabels.name }}<input v-model="geometryName" type="text" /></label>
+      <label v-if="isCustomGeometry" class="name">{{ computeLabels.name }}<input v-model="geometryName" type="text" /></label>
       <template v-if="layer">
         <h3>{{ labels.computation }}</h3>
         <code class="expression">{{ expression }}</code>
@@ -128,6 +135,10 @@ header { display: flex; align-items: flex-start; gap: 0.5rem; }
 h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
 h3 { font-size: 0.85rem; margin: 0.75rem 0 0.4rem; }
 p { margin: 0.4rem 0; }
+.geometry-notice { padding: 0.45rem 0.55rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); font-size: 0.78rem; }
+.geometry-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
+.geometry-action { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2rem; padding: 0.25rem 0.65rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.geometry-action:hover { border-color: var(--accent); color: var(--accent); }
 form { display: grid; gap: 0.5rem; }
 .keep-listed, .hide-footprint, .hide-label { display: flex; align-items: start; gap: 0.4rem; margin: 0.5rem 0; }
 .keep-listed input, .hide-footprint input, .hide-label input { flex: none; accent-color: var(--accent); }
