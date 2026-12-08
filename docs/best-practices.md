@@ -670,6 +670,12 @@ Any coordinate reference system based on the reference ellipsoid WGS84 or GRS 80
 
 Non-static datums are also not supported, and data producers should convert to a WGS84 or ETRS89 (which uses the GRS 80 reference ellipsoid) based CRS. If cm-level accuracy becomes a requirement due to addition of for example lidar datasets or precision farming data, this Observatory technology stack design choice may be re-evaluated.
 
+## Polygon geometries
+
+Polygon and multipolygon geometries in data products and as supplied by users should be in unambiguous form, avoiding self-intersections, (exterior and/or interior) ring-ring intersections, and polygons inside each other. More specifically, geometries should follow OGC Simple Feature rules.
+
+The Observatory technology stack only provides geometries in this canonicalized form. Freeform polygons drawn in the map viewer are canonicalized to OGC Simple Feature assuming the non-zero winding rule used by OpenLayers to display the polygon as it is being drawn, and non-conformant geometries from other sources are canonicalized upon loading assuming the even-odd winding rule, to match GDAL/rasterio behavior.
+
 ## Grid cell areas (Observatory vs. CF)
 
 When the coordinate reference system is geographic (on WGS 84, GRS 80, or another oblate ellipsoid or sphere), a closed-form ellipsoidal integral should be used to calculate the area of each grid cell. For projected grids, a closed-form or a high-precision iteratively calculated integral on the CRS's reference ellipsoid should be used.
