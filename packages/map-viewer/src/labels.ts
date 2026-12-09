@@ -20,6 +20,8 @@ export interface AddLayerLabels {
   polygon: string;
   polygonTitle: string;
   polygonHint: string;
+  polygonInfo: string;
+  polygonSemantics: string;
   polygonName: string;
   vertex: string;
   addCorner: string;
@@ -256,6 +258,8 @@ export const defaultViewerLabels: ViewerLabels = {
     rectangleName: 'Custom rectangle',
     polygon: 'Freeform polygon', polygonTitle: 'Create custom polygon',
     polygonHint: 'Input WGS84 coordinates or click on the map to add corners.',
+    polygonInfo: 'About polygon rules',
+    polygonSemantics: 'Parts and holes can be drawn freely, including overlaps and self-intersections. Parts are united, holes affect only their parent part, and self-overlapping rings follow the non-zero winding rule. The resulting coverage is converted to a valid RFC 7946 / OGC Simple Features MultiPolygon upon computation or export. The exported geometry may be represented with different parts and holes from those drawn but retains coverage and geometric equivalence. Coordinates use WGS84 (EPSG:4326) with straight edges in longitude/latitude.',
     polygonName: 'Custom polygon', vertex: 'Corner {index}', addCorner: 'Add corner',
     addCornerHint: 'Click to insert above or drag to reposition',
     removeCorner: 'Remove corner {index}', addPart: 'Add part', addHole: 'Add hole',

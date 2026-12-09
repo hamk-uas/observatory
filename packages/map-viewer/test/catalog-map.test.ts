@@ -516,7 +516,7 @@ it.each([[390, 600], [1440, 800]])('fits all of Finland in an empty %i by %i vie
   } finally { wrapper.unmount(); }
 });
 
-it('fits the viewer only after initial readiness and browser resize, not data or layout updates', async () => {
+it('fits the viewer only after initial readiness, not data, layout or browser resize updates', async () => {
   const fit = vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});
   const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, fitReady: false, records: [{ key: 'first', record }] } });
   try {
@@ -540,12 +540,10 @@ it('fits the viewer only after initial readiness and browser resize, not data or
     await wrapper.setProps({ padding: [25, 50, 70, 150] });
     resizeElement();
     await vi.advanceTimersByTimeAsync(200);
-    expect(fit).toHaveBeenCalledTimes(2);
-    expect(fit.mock.calls[1]![1]?.padding).toEqual([25, 50, 70, 150]);
-    window.dispatchEvent(new Event('resize'));
+    expect(fit).toHaveBeenCalledTimes(1);
   } finally { wrapper.unmount(); }
   await vi.advanceTimersByTimeAsync(200);
-  expect(fit).toHaveBeenCalledTimes(2);
+  expect(fit).toHaveBeenCalledTimes(1);
 });
 
 it('measures the map only after element, window or visibility changes, not on data or padding updates', async () => {
@@ -568,7 +566,7 @@ it('measures the map only after element, window or visibility changes, not on da
   } finally { wrapper.unmount(); }
 });
 
-it('keeps the top edge of the interactive map fixed when layout changes its height', async () => {
+it('keeps the center of the interactive map fixed when its size changes vertically or horizontally', async () => {
   vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});
   const wrapper = mount(CatalogMap, { props: { label: 'Map', interactive: true, fitReady: false, records: [{ key: 'first', record }] } });
   try {
@@ -576,11 +574,9 @@ it('keeps the top edge of the interactive map fixed when layout changes its heig
     const centerOn = vi.spyOn(View.prototype, 'centerOn');
     mapSize = [800, 600];
     mapHandlers['change:size']!({ oldValue: [800, 400] });
-    expect(centerOn).toHaveBeenCalledOnce();
-    expect(centerOn.mock.calls[0]!.slice(1)).toEqual([[800, 600], [400, 200]]);
     mapHandlers['change:size']!({ oldValue: [1000, 600] });
     mapHandlers['change:size']!({ oldValue: undefined });
-    expect(centerOn).toHaveBeenCalledOnce();
+    expect(centerOn).not.toHaveBeenCalled();
   } finally { wrapper.unmount(); mapSize = undefined; }
 });
 

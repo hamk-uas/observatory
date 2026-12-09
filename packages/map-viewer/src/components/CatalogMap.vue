@@ -341,16 +341,24 @@ const previewPolygonStyle = new Style({
   stroke: new Stroke({ color: '#ffd600', width: 2.5, lineDash: [6, 4] }),
   fill: new Fill({ color: 'rgb(255 214 0 / 16%)' }),
 });
+const previewHoleStyle = new Style({
+  stroke: new Stroke({ color: '#ff8a65', width: 2.5, lineDash: [6, 4] }),
+  zIndex: 1,
+});
 const previewHoverOuterStyle = new Style({
   stroke: new Stroke({ color: 'rgb(255 255 255 / 85%)', width: 2, lineDash: [4, 4] }),
   fill: new Fill({ color: 'rgb(255 214 0 / 10%)' }),
 });
 const previewHoverHoleStyle = new Style({
   stroke: new Stroke({ color: '#ff8a65', width: 2, lineDash: [4, 4] }),
-  fill: new Fill({ color: 'rgb(255 87 34 / 12%)' }),
+  zIndex: 1,
 });
 const previewPointStyle = new Style({
   image: new Circle({ radius: 6, stroke: new Stroke({ color: '#fff', width: 2 }), fill: new Fill({ color: '#ffd600' }) }),
+  zIndex: 1,
+});
+const previewHolePointStyle = new Style({
+  image: new Circle({ radius: 6, stroke: new Stroke({ color: '#fff', width: 2 }), fill: new Fill({ color: '#ff8a65' }) }),
   zIndex: 1,
 });
 const previewHighlightPointStyle = new Style({
@@ -368,10 +376,14 @@ const previewLayer = new VectorLayer({
   zIndex: 1000,
   style: (feature, resolution) => {
     if (feature.getGeometry()?.getType() === 'Point') {
-      return feature.get('highlighted') ? previewHighlightPointStyle : previewPointStyle;
+      if (feature.get('highlighted')) return previewHighlightPointStyle;
+      return feature.get('holePoint') ? previewHolePointStyle : previewPointStyle;
     }
     if (feature.get('highlightEdge')) {
       return projectedStyle(feature, resolution, previewHighlightEdgeStyle);
+    }
+    if (feature.get('holeOutline')) {
+      return projectedStyle(feature, resolution, previewHoleStyle);
     }
     const base = feature.get('hoverPreview')
       ? (feature.get('hoverHole') ? previewHoverHoleStyle : previewHoverOuterStyle)
@@ -383,6 +395,7 @@ let drawInteraction: PointerInteraction | undefined;
 let hoveredEdgeIndex: number | undefined;
 let hoveredPolygonCornerIndex: number | undefined;
 let hoveredRectCorner: [number, number] | undefined;
+let suppressNextPolygonClick = false;
 
 function hitPolygonCorner(pixel: readonly number[]): number | undefined {
   if (!map || props.drawMode !== 'polygon') return undefined;
@@ -461,6 +474,20 @@ function updatePolygonPreview() {
       }));
     }
   }
+  const holeOutlines = props.polygonPreview.holeOutlines;
+  if (holeOutlines?.length) {
+    for (const ring of holeOutlines) {
+      if (ring.length < 3) continue;
+      const sourceGeometry = new LineString([...ring.map(([lon, lat]) => [lon, lat]), [ring[0]![0], ring[0]![1]]]);
+      previewSource.addFeature(new Feature({
+        geometry: sourceGeometry.clone().transform('EPSG:4326', code),
+        sourceGeometry,
+        sourceProjection: 'EPSG:4326',
+        viewProjection: code,
+        holeOutline: true,
+      }));
+    }
+  }
   const line = props.polygonPreview.polyline;
   if (line && line.length >= 2) {
     const sourceGeometry = new LineString(line.map(([lon, lat]) => [lon, lat]));
@@ -469,6 +496,7 @@ function updatePolygonPreview() {
       sourceGeometry,
       sourceProjection: 'EPSG:4326',
       viewProjection: code,
+      holeOutline: !!props.polygonPreview.activeIsHole,
     }));
   }
   const activeEdge = hoveredEdgeIndex ?? props.polygonPreview.highlightedEdgeIndex;
@@ -488,8 +516,11 @@ function updatePolygonPreview() {
   }
   const hoverRing = props.polygonPreview.hoverRing;
   if (hoverRing && hoverRing.length >= 2) {
+    const isHole = !!props.polygonPreview.hoverIsHole;
     const sourceGeometry = hoverRing.length >= 3
-      ? new Polygon([[...hoverRing.map(([lon, lat]) => [lon, lat]), [hoverRing[0]![0], hoverRing[0]![1]]]])
+      ? (isHole
+        ? new LineString([...hoverRing.map(([lon, lat]) => [lon, lat]), [hoverRing[0]![0], hoverRing[0]![1]]])
+        : new Polygon([[...hoverRing.map(([lon, lat]) => [lon, lat]), [hoverRing[0]![0], hoverRing[0]![1]]]]))
       : new LineString(hoverRing.map(([lon, lat]) => [lon, lat]));
     previewSource.addFeature(new Feature({
       geometry: sourceGeometry.clone().transform('EPSG:4326', code),
@@ -497,16 +528,18 @@ function updatePolygonPreview() {
       sourceProjection: 'EPSG:4326',
       viewProjection: code,
       hoverPreview: true,
-      hoverHole: !!props.polygonPreview.hoverIsHole,
+      hoverHole: isHole,
     }));
   }
   const highlighted = props.polygonPreview.highlightedPoint
     ?? (hoveredPolygonCornerIndex !== undefined ? props.polygonPreview.points[hoveredPolygonCornerIndex] : undefined)
     ?? hoveredRectCorner;
+  const activeIsHole = !!props.polygonPreview.activeIsHole;
   for (const [lon, lat] of props.polygonPreview.points) {
     previewSource.addFeature(new Feature({
       geometry: new Point(transform([lon, lat], 'EPSG:4326', code)),
       highlighted: !!highlighted && highlighted[0] === lon && highlighted[1] === lat,
+      holePoint: activeIsHole,
     }));
   }
 }
@@ -552,32 +585,75 @@ function updateDrawInteraction() {
     map.addInteraction(drawInteraction);
     if (target.value) target.value.style.cursor = 'crosshair';
   } else if (map && props.interactive && props.drawMode === 'polygon') {
-    // Allow dragging existing polygon corners while leaving non-corner drags free for map panning.
+    // Allow dragging existing polygon corners and click/click-dragging edges while leaving other drags free for panning.
     let draggingCorner: number | undefined;
+    let draggingEdge: { edgeIndex: number; downPixel: readonly number[]; moved: boolean } | undefined;
     drawInteraction = new PointerInteraction({
       handleDownEvent: event => {
         const original = event.originalEvent as PointerEvent | MouseEvent;
         if ('button' in original && original.button !== 0) return false;
         const corner = hitPolygonCorner(event.pixel);
-        if (corner === undefined) return false;
-        hideTooltip();
-        draggingCorner = corner;
-        hoveredPolygonCornerIndex = corner;
-        if (target.value) target.value.style.cursor = 'grabbing';
-        emit('draw-hover', undefined);
-        return true;
+        if (corner !== undefined) {
+          hideTooltip();
+          draggingCorner = corner;
+          hoveredPolygonCornerIndex = corner;
+          if (target.value) target.value.style.cursor = 'grabbing';
+          emit('draw-hover', undefined);
+          return true;
+        }
+        const edge = hitPolygonEdge(event.pixel);
+        if (edge !== undefined) {
+          hideTooltip();
+          draggingEdge = { edgeIndex: edge, downPixel: [...event.pixel], moved: false };
+          return true;
+        }
+        return false;
       },
       handleDragEvent: event => {
-        if (draggingCorner === undefined || !map) return;
+        if (!map) return;
         const code = map.getView().getProjection().getCode();
-        emit('draw-move-point', { index: draggingCorner, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+        if (draggingCorner !== undefined) {
+          emit('draw-move-point', { index: draggingCorner, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+          return;
+        }
+        if (draggingEdge) {
+          if (!draggingEdge.moved && Math.hypot(event.pixel[0]! - draggingEdge.downPixel[0]!, event.pixel[1]! - draggingEdge.downPixel[1]!) >= 4) {
+            draggingEdge.moved = true;
+            hoveredEdgeIndex = undefined;
+            updatePolygonPreview();
+            emit('draw-edge-click', draggingEdge.edgeIndex);
+            if (target.value) target.value.style.cursor = 'grabbing';
+          }
+          if (draggingEdge.moved) {
+            emit('draw-hover', clampLonLat(toLonLat(event.coordinate, code) as [number, number]));
+          }
+        }
       },
       handleUpEvent: event => {
-        if (draggingCorner === undefined || !map) return false;
+        if (!map) return false;
         const code = map.getView().getProjection().getCode();
-        emit('draw-move-point', { index: draggingCorner, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
-        draggingCorner = undefined;
-        if (target.value) target.value.style.cursor = 'grab';
+        if (draggingCorner !== undefined) {
+          emit('draw-move-point', { index: draggingCorner, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+          draggingCorner = undefined;
+          suppressNextPolygonClick = true;
+          if (target.value) target.value.style.cursor = 'grab';
+          return false;
+        }
+        if (draggingEdge) {
+          const { edgeIndex, moved } = draggingEdge;
+          draggingEdge = undefined;
+          suppressNextPolygonClick = true;
+          if (moved) {
+            emit('draw-point', clampLonLat(toLonLat(event.coordinate, code) as [number, number]));
+            emit('draw-hover', undefined);
+          } else {
+            hoveredEdgeIndex = undefined;
+            updatePolygonPreview();
+            emit('draw-edge-click', edgeIndex);
+          }
+          if (target.value) target.value.style.cursor = 'crosshair';
+          return false;
+        }
         return false;
       },
     });
@@ -740,20 +816,14 @@ function update() {
     map.on('change:view', () => { bindView(); applyReadBudget(); updatePolygonPreview(); });
     map.on('postrender', event => { if (event.frameState) rasterQueue.update(event.frameState, activeRasters); });
     map.on('movestart', () => { hideTooltip(); clearHover(); });
-    map.on('change:size', event => {
-      applyReadBudget();
-      const before = event.oldValue as number[] | undefined;
-      const after = map?.getSize();
-      const center = map?.getView().getCenter();
-      // Keep the top edge geographically fixed when layout changes the map height.
-      if (props.interactive && before?.[1] && after?.[1] && center && before[1] !== after[1]) map!.getView().centerOn(center, after, [after[0]! / 2, before[1] / 2]);
-    });
+    map.on('change:size', () => { applyReadBudget(); });
     placeAttribution();
     updateRasters();
     updatePolygonPreview();
     updateDrawInteraction();
     map.on('singleclick', event => {
       if (props.drawMode === 'polygon' && map) {
+        if (suppressNextPolygonClick) { suppressNextPolygonClick = false; return; }
         if (hitPolygonCorner(event.pixel) !== undefined) return;
         const edge = hitPolygonEdge(event.pixel);
         if (edge !== undefined) {
@@ -895,7 +965,6 @@ function update() {
 }
 
 function resizeViewport() {
-  fitPending = true;
   sizeStale = true;
   update();
 }

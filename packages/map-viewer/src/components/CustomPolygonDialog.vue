@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
-import { Check, Plus, X } from '@lucide/vue';
+import { Check, Info, Plus, X } from '@lucide/vue';
 import '../theme.css';
 import './map-controls.css';
 import { formatLabel, type AddLayerLabels } from '../labels';
@@ -58,6 +58,16 @@ const emit = defineEmits<{
 
 const id = useId();
 const panel = ref<HTMLElement>();
+const infoButton = ref<HTMLButtonElement>();
+const infoOpen = ref(false);
+function closeInfo() {
+  infoOpen.value = false;
+  infoButton.value?.focus();
+}
+function onDialogEscape() {
+  if (infoOpen.value) { closeInfo(); return; }
+  emit('close');
+}
 const isEditing = computed(() => !!props.initialLayer);
 const bounds = ref<RectangleBoundsInput>(emptyRectangleBounds());
 const parts = ref<PolygonPartDraft[]>(emptyPolygonParts());
@@ -469,14 +479,33 @@ onMounted(() => {
     tabindex="-1"
     data-selector-escape
     data-overlay-drag-ignore
-    @keydown.esc.stop.prevent="emit('close')"
+    @keydown.esc.stop.prevent="onDialogEscape"
   >
     <header>
       <h2 :id="`${id}-title`">{{ title }}</h2>
+      <button
+        v-if="mode === 'polygon'"
+        ref="infoButton"
+        class="control-button panel-info"
+        type="button"
+        :aria-label="labels.polygonInfo"
+        :title="labels.polygonInfo"
+        :aria-expanded="infoOpen"
+        :aria-controls="`${id}-info`"
+        @click="infoOpen = !infoOpen"
+      >
+        <Info :size="16" aria-hidden="true" />
+      </button>
       <button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')">
         <X :size="18" aria-hidden="true" />
       </button>
     </header>
+    <div v-if="mode === 'polygon' && infoOpen" :id="`${id}-info`" class="polygon-info-note" role="note">
+      <button class="control-button close-button info-note-close" type="button" :title="labels.close" :aria-label="labels.close" @click="closeInfo">
+        <X :size="16" aria-hidden="true" />
+      </button>
+      <p>{{ labels.polygonSemantics }}</p>
+    </div>
     <p class="hint">{{ hint }}</p>
     <form @submit.prevent="submit">
       <div v-if="mode === 'rectangle'" class="bounds-grid" role="group" :aria-label="labels.rectangle">
@@ -684,9 +713,15 @@ onMounted(() => {
 .custom-polygon-dialog { --control-active: var(--accent); left: auto; right: 0; width: min(22rem, calc(100vw - 1rem)); padding: 0.75rem; color: var(--text); font-size: 0.8125rem; line-height: 1.4; background: color-mix(in srgb, var(--accent) 14%, var(--surface-glass)); cursor: auto; user-select: text; touch-action: auto; }
 :global(.overlay-left) .custom-polygon-dialog { left: 0; right: auto; }
 .custom-polygon-dialog:focus { outline: none; }
-header { display: flex; align-items: center; gap: 0.5rem; }
+header { display: flex; align-items: center; gap: 0.25rem; }
 h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
-.panel-close { width: 2rem; height: 2rem; margin: -0.25rem -0.25rem 0 0; }
+.panel-info, .panel-close { width: 2rem; height: 2rem; margin: -0.25rem 0 0; }
+.panel-info { color: var(--text-muted); }
+.panel-info:hover, .panel-info[aria-expanded="true"] { color: var(--accent); }
+.panel-close { margin-right: -0.25rem; }
+.polygon-info-note { margin-top: 0.5rem; padding: 0.55rem 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--text); font-size: 0.78rem; line-height: 1.45; }
+.polygon-info-note p { margin: 0; }
+.info-note-close { float: right; width: 1.75rem; height: 1.75rem; margin: -0.25rem -0.25rem 0 0.25rem; }
 .hint { margin: 0.5rem 0 0; color: var(--text-muted); }
 form { display: grid; gap: 0.75rem; margin-top: 0.75rem; }
 .bounds-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }

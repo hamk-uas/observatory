@@ -44,8 +44,12 @@ export interface CustomPolygonPreview {
   points: readonly LonLat[];
   /** Open path connecting placed vertices of the active ring in order. */
   polyline?: readonly LonLat[];
-  /** Completed polygons (each `[outer, ...holes]`) for live map rendering. */
+  /** Whether the active ring being edited (`points`/`polyline`) is a hole. */
+  activeIsHole?: boolean;
+  /** Consolidated covered polygons (each `[outer, ...holes]`) for live map fill rendering. */
   polygons?: readonly PolygonRings[];
+  /** Raw valid hole outlines across all parts, rendered stroke-only in a distinct hole color. */
+  holeOutlines?: readonly (readonly LonLat[])[];
   /** Ghost preview of the active ring if a new vertex were added at the hovered cursor position. */
   hoverRing?: readonly LonLat[];
   /** Whether `hoverRing` previews a hole rather than an outer ring. */
@@ -498,6 +502,7 @@ export function multipolygonPreview(
   highlightedEdgeIndex?: number,
 ): CustomPolygonPreview {
   const completedPolygons: PolygonRings[] = [];
+  const holeOutlines: (readonly LonLat[])[] = [];
   let activePoints: [number, number][] = [];
   let activeVerticesRaw: readonly CornerInput[] = [];
   let activeRingComplete = false;
@@ -522,11 +527,22 @@ export function multipolygonPreview(
         activeRingComplete = !!holeParsed.ring;
         highlightedPoint = holeParsed.highlightedPoint;
       }
-      if (holeParsed.ring) validHoles.push(holeParsed.ring);
+      if (holeParsed.ring) {
+        validHoles.push(holeParsed.ring);
+        holeOutlines.push(holeParsed.ring);
+      }
     });
     if (outerParsed.ring) completedPolygons.push([outerParsed.ring, ...validHoles]);
   });
 
+  // Consolidate completed polygons with the OpenLayers non-zero rule so holes extending outside their
+  // parent part never show as filled area in the live preview.
+  const previewPolygons = completedPolygons.length
+    ? (holeOutlines.length || completedPolygons.length > 1
+      ? toRfcOgcPolygons(completedPolygons, 'nonzero').polygons
+      : completedPolygons)
+    : [];
+  const activeIsHole = target.holeIndex !== undefined;
   const polyline = !activeRingComplete && activePoints.length >= 2 ? activePoints : undefined;
   let hoverRing: LonLat[] | undefined;
   if (hoverPoint && activePoints.length >= 1) {
@@ -547,9 +563,11 @@ export function multipolygonPreview(
   return {
     mode: 'polygon',
     points: activePoints,
+    ...(activeIsHole ? { activeIsHole: true } : {}),
     ...(polyline ? { polyline } : {}),
-    ...(completedPolygons.length ? { polygons: completedPolygons } : {}),
-    ...(hoverRing ? { hoverRing, hoverIsHole: target.holeIndex !== undefined } : {}),
+    ...(previewPolygons.length ? { polygons: previewPolygons } : {}),
+    ...(holeOutlines.length ? { holeOutlines } : {}),
+    ...(hoverRing ? { hoverRing, hoverIsHole: activeIsHole } : {}),
     ...(highlightedPoint ? { highlightedPoint } : {}),
     ...(highlightedEdgeIndex !== undefined ? { highlightedEdgeIndex } : {}),
   };

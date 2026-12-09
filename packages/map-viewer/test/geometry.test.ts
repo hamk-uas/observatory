@@ -313,6 +313,13 @@ it('creates and edits a freeform WGS84 multipolygon with hover preview, edge-cli
     expect(mapStub.props('drawMode')).toBe('polygon');
     expect(dialog.findAll('[data-vertex$="-lon"]')).toHaveLength(3);
 
+    // Header info button opens the semantics note; Escape closes only the note, keeping the dialog open.
+    await dialog.get('.panel-info').trigger('click');
+    expect(dialog.get('.polygon-info-note').text()).toContain('non-zero winding');
+    await dialog.trigger('keydown', { key: 'Escape' });
+    expect(dialog.find('.polygon-info-note').exists()).toBe(false);
+    expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(true);
+
     // Typing vertex 1 previews point 1; hovering the map previews the edge to the cursor.
     await dialog.get('[data-vertex="0-lon"]').setValue('20');
     await dialog.get('[data-vertex="0-lat"]').setValue('60');
@@ -371,13 +378,20 @@ it('creates and edits a freeform WGS84 multipolygon with hover preview, edge-cli
     await dialog.get('[data-vertex-row="1"]').trigger('pointerleave');
     expect(mapStub.props('polygonPreview')?.highlightedPoint).toBeUndefined();
 
-    // Add a hole inside Part 1 -> rendered as a smaller hole-pill nested inside part-group-pill.
+    // Add a hole extending outside Part 1 -> normalized preview polygons exclude the outside area,
+    // while holeOutlines & activeIsHole keep the hole rendered in a distinct color even with no hover cursor.
     await dialog.get('.add-hole-button').trigger('click');
     expect(dialog.find('.part-group-pill .hole-pill').exists()).toBe(true);
-    for (const pt of [[22, 62], [24, 62], [24, 64], [22, 64]]) {
+    for (const pt of [[22, 62], [28, 62], [28, 64], [22, 64]]) {
       mapStub.vm.$emit('draw-point', pt);
       await flushPromises();
     }
+    const holePreview = mapStub.props('polygonPreview');
+    expect(holePreview?.activeIsHole).toBe(true);
+    expect(holePreview?.holeOutlines).toEqual([[[22, 62], [28, 62], [28, 64], [22, 64]]]);
+    expect(isCoveredByPolygons([27, 63], holePreview?.polygons ?? [], 'nonzero')).toBe(false);
+    expect(isCoveredByPolygons([24, 63], holePreview?.polygons ?? [], 'nonzero')).toBe(false);
+    expect(isCoveredByPolygons([21, 63], holePreview?.polygons ?? [], 'nonzero')).toBe(true);
 
     // Add a second disjoint part.
     await dialog.get('.add-part-button').trigger('click');

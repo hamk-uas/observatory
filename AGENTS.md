@@ -129,28 +129,46 @@ semantic tokens before adding CSS; do not fork shared controls in an instance.
 - **Typography and spacing:** system sans is the default through `--font-sans`;
   hosts can override it. Use the existing body/UI/small/label size tokens,
   roughly 1.5 line height, and compact, consistent spacing. Use monospace for
-  code/identifiers and tabular numerals for aligned numeric readouts.
+  code/identifiers and tabular numerals for aligned numeric readouts. Format
+  displayed numbers and counts with `formatNumber`/`createNumberFormatter`
+  (SI thin-space grouping, locale decimals), keeping raw values in inputs,
+  identifiers and exports.
   Cards use `--radius-lg`/`--radius-md`, restrained card shadows; navigation and
   pill actions use `--radius-pill`. Dense data controls need not become cards.
 - **Map surfaces are different from pages:** white overlay ink and pale-green
   active controls must remain legible over imagery. Reuse
   [map-controls.css](packages/map-viewer/src/components/map-controls.css),
-  `MapSelector`, legends, notices, the shared tooltip and BlurHalo. Floating text
-  panels use tinted glass and normal readable text; tooltip readouts use dark
-  nearly opaque surfaces. Do not apply page-link colors to all map controls.
+  `MapSelector`, legends, notices, the shared tooltip and BlurHalo. Floating
+  panels use `.map-floating-panel.map-control-surface` (tinted glass, normal
+  readable text, `.close-button` X) with `data-selector-escape` and
+  `data-overlay-drag-ignore` so Escape closes only the panel and drags do not
+  move the overlay; mark purely decorative overlays `data-blur-halo="ignore"` and
+  custom interactive/scroll boxes `.map-control-hit`. Layer row actions share
+  compact icon `.control-button` controls (info, download, remove). Tooltip
+  readouts use dark nearly opaque surfaces. Do not apply page-link colors to all
+  map controls.
 - **Layout and interaction:** use `MapOverlayLayout` and its measured padding,
   hit regions and chart lanes, not competing absolute offsets. Retain mobile
   charts below the map with the 48px preview, scrollable desktop lanes, touch
   panning through control gaps, unclipped floating panels and attribution.
+  Respect the viewing-vs-editing mode split described in the
+  [map-viewer guide](packages/map-viewer/README.md#ordered-layers): viewing mode
+  keeps session-only visibility, layer info and downloads while hiding
+  mutating controls and discarding unsaved drafts on exit. Map-authoring
+  dialogs (such as custom geometry creation/editing) stay non-modal, preview
+  drafts separately without mutating committed layers or dependent computations
+  until saved, and restore map interactions cleanly on close or cancel.
   Follow existing chart/time synchronization rather than separate controls.
 - **Controls and accessibility:** reuse Lucide icons, semantic buttons/links,
   labelled form controls and the plain close-X pattern. Icon-only actions need
   translated accessible names. Keep visible keyboard focus, Escape/focus return
   for dismissible panels, and non-color cues for selection/warnings.
 - **Motion:** small state transitions are appropriate; test animations and
-  programmatic scrolling with reduced motion. Provide targeted alternatives,
-  not a universal zero-duration override. Check narrow/short screens, light/dark
-  themes and long Finnish/Swedish text when changing shared UI.
+  programmatic scrolling with reduced motion. Provide targeted alternatives
+  (steady cues for translational/pulsing feedback, while gentle opacity fades
+  for hover/selection highlights may remain), not a universal zero-duration
+  override. Check narrow/short screens, light/dark themes and long
+  Finnish/Swedish text when changing shared UI.
 - [map-viewer/theme.css](packages/map-viewer/src/theme.css) provides low-specificity
   standalone fallbacks. Keep standalone embedding usable without requiring
   explorer, while letting the site theme and intentional instance overrides win.
