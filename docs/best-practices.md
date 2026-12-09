@@ -674,7 +674,7 @@ Non-static datums are also not supported, and data producers should convert to a
 
 Polygon and multipolygon geometries in data products and as supplied by users should be in unambiguous form, avoiding self-intersections, (exterior and/or interior) ring-ring intersections, and polygons inside each other. More specifically, geometries should follow OGC Simple Feature rules.
 
-The Observatory technology stack only provides geometries in this canonicalized form. Freeform polygons drawn in the map viewer are canonicalized to OGC Simple Feature assuming the non-zero winding rule used by OpenLayers to display the polygon as it is being drawn, and non-conformant geometries from other sources are canonicalized upon loading assuming the even-odd winding rule, to match GDAL/rasterio behavior.
+The Observatory technology stack only provides geometries in this canonicalized form. Freeform polygons drawn in the map viewer are canonicalized to OGC Simple Feature assuming the non-zero winding rule used by OpenLayers to display the polygon as it is being drawn, and non-conformant geometries from other sources are canonicalized upon loading assuming the winding rule specified in the format specification or the even-odd winding rule (to match GDAL/rasterio behavior) if unspecified.
 
 ## Grid cell areas (Observatory vs. CF)
 
