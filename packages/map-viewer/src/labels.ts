@@ -77,6 +77,7 @@ export interface AddLayerLabels {
   customConversion: string;
   conversionHint: string;
   rasterInput: string;
+  seriesInput: string;
   secondInput: string;
   geometryInput: string;
   spatialCorrelation: string;
@@ -84,6 +85,15 @@ export interface AddLayerLabels {
   correlationIndependent: string;
   correlationCorrelated: string;
   spatialCorrelationHint: string;
+  linearTrend: string;
+  trendStartDate: string;
+  trendEndDate: string;
+  trendObsNoise: string;
+  trendObsNoiseAuto: string;
+  trendObsNoiseInput: string;
+  trendObsNoiseResiduals: string;
+  linearTrendHint: string;
+  invalidTrendRange: string;
   dependency: string;
   computeName: string;
   name: string;
@@ -331,10 +341,19 @@ export const defaultViewerLabels: ViewerLabels = {
     area: 'Raster cell area (m²)', areaHint: 'Ellipsoidal surface area on the grid CRS reference ellipsoid, without terrain correction. Geometry masks are retained; source missing values are ignored. Non-spatial dimensions have length 1 and broadcast when multiplied by the source.',
     convert: 'Unit conversion', fromUnit: 'From unit (1)', toValue: 'To value', toUnit: 'To unit', conversionPreset: 'Conversion preset', customConversion: 'Custom',
     conversionHint: '1 from-unit = to-value to-unit. Values are multiplied by the positive factor. Input units must match the from-unit; no implicit prefix, time-unit, offset or compound-unit conversion. Supports rasters and spatially reduced series.',
-    rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input',
+    rasterInput: 'Raster input', seriesInput: 'Time-series input', secondInput: 'Second raster input', geometryInput: 'Geometry input',
     spatialCorrelation: 'Spatial error correlation', correlationChoose: 'Select correlation assumption…',
     correlationIndependent: 'Independent (0% correlation)', correlationCorrelated: '100% correlated (systematic)',
     spatialCorrelationHint: 'Required to propagate uncertainty across grid cells when spatial error correlation is not declared in metadata.',
+    linearTrend: 'Linear trend (DLM)',
+    trendStartDate: 'Start date (UTC, optional)',
+    trendEndDate: 'End date (UTC, inclusive, optional)',
+    trendObsNoise: 'Observation uncertainty',
+    trendObsNoiseAuto: 'Automatic (input uncertainty if available, else residual MLE)',
+    trendObsNoiseInput: 'Declared / selected input uncertainty',
+    trendObsNoiseResiduals: 'Estimate from residuals (MLE)',
+    linearTrendHint: 'Fits a 1st-order polynomial dynamic linear model with zero process noise (dlm-js) over a 1D time series, returning the smoothed trend level and its ±1σ standard uncertainty. Leave dates blank to fit the full series.',
+    invalidTrendRange: 'Enter valid ISO dates (YYYY-MM-DD) with start date not after end date.',
     dependency: 'Remove dependent compute layers first.',
     computeName: 'Computed layer', name: 'Layer name', add: 'Add',
   },

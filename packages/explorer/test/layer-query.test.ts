@@ -198,6 +198,46 @@ it('reads root-relative feature paths and layers in query order', () => {
   expect(serializeLayerQuery(parsed)).toEqual(query);
 });
 
+it('round-trips linear-trend layers over tabular or reduced series and rejects invalid dates or raster/geometry inputs', () => {
+  const query = {
+    a: 'catalog.station',
+    b: 'a.ch4',
+    c: 'linear-trend(b).Full%20trend',
+    d: 'linear-trend(b,2020-01-01,2024-12-31,residuals).Window%20trend',
+    e: 'linear-trend(b,,2023-06-30)',
+    f: 'linear-trend(b,2021-03-15)',
+    g: 'linear-trend(b,,,input)',
+    h: 'convert(c,ppbv,0%2E001,ppmv)',
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers.find(l => l.id === 'c')).toEqual({
+    id: 'c',
+    name: 'Full trend',
+    compute: { kind: 'linear-trend', input: 'b' },
+  });
+  expect(parsed.layers.find(l => l.id === 'd')).toEqual({
+    id: 'd',
+    name: 'Window trend',
+    compute: { kind: 'linear-trend', input: 'b', startDate: '2020-01-01', endDate: '2024-12-31', obsNoise: 'residuals' },
+  });
+  expect(parsed.layers.find(l => l.id === 'e')?.compute).toEqual({ kind: 'linear-trend', input: 'b', endDate: '2023-06-30' });
+  expect(parsed.layers.find(l => l.id === 'f')?.compute).toEqual({ kind: 'linear-trend', input: 'b', startDate: '2021-03-15' });
+  expect(parsed.layers.find(l => l.id === 'g')?.compute).toEqual({ kind: 'linear-trend', input: 'b', obsNoise: 'input' });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+
+  for (const bad of [
+    { a: 'catalog.station', b: 'a.ch4', c: 'linear-trend(b,)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'linear-trend(b,2024-01-01,2020-01-01)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'linear-trend(b,2023-02-29)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'linear-trend(b,,,auto)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'linear-trend(b,,,bogus)' },
+    { a: 'builtin(finland_administrative)', b: 'linear-trend(a)' },
+    { a: 'catalog.raster', b: 'a.flux', g: 'builtin(finland_administrative)', m: 'mask(b,g)', t: 'linear-trend(m)' },
+  ]) {
+    expect(() => parseLayerQuery(bad)).toThrow();
+  }
+});
+
 it('resolves a Collection COG layer directly without turning its Items into collection assets', async () => {
   const collection = { stac_version: '1.1.0', type: 'Collection', id: 'carbon_stock', description: 'Carbon stock', license: 'CC-BY-4.0',
     item_assets: { carbon_stock_tiff: { type: 'image/tiff; application=geotiff; profile=cloud-optimized', roles: ['data'] } },

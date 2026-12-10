@@ -36,6 +36,10 @@
       "types": "./dist/computation.d.ts",
       "import": "./dist/computation.js"
     },
+    "./dlm": {
+      "types": "./dist/dlm.d.ts",
+      "import": "./dist/dlm.js"
+    },
     "./uncertainty": {
       "types": "./dist/uncertainty.d.ts",
       "import": "./dist/uncertainty.js"
@@ -66,7 +70,7 @@
     "dev": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup --watch",
     "schemas:generate": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs",
     "schemas:check": "node scripts/sync-schemas.mjs --check && node scripts/generate-schemas.mjs --check",
-    "test": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.unit.test.mjs test/metadata-rewrites.unit.test.mjs test/xlsx.unit.test.mjs test/local-catalog.unit.test.mjs test/catalogs.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/embedded.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/uncertainty.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
+    "test": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.unit.test.mjs test/metadata-rewrites.unit.test.mjs test/xlsx.unit.test.mjs test/local-catalog.unit.test.mjs test/catalogs.unit.test.mjs test/ndarray.unit.test.mjs test/zarr.unit.test.mjs test/embedded.unit.test.mjs test/temporal.unit.test.mjs test/computation.unit.test.mjs test/uncertainty.unit.test.mjs test/dlm.unit.test.mjs test/raster-mosaic.unit.test.mjs test/units.unit.test.mjs",
     "test:live": "node scripts/sync-schemas.mjs && node scripts/generate-schemas.mjs && tsup && node --test test/build-stac-from.test.mjs",
     "typecheck": "tsc --noEmit",
     "clean": "rimraf dist"
@@ -85,6 +89,7 @@
     "ajv-formats": "^3.0.1",
     "ajv-formats-draft2019": "^1.6.1",
     "diff": "^9.0.0",
+    "dlm-js": "file:vendor/dlm-js-0.1.0.tgz",
     "geotiff": "^3.0.5",
     "h5wasm": "^0.10.3",
     "jsonpointer": "^5.0.1",

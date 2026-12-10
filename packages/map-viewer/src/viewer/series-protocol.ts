@@ -79,7 +79,8 @@ export type SeriesRequest =
   | { type: 'chart'; chart: string; revision: number; spec: ChartSpec }
   | { type: 'drop-chart'; chart: string }
   | { type: 'probe'; id: number; chart: string; time: number }
-  | { type: 'export'; id: number; chart: string };
+  | { type: 'export'; id: number; chart: string }
+  | { type: 'read-series'; id: number; source: string; variable: string };
 
 export type SourceEvent =
   | { type: 'loaded'; source: string; generation: number; chunk: string; coverage?: TimeRange }
@@ -92,4 +93,5 @@ export type SeriesResponse = SourceEvent
   | { type: 'working'; chart: string; revision: number; progress?: ComputationProgress }
   | { type: 'frame'; chart: string; revision: number; frame: ChartFrame }
   | { type: 'probe'; id: number; result: ProbeResult }
-  | { type: 'export'; id: number; csv: string };
+  | { type: 'export'; id: number; csv: string }
+  | { type: 'series-data'; id: number; series?: TemporalSeries };

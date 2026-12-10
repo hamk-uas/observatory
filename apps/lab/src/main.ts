@@ -4,6 +4,7 @@ import { finlandGeometries } from '@observatory/explorer/finland/geometries';
 import { variableDisplayPresets } from '@observatory/explorer/presets/display-presets';
 import { unitConversionPresets } from '@observatory/explorer/presets/unit-conversions';
 import { createViewerContext } from '@observatory/map-viewer/viewer/context';
+import { dlmTimeSeriesPlugin } from '@observatory/map-viewer/viewer/dlm-plugin';
 import '@observatory/explorer/style.css';
 
 import App from './App.vue';
@@ -16,7 +17,13 @@ import { router } from './router';
 const explorer = createExplorer({
   registration: true,
   viewer: { maxZoom: 22 },
-  context: createViewerContext({ data: labDataContext, geometries: finlandGeometries, unitConversions: unitConversionPresets, displayPresets: variableDisplayPresets }),
+  context: createViewerContext({
+    data: labDataContext,
+    geometries: finlandGeometries,
+    unitConversions: unitConversionPresets,
+    displayPresets: variableDisplayPresets,
+    seriesPlugins: [dlmTimeSeriesPlugin()],
+  }),
 });
 
 // A tab opened before a deployment may request hashed chunks that no longer exist.

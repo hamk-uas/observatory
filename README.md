@@ -4,7 +4,7 @@ A TypeScript monorepo for working with [STAC](https://stacspec.org/) (SpatioTemp
 
 ## Packages
 
-- **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items; catalog registrations and built-in catalogs; n-dimensional arrays, Zarr, computation and units; reading and documenting the [embedded metadata](docs/embedded-metadata.md) of Zarr, netCDF and TIFF assets.
+- **[`@observatory/data`](packages/data)** — pure STAC document objects plus a separate lazy data hierarchy that can walk catalogs, collections, and items; catalog registrations and built-in catalogs; n-dimensional arrays, Zarr, computation, opt-in `dlm-js` trend fitting (`@observatory/data/dlm`), uncertainty and units; reading and documenting the [embedded metadata](docs/embedded-metadata.md) of Zarr, netCDF and TIFF assets.
 - **[`@observatory/map-viewer`](packages/map-viewer)** — reusable Vue map viewer, synchronized charts, timeline and responsive overlay layout.
 - **[`@observatory/explorer`](packages/explorer)** — the STAC Browser and Data viewer pages, catalog registration, catalog–viewer tab pairing, layer URLs, explorer texts (en/fi/sv), site helpers and optional Finland boundaries.
 - **[`@observatory/blur-halo`](packages/blur-halo)** — backdrop blur and dark halo that follow rendered text and shapes.
@@ -360,7 +360,7 @@ Conditional CF assignments still require provider confirmation. A CF standard na
 does not prescribe a provider's column title or description; dataset-specific reviews
 are not embedded as conditional rules in the generic extension schema.
 
-`@hamk-uas/jax-js-nonconsuming` is installed from a vendored tarball in `packages/data/vendor/`; see the README there for why the GitHub tag cannot be installed directly on Windows yet and how to switch back.
+`@hamk-uas/jax-js-nonconsuming` and `dlm-js` are installed from vendored tarballs in `packages/data/vendor/`; see the README there for why direct GitHub tags cannot be installed cleanly on Windows yet and how to switch to published packages.
 
 Each app's route/locale manifest (`createSiteRoutes` in `@observatory/explorer/site`) drives both routing and static page generation. Runtime public-image links use the deployment base, including repository-subpath hosting. Catalog `node` bookmarks use dot-separated STAC IDs below the root (the registration key comes first when catalogs are registered); literal dots within IDs are percent-encoded before joining. Prefetching is limited to the first 12 children with at most four concurrent loads and does not block rendering the selected node.
 

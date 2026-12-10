@@ -22,9 +22,9 @@ Third-party software, schemas, and data notices:
   names from PREBAS NBEave.xlsx (https://zenodo.org/records/7850309). This data
   remains subject to its original CC-BY-4.0 terms rather than Apache-2.0.
 
-- The vendored tarball under packages/data/vendor/ packages
-  hamk-uas/jax-js-nonconsuming (fork of ekzhang/jax-js), licensed under the
-  MIT License.
+- The vendored tarballs under packages/data/vendor/ package
+  hamk-uas/jax-js-nonconsuming (fork of ekzhang/jax-js) and hamk-uas/dlm-js,
+  both licensed under the MIT License.
 
 - Workspace patches under patches/ apply targeted fixes to OpenLayers
   (BSD-2-Clause License) and zarrita (MIT License).

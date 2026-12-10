@@ -2,8 +2,12 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource, type HrefResolver } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, layerUncertaintyInfo, rasterScaleId, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isLinearTrendOperation, isPluginSeriesLayer, isSeriesLayer, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
 import { attachDataFrameUncertainty, SpatialComputation } from './spatial-computation';
+import { findSeriesPlugin, mergeTemporalSeriesParts } from './series-plugins';
+import { computedUnit } from './computed-unit';
+import { conversionFactor } from './unit-conversion';
+import { scaleUncertaintyState } from '@observatory/data/uncertainty';
 import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
@@ -99,7 +103,9 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   }));
   const computation = shallowRef<SpatialComputation>();
   const computationErrors = ref<Record<string, string>>({});
-  const computationLoading = ref<string[]>([]);
+  const reductionLoading = ref<string[]>([]);
+  const pluginSeriesLoading = ref<string[]>([]);
+  const computationLoading = computed(() => [...new Set([...reductionLoading.value, ...pluginSeriesLoading.value])]);
   const computedMetadata = shallowRef<Record<string, Readonly<Record<string, unknown>>>>({});
   const computeLayers = computed(() => layers().filter(isComputeLayer));
   watch([() => layers(), allRasterLayers], (_value, previous) => {
@@ -130,8 +136,13 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     computationErrors.value = {};
     computedMetadata.value = {};
     if (!computeLayers.value.length) return;
-    try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer])), { geometries: source.context.geometries }); }
-    catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
+    try {
+      validateLayerGraph(layers());
+      const spatialGraphLayers = layers().filter(layer => !isPluginSeriesLayer(layer, layers()));
+      if (spatialGraphLayers.some(isComputeLayer)) {
+        computation.value = new SpatialComputation(spatialGraphLayers, new Map(allRasterLayers.value.map(layer => [layer.id, layer])), { geometries: source.context.geometries });
+      }
+    } catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
   }, { immediate: true });
   const uncertaintyInputs = computed<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>(() => {
     const currentLayers = layers();
@@ -144,21 +155,69 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     };
     return Object.fromEntries(currentLayers.map(layer => [layer.id, layerUncertaintyInfo(layer.id, currentLayers, resolveVar)]));
   });
+  const seriesDependenciesReady = (id: string, visited = new Set<string>()): boolean => {
+    if (visited.has(id)) return false;
+    const layer = layers().find(candidate => candidate.id === id);
+    if (!layer) return false;
+    if (isDataLayer(layer)) {
+      const entry = features().find(feature => feature.id === layer.featureId);
+      const state = sessions.value.find(session => session.href === entry?.href)?.state;
+      return !!state && !state.raster && state.variables.some(definition => definition.name === layer.variable);
+    }
+    if (!isComputeLayer(layer)) return false;
+    if (isPluginSeriesLayer(layer, layers())) {
+      return seriesDependenciesReady(computeInputs(layer.compute)[0]!, new Set(visited).add(id));
+    }
+    return !!computation.value?.dependenciesReady(layer.id);
+  };
+  const seriesLayerBounds = (id: string, visited = new Set<string>()): TimeRange[] => {
+    if (visited.has(id)) return [];
+    const layer = layers().find(candidate => candidate.id === id);
+    if (!layer) return [];
+    if (isDataLayer(layer)) {
+      const entry = features().find(feature => feature.id === layer.featureId);
+      const state = sessions.value.find(session => session.href === entry?.href)?.state;
+      return state && !state.raster && state.timeBounds[1] > 1 ? [state.timeBounds] : [];
+    }
+    if (!isComputeLayer(layer)) return [];
+    if (!isPluginSeriesLayer(layer, layers())) {
+      if (!computation.value?.dependenciesReady(layer.id)) return [];
+      const { source: rasterSource, variable } = computation.value.source(layer.id);
+      return rasterSource.groups.filter(group => group.variables.some(value => value.name === variable)).flatMap(group => group.assets)
+        .filter(asset => Number.isFinite(asset.start) && asset.end > asset.start).map(asset => [asset.start, asset.end] as TimeRange);
+    }
+    const inner = seriesLayerBounds(computeInputs(layer.compute)[0]!, new Set(visited).add(id));
+    if (!inner.length) return [];
+    const union: TimeRange = [Math.min(...inner.map(b => b[0])), Math.max(...inner.map(b => b[1]))];
+    if (isLinearTrendOperation(layer.compute)) {
+      try {
+        const { start, end } = parseLinearTrendBounds(layer.compute);
+        const from = start !== undefined ? Math.max(union[0], start) : union[0];
+        const until = end !== undefined ? Math.min(union[1], end) : union[1];
+        return until > from ? [[from, until]] : [];
+      } catch { return []; }
+    }
+    return [union];
+  };
+  const depSignature = (id: string) => [
+    ...computeLayers.value.filter(cl => cl.id !== id && layerDependsOn(id, cl.id, layers())).map(cl => [cl.id, cl.compute, cl.unit ?? null]),
+    ...dataLayers.value.filter(dl => layerDependsOn(id, dl.id, layers())).map(dl => [dl.id, dl.variable, dl.uncertainty ?? null]),
+  ];
   // Visibility edits elsewhere (and republished layer objects) keep the same selection, so running series are not restarted.
   const reductions = computed<ComputeLayer[]>(previous => {
-    const next = computeLayers.value.filter(layer => isSeriesLayer(layer, layers()) && !hidden().includes(layer.id));
-    const depSignature = (id: string) => dataLayers.value
-      .filter(dl => layerDependsOn(id, dl.id, layers()))
-      .map(dl => [dl.id, dl.variable, dl.uncertainty ?? null]);
+    const next = computeLayers.value.filter(layer => isSeriesLayer(layer, layers()) && !isPluginSeriesLayer(layer, layers()) && !hidden().includes(layer.id));
     const definition = (layer: ComputeLayer) => JSON.stringify([layer.id, layer.compute, layer.name, layer.unit, depSignature(layer.id)]);
     return previous && previous.length === next.length && previous.every((layer, index) => definition(layer) === definition(next[index]!)) ? previous : next;
   });
-  const computationBounds = computed<TimeRange[]>(() => reductions.value.flatMap(layer => {
-    if (!computation.value?.dependenciesReady(layer.id)) return [];
-    const { source, variable } = computation.value.source(layer.id);
-    return source.groups.filter(group => group.variables.some(value => value.name === variable)).flatMap(group => group.assets)
-      .filter(asset => Number.isFinite(asset.start) && asset.end > asset.start).map(asset => [asset.start, asset.end] as TimeRange);
-  }));
+  const pluginSeriesLayers = computed<ComputeLayer[]>(previous => {
+    const next = computeLayers.value.filter(layer => isPluginSeriesLayer(layer, layers()) && !hidden().includes(layer.id));
+    const definition = (layer: ComputeLayer) => JSON.stringify([layer.id, layer.compute, layer.name, layer.unit, depSignature(layer.id)]);
+    return previous && previous.length === next.length && previous.every((layer, index) => definition(layer) === definition(next[index]!)) ? previous : next;
+  });
+  const computationBounds = computed<TimeRange[]>(() => [
+    ...reductions.value.flatMap(layer => seriesLayerBounds(layer.id)),
+    ...pluginSeriesLayers.value.flatMap(layer => seriesLayerBounds(layer.id)),
+  ]);
   const timeBounds = computed<TimeRange>(() => {
     const bounds = [...sessions.value.filter(session => !session.state.raster).map(session => session.state.timeBounds), ...computationBounds.value].filter(bounds => bounds[1] > 1);
     return bounds.length ? [Math.min(...bounds.map(bounds => bounds[0])), Math.max(...bounds.map(bounds => bounds[1]))] : [0, 1];
@@ -187,11 +246,34 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       initialized = true;
     } else timeRange.value = clampRange(timeRange.value, bounds);
   }, { flush: 'sync' });
-  watch([timeRange, () => sessions.value.map(session => session.state.timeBounds)], () => {
+  const desiredSessionRange = (session: Session): TimeRange => {
+    let from = timeRange.value[0];
+    let until = timeRange.value[1];
+    const aliases = new Set(features().filter(f => f.href === session.href).map(f => f.id));
+    const sessionDataIds = new Set(dataLayers.value.filter(dl => aliases.has(dl.featureId)).map(dl => dl.id));
+    if (sessionDataIds.size && session.state.timeBounds[1] > 1) {
+      for (const pLayer of pluginSeriesLayers.value) {
+        if (![...sessionDataIds].some(dlId => layerDependsOn(pLayer.id, dlId, layers()))) continue;
+        // Walk to any linear-trend node(s) feeding pLayer to determine required CSV coverage.
+        const trendNodes = computeLayers.value.filter(cl => isLinearTrendOperation(cl.compute) && layerDependsOn(pLayer.id, cl.id, layers()));
+        for (const tn of trendNodes) {
+          if (!isLinearTrendOperation(tn.compute)) continue;
+          try {
+            const { start, end } = parseLinearTrendBounds(tn.compute);
+            from = Math.min(from, start ?? session.state.timeBounds[0]);
+            until = Math.max(until, end ?? session.state.timeBounds[1]);
+          } catch { /* reported during validation */ }
+        }
+      }
+    }
+    return clampRange([from, until], session.state.timeBounds);
+  };
+  watch([timeRange, () => sessions.value.map(session => session.state.timeBounds), pluginSeriesLayers], () => {
     if (!initialized) return;
     for (const session of sessions.value) {
       if (session.state.timeBounds[1] <= 1) continue;
-      if (session.state.timeRange[0] !== timeRange.value[0] || session.state.timeRange[1] !== timeRange.value[1]) session.state.timeRange = timeRange.value;
+      const desired = desiredSessionRange(session);
+      if (session.state.timeRange[0] !== desired[0] || session.state.timeRange[1] !== desired[1]) session.state.timeRange = desired;
     }
   }, { deep: true });
   const sourceDescriptions = (id: string): MarkdownSource[] => dataLayers.value
@@ -208,7 +290,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     });
   const allChartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
     if (isComputeLayer(layer)) {
-      if (!isSeriesLayer(layer, layers()) || !computation.value?.dependenciesReady(layer.id)) return [];
+      if (!isSeriesLayer(layer, layers()) || !seriesDependenciesReady(layer.id)) return [];
       const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
       return [{ id: layer.id, featureId: layer.id, variable: name, definition: { name, metadata: computedMetadata.value[layer.id] },
         sourceTitle: name, source: `compute:${layer.id}`, descriptions: sourceDescriptions(layer.id), order }];
@@ -392,12 +474,24 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   }, { immediate: true });
   const geometryLoading = computed(() => Object.values(geometries.value).some(state => state.status === 'loading'));
   const invalidComputationInputs = computed(() => {
-    const used = new Set(computeLayers.value.flatMap(layer => computeInputs(layer.compute)));
-    return dataLayers.value.filter(layer => used.has(layer.id) && !allRasterLayers.value.some(raster => raster.id === layer.id)).flatMap(layer => {
+    const rasterConsumers = computeLayers.value.filter(layer => !isLinearTrendOperation(layer.compute) && !isPluginSeriesLayer(layer, layers()));
+    const rasterUsed = new Set(rasterConsumers.flatMap(layer => computeInputs(layer.compute)));
+    const seriesUsed = new Set(computeLayers.value.flatMap(layer => isLinearTrendOperation(layer.compute) ? [layer.compute.input] : []));
+    const messages: string[] = [];
+    for (const layer of dataLayers.value) {
       const entry = features().find(feature => feature.id === layer.featureId);
       const state = sessions.value.find(session => session.href === entry?.href)?.state;
-      return state && !['idle', 'preparing'].includes(state.status) ? [`Computation input ${layer.id} is not an available raster.`] : [];
-    });
+      if (!state || ['idle', 'preparing'].includes(state.status)) continue;
+      const isRaster = allRasterLayers.value.some(raster => raster.id === layer.id);
+      if (rasterUsed.has(layer.id) && !isRaster) {
+        messages.push(`Computation input ${layer.id} is not an available raster.`);
+      }
+      if (seriesUsed.has(layer.id)) {
+        if (isRaster) messages.push(`Computation input ${layer.id} is a raster, not a 1D time series; reduce it spatially first.`);
+        else if (!state.variables.some(v => v.name === layer.variable)) messages.push(`Computation input ${layer.id} is not an available time series.`);
+      }
+    }
+    return messages;
   });
   // Graph, layer or transform changes restart reductions. Range-only changes keep computed samples
   // and, after the range settles, compute only spans that are not yet covered.
@@ -407,7 +501,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopRange: (() => void) | undefined;
     onCleanup(() => { stopRange?.(); clearTimeout(timer); controller.abort(); ids.forEach(id => series.close(id)); });
-    computationLoading.value = [];
+    reductionLoading.value = [];
     if (!runtime) return;
     const active = selected.filter(layer => runtime.dependenciesReady(layer.id)).map(layer => ({ layer, id: `compute:${layer.id}`,
       name: layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`, coverage: [] as TimeRange[] }));
@@ -415,7 +509,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       delete computationErrors.value[layer.id];
       series.computed(id, name, undefined, true, true, []);
     }
-    const settle = (id: string) => { computationLoading.value = computationLoading.value.filter(source => source !== id); };
+    const settle = (id: string) => { reductionLoading.value = reductionLoading.value.filter(source => source !== id); };
     const requested = (entry: typeof active[number], range: TimeRange) => aggregationPeriodRange(range, aggregationSteps()[entry.layer.id]);
     const start = (visible: TimeRange) => {
       controller.abort();
@@ -426,7 +520,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         const range = requested(entry, visible);
         const gaps = uncoveredRanges(range, entry.coverage);
         if (!gaps.length) { settle(id); series.computed(id, name, undefined, false, undefined, entry.coverage); continue; }
-        if (!computationLoading.value.includes(id)) computationLoading.value = [...computationLoading.value, id];
+        if (!reductionLoading.value.includes(id)) reductionLoading.value = [...reductionLoading.value, id];
         series.computed(id, name, undefined, true, undefined, entry.coverage);
         void (async () => {
           try {
@@ -493,6 +587,163 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       // Pointer and wheel gestures emit many ranges; compute once the range has settled.
       timer = setTimeout(() => start(timeRange.value), 150);
     });
+  }, { immediate: true });
+  const tabularPluginStatusKey = computed(() => {
+    if (!pluginSeriesLayers.value.length) return '';
+    return dataLayers.value
+      .filter(dl => pluginSeriesLayers.value.some(pl => layerDependsOn(pl.id, dl.id, layers())))
+      .map(dl => {
+        const entry = features().find(f => f.id === dl.featureId);
+        const state = sessions.value.find(s => s.href === entry?.href)?.state;
+        if (!state || state.raster) return `${dl.id}:non-tabular`;
+        return JSON.stringify([dl.id, state.status, state.error, state.timeBounds, state.uncertainty[dl.variable] ?? null]);
+      }).join('\n');
+  });
+  watch([computation, pluginSeriesLayers, tabularPluginStatusKey, seriesTransforms], ([runtime, selected, _tabStatus, transforms], _previous, onCleanup) => {
+    const ids = selected.map(layer => `compute:${layer.id}`);
+    const controller = new AbortController();
+    const { signal } = controller;
+    onCleanup(() => { controller.abort(); ids.forEach(id => series.close(id)); });
+    pluginSeriesLoading.value = [];
+    if (!selected.length) return;
+
+    const memo = new Map<string, Promise<TemporalSeries | 'waiting'>>();
+    const evaluateSeriesNode = (layerId: string, requiredRange?: TimeRange): Promise<TemporalSeries | 'waiting'> => {
+      const cacheKey = JSON.stringify([layerId, requiredRange ?? null]);
+      const existing = memo.get(cacheKey);
+      if (existing) return existing;
+      const promise = (async (): Promise<TemporalSeries | 'waiting'> => {
+        const node = layers().find(candidate => candidate.id === layerId);
+        if (!node) throw new Error(`Unknown layer: ${layerId}`);
+        if (isDataLayer(node)) {
+          const entry = features().find(f => f.id === node.featureId);
+          const session = sessions.value.find(s => s.href === entry?.href);
+          const state = session?.state;
+          if (!state) return 'waiting';
+          const getStatus = (): typeof state.status => state.status;
+          if (getStatus() === 'idle' || getStatus() === 'preparing') return 'waiting';
+          if (state.raster) throw new Error(`Computation input ${node.id} is a raster, not a 1D time series; reduce it spatially first.`);
+          if (getStatus() === 'error') throw new Error(state.error || `Failed to load ${node.variable}.`);
+          const bounds = state.timeBounds;
+          if (bounds[1] <= 1) return 'waiting';
+          const targetSpan = clampRange(requiredRange ?? bounds, bounds);
+          if (state.timeRange[0] > targetSpan[0] || state.timeRange[1] < targetSpan[1]) {
+            state.timeRange = [Math.min(state.timeRange[0], targetSpan[0]), Math.max(state.timeRange[1], targetSpan[1])];
+            await state.load();
+            if (signal.aborted) return 'waiting';
+          }
+          if (getStatus() === 'loading') return 'waiting';
+          if (getStatus() === 'error') throw new Error(state.error || `Failed to load ${node.variable}.`);
+          const loaded = await series.readSeries(state.sourceId, node.variable);
+          if (!loaded || !loaded.axis.values.length) {
+            if (getStatus() !== 'ready') return 'waiting';
+            throw new Error(`No observations available for ${node.variable}.`);
+          }
+          return loaded;
+        }
+        if (!isComputeLayer(node)) throw new Error(`Invalid input layer: ${layerId}`);
+        if (!isPluginSeriesLayer(node, layers())) {
+          if (!runtime || !runtime.dependenciesReady(node.id)) return 'waiting';
+          const boundsList = seriesLayerBounds(node.id);
+          if (!boundsList.length) throw new Error(`No temporal coverage available for ${node.id}.`);
+          const union: TimeRange = [Math.min(...boundsList.map(b => b[0])), Math.max(...boundsList.map(b => b[1]))];
+          const from = requiredRange ? Math.max(union[0], requiredRange[0]) : union[0];
+          const until = requiredRange ? Math.min(union[1], requiredRange[1]) : union[1];
+          if (!(until > from)) throw new Error('Selected trend date range does not overlap the input series.');
+          const span: TimeRange = [from, until];
+          const parts: TemporalSeries[] = [];
+          const read = (s: TimeRange) => runtime.series(node.id, s, signal);
+          for await (const part of transforms[node.id]?.(span, read) ?? read(span)) {
+            if (signal.aborted) return 'waiting';
+            parts.push(part);
+          }
+          const merged = mergeTemporalSeriesParts(parts);
+          if (!merged) throw new Error('No observations available in the selected range.');
+          return merged;
+        }
+        const op = node.compute;
+        if (op.kind === 'convert') {
+          const inner = await evaluateSeriesNode(op.input, requiredRange);
+          if (inner === 'waiting') return 'waiting';
+          const factor = conversionFactor(op, inner.attrs.units ?? inner.attrs.unit);
+          const units = computedUnit(node.unit, op.toUnit);
+          const attrs: Record<string, unknown> = { ...inner.attrs };
+          if (units === undefined) { delete attrs.units; delete attrs.unit; }
+          else { attrs.units = units; attrs.unit = units; }
+          delete attrs.standard_name;
+          delete attrs['cf:standard_name'];
+          const uncertainty = scaleUncertaintyState(inner.uncertainty, factor);
+          return {
+            ...inner,
+            attrs,
+            values: Float64Array.from(inner.values, v => v * factor),
+            ...(uncertainty ? { uncertainty } : {}),
+          };
+        }
+        if (!isLinearTrendOperation(op)) throw new Error(`Unsupported series operation: ${op.kind}`);
+        const plugin = findSeriesPlugin(source.context.seriesPlugins, 'linear-trend');
+        if (!plugin?.runLinearTrend) {
+          throw new Error('Linear trend computation is not enabled in this viewer.');
+        }
+        const { start, end } = parseLinearTrendBounds(op);
+        const inputBoundsList = seriesLayerBounds(op.input);
+        let fitRange: TimeRange | undefined;
+        if (start !== undefined || end !== undefined) {
+          if (inputBoundsList.length) {
+            const union: TimeRange = [Math.min(...inputBoundsList.map(b => b[0])), Math.max(...inputBoundsList.map(b => b[1]))];
+            const from = start ?? union[0];
+            const until = end ?? union[1];
+            if (!(until > from)) throw new Error('Selected trend date range does not overlap the input series.');
+            fitRange = [from, until];
+          } else if (start !== undefined && end !== undefined) {
+            fitRange = [start, end];
+          }
+        }
+        const inputSeries = await evaluateSeriesNode(op.input, fitRange);
+        if (inputSeries === 'waiting') return 'waiting';
+        const fitted = await plugin.runLinearTrend({
+          series: inputSeries,
+          ...(fitRange ? { range: fitRange } : {}),
+          ...(op.obsNoise ? { obsNoise: op.obsNoise } : {}),
+          signal,
+        });
+        if (node.unit !== undefined) {
+          const units = computedUnit(node.unit, fitted.attrs.units ?? fitted.attrs.unit);
+          const attrs: Record<string, unknown> = { ...fitted.attrs };
+          if (units === undefined) { delete attrs.units; delete attrs.unit; }
+          else { attrs.units = units; attrs.unit = units; }
+          return { ...fitted, attrs };
+        }
+        return fitted;
+      })();
+      memo.set(cacheKey, promise);
+      return promise;
+    };
+
+    const settle = (id: string) => { pluginSeriesLoading.value = pluginSeriesLoading.value.filter(item => item !== id); };
+    for (const layer of selected) {
+      const id = `compute:${layer.id}`;
+      const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
+      delete computationErrors.value[layer.id];
+      if (!pluginSeriesLoading.value.includes(id)) pluginSeriesLoading.value = [...pluginSeriesLoading.value, id];
+      series.computed(id, name, undefined, true, true, []);
+      void (async () => {
+        try {
+          const result = await evaluateSeriesNode(layer.id);
+          if (signal.aborted) return;
+          if (result === 'waiting') return;
+          computedMetadata.value = { ...computedMetadata.value, [layer.id]: result.attrs };
+          const support = seriesSupport(result);
+          series.computed(id, name, result, false, true, support[1] > support[0] ? [support] : []);
+          settle(id);
+        } catch (error) {
+          if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return;
+          computationErrors.value[layer.id] = `${name}: ${error instanceof Error ? error.message : String(error)}`;
+          series.computed(id, name, undefined, false, true, []);
+          settle(id);
+        }
+      })();
+    }
   }, { immediate: true });
   const globalFeatures = computed(() => features().filter(entry => {
     const feature = sessions.value.find(session => session.href === entry.href)?.state.feature;

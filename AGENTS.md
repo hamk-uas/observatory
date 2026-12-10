@@ -33,7 +33,7 @@ access alone does not mean its instructions have been loaded.
 
 | Location | Owns |
 | --- | --- |
-| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal, computation and punpy-compatible uncertainty primitives (`@observatory/data/uncertainty`); [embedded metadata](docs/embedded-metadata.md) reading and documentation (`@observatory/data/embedded`; netCDF/TIFF readers come from `stac-schema-explorer/readers`). No application UI. |
+| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal, computation, opt-in `dlm-js` 1D time-series trend fitting (`@observatory/data/dlm`) and punpy-compatible uncertainty primitives (`@observatory/data/uncertainty`); [embedded metadata](docs/embedded-metadata.md) reading and documentation (`@observatory/data/embedded`; netCDF/TIFF readers come from `stac-schema-explorer/readers`). No application UI. |
 | [packages/map-viewer/src](packages/map-viewer/src) | Vue/OpenLayers viewer, charts, legends, overlays, rendering, feature-source lifetime and spatial computation. English label defaults, no app-specific locale selection. |
 | [packages/explorer/src](packages/explorer/src) | Catalog and viewer pages, URL state, tab pairing, translated labels, site helpers, optional Finland geometries and display/unit presets. |
 | [packages/blur-halo/src](packages/blur-halo/src) | Text/shape-following backdrop blur and halo, including Vue integration. |
@@ -85,7 +85,7 @@ the views. README, Best practices and API pages are English.
   CF/UNC metadata, library functions take an explicit `'independent' | 'correlated'` argument with **no default**, and the
   GUI requires the user to select the assumption explicitly. Prefer CF and CoMet UNC conventions over adding fields to
   `observatory-stac-extension` (which is temporary and slated for retirement). See the
-  [uncertainty plan](docs/uncertainty-propagation-plan.md).
+  [uncertainty plan](docs/uncertainty-propagation-plan.md) and [DLM trend plan](docs/dlm-trend-plan.md).
   See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
 - Viewer URLs encode catalog registrations, escaped catalog IDs, layers and
   computations. Use the existing query/site helpers; do not concatenate an

@@ -7,7 +7,7 @@ import './map-controls.css';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 import type { CustomPolygonMode } from '../viewer/custom-polygon';
-import { validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
+import { isLinearTrendOperation, validateLinearTrendOperation, validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
 import ComputeInputs from './ComputeInputs.vue';
 import { validateUnitConversion } from '../viewer/unit-conversion';
 
@@ -24,14 +24,20 @@ const customPolygonMode = computed<CustomPolygonMode | undefined>(() =>
 const selection = ref('');
 watch(builtin, option => { selection.value = option?.selector?.options[0]?.value ?? ''; }, { immediate: true });
 const selectedOption = computed(() => builtin.value?.selector?.options.find(option => option.value === selection.value));
-const preset = computed(() => selectedOption.value?.title ?? builtin.value?.title ?? props.labels.computeName);
+const computation = ref<ComputeOperation>({ kind: 'mask', input: '', geometry: '' });
+const preset = computed(() => selectedOption.value?.title ?? builtin.value?.title ?? (choice.value === 'compute' && computation.value.kind === 'linear-trend' ? props.labels.linearTrend : props.labels.computeName));
 const name = ref(preset.value);
 const nameEdited = ref(false);
-const computation = ref<ComputeOperation>({ kind: 'mask', input: '', geometry: '' });
 const conversionError = computed(() => {
-  if (computation.value.kind !== 'convert') return '';
-  try { validateUnitConversion(computation.value); return ''; }
-  catch (error) { return error instanceof Error ? error.message : String(error); }
+  if (computation.value.kind === 'convert') {
+    try { validateUnitConversion(computation.value); return ''; }
+    catch (error) { return error instanceof Error ? error.message : String(error); }
+  }
+  if (isLinearTrendOperation(computation.value)) {
+    try { validateLinearTrendOperation(computation.value); return ''; }
+    catch { return props.labels.invalidTrendRange; }
+  }
+  return '';
 });
 watch(preset, value => { if (!nameEdited.value) name.value = value; });
 const canAdd = computed(() => !!customPolygonMode.value || (!!name.value.trim() && ((!!builtin.value && (!builtin.value.selector || !!selectedOption.value)) || (choice.value === 'compute'

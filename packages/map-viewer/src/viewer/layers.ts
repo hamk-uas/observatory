@@ -2,8 +2,10 @@ import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assertCorrelationAssumption, isCorrelationAssumption, type CorrelationAssumption } from '@observatory/data/uncertainty';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
+import { isTrendObsNoiseMode, type TrendObsNoiseMode } from './series-plugins';
 import type { MarkdownSource } from '../markdown';
 
+export { isTrendObsNoiseMode, type TrendObsNoiseMode };
 export type { CorrelationAssumption };
 export type UncertaintyBindingRole = 'standard_error' | 'random' | 'systematic';
 export interface LayerUncertaintyBinding {
@@ -45,15 +47,73 @@ export function isSpatialReduction(kind: ComputeOperation['kind']): kind is Spat
   return kind === 'sum' || kind === 'mean' || kind === 'weighted-sum' || kind === 'weighted-mean';
 }
 export type SpatialReductionOperation = { kind: SpatialReductionKind; input: string; spatialCorrelation?: CorrelationAssumption };
+export interface LinearTrendOperation {
+  kind: 'linear-trend';
+  input: string;
+  /** Optional start date (`YYYY-MM-DD`, inclusive 00:00 UTC). */
+  startDate?: string;
+  /** Optional end date (`YYYY-MM-DD`, inclusive through 24:00 UTC). */
+  endDate?: string;
+  /** Observation uncertainty mode (`'auto'` when omitted). */
+  obsNoise?: TrendObsNoiseMode;
+}
 export type ComputeOperation =
   | { kind: 'mask'; input: string; geometry: string }
   | { kind: 'multiply'; left: string; right: string }
   | SpatialReductionOperation
   | { kind: 'area'; input: string }
-  | ({ kind: 'convert'; input: string } & UnitConversion);
+  | ({ kind: 'convert'; input: string } & UnitConversion)
+  | LinearTrendOperation;
 export function isSpatialReductionOperation(operation: ComputeOperation): operation is SpatialReductionOperation {
   return isSpatialReduction(operation.kind);
 }
+export function isLinearTrendOperation(operation: ComputeOperation): operation is LinearTrendOperation {
+  return operation.kind === 'linear-trend';
+}
+
+function parseStrictIsoDate(value: string): { year: number; month: number; day: number; startMs: number; nextDayMs: number } | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 100 || month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  const startMs = Date.UTC(year, month - 1, day);
+  const check = new Date(startMs);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) return undefined;
+  return { year, month, day, startMs, nextDayMs: Date.UTC(year, month - 1, day + 1) };
+}
+
+/** Parses and validates optional ISO `YYYY-MM-DD` start/end bounds on a `linear-trend` operation into UTC millisecond limits. */
+export function parseLinearTrendBounds(operation: Pick<LinearTrendOperation, 'startDate' | 'endDate'>): { start?: number; end?: number } {
+  let start: number | undefined;
+  let end: number | undefined;
+  if (operation.startDate !== undefined && operation.startDate !== '') {
+    const parsed = parseStrictIsoDate(operation.startDate);
+    if (!parsed) throw new Error(`Invalid trend startDate "${operation.startDate}": expected YYYY-MM-DD`);
+    start = parsed.startMs;
+  }
+  if (operation.endDate !== undefined && operation.endDate !== '') {
+    const parsed = parseStrictIsoDate(operation.endDate);
+    if (!parsed) throw new Error(`Invalid trend endDate "${operation.endDate}": expected YYYY-MM-DD`);
+    end = parsed.nextDayMs;
+  }
+  if (start !== undefined && end !== undefined && start >= end) {
+    throw new Error('Linear trend startDate must not be after endDate.');
+  }
+  return { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) };
+}
+
+export function validateLinearTrendOperation(operation: LinearTrendOperation): void {
+  if (operation.startDate === '' || operation.endDate === '') {
+    throw new Error('Empty trend date bound must be omitted rather than an empty string.');
+  }
+  parseLinearTrendBounds(operation);
+  if (operation.obsNoise !== undefined && !isTrendObsNoiseMode(operation.obsNoise)) {
+    throw new Error(`Invalid linear-trend obsNoise mode: ${String(operation.obsNoise)}`);
+  }
+}
+
 export interface ComputeLayer extends LayerState { compute: ComputeOperation; name?: string; unit?: string }
 export interface ComputeInputOption {
   id: string;
@@ -65,6 +125,11 @@ export interface ComputeInputOption {
   needsSpatialCorrelation?: boolean;
 }
 export function validComputeSelection(operation: ComputeOperation, inputs: readonly ComputeInputOption[]): boolean {
+  if (isLinearTrendOperation(operation)) {
+    try { validateLinearTrendOperation(operation); }
+    catch { return false; }
+    return inputs.some(input => input.id === operation.input && input.kind === 'series');
+  }
   if (isSpatialReductionOperation(operation)) {
     if (operation.spatialCorrelation !== undefined && !isCorrelationAssumption(operation.spatialCorrelation)) return false;
     const selected = inputs.find(input => input.id === operation.input && input.kind === 'raster');
@@ -83,11 +148,20 @@ export function computeInputs(operation: ComputeOperation): string[] {
 }
 export function isSeriesLayer(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): boolean {
   if (!isComputeLayer(layer) || visited.has(layer.id)) return false;
-  if (isSpatialReduction(layer.compute.kind)) return true;
+  if (isSpatialReduction(layer.compute.kind) || layer.compute.kind === 'linear-trend') return true;
   if (layer.compute.kind !== 'convert') return false;
   const inputId = layer.compute.input;
   const input = layers.find(candidate => candidate.id === inputId);
   return !!input && isSeriesLayer(input, layers, new Set(visited).add(layer.id));
+}
+/** True when `layer` is evaluated by a 1D time-series computation plugin (directly or through unit conversion). */
+export function isPluginSeriesLayer(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): boolean {
+  if (!isComputeLayer(layer) || visited.has(layer.id)) return false;
+  if (layer.compute.kind === 'linear-trend') return true;
+  if (layer.compute.kind !== 'convert') return false;
+  const inputId = layer.compute.input;
+  const input = layers.find(candidate => candidate.id === inputId);
+  return !!input && isPluginSeriesLayer(input, layers, new Set(visited).add(layer.id));
 }
 /** Masks and spatial reductions retain the input quantity; products name both quantities. */
 export function layerVariableName(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): string {
@@ -151,6 +225,9 @@ export function layerUncertaintyInfo(
       needsSpatialCorrelation: left.needsSpatialCorrelation || right.needsSpatialCorrelation,
     };
   }
+  if (op.kind === 'linear-trend') {
+    return { hasUncertainty: true, needsSpatialCorrelation: false };
+  }
   if (isSpatialReduction(op.kind)) {
     const inner = layerUncertaintyInfo(op.input, layers, resolveVariable, next);
     return { hasUncertainty: inner.hasUncertainty, needsSpatialCorrelation: false };
@@ -162,11 +239,11 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
   const nodes = new Map(layers.map(layer => [layer.id, layer]));
   if (nodes.size !== layers.length) throw new Error('Duplicate layer IDs');
   const visiting = new Set<string>(), visited = new Set<string>();
-  const visit = (id: string): 'geometry' | 'raster' | 'series' => {
+  const visit = (id: string): 'geometry' | 'raster' | 'series' | 'data' => {
     const layer = nodes.get(id);
     if (!layer) throw new Error(`Unknown computation input: ${id}`);
     if (visiting.has(id)) throw new Error(`Computation cycle at ${id}`);
-    const kind = isGeometryLayer(layer) ? 'geometry' : isSeriesLayer(layer, layers) ? 'series' : 'raster';
+    const kind = isGeometryLayer(layer) ? 'geometry' : isDataLayer(layer) ? 'data' : isSeriesLayer(layer, layers) ? 'series' : 'raster';
     if (visited.has(id)) return kind;
     visiting.add(id);
     if (isDataLayer(layer) && layer.uncertainty !== undefined) {
@@ -181,12 +258,22 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
     }
     if (isComputeLayer(layer)) {
       const operation = layer.compute;
-      if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
+      if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert', 'linear-trend'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
       if (isSpatialReductionOperation(operation) && operation.spatialCorrelation !== undefined) assertCorrelationAssumption(operation.spatialCorrelation, `spatialCorrelation on layer ${id}`);
       const inputs = computeInputs(operation).map(visit);
       if (operation.kind === 'convert') validateUnitConversion(operation);
-      if ((inputs[0] !== 'raster' && !(operation.kind === 'convert' && inputs[0] === 'series')) || (operation.kind === 'mask' && inputs[1] !== 'geometry') || (operation.kind === 'multiply' && inputs[1] !== 'raster')) {
-        throw new Error(`Invalid inputs for ${operation.kind} layer ${id}`);
+      if (operation.kind === 'linear-trend') {
+        validateLinearTrendOperation(operation);
+        if (inputs[0] !== 'series' && inputs[0] !== 'data') {
+          throw new Error(`Invalid inputs for linear-trend layer ${id}`);
+        }
+      } else {
+        const isRasterOrData = (k: string | undefined) => k === 'raster' || k === 'data';
+        if ((!isRasterOrData(inputs[0]) && !(operation.kind === 'convert' && inputs[0] === 'series'))
+          || (operation.kind === 'mask' && inputs[1] !== 'geometry')
+          || (operation.kind === 'multiply' && !isRasterOrData(inputs[1]))) {
+          throw new Error(`Invalid inputs for ${operation.kind} layer ${id}`);
+        }
       }
     }
     visiting.delete(id); visited.add(id);

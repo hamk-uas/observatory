@@ -132,6 +132,11 @@ export class SeriesEngine {
       case 'drop-chart': this.#charts.get(message.chart)?.controller?.abort(); this.#charts.delete(message.chart); this.#dirty.delete(message.chart); this.#stale.delete(message.chart); break;
       case 'probe': this.#post({ type: 'probe', id: message.id, result: this.#probe(message.chart, message.time) }); break;
       case 'export': this.#post({ type: 'export', id: message.id, csv: this.#export(message.chart) }); break;
+      case 'read-series': {
+        const snapshot = this.#graphVariable({ source: message.source, variable: message.variable });
+        this.#post({ type: 'series-data', id: message.id, ...(snapshot ? { series: snapshot.series } : {}) });
+        break;
+      }
     }
   }
 

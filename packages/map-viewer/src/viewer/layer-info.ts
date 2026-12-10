@@ -1,7 +1,7 @@
 import type { DataCollection, DataComponent, DataFeature } from '@observatory/data';
 import { getSTACDocumentPathSchemaInfo, type STACFieldScope, type STACSchemaInfo, type STACValuePathSegment } from '@observatory/data/metadata';
 import { resolveHref } from '../markdown';
-import { computeInputs, isComputeLayer, isSpatialReductionOperation, type ViewerLayer } from './layers';
+import { computeInputs, isComputeLayer, isLinearTrendOperation, isSpatialReductionOperation, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
 import { isRecord as record } from '@observatory/data/utils';
 
@@ -124,5 +124,9 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   const inputs = computeInputs(layer.compute).map(input => computationExpression(input, layers, titles, next));
   if (layer.compute.kind === 'convert') inputs.push(`1 ${layer.compute.fromUnit} = ${layer.compute.toValue} ${layer.compute.toUnit}`);
   else if (isSpatialReductionOperation(layer.compute) && layer.compute.spatialCorrelation) inputs.push(layer.compute.spatialCorrelation);
+  else if (isLinearTrendOperation(layer.compute)) {
+    if (layer.compute.startDate || layer.compute.endDate) inputs.push(`${layer.compute.startDate ?? ''}..${layer.compute.endDate ?? ''}`);
+    if (layer.compute.obsNoise && layer.compute.obsNoise !== 'auto') inputs.push(layer.compute.obsNoise);
+  }
   return `${layer.compute.kind}(${inputs.join(', ')})`;
 }

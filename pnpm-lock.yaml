@@ -127,6 +127,9 @@ importers:
       diff:
         specifier: ^9.0.0
         version: 9.0.0
+      dlm-js:
+        specifier: file:vendor/dlm-js-0.1.0.tgz
+        version: file:packages/data/vendor/dlm-js-0.1.0.tgz(@hamk-uas/jax-js-nonconsuming@file:packages/data/vendor/hamk-uas-jax-js-nonconsuming-0.12.14.tgz)
       geotiff:
         specifier: ^3.0.5
         version: 3.0.5
@@ -1506,6 +1509,12 @@ packages:
   discontinuous-range@1.0.0:
     resolution: {integrity: sha512-c68LpLbO+7kP/b1Hr1qs8/BJ09F5khZGTxqxZuhzxpmwJKOgRFHJWIb9/KmqnqHhLdO55aOxFH/EGBvUQbL/RQ==}
 
+  dlm-js@file:packages/data/vendor/dlm-js-0.1.0.tgz:
+    resolution: {integrity: sha512-OTLkFimHWInvCtv5xBFpH+baRu57UDA686wBP6iRy98TLTIebPMpY2GYerQncL5nrL2sYQx8/Kb+5FX80IaKpQ==, tarball: file:packages/data/vendor/dlm-js-0.1.0.tgz}
+    version: 0.1.0
+    peerDependencies:
+      '@hamk-uas/jax-js-nonconsuming': '>=0.11.0'
+
   earcut@3.2.3:
     resolution: {integrity: sha512-vnS4AVwp1KHAF13i1vp1/2D5evWy3k5u/iW/B81QVsUZtV8cv2tU0b2VNFlqvh4kYwrFMDdjPCfAmfyJW9y14Q==}
 
@@ -1605,6 +1614,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
@@ -3472,6 +3482,10 @@ snapshots:
 
   discontinuous-range@1.0.0: {}
 
+  dlm-js@file:packages/data/vendor/dlm-js-0.1.0.tgz(@hamk-uas/jax-js-nonconsuming@file:packages/data/vendor/hamk-uas-jax-js-nonconsuming-0.12.14.tgz):
+    dependencies:
+      '@hamk-uas/jax-js-nonconsuming': file:packages/data/vendor/hamk-uas-jax-js-nonconsuming-0.12.14.tgz
+
   earcut@3.2.3: {}
 
   editorconfig@3.0.2:
@@ -3776,7 +3790,7 @@ snapshots:
 
   magic-string@0.30.21:
     dependencies:
-      '@jridgewell/sourcemap-codec': 1.5.5
+      '@jridgewell/sourcemap-codec': 1.6.0
 
   magic-string@1.2.3:
     dependencies:

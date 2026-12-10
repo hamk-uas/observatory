@@ -1,0 +1,124 @@
+# Dynamic Linear Model (DLM) 1D time-series trend layers: plan
+
+Observatory integrates [`dlm-js`](https://github.com/hamk-uas/dlm-js) (Kalman filter, RTS smoother, autodiff MLE/MAP and
+forecasting on `@hamk-uas/jax-js-nonconsuming`) as an **opt-in univariate 1D time-series computational layer** grounded
+in CARDS Deliverable D-3 (*CARDS Tool Design and Trend Analysis*, `CARDS-D3`).
+
+A plan is not proof that every step exists; the status of each step is recorded in [Plan](#plan).
+
+## Architectural boundary: shared platform vs. opt-in plugin
+
+Not every Observatory instance wants interactive state-space trend modelling in its compute panel (for example, FMI's
+`hiket-viz` does not enable it), whereas **Observatory lab** (`apps/lab`) and **Carbon Earth Observatory** (`cards-viz`)
+do. At the same time, trend layers participate directly in Observatory's validated computation DAG, URL query grammar,
+provenance/rights propagation, uncertainty state representation and localized (`en` / `fi` / `sv`) UI.
+
+To satisfy both requirements without forking UI or bundling unused numerical code:
+
+1. **Isolated numerical subpath (`@observatory/data/dlm`):**
+   - `packages/data/src/dlm.ts` wraps `dlm-js` (`packages/data/vendor/dlm-js-0.1.0.tgz`) and shares `@observatory/data`'s
+     vendored `@hamk-uas/jax-js-nonconsuming` WASM backend (`ensureArrayBackend()`).
+   - Main `@observatory/data` and `@observatory/map-viewer` entry points never import `@observatory/data/dlm`.
+2. **Explicit `ViewerContext` plugin (`seriesPlugins`):**
+   - `createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin()] })` (`@observatory/map-viewer/viewer/dlm-plugin`)
+     registers 1D time-series operations explicitly per deployment, matching `geometries`, `unitConversions`,
+     `displayPresets` and `sourceAdapters`.
+   - Viewers without `dlmTimeSeriesPlugin` omit DLM operations from **Add layer** / `ComputeInputs`, emit zero `dlm-js`
+     or worker chunks in Vite builds, and report an explicit error if a shared URL contains a disabled operation.
+3. **Dedicated lazy Web Worker (`dlm.worker.ts`):**
+   - Spawned on first evaluation only. Running `dlmFit` / `dlmMLE` in its own worker keeps both the main UI thread and
+     the 60 fps chart-rendering worker (`series.worker.ts`) responsive—essential once multi-year seasonal/AR `dlmMLE`
+     (~6 s in D-3 benchmarks) is enabled. Non-worker test environments use an automatic inline fallback with
+     `structuredClone` parity.
+
+## Graph integration and inputs
+
+Univariate 1D trend layers accept **any** 1D time-series layer in the viewer DAG:
+
+- **Spatially reduced raster series:** `mean`, `weighted-mean`, `sum`, `weighted-sum` (for example daily gridded
+  TROPOMI XCH4 masked to a builtin or user-drawn polygon ROI and reduced with `weighted-mean(..., correlated)`), as well
+  as `convert(...)` series. Spatial chunk reductions already cached in `SpatialComputation.shared.reductions` are
+  reused without re-fetching Zarr/NetCDF chunks.
+- **Tabular 1D `DataLayer` series:** ground-based/station CSV time series (such as TCCON Sodankylä or Porto Velho).
+  `SeriesEngine` exposes `read-series` so loaded observations and their uncertainty slots transfer cleanly to the
+  plugin, expanding the feature session's loaded range to cover the requested trend interval even when the chart is
+  zoomed in.
+- **Downstream unit conversion:** `convert(linear-trend(...), ...)` scales both the smoothed trend values and their
+  1-sigma uncertainty slots.
+
+### Fixed fit window vs. chart navigation
+
+Panning or zooming a chart is view navigation and does **not** refit a trend model. Each trend operation fits the full
+available input series by default, or an optional user-specified ISO `YYYY-MM-DD` UTC interval
+(`startDate` inclusive `00:00Z`, `endDate` inclusive through `24:00Z`, matching `TimeRangeTimeline`):
+
+```text
+c=linear-trend(b)
+d=linear-trend(b,2020-01-01,2024-12-31,residuals).Window%20trend
+```
+
+Leading and trailing missing (`NaN`) samples are trimmed so the trend spans actual observations within the window, while
+interior `NaN` gaps—and **omitted cadence frames or sampling gaps** (for example `2021-08-04`, which has no frame in the
+364-frame Arctic TROPOMI CH4 2021 Zarr store)—are expanded with `NaN` query slots (`fillTrendQueryGaps`) before
+smoothing. The RTS smoother then evaluates continuous state means and widening 1-sigma uncertainty bounds across every
+interval without changing `nobs`, likelihood, or parameter estimates. Timestamps are normalized by the median positive
+step ($\tau_k = (t_k - t_0)/\Delta t_{\text{base}}$) so the continuous-time Jordan transition matrix $G(\Delta\tau_k)$
+stays well-conditioned on both regular and irregular axes.
+
+## Uncertainty semantics
+
+In line with [uncertainty-propagation-plan.md](./uncertainty-propagation-plan.md), uncertainty is never silently
+invented or discarded:
+
+- **Observation noise selection (`obsNoise: 'auto' | 'input' | 'residuals'`):**
+  - `'auto'` (default): uses `'input'` when the input series has `characterisation === 'characterised'`, otherwise
+    estimates scalar observation standard deviation from residuals by maximum likelihood (`'residuals'`).
+  - `'input'`: uses the input series's declared/selected uncertainty slots (failing explicitly when absent).
+  - `'residuals'`: estimates constant observation noise via `dlmMLE` (uniform grids) or diffuse-likelihood REML
+    $\hat{s} = \sqrt{\text{RSS}/(n_{\text{obs}}-2)}$ + `dlmFit` (irregular timestamps).
+- **Separating independent vs. 100%-correlated-in-time (`systematic`) components:**
+  - Passing a constant systematic calibration offset into `dlmFit`'s `obsStd` would falsely shrink it by $1/\sqrt{N}$.
+  - Slots with `correlation.time === 'correlated'` are therefore separated and propagated analytically through the exact
+    weighted least-squares sensitivities ($\sum_j \partial\hat{\mu}_t/\partial y_j = 1$), preserving constant offsets on
+    the trend level and cancelling them on the slope.
+  - Independent and undeclared-in-time slots combine into `obsStd` for `dlmFit`; when temporal correlation was
+    undeclared (as in spatially reduced satellite series where only spatial correlation was specified), `assumptions.time
+    = 'independent'` is recorded on the output slot alongside any upstream `space` assumption so `TimeSeriesChart`
+    displays the complete assumption banner in `en` / `fi` / `sv`.
+- **Chart presentation:**
+  - The smoothed trend level (`smoothed.series(0)`) and its combined 1-sigma standard uncertainty (`smoothedStd.series(0)`
+    plus any systematic slots) are returned together on `TemporalSeries` and rendered with `TimeSeriesChart`'s shaded
+    band (`±1σ`), error bars, hover readout (`value ± uncertainty`) and `_uncertainty` CSV export.
+  - Trend outputs currently omit `cf:standard_name` so they render in a separate synchronized chart rather than merging
+    into the raw observations' calendar-aggregation control; see step D7 below.
+
+## Plan
+
+Status legend: `[ ]` not started, `[~]` in progress, `[x]` done.
+
+- [x] **D1 Packaging & plugin boundary:** vendored `dlm-js-0.1.0.tgz` sharing `@hamk-uas/jax-js-nonconsuming` WASM,
+  `@observatory/data/dlm` subpath, `TimeSeriesComputationPlugin` in `ViewerContext`, lazy `dlm.worker.ts` in
+  `dlmTimeSeriesPlugin`, enabled in `apps/lab`.
+- [x] **D2 Starter linear trend (`linear-trend`):** 1st-order polynomial DLM with zero process noise
+  (`order: 1`, `processStd: [0, 0]`, `dtype: 'f64'`) over both tabular CSV and spatially reduced raster 1D series,
+  optional `[startDate, endDate]` bounds, `'auto' | 'input' | 'residuals'` observation noise, analytical
+  systematic-in-time propagation, URL query round-trip, and `en` / `fi` / `sv` UI labels.
+- [ ] **D3 Dynamic Linear Model (`dlm-trend`):** time-varying local linear trend (`order: 1`, level process std fixed
+  to `0`, fitted slope process std $\sigma_{\text{trend}}$), trigonometric seasonal harmonics (`harmonics: 0 | 1 | 2`,
+  fundamental period `365.25` days with tied harmonic process-noise groups matching D-3's
+  `groups: [0, 1, 2, 2, 2, 2, 3]`), and optional `AR(1)` (`arCoefficients` fitted jointly via `dlmMLE`), using
+  `stuffIntegerTimestamps` for gapped integer-cadence series.
+- [ ] **D4 Trend slope series (`dlm-slope` / component selector):** expose state 1 ($\beta_t \pm \sigma_{\beta,t}$ in
+  `<unit> / year`, D-3 Figs. 6–8) as a selectable 1D output layer with derived rate units (`divideUnits(unit, 'year')`)
+  for both static linear regression and time-varying DLM trends.
+- [ ] **D5 Forecasting (`dlmForecast`):** optional forecast horizon (`forecastDays`) appending `dlmForecast` state
+  means and monotonically widening uncertainty bands beyond the last observation, paired with a localized non-physical
+  extrapolation notice (D-3 §4.3).
+- [ ] **D6 Priors and transferable parameters (`dlmPrior`):** optional Inverse-Gamma / Normal MAP priors (`dlmPrior`)
+  and preset/transferable process-noise parameters (D-3 Fig. 9) to stabilize sparse ROIs and skip multi-second MLE when
+  configured.
+- [ ] **D7 Multi-series chart overlay & sigma multiplier:** allow overlaying a fitted trend (and optional centered
+  seasonal cycle, D-3 Fig. 4) onto the same chart as its compatible `cf:standard_name` observation series without
+  subjecting the smooth model curve to calendar bin re-aggregation, plus optional `±1σ` / `±2σ` band display choice.
+- [ ] **D8 Enable in `cards-viz`:** advance `cards-viz`'s `observatory` submodule and pass
+  `seriesPlugins: [dlmTimeSeriesPlugin()]` in `cards-viz/src/main.ts`.

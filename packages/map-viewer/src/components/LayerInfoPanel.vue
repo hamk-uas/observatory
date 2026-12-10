@@ -7,7 +7,7 @@ import './map-controls.css';
 import { parseUnit } from '@observatory/data/units';
 import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
-import { isComputeLayer, isGeometryLayer, isSpatialReductionOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { isComputeLayer, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { parseGeometryDefinition } from '../viewer/geometry';
 import { useViewerContext } from '../viewer/context';
 import { computationExpression, layerDependsOn, layerRights, type LayerDetails } from '../viewer/layer-info';
@@ -60,6 +60,10 @@ const candidate = computed(() => props.editable ? props.layers.map(value => {
 const error = computed(() => {
   if (geometryBuiltin.value?.selector && !geometryBuiltin.value.selector.options.some(option => option.value === geometrySelection.value)) return props.labels.invalid;
   if (!layer.value) return '';
+  if (isLinearTrendOperation(computation.value)) {
+    try { validateLinearTrendOperation(computation.value); }
+    catch { return props.computeLabels.invalidTrendRange; }
+  }
   if (!validComputeSelection(computation.value, inputs.value)) return props.labels.invalid;
   try { if (unit.value.trim()) parseUnit(unit.value.trim()); validateLayerGraph(candidate.value); return ''; }
   catch (error) { return error instanceof Error ? error.message : String(error); }
@@ -97,6 +101,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <p v-if="missingSpatialCorrelation" class="geometry-notice" role="status">{{ labels.spatialCorrelationMissing ?? defaultLayerInfoLabels.spatialCorrelationMissing }}</p>
       <p v-if="layer.compute.kind === 'area'">{{ computeLabels.areaHint }}</p>
       <p v-if="layer.compute.kind === 'convert'">{{ computeLabels.conversionHint }}</p>
+      <p v-if="layer.compute.kind === 'linear-trend'">{{ computeLabels.linearTrendHint }}</p>
       <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
     </template>
     <template v-if="!editable">

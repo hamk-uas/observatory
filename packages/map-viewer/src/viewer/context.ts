@@ -11,6 +11,7 @@ import { GeometryLibrary, type BuiltinGeometry } from './geometry';
 import { validateRasterSourceAdapters, type RasterSourceAdapter } from './source-adapters';
 import { validateVariableDisplayPreset, variableDisplayPresetAdapter, type VariableDisplayPreset } from './display-presets';
 import { validateUnitConversionPreset, type UnitConversionPreset } from './unit-conversion';
+import { validateTimeSeriesPlugins, type TimeSeriesComputationPlugin } from './series-plugins';
 
 /** What {@link createViewerContext} configures. */
 export interface ViewerContextOptions {
@@ -24,6 +25,8 @@ export interface ViewerContextOptions {
   displayPresets?: readonly VariableDisplayPreset[];
   /** Conversions offered in the compute panel. */
   unitConversions?: readonly UnitConversionPreset[];
+  /** Optional 1D time-series computation plugins (for example `dlmTimeSeriesPlugin()`). */
+  seriesPlugins?: readonly TimeSeriesComputationPlugin[];
 }
 
 /** An immutable map-viewer configuration; see {@link createViewerContext}. */
@@ -34,6 +37,7 @@ export interface ViewerContext {
   readonly sourceAdapters: readonly RasterSourceAdapter[];
   readonly displayPresets: readonly VariableDisplayPreset[];
   readonly unitConversions: readonly UnitConversionPreset[];
+  readonly seriesPlugins: readonly TimeSeriesComputationPlugin[];
 }
 
 /** A viewer context for `MapDataViewer`, `createFeatureSource` and the viewer composables. Its lists cannot change. */
@@ -54,12 +58,15 @@ export function createViewerContext(options: ViewerContextOptions = {}): ViewerC
     if (conversionIds.has(preset.id)) throw new Error(`Duplicate unit conversion preset: ${preset.id}`);
     conversionIds.add(preset.id);
   }
+  const seriesPlugins = Object.freeze([...options.seriesPlugins ?? []]);
+  validateTimeSeriesPlugins(seriesPlugins);
   return Object.freeze({
     data: options.data ?? defaultDataContext,
     geometries: new GeometryLibrary(options.geometries),
     sourceAdapters: Object.freeze(adapters),
     displayPresets,
     unitConversions: Object.freeze((options.unitConversions ?? []).map(preset => Object.freeze({ ...preset }))),
+    seriesPlugins,
   });
 }
 

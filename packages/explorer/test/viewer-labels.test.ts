@@ -38,4 +38,18 @@ describe('viewer texts', () => {
       rasterLegendLabels, samplingLabels, viewerNoticeLabels].flatMap(set => leaves(set[locale]).map(([path, text]) => [`${locale}: ${path}`, text] as const)));
     for (const [path, text] of texts) expect(text, path).not.toMatch(/\p{L}\?\p{L}|\uFFFD|Ã./u);
   });
+
+  it('translates all DLM linear-trend labels across en, fi, and sv', () => {
+    const trendKeys = [
+      'linearTrend', 'seriesInput', 'trendStartDate', 'trendEndDate',
+      'trendObsNoise', 'trendObsNoiseAuto', 'trendObsNoiseInput', 'trendObsNoiseResiduals',
+      'linearTrendHint', 'invalidTrendRange',
+    ] as const;
+    for (const key of trendKeys) {
+      expect(addLayerLabels.fi[key], `fi.${key}`).not.toBe(addLayerLabels.en[key]);
+      expect(addLayerLabels.sv[key], `sv.${key}`).not.toBe(addLayerLabels.en[key]);
+      expect(addLayerLabels.fi[key].length).toBeGreaterThan(0);
+      expect(addLayerLabels.sv[key].length).toBeGreaterThan(0);
+    }
+  });
 });

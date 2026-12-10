@@ -46,6 +46,7 @@ export function workspaceSourceAliases(packagesDir) {
     { find: /^@observatory\/data\/zarr$/, replacement: at('data/src/zarr.ts') },
     { find: /^@observatory\/data\/temporal$/, replacement: at('data/src/temporal.ts') },
     { find: /^@observatory\/data\/computation$/, replacement: at('data/src/computation.ts') },
+    { find: /^@observatory\/data\/dlm$/, replacement: at('data/src/dlm.ts') },
     { find: /^@observatory\/data\/uncertainty$/, replacement: at('data/src/uncertainty.ts') },
     { find: /^@observatory\/data\/units$/, replacement: at('data/src/units.ts') },
     { find: /^@observatory\/data\/utils$/, replacement: at('data/src/utils.ts') },

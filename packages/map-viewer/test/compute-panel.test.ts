@@ -4,6 +4,7 @@ import AddLayerPanel from '../src/components/AddLayerPanel.vue';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import { defaultViewerLabels } from '../src/labels';
 import { createViewerContext, viewerContextKey } from '../src/viewer/context';
+import { dlmTimeSeriesPlugin } from '../src/viewer/dlm-plugin';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -153,5 +154,54 @@ it('requires an explicit spatial correlation choice when reducing a raster with 
       compute: { kind: 'weighted-mean', input: 'a', spatialCorrelation: 'correlated' },
     }]);
   } finally { panel.unmount(); }
+});
+
+it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular and reduced 1D series when enabled', async () => {
+  const layers = [
+    { id: 'r', title: 'Raster', kind: 'raster' as const },
+    { id: 'g', title: 'Region', kind: 'geometry' as const },
+    { id: 's', title: 'ROI mean', kind: 'series' as const, computed: true },
+    { id: 't', title: 'Station CH4', kind: 'series' as const },
+  ];
+  const withoutDlm = mount(AddLayerPanel, { props: { builtins: [], labels: defaultViewerLabels.addLayer, layers } });
+  try {
+    expect(withoutDlm.find('option[value="linear-trend"]').exists()).toBe(false);
+  } finally { withoutDlm.unmount(); }
+
+  const dlmContext = createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin({ worker: false })] });
+  const withDlm = mount(AddLayerPanel, {
+    props: { builtins: [], labels: defaultViewerLabels.addLayer, layers },
+    global: { provide: { [viewerContextKey as symbol]: dlmContext } },
+  });
+  try {
+    expect(withDlm.find('option[value="linear-trend"]').exists()).toBe(true);
+    await withDlm.get('select').setValue('linear-trend');
+    expect(withDlm.get<HTMLInputElement>('.name input').element.value).toBe('Linear trend (DLM)');
+
+    await withDlm.get('[role="combobox"]').trigger('click');
+    expect(withDlm.findAll('[role="option"]').map(opt => opt.text())).toEqual(['ROI mean', 'Station CH4']);
+    await withDlm.get('[data-value="t"]').trigger('click');
+
+    await withDlm.get('form').trigger('submit');
+    expect(withDlm.emitted('add')![0]).toEqual([{
+      name: 'Linear trend (DLM)',
+      compute: { kind: 'linear-trend', input: 't' },
+    }]);
+
+    // Invalid date disables submission and surfaces an alert.
+    await withDlm.get('[data-trend-start]').setValue('2024-02-30');
+    expect(withDlm.get('[role="alert"]').text()).toContain('YYYY-MM-DD');
+    expect(withDlm.get('.add-button').attributes('disabled')).toBeDefined();
+
+    await withDlm.get('[data-trend-start]').setValue('2020-01-01');
+    await withDlm.get('[data-trend-end]').setValue('2023-12-31');
+    await withDlm.get('[data-trend-obs-noise]').setValue('residuals');
+    expect(withDlm.find('[role="alert"]').exists()).toBe(false);
+    await withDlm.get('form').trigger('submit');
+    expect(withDlm.emitted('add')![1]).toEqual([{
+      name: 'Linear trend (DLM)',
+      compute: { kind: 'linear-trend', input: 't', startDate: '2020-01-01', endDate: '2023-12-31', obsNoise: 'residuals' },
+    }]);
+  } finally { withDlm.unmount(); }
 });
 

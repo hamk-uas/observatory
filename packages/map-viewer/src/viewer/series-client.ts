@@ -20,6 +20,7 @@ export interface SeriesClient {
   load(source: string, generation: number, variables: readonly string[], range: TimeRange): void;
   cancel(source: string): void;
   listen(source: string, listener: (event: SourceEvent) => void): () => void;
+  readSeries(source: string, variable: string): Promise<TemporalSeries | undefined>;
   chart(): ChartHandle;
   dispose(): void;
 }
@@ -41,8 +42,15 @@ function workerPort(receive: (message: SeriesResponse) => void, fail: (message: 
 
 /** Same message semantics without a thread, for tests and hosts without module workers. */
 function inlinePort(receive: (message: SeriesResponse) => void): Port {
-  const engine = new SeriesEngine(message => queueMicrotask(() => receive(message)));
-  return { post: message => { const copy = structuredClone(message); queueMicrotask(() => engine.handle(copy)); }, terminate: () => engine.dispose() };
+  let terminated = false;
+  const engine = new SeriesEngine(message => queueMicrotask(() => { if (!terminated) receive(message); }));
+  return {
+    post: message => {
+      const copy = structuredClone(message);
+      queueMicrotask(() => { if (!terminated) engine.handle(copy); });
+    },
+    terminate: () => { terminated = true; engine.dispose(); },
+  };
 }
 
 let clients = 0;
@@ -71,6 +79,7 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
     else if (message.type === 'working') working.get(message.chart)?.(message.revision);
     else if (message.type === 'probe') { pending.get(message.id)?.resolve(message.result as never); pending.delete(message.id); }
     else if (message.type === 'export') { pending.get(message.id)?.resolve(message.csv as never); pending.delete(message.id); }
+    else if (message.type === 'series-data') { pending.get(message.id)?.resolve(message.series as never); pending.delete(message.id); }
     else listeners.get(message.source)?.forEach(listener => listener(message));
   };
   const fail = (message: string) => {
@@ -80,7 +89,7 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
   };
   const port = (options.worker ?? typeof Worker === 'function') ? workerPort(receive, fail) : inlinePort(receive);
   const post = (message: SeriesRequest) => { if (!disposed && !failure) port.post(message); };
-  const request = <T>(chart: string, message: (id: number) => SeriesRequest) => new Promise<T>((resolve, reject) => {
+  const request = <T>(chart: string | undefined, message: (id: number) => SeriesRequest) => new Promise<T>((resolve, reject) => {
     if (disposed) { reject(new Error('Series client disposed')); return; }
     if (failure) { reject(failure); return; }
     const id = ++requests;
@@ -99,6 +108,7 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
       set.add(listener);
       return () => { set.delete(listener); if (!set.size) listeners.delete(source); };
     },
+    readSeries: (source, variable) => request<TemporalSeries | undefined>(undefined, id => ({ type: 'read-series', id, source, variable })),
     chart() {
       const chart = `${prefix}-chart-${++charts}`;
       let revision = 0;

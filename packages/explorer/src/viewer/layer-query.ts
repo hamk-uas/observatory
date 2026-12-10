@@ -1,6 +1,7 @@
 import {
-  isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, isSpatialReductionOperation, isUncertaintyBindingRole,
-  validateLayerGraph, type ComputeOperation, type CorrelationAssumption, type LayerUncertaintyBinding, type ViewerLayer,
+  isComputeLayer, isDataLayer, isGeometryLayer, isLinearTrendOperation, isSpatialReduction, isSpatialReductionOperation,
+  isTrendObsNoiseMode, isUncertaintyBindingRole, validateLayerGraph, validateLinearTrendOperation,
+  type ComputeOperation, type CorrelationAssumption, type LayerUncertaintyBinding, type LinearTrendOperation, type ViewerLayer,
 } from '@observatory/map-viewer/viewer/layers';
 import { isCorrelationAssumption } from '@observatory/data/uncertainty';
 import { parseGeometryDefinition } from '@observatory/map-viewer/viewer/geometry';
@@ -24,10 +25,34 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
-    const computation = /^(mask|multiply|sum|mean|weighted-sum|weighted-mean|area|convert)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
+    const computation = /^(mask|multiply|sum|mean|weighted-sum|weighted-mean|area|convert|linear-trend)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
     if (computation) {
       const [, kind, arguments_, name] = computation;
       const inputs = arguments_!.split(',');
+      if (kind === 'linear-trend') {
+        if (inputs.length < 1 || inputs.length > 4 || !aliasPattern.test(inputs[0]!)) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        if (inputs.length > 1 && inputs.at(-1) === '') {
+          throw new Error(`Invalid trailing empty argument in viewer entry: ${id}`);
+        }
+        const rawStart = inputs[1] ? decodeURIComponent(inputs[1]) : undefined;
+        const rawEnd = inputs[2] ? decodeURIComponent(inputs[2]) : undefined;
+        const rawNoise = inputs[3] !== undefined ? decodeURIComponent(inputs[3]) : undefined;
+        if (rawNoise !== undefined && (!isTrendObsNoiseMode(rawNoise) || rawNoise === 'auto')) {
+          throw new Error(`Invalid linear-trend obsNoise in viewer entry: ${id}`);
+        }
+        const compute: LinearTrendOperation = {
+          kind: 'linear-trend',
+          input: inputs[0]!,
+          ...(rawStart ? { startDate: rawStart } : {}),
+          ...(rawEnd ? { endDate: rawEnd } : {}),
+          ...(rawNoise ? { obsNoise: rawNoise } : {}),
+        };
+        validateLinearTrendOperation(compute);
+        layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+        continue;
+      }
       if (isSpatialReduction(kind as ComputeOperation['kind'])) {
         if ((inputs.length !== 1 && inputs.length !== 2) || !aliasPattern.test(inputs[0]!)) {
           throw new Error(`Invalid computation in viewer entry: ${id}`);
@@ -143,10 +168,21 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   for (const layer of value.layers) {
     if (isComputeLayer(layer)) {
       const op = layer.compute;
-      const inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry]
-        : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)]
-        : isSpatialReductionOperation(op) && op.spatialCorrelation ? [op.input, op.spatialCorrelation]
-        : [op.input];
+      let inputs: string[];
+      if (isLinearTrendOperation(op)) {
+        inputs = [op.input];
+        const noise = op.obsNoise && op.obsNoise !== 'auto' ? encodePart(op.obsNoise) : '';
+        const end = op.endDate ? encodePart(op.endDate) : '';
+        const start = op.startDate ? encodePart(op.startDate) : '';
+        if (noise) inputs.push(start, end, noise);
+        else if (end) inputs.push(start, end);
+        else if (start) inputs.push(start);
+      } else {
+        inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry]
+          : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)]
+          : isSpatialReductionOperation(op) && op.spatialCorrelation ? [op.input, op.spatialCorrelation]
+          : [op.input];
+      }
       query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
     } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
   }

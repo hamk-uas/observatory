@@ -37,6 +37,8 @@
     "./viewer/feature-source": "./src/viewer/feature-source.ts",
     "./viewer/embedded-metadata": "./src/viewer/embedded-metadata.ts",
     "./viewer/context": "./src/viewer/context.ts",
+    "./viewer/series-plugins": "./src/viewer/series-plugins.ts",
+    "./viewer/dlm-plugin": "./src/viewer/dlm-plugin.ts",
     "./viewer/source-adapters": "./src/viewer/source-adapters.ts",
     "./viewer/source-notices": "./src/viewer/source-notices.ts",
     "./components/blue-marble": "./src/components/blue-marble.ts",
