@@ -2,9 +2,14 @@ import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref 
 import type Map from 'ol/Map';
 import type Interaction from 'ol/interaction/Interaction';
 import { transform } from 'ol/proj';
-import { createRasterProbe, type RasterDisplay } from './raster-tiles';
+import { createRasterProbe, createRasterUncertaintyProbe, type RasterDisplay } from './raster-tiles';
 
-export interface RasterSample { raster: RasterDisplay; value: number }
+export interface RasterSample {
+  raster: RasterDisplay;
+  value: number;
+  uncertainty?: number;
+  uncertaintyComponents?: Readonly<Record<string, number>>;
+}
 /** Caret size and the gap between its tip and the inspected pixel, which stays visible. */
 const CARET = 6;
 const CARET_GAP = 4;
@@ -18,6 +23,7 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
   // A touch inspection stays pinned after the finger lifts, with a caret on the tooltip edge pointing at the pixel.
   const caret = ref<{ side: 'top' | 'bottom'; x: number }>();
   const probes = new WeakMap<RasterDisplay['frame'], ReturnType<typeof createRasterProbe>>();
+  const uncertaintyProbes = new WeakMap<RasterDisplay['frame'], ReturnType<typeof createRasterUncertaintyProbe>>();
   let point: { x: number; y: number; touch: boolean } | undefined;
   let pinned = false;
   let dismissal: { x: number; y: number; time: number } | undefined;
@@ -87,13 +93,23 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     try {
       const coordinate = transform(map.getCoordinateFromPixel(map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent)), map.getView().getProjection(), 'EPSG:4326');
       const list = rasters() ?? [];
-      const values = await Promise.all(list.map(raster => {
+      const results = await Promise.all(list.map(async raster => {
         let read = probes.get(raster.frame);
         if (!read) { read = createRasterProbe(raster.frame); probes.set(raster.frame, read); }
-        return read(coordinate);
+        let readUnc = uncertaintyProbes.get(raster.frame);
+        if (readUnc === undefined && !uncertaintyProbes.has(raster.frame)) {
+          readUnc = createRasterUncertaintyProbe(raster.frame);
+          uncertaintyProbes.set(raster.frame, readUnc);
+        }
+        const [value, unc] = await Promise.all([read(coordinate), readUnc ? readUnc(coordinate) : Promise.resolve(undefined)]);
+        return value === undefined ? undefined : {
+          raster,
+          value,
+          ...(unc !== undefined ? { uncertainty: unc.uncertainty, ...(unc.components ? { uncertaintyComponents: unc.components } : {}) } : {}),
+        } satisfies RasterSample;
       }));
       if (request !== revision || disposed) return;
-      samples.value = list.flatMap((raster, index) => values[index] === undefined ? [] : [{ raster, value: values[index]! }]);
+      samples.value = results.filter((entry): entry is RasterSample => entry !== undefined);
       if (samples.value.length) await place();
     } catch (error) {
       if (request === revision && !disposed) { samples.value = []; onError(error instanceof Error ? error.message : String(error)); }

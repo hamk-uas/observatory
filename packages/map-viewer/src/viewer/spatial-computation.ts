@@ -560,45 +560,6 @@ export class SpatialComputation {
     }
     return pending;
   }
-  #dataUncertaintyComponents(layer: DataLayer, frame: NetCDFFrame, source: NetCDFSource): DeclaredUncertaintyComponent[] {
-    const cubeVars = typeof frame.asset.metadata['cube:variables'] === 'object' && frame.asset.metadata['cube:variables'] !== null
-      ? frame.asset.metadata['cube:variables'] as Record<string, Record<string, unknown>> : {};
-    const discovered = discoverVariableUncertainties(frame.info.variables.map(v => ({
-      name: v.name,
-      dims: v.dims,
-      attrs: { ...(cubeVars[v.name] ?? {}), ...v.attrs },
-    })));
-    if (layer.uncertainty !== undefined) {
-      if (!layer.uncertainty.length) return [];
-      return layer.uncertainty.map(binding => {
-        const resolved = source.resolveSelection(binding.variable);
-        const varName = resolved.includes('::') ? resolved.slice(resolved.indexOf('::') + 2) : resolved;
-        const matched = (discovered.get(frame.variable.name) ?? []).find(c => c.variable === varName);
-        if (binding.role === 'random' || binding.role === 'systematic') {
-          const corrVal = binding.role === 'random' ? 'independent' as const : 'correlated' as const;
-          return {
-            variable: varName,
-            role: binding.role,
-            representation: matched?.representation ?? 'absolute',
-            coverageFactor: matched?.coverageFactor ?? 1,
-            correlation: Object.fromEntries(frame.variable.dims.map(dim => [dim, corrVal])),
-            provenance: 'selected',
-            convention: 'selected',
-          };
-        }
-        return matched ? { ...matched } : {
-          variable: varName,
-          role: 'standard_error',
-          representation: 'absolute',
-          coverageFactor: 1,
-          correlation: {},
-          provenance: 'selected',
-          convention: 'selected',
-        };
-      });
-    }
-    return discovered.get(frame.variable.name) ?? [];
-  }
 
   async #frame(id: string, instant: number): Promise<NetCDFFrame | undefined> {
     this.#controller.signal.throwIfAborted();
@@ -630,30 +591,12 @@ export class SpatialComputation {
           work.sourceReads++; work.sourceBytes += chunk.values.byteLength;
           return chunk;
         }) };
-      const uncComps = this.#dataUncertaintyComponents(layer, frame, source);
-      const uncertaintyChunk = uncComps.length ? async (indices: readonly number[], signal: AbortSignal): Promise<UncertaintyState> => {
-        const dataChunk = await cachedClient.chunk(frame.asset.href, frame.variable.name, [...indices]);
-        signal.throwIfAborted();
-        const slots = await Promise.all(uncComps.map(async comp => {
-          const compVar = frame.info.variables.find(v => v.name === comp.variable);
-          if (!compVar) throw new Error(`${frame.asset.key} lacks uncertainty variable ${comp.variable}`);
-          const compFrame: NetCDFFrame = { ...frame, variable: compVar, client: cachedClient };
-          const block = await readBlock(compFrame, dataChunk.origin, dataChunk.shape, signal);
-          return createUncertaintySlot({
-            source: sourceAssetHref(frame),
-            variable: frame.variable.name,
-            component: comp,
-            rawValues: block.values,
-            dataValues: dataChunk.values,
-            dataUnit: attrs.units,
-            uncertaintyUnit: compVar.attrs.units,
-          });
-        }));
-        return { characterisation: 'characterised', slots };
-      } : undefined;
-      const uncKey = uncComps.length ? uncComps.map(c => [c.variable, c.role, c.representation, c.coverageFactor, c.correlation]) : undefined;
-      return { ...frame, variable: { ...frame.variable, attrs }, footprint: bbox ?? frame.footprint, client: cachedClient,
-        ...(uncertaintyChunk ? { uncertaintyChunk, uncertaintyKey: uncKey } : {}) };
+      return attachDataFrameUncertainty(
+        { ...frame, variable: { ...frame.variable, attrs }, footprint: bbox ?? frame.footprint, client: cachedClient },
+        layer,
+        source,
+        { memoizeChunk: false },
+      );
     }
     if (!isComputeLayer(layer) || isSpatialReduction(layer.compute.kind)) throw new Error(`Layer ${id} is not a raster`);
     const op = layer.compute;
@@ -1174,4 +1117,95 @@ export class SpatialComputation {
       }
     }
   }
+}
+
+export function resolveDataUncertaintyComponents(layer: DataLayer, frame: NetCDFFrame, source: NetCDFSource): DeclaredUncertaintyComponent[] {
+  const cubeVars = typeof frame.asset.metadata['cube:variables'] === 'object' && frame.asset.metadata['cube:variables'] !== null
+    ? frame.asset.metadata['cube:variables'] as Record<string, Record<string, unknown>> : {};
+  const discovered = discoverVariableUncertainties(frame.info.variables.map(v => ({
+    name: v.name,
+    dims: v.dims,
+    attrs: { ...(cubeVars[v.name] ?? {}), ...v.attrs },
+  })));
+  if (layer.uncertainty !== undefined) {
+    if (!layer.uncertainty.length) return [];
+    return layer.uncertainty.map(binding => {
+      const resolved = source.resolveSelection(binding.variable);
+      const varName = resolved.includes('::') ? resolved.slice(resolved.indexOf('::') + 2) : resolved;
+      const matched = (discovered.get(frame.variable.name) ?? []).find(c => c.variable === varName);
+      if (binding.role === 'random' || binding.role === 'systematic') {
+        const corrVal = binding.role === 'random' ? 'independent' as const : 'correlated' as const;
+        return {
+          variable: varName,
+          role: binding.role,
+          representation: matched?.representation ?? 'absolute',
+          coverageFactor: matched?.coverageFactor ?? 1,
+          correlation: Object.fromEntries(frame.variable.dims.map(dim => [dim, corrVal])),
+          provenance: 'selected',
+          convention: 'selected',
+        };
+      }
+      return matched ? { ...matched } : {
+        variable: varName,
+        role: 'standard_error',
+        representation: 'absolute',
+        coverageFactor: 1,
+        correlation: {},
+        provenance: 'selected',
+        convention: 'selected',
+      };
+    });
+  }
+  return discovered.get(frame.variable.name) ?? [];
+}
+
+/**
+ * Attaches `uncertaintyChunk` and `uncertaintyKey` to a data layer's `NetCDFFrame` when uncertainty components are
+ * declared in metadata or explicitly bound on `layer`. Returns `frame` unchanged when no uncertainty applies.
+ */
+export function attachDataFrameUncertainty(
+  frame: NetCDFFrame,
+  layer: DataLayer,
+  source: NetCDFSource,
+  options: { readonly memoizeChunk?: boolean } = {},
+): NetCDFFrame {
+  const uncComps = resolveDataUncertaintyComponents(layer, frame, source);
+  if (!uncComps.length) return frame;
+  let lastKey = '';
+  let lastChunk: ReturnType<typeof frame.client.chunk> | undefined;
+  const client = options.memoizeChunk === false ? frame.client : {
+    ...frame.client,
+    chunk: (href: string, name: string, indices: number[]) => {
+      const key = JSON.stringify([href, name, indices]);
+      if (!lastChunk || lastKey !== key) {
+        lastKey = key;
+        const req = frame.client.chunk(href, name, indices);
+        lastChunk = req;
+        req.catch(() => { if (lastChunk === req) lastChunk = undefined; });
+      }
+      return lastChunk;
+    },
+  };
+  const uncertaintyChunk = async (indices: readonly number[], signal: AbortSignal): Promise<UncertaintyState> => {
+    const dataChunk = await client.chunk(frame.asset.href, frame.variable.name, [...indices]);
+    signal.throwIfAborted();
+    const slots = await Promise.all(uncComps.map(async comp => {
+      const compVar = frame.info.variables.find(v => v.name === comp.variable);
+      if (!compVar) throw new Error(`${frame.asset.key} lacks uncertainty variable ${comp.variable}`);
+      const compFrame: NetCDFFrame = { ...frame, variable: compVar, client };
+      const block = await readBlock(compFrame, dataChunk.origin, dataChunk.shape, signal);
+      return createUncertaintySlot({
+        source: sourceAssetHref(frame),
+        variable: frame.variable.name,
+        component: comp,
+        rawValues: block.values,
+        dataValues: dataChunk.values,
+        dataUnit: frame.variable.attrs.units,
+        uncertaintyUnit: compVar.attrs.units,
+      });
+    }));
+    return { characterisation: 'characterised', slots };
+  };
+  const uncertaintyKey = uncComps.map(c => [c.variable, c.role, c.representation, c.coverageFactor, c.correlation]);
+  return { ...frame, client, uncertaintyChunk, uncertaintyKey };
 }

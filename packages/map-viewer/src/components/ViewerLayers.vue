@@ -13,9 +13,9 @@ import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type 
 import { parseGeometryDefinition, type BuiltinLayerOption } from '../viewer/geometry';
 import type { CustomPolygonMode, CustomPolygonPreview, LonLat, MapHoverTarget } from '../viewer/custom-polygon';
 
-const props = withDefaults(defineProps<{ editable?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; uncertainty?: Readonly<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>; label: string; removeLabel: string; downloadLabel?: string; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; movedPoint?: { index: number; point: LonLat; seq: number }; clickedEdge?: { edgeIndex: number; seq: number }; hoverPoint?: LonLat; mapHoverTarget?: MapHoverTarget }>(), { editable: true, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, showLabel: 'Show', hideLabel: 'Hide' });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; uncertainty?: Readonly<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>; label: string; removeLabel: string; downloadLabel?: string; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; movedPoint?: { index: number; point: LonLat; seq: number }; clickedEdge?: { edgeIndex: number; seq: number }; hoverPoint?: LonLat; mapHoverTarget?: MapHoverTarget }>(), { editable: true, canEdit: false, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, showLabel: 'Show', hideLabel: 'Hide' });
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; 'request-edit': []; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 // Hosts let an expanded Layers control shrink (its list then scrolls) instead of growing the map.
@@ -100,9 +100,20 @@ watch(() => rows.value.find(row => row.id === hovered.value)?.layers.map(layer =
   emit('highlight', ids);
 });
 watch(() => props.editable, editable => {
-  if (!editable) excluded.value = new Set(props.hidden);
-  adding.value = false; clearPolygonDraft(); inspecting.value = undefined; finish(true);
+  if (!editable) {
+    excluded.value = new Set(props.hidden);
+    inspecting.value = undefined;
+  }
+  adding.value = false; clearPolygonDraft(); finish(true);
 });
+function inspectLayer(id: string) {
+  adding.value = false;
+  clearPolygonDraft();
+  expanded.value = true;
+  const matched = rows.value.find(row => row.id === id || row.layers.some(l => l.id === id));
+  inspecting.value = matched?.id ?? id;
+}
+defineExpose({ inspectLayer });
 // A new layer set in view mode (history navigation, host updates) resets visibility from the layers, as the viewer does;
 // hiding a layer in view mode keeps the same layers, so it stays listed to be shown again.
 watch(() => props.layers, () => { if (!props.editable) excluded.value = new Set(props.hidden); });
@@ -147,6 +158,7 @@ const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !ro
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
   kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && !isSeriesLayer(layer, props.layers)) ? 'raster' as const : 'series' as const,
+  pending: props.pending.includes(layer.id),
   hasUncertainty: props.uncertainty?.[layer.id]?.hasUncertainty,
   needsSpatialCorrelation: props.uncertainty?.[layer.id]?.needsSpatialCorrelation })));
 const isComputedRaster = (row: LayerRow) => row.raster && row.layers.some(isComputeLayer);
@@ -232,7 +244,7 @@ function remove(row: LayerRow) {
       <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
       <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
-    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" />
+    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="canEdit" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
   </MapSelector>
 </template>
 <style scoped>

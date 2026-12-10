@@ -111,7 +111,7 @@ export interface LayerInfoLabels {
   open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
   catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
-  editGeometry?: string; geojsonEvenOddNotice?: string;
+  editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; geojsonEvenOddNotice?: string;
 }
 export const defaultLayerInfoLabels: LayerInfoLabels = {
   providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' }, collection: 'Collection',
@@ -125,6 +125,9 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   hideFootprint: 'Hide bounding box / geometry',
   hideLabel: 'Hide map label',
   editGeometry: 'Edit geometry',
+  editComputation: 'Edit computation',
+  editLayer: 'Edit layer',
+  spatialCorrelationMissing: 'Spatial error correlation: not selected',
   geojsonEvenOddNotice: 'This imported GeoJSON contained self-intersecting rings and was converted to a valid RFC 7946 / OGC Simple Features polygon using the GDAL standard even-odd winding rule.',
   unitHint: 'Changes unit metadata only; numerical values are not converted. Leave blank to calculate automatically.',
 };
@@ -134,7 +137,7 @@ export const defaultChartAggregationLabels: ChartAggregationLabels = {
   mean: 'Mean', sum: 'Sum', method: 'Aggregation method',
   temporalCorrelation: 'Temporal error autocorrelation',
   correlationChoose: 'Autocorrelation…',
-  correlationIndependent: 'Independent (0%)',
+  correlationIndependent: 'Independent (0% autocorrelation)',
   correlationCorrelated: '100% autocorrelated',
   correlationRequired: 'Select a temporal error autocorrelation assumption (independent or 100% autocorrelated) to aggregate uncertainty.',
   hint: 'Mean or sum of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
@@ -169,9 +172,9 @@ export const defaultChartLabels: ChartLabels = {
   uncertaintyBars: 'Error bars (±1σ)',
   uncertaintyHidden: 'Hide uncertainty',
   uncertaintyAssumptions: 'Uncertainty assumption: {assumptions}',
-  uncertaintySpaceIndependent: 'spatial independent (0%)',
+  uncertaintySpaceIndependent: 'spatial independent (0% correlation)',
   uncertaintySpaceCorrelated: 'spatial 100% correlated',
-  uncertaintyTimeIndependent: 'temporal independent (0%)',
+  uncertaintyTimeIndependent: 'temporal independent (0% autocorrelation)',
   uncertaintyTimeCorrelated: 'temporal 100% autocorrelated',
   uncertaintyPartial: 'Partial uncertainty: {variables} lack declared uncertainty.',
 };
@@ -330,7 +333,7 @@ export const defaultViewerLabels: ViewerLabels = {
     conversionHint: '1 from-unit = to-value to-unit. Values are multiplied by the positive factor. Input units must match the from-unit; no implicit prefix, time-unit, offset or compound-unit conversion. Supports rasters and spatially reduced series.',
     rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input',
     spatialCorrelation: 'Spatial error correlation', correlationChoose: 'Select correlation assumption…',
-    correlationIndependent: 'Independent (0% correlated)', correlationCorrelated: '100% correlated (systematic)',
+    correlationIndependent: 'Independent (0% correlation)', correlationCorrelated: '100% correlated (systematic)',
     spatialCorrelationHint: 'Required to propagate uncertainty across grid cells when spatial error correlation is not declared in metadata.',
     dependency: 'Remove dependent compute layers first.',
     computeName: 'Computed layer', name: 'Layer name', add: 'Add',

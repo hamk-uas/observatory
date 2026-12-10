@@ -1038,7 +1038,8 @@ onBeforeUnmount(() => {
         <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
         <strong v-if="entry.raster.sourceTitle" class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</strong>
         <span class="raster-tooltip-asset">{{ entry.raster.frame.asset.key }}</span>
-        <span class="raster-tooltip-value">{{ number.format(entry.value) }} <span>{{ formatUnit(entry.raster.frame.variable.attrs.units) }}</span></span>
+        <span class="raster-tooltip-value">{{ number.format(entry.value) }}<template v-if="entry.uncertainty !== undefined"> ± {{ number.format(entry.uncertainty) }}</template> <span>{{ formatUnit(entry.raster.frame.variable.attrs.units) }}</span></span>
+        <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: ±{{ number.format(compValue) }}</span>
       </div>
     </div>
   </Teleport>

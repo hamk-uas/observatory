@@ -3,7 +3,7 @@ import { createFeatureSource, type FeatureSource, type HrefResolver } from './fe
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, layerUncertaintyInfo, rasterScaleId, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
-import { SpatialComputation } from './spatial-computation';
+import { attachDataFrameUncertainty, SpatialComputation } from './spatial-computation';
 import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
@@ -309,7 +309,14 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
           colorDefaults[scaleId] = { maximum: colorMaximum[scaleId]!, minimum: sequential ? colorMinimum[scaleId] : undefined };
           applyColorScale(scaleId);
         }
-        return frames.map(frame => ({ id: layer.id, frame, maximum: colorMaximum[scaleId]!, minimum: sequential ? colorMinimum[scaleId] : undefined, sourceTitle: layer.sourceTitle }));
+        const viewerLayer = layers().find(candidate => candidate.id === layer.id);
+        return frames.map(rawFrame => ({
+          id: layer.id,
+          frame: viewerLayer && isDataLayer(viewerLayer) ? attachDataFrameUncertainty(rawFrame, viewerLayer, layer.source) : rawFrame,
+          maximum: colorMaximum[scaleId]!,
+          minimum: sequential ? colorMinimum[scaleId] : undefined,
+          sourceTitle: layer.sourceTitle,
+        }));
       } catch (error) {
         if (current === rasterGeneration) rasterErrors.value[layer.id] = error instanceof Error ? error.message : String(error);
         return [];

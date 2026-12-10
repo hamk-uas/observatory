@@ -9,6 +9,7 @@ import { getArea, getHeight, getIntersection, getWidth, isEmpty, type Extent } f
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { createForProjection, extentFromProjection } from 'ol/tilegrid';
 import { regularAxisStep } from '@observatory/data/utils';
+import type { UncertaintyState } from '@observatory/data/uncertainty';
 import type { NetCDFFrame } from './netcdf-source';
 
 export const rasterColors = { below: [0, 0, 200], centre: [220, 220, 220], above: [200, 0, 0], clipBelow: [0, 224, 224], clipAbove: [255, 214, 0] } as const;
@@ -225,6 +226,61 @@ export function createRasterProbe(frame: NetCDFFrame) {
       for (let axis = 0; axis < cell.length; axis++) offset = offset * chunk.shape[axis]! + cell[axis]! - chunk.origin[axis]!;
       const value = chunk.values[offset];
       return Number.isFinite(value) ? value : undefined;
+    } catch (error) {
+      if (pending === request) pending = undefined;
+      throw error;
+    }
+  };
+}
+
+export interface RasterUncertaintySample {
+  uncertainty: number;
+  components?: Readonly<Record<string, number>>;
+}
+
+export function createRasterUncertaintyProbe(frame: NetCDFFrame): ((coordinate: readonly number[]) => Promise<RasterUncertaintySample | undefined>) | undefined {
+  if (!frame.uncertaintyChunk) return undefined;
+  const { extent, dx, dy, width, height } = rasterLayout(frame);
+  const { variable, axes, uncertaintyChunk } = frame;
+  let chunkKey = '';
+  let pending: Promise<[Awaited<ReturnType<typeof frame.client.chunk>>, UncertaintyState | undefined]> | undefined;
+  return async (coordinate: readonly number[]): Promise<RasterUncertaintySample | undefined> => {
+    if (frame.info.projection && frame.info.projection !== 'EPSG:4326') coordinate = transform([...coordinate], 'EPSG:4326', frame.info.projection);
+    const [longitude, latitude] = coordinate;
+    if (!Number.isFinite(longitude) || !Number.isFinite(latitude)
+      || longitude! < extent[0]! || longitude! >= extent[2]! || latitude! < extent[1]! || latitude! >= extent[3]!) return;
+    const column = Math.floor((longitude! - extent[0]!) / Math.abs(dx));
+    const row = Math.floor((latitude! - extent[1]!) / Math.abs(dy));
+    const cell = variable.dims.map((_, axis) => axis === axes.x ? (dx > 0 ? column : width - 1 - column)
+      : axis === axes.y ? (dy > 0 ? row : height - 1 - row) : axis === axes.time ? frame.timeIndex : 0);
+    const indices = cell.map((value, axis) => Math.floor(value / variable.chunks[axis]!));
+    const key = indices.join(',');
+    if (!pending || chunkKey !== key) {
+      chunkKey = key;
+      const controller = new AbortController();
+      pending = Promise.all([
+        frame.client.chunk(frame.asset.href, variable.name, indices),
+        uncertaintyChunk(indices, controller.signal),
+      ]);
+    }
+    const request = pending;
+    try {
+      const [chunk, uncState] = await request;
+      if (!uncState || uncState.characterisation !== 'characterised' || !uncState.slots.length) return;
+      let offset = 0;
+      for (let axis = 0; axis < cell.length; axis++) offset = offset * chunk.shape[axis]! + cell[axis]! - chunk.origin[axis]!;
+      const value = chunk.values[offset];
+      if (value === undefined || !Number.isFinite(value)) return;
+      let sumSq = 0;
+      const components = uncState.slots.length > 1 ? ({} as Record<string, number>) : undefined;
+      for (const slot of uncState.slots) {
+        const u = slot.values[offset];
+        if (u === undefined || !Number.isFinite(u)) return;
+        const absU = Math.abs(u);
+        sumSq += absU * absU;
+        if (components) components[slot.name] = absU;
+      }
+      return { uncertainty: Math.sqrt(sumSq), ...(components ? { components } : {}) };
     } catch (error) {
       if (pending === request) pending = undefined;
       throw error;

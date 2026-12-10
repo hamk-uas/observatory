@@ -3,10 +3,10 @@ import { defineComponent, ref, shallowRef } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type Map from 'ol/Map';
 import Interaction from 'ol/interaction/Interaction';
-import { createRasterProbe, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterUncertaintyProbe, type RasterDisplay } from '../src/viewer/raster-tiles';
 import { useRasterInspection } from '../src/viewer/useRasterInspection';
 
-vi.mock('../src/viewer/raster-tiles', () => ({ createRasterProbe: vi.fn() }));
+vi.mock('../src/viewer/raster-tiles', () => ({ createRasterProbe: vi.fn(), createRasterUncertaintyProbe: vi.fn() }));
 const display = (id: string) => ({ id, frame: {}, maximum: 1 }) as RasterDisplay;
 const wrappers: ReturnType<typeof mount>[] = [];
 function setup() {
@@ -47,6 +47,7 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 1));
   vi.stubGlobal('cancelAnimationFrame', (handle: number) => clearTimeout(handle));
   vi.mocked(createRasterProbe).mockReset().mockImplementation(() => async coordinate => coordinate[0]);
+  vi.mocked(createRasterUncertaintyProbe).mockReset().mockReturnValue(undefined);
 });
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount());
@@ -156,4 +157,25 @@ it('cleans up held gestures and ignores late results on unmount', async () => {
   await vi.advanceTimersByTimeAsync(2);
   expect(inspection.samples.value).toEqual([]);
   expect(error).not.toHaveBeenCalled();
+});
+
+it('includes standard uncertainty and multi-component breakdown when hovering rasters with uncertainty', async () => {
+  const { pointer, inspection, rasters } = setup();
+  const single = display('single');
+  const multi = display('multi');
+  const plain = display('plain');
+  rasters.value = [single, multi, plain];
+  vi.mocked(createRasterProbe).mockImplementation(frame => async () => frame === single.frame ? 1865.4 : frame === multi.frame ? 1870 : 42);
+  vi.mocked(createRasterUncertaintyProbe).mockImplementation(frame => {
+    if (frame === single.frame) return async () => ({ uncertainty: 12.3 });
+    if (frame === multi.frame) return async () => ({ uncertainty: 5, components: { u_ran: 4, u_sys: 3 } });
+    return undefined;
+  });
+  pointer('pointermove', 24);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(inspection.samples.value).toEqual([
+    { raster: single, value: 1865.4, uncertainty: 12.3 },
+    { raster: multi, value: 1870, uncertainty: 5, uncertaintyComponents: { u_ran: 4, u_sys: 3 } },
+    { raster: plain, value: 42 },
+  ]);
 });

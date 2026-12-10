@@ -46,7 +46,7 @@ const operation = computed({
 });
 const selectedInputOption = computed(() => firstInputs.value.find(option => option.id === first.value));
 const showSpatialCorrelation = computed(() => isSpatialReductionOperation(model.value)
-  && !!(selectedInputOption.value?.hasUncertainty || selectedInputOption.value?.needsSpatialCorrelation || model.value.spatialCorrelation));
+  && !!(selectedInputOption.value?.hasUncertainty || selectedInputOption.value?.needsSpatialCorrelation || selectedInputOption.value?.pending || model.value.spatialCorrelation));
 const spatialCorrelation = computed({
   get: () => isSpatialReductionOperation(model.value) ? (model.value.spatialCorrelation ?? '') : '',
   set: (value: string) => {

@@ -248,3 +248,47 @@ it('switches to edit mode on request, e.g. after the host added layers from its 
     expect(wrapper.find('.add-layer').exists()).toBe(true);
   } finally { wrapper.unmount(); }
 });
+
+it('unlocks computation editing in place from Layer Info and error alerts to fill in a missing spatial correlation assumption', async () => {
+  const uncLayers: ViewerLayer[] = [
+    {
+      id: 'b', featureId: 'f', variable: 'data::CH4_column_volume_mixing_ratio_dry_air',
+      uncertainty: [{ variable: 'data::CH4_column_volume_mixing_ratio_dry_air_uncertainty', role: 'standard_error' }],
+    },
+    { id: 'g', geometry: 'builtin(edit_mode_test)' },
+    { id: 'd', name: 'Computed layer 1', compute: { kind: 'mask', input: 'b', geometry: 'g' } },
+    { id: 'e', name: 'Computed layer 2', compute: { kind: 'mean', input: 'd' } },
+  ];
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers: uncLayers, editControls: true }, global });
+  try {
+    await flushPromises();
+    // Starts in read-only viewing mode.
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('false');
+    await wrapper.get('[data-layer-id="e"] .layer-info').trigger('click');
+    const panel = wrapper.getComponent(LayerInfoPanel);
+    expect(panel.text()).toContain('Spatial error correlation: not selected');
+    expect(panel.find('[data-spatial-correlation]').exists()).toBe(false);
+
+    // Clicking Edit computation unlocks edit mode in place without closing LayerInfoPanel.
+    await panel.get('.edit-computation-button').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.edit-layers').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('.layer-info-panel').exists()).toBe(true);
+
+    const select = wrapper.get<HTMLSelectElement>('.layer-info-panel [data-spatial-correlation]');
+    expect(select.element.value).toBe('');
+    expect(wrapper.get('.layer-info-panel .save-computation').attributes('disabled')).toBeDefined();
+
+    await select.setValue('independent');
+    expect(wrapper.get('.layer-info-panel .save-computation').attributes('disabled')).toBeUndefined();
+    await wrapper.get('.layer-info-panel form').trigger('submit');
+
+    const emitted = wrapper.emitted<[ViewerLayer[]]>('update:layers')!.at(-1)![0];
+    expect(emitted.find(l => l.id === 'e')).toEqual({
+      id: 'e',
+      name: 'Computed layer 2',
+      compute: { kind: 'mean', input: 'd', spatialCorrelation: 'independent' },
+    });
+  } finally { wrapper.unmount(); }
+});
+

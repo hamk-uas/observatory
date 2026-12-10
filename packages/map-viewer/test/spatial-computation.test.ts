@@ -6,7 +6,7 @@ import { createViewerContext } from '../src/viewer/context';
 import { isSeriesLayer, validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
 import type { RasterSourceAdapter } from '../src/viewer/source-adapters';
-import { createRasterProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterUncertaintyProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
 import { SeriesEngine } from '../src/viewer/series-engine';
 import type { SeriesResponse } from '../src/viewer/series-protocol';
 import { readFile } from 'node:fs/promises';
@@ -1587,7 +1587,35 @@ it('propagates TROPOMI-style CF standard_error and random/systematic slots throu
     for await (const part of splitGraph.series('m', [5, 25], new AbortController().signal)) parts.push(part);
     const slots = parts[0]!.uncertainty!.slots;
     expect(slots.map(s => [s.role, s.values[0]])).toEqual([['random', 2], ['systematic', 3]]);
+    const splitFrame = await splitGraph.frame('a', 10);
+    expect(await createRasterProbe(splitFrame!)([24, 60])).toBe(1860);
+    expect(await createRasterUncertaintyProbe(splitFrame!)!([24, 60])).toEqual({ uncertainty: 5, components: { u_ran: 4, u_sys: 3 } });
   } finally { splitGraph.dispose(); }
+
+  // 4. Standalone DataLayer rasters and computed rasters in useLayerViewer carry uncertainty probes on hover.
+  const feature = new DataFeature(new STACFeature({ id: 'f', sourceHref: 'https://example.org/tropomi.json',
+    properties: {}, assets: { data: { href: asset.href, type: 'application/vnd.zarr+json', roles: ['data'] } } }));
+  const features = createFeatureSource();
+  vi.spyOn(features, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(features, 'inspectFeatureNetCDF').mockResolvedValue(source);
+  const viewerLayers = ref<ViewerLayer[]>([
+    { id: 'a', featureId: 'f', variable: `data::${xch4.name}` },
+    { id: 'conv', compute: { kind: 'convert', input: 'a', fromUnit: 'ppbv', toValue: '0.001', toUnit: 'ppmv' } },
+  ]);
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(() => [{ id: 'f', href: feature.href }], () => viewerLayers.value, href => href, features))!;
+    await vi.waitFor(() => expect(viewer.rasters.value).toHaveLength(2));
+    const rawDisplay = viewer.rasters.value.find(r => r.id === 'a')!;
+    const convDisplay = viewer.rasters.value.find(r => r.id === 'conv')!;
+    client.chunk.mockClear();
+    expect(await createRasterProbe(rawDisplay.frame)([24, 60])).toBe(1870);
+    expect(await createRasterUncertaintyProbe(rawDisplay.frame)!([24, 60])).toEqual({ uncertainty: 8 });
+    // Memoized chunk client avoids reading the data chunk twice when probing value + uncertainty at the same cell.
+    expect(client.chunk.mock.calls.filter(c => c[1] === xch4.name)).toHaveLength(1);
+    expect(await createRasterProbe(convDisplay.frame)([24, 60])).toBeCloseTo(1.87, 10);
+    expect((await createRasterUncertaintyProbe(convDisplay.frame)!([24, 60]))?.uncertainty).toBeCloseTo(0.008, 10);
+  } finally { scope.stop(); vi.restoreAllMocks(); }
 });
 
 

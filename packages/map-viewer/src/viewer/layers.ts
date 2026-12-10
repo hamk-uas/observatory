@@ -60,6 +60,7 @@ export interface ComputeInputOption {
   title: string;
   kind?: 'raster' | 'geometry' | 'series';
   computed?: boolean;
+  pending?: boolean;
   hasUncertainty?: boolean;
   needsSpatialCorrelation?: boolean;
 }
