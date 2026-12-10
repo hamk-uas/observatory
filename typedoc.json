@@ -11,6 +11,7 @@
     "Observatory lab": "https://hamk-uas.github.io/observatory/",
     "GitHub": "https://github.com/hamk-uas/observatory"
   },
+  "highlightLanguages": ["bash", "console", "css", "html", "javascript", "json", "jsonc", "sh", "shell", "text", "ts", "tsx", "typescript", "vue"],
   "packageOptions": {
     "excludeInternal": true,
     "skipErrorChecking": true

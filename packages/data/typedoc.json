@@ -1,6 +1,6 @@
 {
   "$schema": "https://typedoc.org/schema.json",
-  "entryPoints": ["./src/index.ts", "./src/ndarray/index.ts", "./src/temporal.ts", "./src/computation.ts", "./src/zarr.ts", "./src/utils.ts"],
+  "entryPoints": ["./src/index.ts", "./src/ndarray/index.ts", "./src/temporal.ts", "./src/computation.ts", "./src/dlm.ts", "./src/uncertainty.ts", "./src/zarr.ts", "./src/utils.ts"],
   "tsconfig": "./tsconfig.json",
   "readme": "./api-overview.md",
   "intentionallyNotExported": ["STACComponentInput", "STACCatalogLikeInput", "STACCollectionInput", "STACFeatureInput", "DataProperties"]

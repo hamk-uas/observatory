@@ -19,7 +19,7 @@ export interface LinearTrendPluginRequest {
 }
 
 /**
- * Pluggable 1D time-series computation provider registered in a {@link ViewerContext}.
+ * Pluggable 1D time-series computation provider registered in a {@link index.ViewerContext}.
  *
  * Deployments that omit a plugin never show its operations in the compute UI and never bundle its runtime dependencies.
  */

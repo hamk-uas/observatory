@@ -1,6 +1,14 @@
 {
   "$schema": "https://typedoc.org/schema.json",
-  "entryPoints": ["./src/index.ts", "./src/viewer/layer-details.ts", "./src/viewer/catalog-navigation.ts", "./src/viewer/spatial-computation.ts", "./src/viewer/source-adapters.ts"],
+  "entryPoints": [
+    "./src/index.ts",
+    "./src/viewer/layer-details.ts",
+    "./src/viewer/catalog-navigation.ts",
+    "./src/viewer/spatial-computation.ts",
+    "./src/viewer/source-adapters.ts",
+    "./src/viewer/series-plugins.ts",
+    "./src/viewer/dlm-plugin.ts"
+  ],
   "tsconfig": "./tsconfig.json",
-  "readme": "./README.md"
+  "readme": "./api-overview.md"
 }

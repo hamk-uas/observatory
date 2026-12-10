@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { createApiDocsHandler } from '../tooling/api-docs.mjs';
 
@@ -33,5 +33,23 @@ test('docs middleware confines requests to the docs directory', async () => {
     assert.equal((await request('/data/')).next, true);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('TypeDoc markdown overviews and package READMEs contain no accidental raw HTML tags outside code spans', async () => {
+  const repoRoot = resolve(import.meta.dirname, '../../..');
+  const markdownFiles = [
+    'packages/data/api-overview.md',
+    'packages/map-viewer/api-overview.md',
+    'packages/map-viewer/README.md',
+    'packages/explorer/README.md',
+  ];
+  const allowedTags = /^<\/?(dl|dt|dd|code|strong|em|br|p|a|ul|li)\b/;
+  for (const rel of markdownFiles) {
+    const content = await readFile(resolve(repoRoot, rel), 'utf8');
+    const stripped = content.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '');
+    for (const match of stripped.matchAll(/<[A-Za-z/][^>]*>/g)) {
+      assert.match(match[0], allowedTags, `${rel} contains unescaped HTML tag in prose: ${match[0]}`);
+    }
   }
 });

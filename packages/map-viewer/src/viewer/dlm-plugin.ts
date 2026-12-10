@@ -1,5 +1,5 @@
 /**
- * Opt-in `dlm-js` 1D time-series computation plugin for {@link createViewerContext}.
+ * Opt-in `dlm-js` 1D time-series computation plugin for {@link index.createViewerContext}.
  *
  * Evaluates univariate DLM models in a dedicated lazy Web Worker (with an inline fallback for non-worker test
  * environments) so neither the main UI thread nor the 60 fps chart-rendering worker is blocked during parameter

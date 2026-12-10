@@ -558,3 +558,29 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 	<dt style="margin:0;">{@link ndarray.NdDataset}</dt><dd style="margin:0;">In-memory collection of variables sharing dimensions and coordinates.</dd>
 	<dt style="margin:0;">{@link ndarray.NdDataArray}</dt><dd style="margin:0;">Labelled array (dims, coords, attrs) whose values live in a backend buffer.</dd>
 </dl>
+
+## DLM time-series trend fitting (`@observatory/data/dlm`)
+
+The opt-in {@link dlm | @observatory/data/dlm} subpath wraps `dlm-js` on the shared `jax-js-nonconsuming` WASM backend
+to fit univariate 1D state-space trend models on a {@link computation.TemporalSeries} without pulling `dlm-js` into
+applications that do not import it.
+
+```ts
+import { fitLinearTrend } from '@observatory/data/dlm';
+
+const { series, summary } = await fitLinearTrend(observations, {
+    range: [Date.UTC(2020, 0, 1), Date.UTC(2025, 0, 1)],
+    obsNoise: 'auto', // uses declared input uncertainty when characterised, else residual MLE
+    signal,
+});
+// series.values holds the smoothed trend level; series.uncertainty carries its 1-sigma uncertainty slots.
+// summary.slopePerYear ± summary.slopePerYearStd reports the fitted slope per Julian year (365.25 d).
+```
+
+<dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
+	<dt style="margin:0;">{@link dlm.fitLinearTrend}</dt><dd style="margin:0;">Fits a 1st-order polynomial DLM with zero process noise (<code>order: 1</code>, <code>processStd: [0, 0]</code>), expanding omitted cadence frames/gaps with <code>NaN</code> smoother query slots and returning the smoothed trend level with its 1-sigma {@link uncertainty.UncertaintyState}.</dd>
+	<dt style="margin:0;">{@link dlm.LinearTrendOptions}</dt><dd style="margin:0;">Optional half-open fit window (<code>range</code>), observation-noise mode (<code>obsNoise</code>) and <code>AbortSignal</code>.</dd>
+	<dt style="margin:0;">{@link dlm.LinearTrendResult}</dt><dd style="margin:0;">Output trend {@link computation.TemporalSeries} paired with its {@link dlm.LinearTrendFitSummary}.</dd>
+	<dt style="margin:0;">{@link dlm.LinearTrendFitSummary}</dt><dd style="margin:0;">Diagnostic summary: contributing sample count (<code>nobs</code>), resolved noise mode, estimated residual <code>obsStd</code>, slope and 1-sigma uncertainty per Julian year, Kalman deviance and RMSE.</dd>
+	<dt style="margin:0;">{@link dlm.DlmObsNoiseMode}</dt><dd style="margin:0;">Observation-noise selection: <code>'auto'</code>, <code>'input'</code> (analytical propagation of 100%-correlated-in-time systematic slots alongside <code>dlmFit</code> observation noise) or <code>'residuals'</code> (maximum likelihood).</dd>
+</dl>
