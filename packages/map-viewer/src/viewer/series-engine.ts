@@ -1,12 +1,18 @@
 import type { LazyDataCube, LoadedDataChunk, NdDataArray } from '@observatory/data/ndarray';
 import { timeAxisCoverage, type TimeAxis, type TimeSampling } from '@observatory/data/temporal';
 import { ComputationRuntime, createMemoryComputationSource, type ComputationGraph, type ComputationSource, type TemporalSeries } from '@observatory/data/computation';
+import {
+  combinedStandardUncertainty, concatenateUncertaintyStates, createUncertaintySlot,
+  type CorrelationAssumption, type DeclaredUncertaintyComponent, type UncertaintyState,
+} from '@observatory/data/uncertainty';
 import { uncoveredRanges, type TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
 import { chartAggregationSampling, mergeAggregationSeries } from './chart-aggregation';
 import { renderChart, type RenderLayer } from './series-render';
-import type { ChartFrame, ChartLayerSpec, ChartSpec, ProbeResult, SeriesRequest, SeriesResponse, SeriesSourceSpec } from './series-protocol';
+import type { ChartFrame, ChartLayerSpec, ChartSpec, ChartUncertaintyMetadata, ProbeResult, SeriesRequest, SeriesResponse, SeriesSourceSpec } from './series-protocol';
 import { lowerBound } from '@observatory/data/utils';
+
+const UNCERTAINTY_RELATIONS = new Set(['standard_error', 'random_uncertainty', 'systematic_uncertainty']);
 
 interface StoredChunk {
   start: number;
@@ -15,6 +21,7 @@ interface StoredChunk {
   axes: Map<string, TimeAxis>;
   /** Render copies of the cube's jax-js arrays; the cube keeps the arrays themselves. */
   values: Map<string, ArrayLike<number>>;
+  uncertainties: Map<string, UncertaintyState>;
   arrays: Map<string, NdDataArray>;
   related: Map<string, readonly string[]>;
 }
@@ -37,6 +44,8 @@ interface PreparedChart {
   display: Map<string, StoredChunk[]>;
   graphs: Map<string, { graph: ComputationGraph; coverage: TimeRange }>;
   availableAggregationSteps: string[];
+  hasUncertainty: boolean;
+  needsTemporalCorrelation: boolean;
   aggregationError?: string;
 }
 interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame; prepared?: PreparedChart; controller?: AbortController }
@@ -48,7 +57,7 @@ const PROGRESS_MS = 500;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const aggregationKey = (spec: ChartSpec) => JSON.stringify([
   spec.layers.map(layer => [layer.id, layer.source, layer.variable]), spec.aggregationSteps ?? [], spec.aggregationStep,
-  spec.aggregationMethod, spec.aggregationPartial,
+  spec.aggregationMethod, spec.aggregationPartial, spec.temporalCorrelation ?? null,
 ]);
 
 /** Owns jax-js cubes, loading and SVG rendering; runs in a worker or, as a fallback, in-process. */
@@ -87,10 +96,12 @@ export class SeriesEngine {
         state.loading = message.pending;
         if (message.loaded) state.loaded = message.loaded;
         if (message.series) {
-          const { axis, values } = message.series;
+          const { axis, values, uncertainty } = message.series;
           state.annual = message.series.attrs['viewer:annual'] === true;
+          const uncertainties = new Map<string, UncertaintyState>();
+          if (uncertainty) uncertainties.set(message.variable, uncertainty);
           state.chunks.set(JSON.stringify(Array.from(axis.values)), { start: axis.values[0]!, time: axis.values, attrs: message.series.attrs,
-            axes: new Map([[message.variable, axis]]), values: new Map([[message.variable, values]]), arrays: new Map(), related: new Map() });
+            axes: new Map([[message.variable, axis]]), values: new Map([[message.variable, values]]), uncertainties, arrays: new Map(), related: new Map() });
           state.sorted = undefined;
         }
         this.#invalidate(message.source, undefined, !message.pending);
@@ -198,7 +209,7 @@ export class SeriesEngine {
     if (!time) throw new Error('The loaded variable has no time coordinate.');
     let stored = state.chunks.get(chunk.source.id);
     if (!stored) {
-      stored = { start: chunk.source.start, time, axes: new Map(), values: new Map(), arrays: new Map(), related: new Map() };
+      stored = { start: chunk.source.start, time, axes: new Map(), values: new Map(), uncertainties: new Map(), arrays: new Map(), related: new Map() };
       state.chunks.set(chunk.source.id, stored);
       state.sorted = undefined;
     }
@@ -213,7 +224,45 @@ export class SeriesEngine {
       target.values.set(name, await array.toTypedArray());
       changed.add(name);
     }));
-    for (const [name, measurement] of chunk.measurements) target.related.set(name, measurement.related.map(relation => relation.metadata.column));
+    for (const [name, measurement] of chunk.measurements) {
+      const qualityRels = measurement.related.filter(relation => !UNCERTAINTY_RELATIONS.has(relation.metadata.relation));
+      target.related.set(name, qualityRels.map(relation => relation.metadata.column));
+      const uncRels = measurement.related.filter(relation => UNCERTAINTY_RELATIONS.has(relation.metadata.relation));
+      if (uncRels.length) {
+        const dataVals = target.values.get(name)!;
+        const dataUnit = measurement.data.attrs.unit ?? measurement.data.attrs.units;
+        const slots = uncRels.map(rel => {
+          const role: DeclaredUncertaintyComponent['role'] = rel.metadata.relation === 'random_uncertainty' ? 'random'
+            : rel.metadata.relation === 'systematic_uncertainty' ? 'systematic' : 'standard_error';
+          const uncValues = target.values.get(rel.metadata.column)!;
+          const uncUnit = rel.data.attrs.unit ?? rel.data.attrs.units;
+          const representation: DeclaredUncertaintyComponent['representation'] = rel.metadata.uncertainty_type === 'relative'
+            ? (String(uncUnit ?? '').trim() === '%' ? 'percent' : 'relative') : 'absolute';
+          const coverageFactor = typeof rel.metadata.multiplier === 'number' && rel.metadata.multiplier > 0 ? rel.metadata.multiplier : 1;
+          const correlation: DeclaredUncertaintyComponent['correlation'] = role === 'random' ? { time: 'independent' }
+            : role === 'systematic' ? { time: 'correlated' } : {};
+          return createUncertaintySlot({
+            source: String(measurement.data.attrs.source_href ?? chunk.source.href),
+            variable: name,
+            component: {
+              variable: rel.metadata.column,
+              role,
+              representation,
+              coverageFactor,
+              correlation,
+              provenance: rel.metadata.provenance === 'selected' ? 'selected' : 'declared',
+            },
+            rawValues: uncValues,
+            dataValues: dataVals,
+            dataUnit,
+            uncertaintyUnit: uncUnit,
+          });
+        });
+        target.uncertainties.set(name, { characterisation: 'characterised', slots });
+      } else {
+        target.uncertainties.delete(name);
+      }
+    }
     return changed;
   }
 
@@ -279,29 +328,47 @@ export class SeriesEngine {
     chart.prepared ??= this.#prepare(chart.spec);
     const prepared = chart.prepared;
     let aggregationError = prepared.aggregationError;
+    let needsTemporalCorrelationPrompt = false;
     let failed = false;
     try {
       if (chart.spec.aggregationStep && !aggregationError) {
-        const display = new Map<string, StoredChunk[]>();
-        await Promise.all(chart.spec.layers.map(async layer => {
-          const { graph, coverage } = prepared.graphs.get(layer.id)!;
-          const range: TimeRange = [Math.max(coverage[0], chart.spec.range[0]), Math.min(coverage[1], chart.spec.range[1])];
-          if (range[0] >= range[1]) { display.set(layer.id, []); return; }
-          const result = await this.#computation.evaluate(graph, { range, signal: controller.signal,
-            onProgress: progress => {
-              if (!controller.signal.aborted) this.#post({ type: 'working', chart: id, revision: chart.revision, progress });
-            },
-          });
-          const loaded = this.#sources.get(layer.source)?.loaded;
-          const values = loaded ? hideIncompleteBins(result.axis, result.values, loaded) : result.values;
-          display.set(layer.id, [{
-            start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
-            values: new Map<string, ArrayLike<number>>([[layer.variable, values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
-            arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
-          }]);
-        }));
-        if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
-        prepared.display = display;
+        if (prepared.needsTemporalCorrelation && chart.spec.temporalCorrelation === undefined) {
+          needsTemporalCorrelationPrompt = true;
+          prepared.display = new Map(chart.spec.layers.map(layer => [layer.id, []]));
+        } else {
+          const display = new Map<string, StoredChunk[]>();
+          await Promise.all(chart.spec.layers.map(async layer => {
+            const { graph, coverage } = prepared.graphs.get(layer.id)!;
+            const range: TimeRange = [Math.max(coverage[0], chart.spec.range[0]), Math.min(coverage[1], chart.spec.range[1])];
+            if (range[0] >= range[1]) { display.set(layer.id, []); return; }
+            const result = await this.#computation.evaluate(graph, { range, signal: controller.signal,
+              onProgress: progress => {
+                if (!controller.signal.aborted) this.#post({ type: 'working', chart: id, revision: chart.revision, progress });
+              },
+            });
+            const loaded = this.#sources.get(layer.source)?.loaded;
+            const values = loaded ? hideIncompleteBins(result.axis, result.values, loaded) : result.values;
+            const uncertainties = new Map<string, UncertaintyState>();
+            if (result.uncertainty) {
+              uncertainties.set(layer.variable, loaded ? {
+                ...result.uncertainty,
+                slots: result.uncertainty.slots.map(slot => ({
+                  ...slot,
+                  values: Float64Array.from(hideIncompleteBins(result.axis, slot.values, loaded)),
+                  signedValues: slot.signedValues && Float64Array.from(hideIncompleteBins(result.axis, slot.signedValues, loaded)),
+                })),
+              } : result.uncertainty);
+            }
+            display.set(layer.id, [{
+              start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
+              values: new Map<string, ArrayLike<number>>([[layer.variable, values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
+              uncertainties,
+              arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
+            }]);
+          }));
+          if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
+          prepared.display = display;
+        }
       }
     } catch (error) {
       if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
@@ -311,12 +378,41 @@ export class SeriesEngine {
       controller.abort();
     }
     if ((!failed && controller.signal.aborted) || this.#charts.get(id) !== chart) return;
+    const spaceAssumptions = new Set<CorrelationAssumption>();
+    const timeAssumptions = new Set<CorrelationAssumption>();
+    const uncharacterised = new Set<string>();
     const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
       annual: !chart.spec.aggregationStep && this.#sources.get(layer.source)?.annual,
-      segments: this.#chunks(layer, chart).map(chunk => ({ ...chunk.axes.get(layer.variable)!, time: chunk.axes.get(layer.variable)!.nominalValues ?? chunk.axes.get(layer.variable)!.values,
-        values: chunk.values.get(layer.variable)! })) }));
+      segments: this.#chunks(layer, chart).map(chunk => {
+        const values = chunk.values.get(layer.variable)!;
+        const uncState = chunk.uncertainties.get(layer.variable);
+        if (uncState) {
+          for (const slot of uncState.slots) {
+            if (slot.assumptions?.space) spaceAssumptions.add(slot.assumptions.space);
+            if (slot.assumptions?.time) timeAssumptions.add(slot.assumptions.time);
+          }
+          for (const name of uncState.uncharacterised ?? []) uncharacterised.add(name);
+        }
+        const combined = combinedStandardUncertainty(uncState, values.length, values);
+        return {
+          ...chunk.axes.get(layer.variable)!,
+          time: chunk.axes.get(layer.variable)!.nominalValues ?? chunk.axes.get(layer.variable)!.values,
+          values,
+          ...(combined ? { uncertainty: combined } : {}),
+        };
+      }) }));
+    const uncertaintyMetadata: ChartUncertaintyMetadata | undefined = (spaceAssumptions.size || timeAssumptions.size || uncharacterised.size)
+      ? {
+        ...(spaceAssumptions.size ? { spaceAssumptions: [...spaceAssumptions] } : {}),
+        ...(timeAssumptions.size ? { timeAssumptions: [...timeAssumptions] } : {}),
+        ...(uncharacterised.size ? { uncharacterised: [...uncharacterised] } : {}),
+      } : undefined;
     chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
       aggregationStep: chart.spec.aggregationStep, aggregationMethod: chart.spec.aggregationStep ? chart.spec.aggregationMethod ?? 'mean' : undefined,
+      hasUncertainty: prepared.hasUncertainty,
+      needsTemporalCorrelation: prepared.needsTemporalCorrelation,
+      ...(needsTemporalCorrelationPrompt ? { needsTemporalCorrelationPrompt: true } : {}),
+      ...(uncertaintyMetadata ? { uncertaintyMetadata } : {}),
       aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
     this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
   }
@@ -331,15 +427,67 @@ export class SeriesEngine {
       axis: chunk.axes.get(layer.variable)!, values: chunk.values.get(layer.variable)!,
     })));
     if (!merged) return undefined;
-    const series: TemporalSeries = { ...merged, values: Float64Array.from(merged.values), width: 1, attrs: chunks[0]?.arrays.get(layer.variable)?.attrs ?? chunks[0]?.attrs ?? {} };
+    // Merge non-overlapping chunk uncertainties in the same order as mergeAggregationSeries (latest chunk wins per timestamp).
+    let uncertainty: UncertaintyState | undefined;
+    if (chunks.some(chunk => chunk.uncertainties.has(layer.variable))) {
+      // Align chunk uncertainties onto merged.axis.values timestamps.
+      const timeIndex = new Map<number, number>();
+      merged.axis.values.forEach((t, idx) => timeIndex.set(t, idx));
+      const allUncs = chunks.map(c => c.uncertainties.get(layer.variable)).filter((u): u is UncertaintyState => !!u);
+      const effectIds = [...new Set(allUncs.flatMap(u => u.slots.map(s => s.effectId)))];
+      const len = merged.values.length;
+      const slots = effectIds.map(effectId => {
+        const template = allUncs.flatMap(u => u.slots).find(s => s.effectId === effectId)!;
+        const values = new Float64Array(len).fill(NaN);
+        const signedValues = new Float64Array(len).fill(NaN);
+        const assumptions: Record<string, CorrelationAssumption> = {};
+        for (const chunk of chunks) {
+          const axis = chunk.axes.get(layer.variable)!;
+          const slot = chunk.uncertainties.get(layer.variable)?.slots.find(s => s.effectId === effectId);
+          if (!slot) continue;
+          Object.assign(assumptions, slot.assumptions);
+          for (let i = 0; i < axis.values.length; i++) {
+            const targetIdx = timeIndex.get(axis.values[i]!);
+            if (targetIdx !== undefined) {
+              values[targetIdx] = slot.values[i]!;
+              signedValues[targetIdx] = (slot.signedValues ?? slot.values)[i]!;
+            }
+          }
+        }
+        return {
+          ...template,
+          values,
+          signedValues,
+          ...(Object.keys(assumptions).length ? { assumptions } : {}),
+        };
+      });
+      const baseMeta = concatenateUncertaintyStates(allUncs, allUncs.map(u => u.slots[0]?.values.length ?? 0));
+      uncertainty = {
+        characterisation: baseMeta?.characterisation ?? 'characterised',
+        slots,
+        ...(baseMeta?.neglected ? { neglected: baseMeta.neglected } : {}),
+        ...(baseMeta?.uncharacterised ? { uncharacterised: baseMeta.uncharacterised } : {}),
+      };
+    }
+    const series: TemporalSeries = { ...merged, values: Float64Array.from(merged.values), width: 1,
+      ...(uncertainty ? { uncertainty } : {}),
+      attrs: chunks[0]?.arrays.get(layer.variable)?.attrs ?? chunks[0]?.attrs ?? {} };
     const snapshot = { series, reader: createMemoryComputationSource(new Map([[layer.variable, series]])), sampling: new Map<string, TimeSampling | undefined>() };
     state.graphVariables.set(layer.variable, snapshot);
     return snapshot;
   }
 
   #prepare(spec: ChartSpec): PreparedChart {
+    const rawChunksByLayer = spec.layers.map(layer => this.#chunks(layer));
+    const hasUncertainty = rawChunksByLayer.some((chunks, i) => chunks.some(c => (c.uncertainties.get(spec.layers[i]!.variable)?.slots.length ?? 0) > 0));
+    const needsTemporalCorrelation = rawChunksByLayer.some((chunks, i) => chunks.some(c =>
+      (c.uncertainties.get(spec.layers[i]!.variable)?.slots ?? []).some(slot => slot.correlation.time === undefined)));
     const prepared: PreparedChart = {
-      display: new Map(spec.layers.map(layer => [layer.id, this.#chunks(layer)])), graphs: new Map(), availableAggregationSteps: [],
+      display: new Map(spec.layers.map((layer, idx) => [layer.id, rawChunksByLayer[idx]!])),
+      graphs: new Map(),
+      availableAggregationSteps: [],
+      hasUncertainty,
+      needsTemporalCorrelation,
     };
     try {
       if (spec.aggregationSteps?.length || spec.aggregationStep) {
@@ -360,7 +508,8 @@ export class SeriesEngine {
                 { id: 'source', kind: 'source', source: layer.source },
                 { id: 'variable', kind: 'variable', input: 'source', variable: layer.variable },
                 { id: 'aggregate', kind: spec.aggregationMethod === 'sum' ? 'temporal-sum' : 'temporal-mean', input: 'variable',
-                  sampling: targets.get(step)![index]!, partial: spec.aggregationPartial ?? 'allow' },
+                  sampling: targets.get(step)![index]!, partial: spec.aggregationPartial ?? 'allow',
+                  ...(spec.temporalCorrelation ? { temporalCorrelation: spec.temporalCorrelation } : {}) },
               ], output: 'aggregate' },
             });
           });
@@ -442,13 +591,29 @@ export class SeriesEngine {
       if (!hit) return { id: layer.id, value: null, quality: {} };
       const raw = hit.chunk.values.get(layer.variable)![hit.index]!;
       const value = Number.isFinite(raw) ? raw : null;
+      const uncState = hit.chunk.uncertainties.get(layer.variable);
+      const combinedArr = uncState ? combinedStandardUncertainty(uncState, hit.chunk.values.get(layer.variable)!.length, hit.chunk.values.get(layer.variable)) : undefined;
+      const rawUnc = combinedArr?.[hit.index];
+      const uncertainty = rawUnc !== undefined ? (Number.isFinite(rawUnc) ? rawUnc : null) : undefined;
+      const uncertaintyComponents = uncState && uncState.slots.length > 1
+        ? Object.fromEntries(uncState.slots.map(slot => {
+          const sv = slot.values[hit.index];
+          return [slot.name, sv !== undefined && Number.isFinite(sv) ? sv : null];
+        })) : undefined;
       const quality = Object.fromEntries((hit.chunk.related.get(layer.variable) ?? []).map(name => {
         const flag = hit.chunk.values.get(name)?.[hit.index];
         return [name, flag !== undefined && Number.isFinite(flag) ? flag : null];
       }));
       const scale = frame?.scales.find(candidate => candidate.key === layer.scale);
       const y = value === null || !frame || !scale ? undefined : frame.plot.top + frame.plot.height - (value - scale.min) / (scale.max - scale.min) * frame.plot.height;
-      return { id: layer.id, value, quality, y };
+      return {
+        id: layer.id,
+        value,
+        ...(uncertainty !== undefined ? { uncertainty } : {}),
+        ...(uncertaintyComponents ? { uncertaintyComponents } : {}),
+        quality,
+        y,
+      };
     }) };
   }
 
@@ -460,6 +625,7 @@ export class SeriesEngine {
     const tracks = layers.map(layer => {
       const samples = new Map<number, [StoredChunk, number]>();
       const names = new Set<string>();
+      let hasUnc = false;
       for (const chunk of this.#chunks(layer, chart)) {
         const axis = chunk.axes.get(layer.variable)!;
         for (let index = 0; index < axis.values.length; index++) {
@@ -467,17 +633,29 @@ export class SeriesEngine {
             : axis.values[index]! >= range[0] && axis.values[index]! < range[1]) samples.set(axis.values[index]!, [chunk, index]);
         }
         for (const name of chunk.related.get(layer.variable) ?? []) names.add(name);
+        if ((chunk.uncertainties.get(layer.variable)?.slots.length ?? 0) > 0) hasUnc = true;
       }
-      return { layer, samples, names: [...names] };
+      return { layer, samples, names: [...names], hasUnc };
     });
     const label = (layer: ChartLayerSpec, name: string) => layers.length > 1 ? `${layer.id}:${layer.title}:${name}` : name;
     const cell = (value: number | undefined) => value !== undefined && Number.isFinite(value) ? String(value) : '';
     const times = [...new Set(tracks.flatMap(track => [...track.samples.keys()]))].sort((left, right) => left - right);
     const intervals = chart.spec.aggregationStep ? ['interval_start', 'interval_end'] : [];
-    const header = ['time', ...tracks.flatMap(({ layer, names }) => [label(layer, layer.variable), ...[...names, ...intervals].map(name => label(layer, name))])].map(quote).join(',');
-    return [header, ...times.map(instant => [new Date(instant).toISOString(), ...tracks.flatMap(({ layer, samples, names }) => {
+    const header = ['time', ...tracks.flatMap(({ layer, names, hasUnc }) => [
+      label(layer, layer.variable),
+      ...(hasUnc ? [label(layer, `${layer.variable}_uncertainty`)] : []),
+      ...[...names, ...intervals].map(name => label(layer, name)),
+    ])].map(quote).join(',');
+    return [header, ...times.map(instant => [new Date(instant).toISOString(), ...tracks.flatMap(({ layer, samples, names, hasUnc }) => {
       const [chunk, index] = samples.get(instant) ?? [];
-      const values = [layer.variable, ...names].map(name => cell(chunk?.values.get(name)?.[index!]));
+      const values = [cell(chunk?.values.get(layer.variable)?.[index!])];
+      if (hasUnc) {
+        const uncState = chunk?.uncertainties.get(layer.variable);
+        const rawVals = chunk?.values.get(layer.variable);
+        const combined = uncState && rawVals ? combinedStandardUncertainty(uncState, rawVals.length, rawVals) : undefined;
+        values.push(cell(combined?.[index!]));
+      }
+      values.push(...names.map(name => cell(chunk?.values.get(name)?.[index!])));
       if (intervals.length) {
         const bounds = chunk?.axes.get(layer.variable)?.bounds;
         values.push(...(bounds && index !== undefined ? [bounds.start[index]!, bounds.end[index]!].map(time => new Date(time).toISOString()) : ['', '']));

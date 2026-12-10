@@ -105,6 +105,19 @@ it('adds from an independent browser without navigating or remounting either pag
     expect(browser.get('#tab-variables').attributes('aria-selected')).toBe('true');
     expect(browser.get('.add-to-view').attributes('disabled')).toBeDefined();
     expect(window.open).not.toHaveBeenCalled();
+
+    // Choosing an uncertainty variable in STAC Browser re-enables Add to view and updates the paired DataLayer.
+    await browser.get('[data-uncertainty-open="flux"]').trigger('click');
+    await browser.get('[data-uncertainty-select="flux"]').setValue('temperature');
+    await vi.waitFor(() => expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined());
+    await browser.get('.add-to-view').trigger('click');
+    await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('Added to view'));
+    expect(router.currentRoute.value.query.unc).toBe('{"e":[{"variable":"temperature","role":"standard_error"}]}');
+    expect(wrapper.getComponent({ name: 'ViewerStub' }).props('layers').find((l: { id: string }) => l.id === 'e')).toMatchObject({
+      variable: 'flux',
+      uncertainty: [{ variable: 'temperature', role: 'standard_error' }],
+    });
+
     const previousQuery = { ...router.currentRoute.value.query };
     // The named lookup finds the open viewer tab.
     tab.location.href = 'https://example.org/en/viewer/';

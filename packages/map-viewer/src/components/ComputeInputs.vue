@@ -2,7 +2,7 @@
 import { computed, watch } from 'vue';
 import LayerInputSelect from './LayerInputSelect.vue';
 import type { AddLayerLabels } from '../labels';
-import type { ComputeInputOption, ComputeOperation } from '../viewer/layers';
+import { isSpatialReduction, isSpatialReductionOperation, type ComputeInputOption, type ComputeOperation, type CorrelationAssumption } from '../viewer/layers';
 import { useViewerContext } from '../viewer/context';
 
 const props = defineProps<{ layers: readonly ComputeInputOption[]; labels: AddLayerLabels }>();
@@ -37,8 +37,23 @@ const operation = computed({
   set: (kind: ComputeOperation['kind']) => {
     const input = first.value;
     const other = props.layers.find(layer => layer.kind === (kind === 'mask' ? 'geometry' : 'raster'))?.id ?? '';
+    const existingCorr = isSpatialReductionOperation(model.value) ? model.value.spatialCorrelation : undefined;
     model.value = kind === 'mask' ? { kind, input, geometry: other } : kind === 'multiply' ? { kind, left: input, right: other }
-      : kind === 'convert' ? { kind, input, fromUnit: '', toValue: '1', toUnit: '' } : { kind, input };
+      : kind === 'convert' ? { kind, input, fromUnit: '', toValue: '1', toUnit: '' }
+      : isSpatialReduction(kind) ? { kind, input, ...(existingCorr ? { spatialCorrelation: existingCorr } : {}) }
+      : { kind, input };
+  },
+});
+const selectedInputOption = computed(() => firstInputs.value.find(option => option.id === first.value));
+const showSpatialCorrelation = computed(() => isSpatialReductionOperation(model.value)
+  && !!(selectedInputOption.value?.hasUncertainty || selectedInputOption.value?.needsSpatialCorrelation || model.value.spatialCorrelation));
+const spatialCorrelation = computed({
+  get: () => isSpatialReductionOperation(model.value) ? (model.value.spatialCorrelation ?? '') : '',
+  set: (value: string) => {
+    if (!isSpatialReductionOperation(model.value)) return;
+    const corr: CorrelationAssumption | undefined = value === 'independent' || value === 'correlated' ? value : undefined;
+    const { kind, input } = model.value;
+    model.value = corr ? { kind, input, spatialCorrelation: corr } : { kind, input };
   },
 });
 watch([firstInputs, secondInputs], () => {
@@ -55,6 +70,8 @@ watch([firstInputs, secondInputs], () => {
     <label>{{ labels.operation }}<select v-model="operation"><option value="mask">{{ labels.mask }}</option><option value="multiply">{{ labels.multiply }}</option><option value="sum">{{ labels.sum }}</option><option value="mean">{{ labels.mean }}</option><option value="weighted-sum">{{ labels.weightedSum }}</option><option value="weighted-mean">{{ labels.weightedMean }}</option><option value="area">{{ labels.area }}</option><option value="convert">{{ labels.convert }}</option></select></label>
     <LayerInputSelect v-model="first" :options="firstInputs" :label="operation === 'convert' ? labels.computeInputs : labels.rasterInput" />
     <LayerInputSelect v-if="operation === 'mask' || operation === 'multiply'" v-model="second" :options="secondInputs" :label="operation === 'mask' ? labels.geometryInput : labels.secondInput" />
+    <label v-if="showSpatialCorrelation">{{ labels.spatialCorrelation }}<select v-model="spatialCorrelation" data-spatial-correlation :required="!!selectedInputOption?.needsSpatialCorrelation"><option value="">{{ labels.correlationChoose }}</option><option value="independent">{{ labels.correlationIndependent }}</option><option value="correlated">{{ labels.correlationCorrelated }}</option></select></label>
+    <p v-if="showSpatialCorrelation && selectedInputOption?.needsSpatialCorrelation">{{ labels.spatialCorrelationHint }}</p>
     <p v-if="operation === 'area'">{{ labels.areaHint }}</p>
     <p v-if="operation === 'weighted-sum' || operation === 'weighted-mean'">{{ labels.weightedHint }}</p>
     <template v-if="model.kind === 'convert'">

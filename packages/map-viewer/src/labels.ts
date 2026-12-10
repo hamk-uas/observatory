@@ -79,6 +79,11 @@ export interface AddLayerLabels {
   rasterInput: string;
   secondInput: string;
   geometryInput: string;
+  spatialCorrelation: string;
+  correlationChoose: string;
+  correlationIndependent: string;
+  correlationCorrelated: string;
+  spatialCorrelationHint: string;
   dependency: string;
   computeName: string;
   name: string;
@@ -93,6 +98,11 @@ export interface ChartAggregationLabels {
   mean: string;
   sum?: string;
   method?: string;
+  temporalCorrelation?: string;
+  correlationChoose?: string;
+  correlationIndependent?: string;
+  correlationCorrelated?: string;
+  correlationRequired?: string;
   hint: string;
 }
 
@@ -121,21 +131,49 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
 
 export const defaultChartAggregationLabels: ChartAggregationLabels = {
   title: 'Time aggregation', native: 'Native', previous: 'Previous aggregation level', next: 'Next aggregation level',
-  mean: 'Mean', sum: 'Sum', method: 'Aggregation method', hint: 'Mean or sum of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
+  mean: 'Mean', sum: 'Sum', method: 'Aggregation method',
+  temporalCorrelation: 'Temporal error autocorrelation',
+  correlationChoose: 'Autocorrelation…',
+  correlationIndependent: 'Independent (0%)',
+  correlationCorrelated: '100% autocorrelated',
+  correlationRequired: 'Select a temporal error autocorrelation assumption (independent or 100% autocorrelated) to aggregate uncertainty.',
+  hint: 'Mean or sum of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
 };
 
 export interface ChartDrawingLabels { showColumns: string; showSteppedLine: string }
 export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Show columns', showSteppedLine: 'Show stepped line' };
 
-/** Texts of a time-series chart. `{heading}`, `{samples}` and `{date}` are replaced. */
+/** Texts of a time-series chart. `{heading}`, `{samples}`, `{date}`, `{assumptions}`, and `{variables}` are replaced. */
 export interface ChartLabels {
   resetZoom: string; download: string; summary: string; today: string; mapTime: string; outsideRange: string;
   noUnit: string; unknownUnit: string;
+  uncertaintyDisplay?: string;
+  uncertaintyAuto?: string;
+  uncertaintyBand?: string;
+  uncertaintyBars?: string;
+  uncertaintyHidden?: string;
+  uncertaintyAssumptions?: string;
+  uncertaintySpaceIndependent?: string;
+  uncertaintySpaceCorrelated?: string;
+  uncertaintyTimeIndependent?: string;
+  uncertaintyTimeCorrelated?: string;
+  uncertaintyPartial?: string;
 }
 export const defaultChartLabels: ChartLabels = {
   resetZoom: 'Reset zoom', download: 'Download loaded samples', summary: '{heading}, {samples} samples, UTC',
   today: 'Today: {date}', mapTime: 'Map time: {date} UTC', outsideRange: '(outside chart range)',
   noUnit: 'Unit not specified', unknownUnit: 'Unknown unit',
+  uncertaintyDisplay: 'Uncertainty display',
+  uncertaintyAuto: 'Auto (band or error bars)',
+  uncertaintyBand: 'Shaded area (±1σ)',
+  uncertaintyBars: 'Error bars (±1σ)',
+  uncertaintyHidden: 'Hide uncertainty',
+  uncertaintyAssumptions: 'Uncertainty assumption: {assumptions}',
+  uncertaintySpaceIndependent: 'spatial independent (0%)',
+  uncertaintySpaceCorrelated: 'spatial 100% correlated',
+  uncertaintyTimeIndependent: 'temporal independent (0%)',
+  uncertaintyTimeCorrelated: 'temporal 100% autocorrelated',
+  uncertaintyPartial: 'Partial uncertainty: {variables} lack declared uncertainty.',
 };
 
 /** The map-time controls of the timeline. */
@@ -185,7 +223,10 @@ export const defaultViewerNoticeLabels: ViewerNoticeLabels = {
 export interface SamplingLabels {
   settings: string; aggregation: string; startColumn: string; endColumn: string; irregular: string; format: string;
   year: string; month: string; calendarStep: string; period: string; origin: string; offset: string; offsetPlaceholder: string;
-  assetEnd: string; inclusive: string; exclusive: string; quality: string; qualityNone: string; apply: string;
+  assetEnd: string; inclusive: string; exclusive: string; quality: string; qualityNone: string;
+  uncertainty?: string; uncertaintyNone?: string; uncertaintyMetadata?: string;
+  uncertaintySplit?: string; uncertaintyRandom?: string; uncertaintySystematic?: string;
+  apply: string;
   failed: string; stop: string; status: Record<'idle' | 'preparing' | 'loading' | 'ready' | 'paused' | 'error', string>;
 }
 export const defaultSamplingLabels: SamplingLabels = {
@@ -194,7 +235,11 @@ export const defaultSamplingLabels: SamplingLabels = {
   calendarStep: 'Calendar / UTC step', period: 'Sampling period (minutes)', origin: 'Sampling origin (RFC 3339)',
   offset: 'Fixed UTC offset (minutes east; labels and calendar)', offsetPlaceholder: 'UTC (assumed)',
   assetEnd: 'Asset coverage end', inclusive: 'Inclusive', exclusive: 'Exclusive',
-  quality: '{variable}: quality column', qualityNone: 'Catalog metadata only', apply: 'Apply',
+  quality: '{variable}: quality column', qualityNone: 'Catalog metadata only',
+  uncertainty: 'Uncertainty (standard error, 1σ)', uncertaintyNone: 'None', uncertaintyMetadata: '{variable} (from metadata)',
+  uncertaintySplit: 'Separate random and systematic uncertainty',
+  uncertaintyRandom: 'Random uncertainty (1σ)', uncertaintySystematic: 'Systematic uncertainty (1σ)',
+  apply: 'Apply',
   failed: '{count} failed assets', stop: 'Stop loading',
   status: { idle: 'Idle', preparing: 'Preparing', loading: 'Loading', ready: 'Ready', paused: 'Paused', error: 'Error' },
 };
@@ -283,7 +328,11 @@ export const defaultViewerLabels: ViewerLabels = {
     area: 'Raster cell area (m²)', areaHint: 'Ellipsoidal surface area on the grid CRS reference ellipsoid, without terrain correction. Geometry masks are retained; source missing values are ignored. Non-spatial dimensions have length 1 and broadcast when multiplied by the source.',
     convert: 'Unit conversion', fromUnit: 'From unit (1)', toValue: 'To value', toUnit: 'To unit', conversionPreset: 'Conversion preset', customConversion: 'Custom',
     conversionHint: '1 from-unit = to-value to-unit. Values are multiplied by the positive factor. Input units must match the from-unit; no implicit prefix, time-unit, offset or compound-unit conversion. Supports rasters and spatially reduced series.',
-    rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input', dependency: 'Remove dependent compute layers first.',
+    rasterInput: 'Raster input', secondInput: 'Second raster input', geometryInput: 'Geometry input',
+    spatialCorrelation: 'Spatial error correlation', correlationChoose: 'Select correlation assumption…',
+    correlationIndependent: 'Independent (0% correlated)', correlationCorrelated: '100% correlated (systematic)',
+    spatialCorrelationHint: 'Required to propagate uncertainty across grid cells when spatial error correlation is not declared in metadata.',
+    dependency: 'Remove dependent compute layers first.',
     computeName: 'Computed layer', name: 'Layer name', add: 'Add',
   },
   from: 'From', through: 'Through', invalidDate: 'Enter a valid date.', retry: 'Try again', loading: 'Loading...', zoomIn: 'Zoom in to load {layers}.',

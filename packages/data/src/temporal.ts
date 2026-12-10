@@ -1,4 +1,5 @@
 import { isRecord as record } from './utils.js';
+import { propagateTemporalAggregation, type CorrelationAssumption, type UncertaintyState } from './uncertainty.js';
 /** Gregorian calendar arithmetic with fixed UTC offsets, on the Unix-millisecond axis. */
 export type TimeUnit = 'millisecond' | 'second' | 'minute' | 'hour' | 'day' | 'month' | 'year';
 export interface TimeStep { readonly unit: TimeUnit; readonly count: number }
@@ -292,6 +293,10 @@ export interface TemporalAggregationOptions {
     /** Splitting interval totals requires an explicit uniform-within-cell assumption. */
     readonly splitTotals?: 'proportional';
     readonly sourceAggregation?: TemporalAggregationState;
+    /** Optional input uncertainty state; propagating undeclared temporal correlation requires `temporalCorrelation` (no default). */
+    readonly uncertainty?: UncertaintyState;
+    /** Explicit temporal error-correlation assumption (`'independent'` | `'correlated'`); no default at library level. */
+    readonly temporalCorrelation?: CorrelationAssumption;
 }
 
 /** Sufficient statistics, in time-major order, not a replacement for the sample coordinates. */
@@ -380,7 +385,15 @@ export function aggregateTime(values: ArrayLike<number>, source: TimeAxis, targe
         }
     }
     const aggregation: TemporalAggregationState = { method: options.method, weighting, width, sums: accumulated, weights, counts };
-    return { axis: { ...target, requiresAggregationState: true as const }, values: output, coverage, counts, aggregation };
+    const uncertainty = propagateTemporalAggregation(values, source, target, options, options.uncertainty, options.temporalCorrelation);
+    return {
+        axis: { ...target, requiresAggregationState: true as const },
+        values: output,
+        coverage,
+        counts,
+        aggregation,
+        ...(uncertainty !== undefined ? { uncertainty } : {}),
+    };
 }
 
 /** CF Gregorian coordinates share the same parser and arithmetic as table timestamps. */

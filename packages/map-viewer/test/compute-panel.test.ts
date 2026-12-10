@@ -127,3 +127,31 @@ it('prevents removing inputs until dependent compute layers are removed', async 
     expect(wrapper.emitted('update:layers')![0]).toEqual([[{ id: 'a', featureId: 'f', variable: 'raster' }]]);
   } finally { wrapper.unmount(); }
 });
+
+it('requires an explicit spatial correlation choice when reducing a raster with undeclared spatial correlation', async () => {
+  const panel = mount(AddLayerPanel, { props: { builtins: [], labels: defaultViewerLabels.addLayer, layers: [
+    { id: 'a', title: 'CH4_column_volume_mixing_ratio_dry_air', kind: 'raster', hasUncertainty: true, needsSpatialCorrelation: true },
+  ] } });
+  try {
+    await panel.get('select').setValue('weighted-mean');
+    const corrSelect = panel.get<HTMLSelectElement>('[data-spatial-correlation]');
+    expect(corrSelect.element.value).toBe('');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+
+    await corrSelect.setValue('independent');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![0]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'weighted-mean', input: 'a', spatialCorrelation: 'independent' },
+    }]);
+
+    await corrSelect.setValue('correlated');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![1]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'weighted-mean', input: 'a', spatialCorrelation: 'correlated' },
+    }]);
+  } finally { panel.unmount(); }
+});
+

@@ -319,6 +319,92 @@ it('ignores stale worker frames while a newer aggregation revision is being comp
   } finally { client.dispose(); }
 });
 
+it('renders shaded uncertainty bands and error bars, requires temporal correlation when undeclared, and exports uncertainty', async () => {
+  const bounds = { start: new Float64Array([0, 10, 20]), end: new Float64Array([10, 20, 30]) };
+  const series: RenderLayer = {
+    id: 'a', color: '#123456', scale: 'ppbv',
+    segments: [{ time: bounds.start, bounds, values: [1850, NaN, 1870], uncertainty: [10, NaN, 15] }],
+  };
+  const spec: ChartSpec = { width: 500, height: 260, range: [0, 30], locale: 'en', scales: [{ key: 'ppbv', label: 'ppbv' }], layers: [] };
+
+  const autoLine = renderChart(spec, [series]);
+  expect(autoLine.uncertaintyMode).toBe('band');
+  expect(autoLine.svg).toContain('class="series-uncertainty-band"');
+  expect(autoLine.scales[0]!.min).toBeLessThanOrEqual(1840);
+  expect(autoLine.scales[0]!.max).toBeGreaterThanOrEqual(1885);
+
+  const autoColumns = renderChart({ ...spec, drawingMode: 'columns' }, [series]);
+  expect(autoColumns.uncertaintyMode).toBe('bars');
+  expect(autoColumns.svg).toContain('class="series-error-bars"');
+
+  const hidden = renderChart({ ...spec, uncertaintyMode: 'hidden' }, [series]);
+  expect(hidden.uncertaintyMode).toBe('hidden');
+  expect(hidden.svg).not.toContain('series-uncertainty-band');
+  expect(hidden.svg).not.toContain('series-error-bars');
+
+  // SeriesEngine: CSV source with standard_error companion prompts for temporalCorrelation before aggregating.
+  const day = 86400000;
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  try {
+    engine.handle({
+      type: 'open', source: 's', spec: {
+        sampling: { startColumn: 't', timestampFormat: 'iso8601', step: 'P1D', periodMilliseconds: day, integration: { start: {}, end: { days: 1 } } },
+        documents: {
+          a: {
+            header: ['t', 'xch4', 'xch4_se'],
+            rows: [0, 1, 2, 3].map(i => [new Date(i * day).toISOString(), String(1800 + i * 10), '4']),
+          },
+        },
+        plan: {
+          sources: [{ id: 'a', href: 'https://example.org/ch4.csv', start: 0, end: 4 * day }],
+          variables: [
+            { name: 'xch4', metadata: { unit: 'ppbv' }, related: [{ column: 'xch4_se', relation: 'standard_error' }] },
+            { name: 'xch4_se', metadata: { unit: 'ppbv' } },
+          ],
+          chunkVariables: {},
+        },
+      },
+    });
+    engine.handle({ type: 'load', source: 's', generation: 1, variables: ['xch4'], range: [0, 4 * day] });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'done')).toBe(true));
+
+    const chartSpec: ChartSpec = {
+      width: 500, height: 260, range: [0, 4 * day], locale: 'en',
+      layers: [{ id: 'l1', source: 's', variable: 'xch4', color: '#123456', scale: 'ppbv', title: 'TROPOMI' }],
+      scales: [{ key: 'ppbv', label: 'ppbv' }],
+      aggregationSteps: ['P4D'],
+    };
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: chartSpec });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 1)).toBe(true));
+    const nativeFrame = messages.findLast(m => m.type === 'frame' && m.revision === 1);
+    expect(nativeFrame).toMatchObject({ frame: { hasUncertainty: true, needsTemporalCorrelation: true } });
+
+    // Aggregating without temporalCorrelation flags needsTemporalCorrelationPrompt rather than inventing an assumption.
+    engine.handle({ type: 'chart', chart: 'c', revision: 2, spec: { ...chartSpec, aggregationStep: 'P4D' } });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 2)).toBe(true));
+    expect(messages.findLast(m => m.type === 'frame' && m.revision === 2)).toMatchObject({
+      frame: { needsTemporalCorrelationPrompt: true, samples: 0 },
+    });
+
+    // Supplying independent (0%): u = 4 / sqrt(4) = 2.
+    engine.handle({ type: 'chart', chart: 'c', revision: 3, spec: { ...chartSpec, aggregationStep: 'P4D', temporalCorrelation: 'independent' } });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 3)).toBe(true));
+    engine.handle({ type: 'probe', id: 10, chart: 'c', time: day });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { layers: [{ id: 'l1', value: 1815, uncertainty: 2 }] } });
+
+    // Supplying correlated (100%): u = 4.
+    engine.handle({ type: 'chart', chart: 'c', revision: 4, spec: { ...chartSpec, aggregationStep: 'P4D', temporalCorrelation: 'correlated' } });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 4)).toBe(true));
+    engine.handle({ type: 'probe', id: 11, chart: 'c', time: day });
+    expect(messages.at(-1)).toMatchObject({ type: 'probe', result: { layers: [{ id: 'l1', value: 1815, uncertainty: 4 }] } });
+
+    engine.handle({ type: 'export', id: 12, chart: 'c' });
+    expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('xch4_uncertainty') });
+  } finally { engine.dispose(); }
+});
+
+
 it('lazily computes visible bins and shares them between charts and overlapping ranges', async () => {
   const evaluate = ComputationRuntime.prototype.evaluate;
   let runtime: ComputationRuntime | undefined;

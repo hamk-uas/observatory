@@ -1,6 +1,7 @@
 import type { CSVCubePlan, CSVDocument, CSVSampling } from '@observatory/data/csv';
 import type { TimeRange } from '../time-range';
 import type { ComputationProgress, TemporalSeries } from '@observatory/data/computation';
+import type { CorrelationAssumption } from '@observatory/data/uncertainty';
 
 /** Everything the series thread needs to build a lazy jax-js cube for one feature. */
 export interface SeriesSourceSpec {
@@ -14,14 +15,22 @@ export interface ChartLayerSpec { id: string; source: string; variable: string; 
 export interface ChartScaleSpec { key: string; label: string }
 export interface ColumnColors { positive: string; negative: string; zero: string }
 export type ChartDrawingMode = 'stepped-line' | 'columns';
+export type ChartUncertaintyMode = 'auto' | 'band' | 'bars' | 'hidden';
+export interface ChartUncertaintyMetadata {
+  readonly spaceAssumptions?: readonly CorrelationAssumption[];
+  readonly timeAssumptions?: readonly CorrelationAssumption[];
+  readonly uncharacterised?: readonly string[];
+}
 export interface ChartSpec {
   width: number; height: number; range: TimeRange; locale: string; layers: ChartLayerSpec[]; scales: ChartScaleSpec[];
   aggregationSteps?: readonly string[];
   aggregationStep?: string;
   aggregationMethod?: 'mean' | 'sum';
   aggregationPartial?: 'allow' | 'reject';
+  temporalCorrelation?: CorrelationAssumption;
   columnColors?: ColumnColors;
   drawingMode?: ChartDrawingMode;
+  uncertaintyMode?: ChartUncertaintyMode;
 }
 
 export interface PlotArea { left: number; top: number; width: number; height: number }
@@ -36,6 +45,11 @@ export interface ChartFrame {
   samples: number;
   scales: { key: string; min: number; max: number }[];
   drawingMode?: ChartDrawingMode;
+  uncertaintyMode?: 'band' | 'bars' | 'hidden';
+  hasUncertainty?: boolean;
+  needsTemporalCorrelation?: boolean;
+  needsTemporalCorrelationPrompt?: boolean;
+  uncertaintyMetadata?: ChartUncertaintyMetadata;
   /** True while any layer's source is still loading, i.e. this is not the final frame. */
   pending?: boolean;
   columns?: ChartColumn[];
@@ -45,7 +59,14 @@ export interface ChartFrame {
   aggregationError?: string;
 }
 
-export interface ProbeLayer { id: string; value: number | null; quality: Record<string, number | null>; y?: number }
+export interface ProbeLayer {
+  id: string;
+  value: number | null;
+  uncertainty?: number | null;
+  uncertaintyComponents?: Record<string, number | null>;
+  quality: Record<string, number | null>;
+  y?: number;
+}
 export interface ProbeResult { time?: number; layers: ProbeLayer[] }
 
 export type SeriesRequest =

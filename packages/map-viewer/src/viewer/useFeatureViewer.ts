@@ -8,11 +8,28 @@ import { createSeriesClient, type SeriesClient } from './series-client';
 import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
 import { type MetadataRewrite, type NetCDFSource } from './netcdf-source';
+import type { LayerUncertaintyBinding, UncertaintyBindingRole } from './layers';
+
+const UNCERTAINTY_RELATIONS = new Set(['standard_error', 'random_uncertainty', 'systematic_uncertainty']);
+function relationToBindingRole(relation: string): UncertaintyBindingRole {
+  return relation === 'random_uncertainty' ? 'random' : relation === 'systematic_uncertainty' ? 'systematic' : 'standard_error';
+}
+function bindingRoleToRelation(role: UncertaintyBindingRole): string {
+  return role === 'random' ? 'random_uncertainty' : role === 'systematic' ? 'systematic_uncertainty' : 'standard_error';
+}
 
 let sessions = 0;
 
 /** One feature's CSV session. Data lives in the series engine; pass a shared client so charts can combine features. */
-export function useFeatureViewer(href: () => string, requested: () => readonly string[] | undefined, collection: () => string | undefined, resolveHref: HrefResolver = href => href, source = createFeatureSource(), series?: SeriesClient) {
+export function useFeatureViewer(
+  href: () => string,
+  requested: () => readonly string[] | undefined,
+  collection: () => string | undefined,
+  resolveHref: HrefResolver = href => href,
+  source = createFeatureSource(),
+  series?: SeriesClient,
+  requestedUncertainty?: () => Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>> | undefined,
+) {
   const { forgetFeature, inspectFeatureCSV, loadViewerFeature, retainFeature } = source;
   const sourceId = `feature-${++sessions}`;
   // The feature href this viewer holds in the shared source; released when the viewer moves on or is disposed.
@@ -41,6 +58,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   let rangeTimer: ReturnType<typeof setTimeout> | undefined;
   const expected = ref(0);
   const quality = reactive<Record<string, string>>({});
+  const uncertainty = reactive<Record<string, LayerUncertaintyBinding[]>>({});
   const sampling = reactive<CSVSampling>({ startColumn: '', periodMilliseconds: 0, timestampFormat: 'iso8601' });
   const settings = reactive({ minutes: 0, calendarStep: '', irregular: false, origin: '', offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
   let inspection: InspectedCSV | undefined;
@@ -144,8 +162,27 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
           }
           return undefined;
         },
-        variables: variables.value.map(variable => ({ ...variable, related: [...(variable.related ?? []),
-          ...(quality[variable.name] && !variable.related?.some(relation => relation.column === quality[variable.name]) ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : [])] })) });
+        variables: variables.value.map(variable => {
+          const baseNonUnc = (variable.related ?? []).filter(relation => !UNCERTAINTY_RELATIONS.has(relation.relation));
+          const chosenUnc = uncertainty[variable.name];
+          const uncRels = chosenUnc !== undefined
+            ? chosenUnc.filter(b => b.variable && b.variable !== variable.name).map(binding => {
+              const existing = variable.related?.find(rel => rel.column === binding.variable && UNCERTAINTY_RELATIONS.has(rel.relation));
+              return existing && relationToBindingRole(existing.relation) === binding.role
+                ? existing
+                : { column: binding.variable, relation: bindingRoleToRelation(binding.role), provenance: 'selected' };
+            })
+            : (variable.related ?? []).filter(relation => UNCERTAINTY_RELATIONS.has(relation.relation));
+          return {
+            ...variable,
+            related: [
+              ...baseNonUnc,
+              ...uncRels,
+              ...(quality[variable.name] && !baseNonUnc.some(relation => relation.column === quality[variable.name])
+                ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : []),
+            ],
+          };
+        }) });
       spec = { plan, sampling: configured, documents: { [inspection.key]: inspection.document } };
       timeBounds.value = plan.sources.reduce<TimeRange>((bounds, chunk) => [Math.min(bounds[0], chunk.coverage?.[0] ?? chunk.start), Math.max(bounds[1], chunk.coverage?.[1] ?? chunk.end)], [Infinity, -Infinity]);
       timeRange.value = rangeInitialized ? clampRange(timeRange.value, timeBounds.value) : timeBounds.value;
@@ -160,6 +197,26 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     const available = new Set(variables.value.map(variable => variable.name));
     if (names?.some(name => !available.has(name))) warn(raster.value ? 'Some selected catalog variables are absent from the NetCDF. Choose actual variable names below.' : 'Some selected catalog variables are absent from the CSV. Choose actual column names below.');
     selected.value = names === undefined ? variables.value.slice(0, 1).map(variable => variable.name) : [...new Set(names.filter(name => available.has(name)))];
+  }
+
+  function syncUncertaintyDefaults(vars: readonly ChunkVariable[]) {
+    const external = requestedUncertainty?.() ?? {};
+    for (const variable of vars) {
+      const override = external[variable.name];
+      if (override !== undefined) {
+        uncertainty[variable.name] = override.map(b => ({ ...b }));
+      } else if (uncertainty[variable.name] === undefined) {
+        const declared = (variable.related ?? []).filter(r => UNCERTAINTY_RELATIONS.has(r.relation));
+        if (declared.length) {
+          uncertainty[variable.name] = declared.map(r => ({ variable: r.column, role: relationToBindingRole(r.relation) }));
+        }
+      }
+    }
+  }
+
+  function setVariableUncertainty(name: string, bindings: readonly LayerUncertaintyBinding[]) {
+    uncertainty[name] = bindings.filter(b => b.variable && b.variable !== name).map(b => ({ ...b }));
+    if (inspection && spec) void apply();
   }
 
   function retry() {
@@ -177,6 +234,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     if (held !== undefined && held !== value) release();
     feature.value = undefined; loaded.value = 0; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
     for (const name of Object.keys(quality)) delete quality[name];
+    for (const name of Object.keys(uncertainty)) delete uncertainty[name];
     status.value = 'preparing';
     try {
       if (!value) throw new Error('Open an Item from the STAC Browser.');
@@ -193,6 +251,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
         raster.value = inspected;
         rewrites.value = [...item.metadataRewrites, ...inspected.rewrites];
         variables.value = inspected.variables;
+        syncUncertaintyDefaults(inspected.variables);
         const assets = inspected.groups.flatMap(group => group.assets).filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
         if (assets.length) timeBounds.value = [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))];
         choose(requested());
@@ -203,6 +262,7 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
       if (disposed || current !== featureGeneration) return;
       inspection = inspected;
       variables.value = inspection.variables;
+      syncUncertaintyDefaults(inspection.variables);
       inspection.warnings.forEach(warn);
       Object.assign(settings, { startColumn: inspection.sampling.startColumn, endColumn: inspection.sampling.endColumn ?? '',
         timestampFormat: inspection.sampling.timestampFormat, minutes: inspection.sampling.periodMilliseconds / 60000,
@@ -226,6 +286,11 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
   }, { immediate: true });
 
   watch(requested, names => { if (inspection || raster.value) { choose(names); void load(); } }, { deep: true });
+  watch(() => JSON.stringify(requestedUncertainty?.() ?? null), () => {
+    if (!variables.value.length) return;
+    syncUncertaintyDefaults(variables.value);
+    if (inspection && spec) void apply();
+  });
   watch(timeRange, () => {
     clearTimeout(rangeTimer);
     if (spec) rangeTimer = setTimeout(() => void load(), 100);
@@ -235,5 +300,5 @@ export function useFeatureViewer(href: () => string, requested: () => readonly s
     ownedClient?.dispose();
     release();
   });
-  return { sourceId, feature, variables, selected, loaded, warnings, rewrites, raster, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
+  return { sourceId, feature, variables, selected, loaded, warnings, rewrites, raster, failures, error, status, title, start, end, minimum, maximum, expected, settings, sampling, quality, uncertainty, setVariableUncertainty, timeRange, timeBounds, cursorTime, load, apply, cancel, retry };
 }

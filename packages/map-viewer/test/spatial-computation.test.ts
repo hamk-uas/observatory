@@ -1494,6 +1494,103 @@ it('feeds reduced chunks to existing charts, probes and CSV export without a CSV
   } finally { graph.dispose(); engine.dispose(); }
 });
 
+it('propagates TROPOMI-style CF standard_error and random/systematic slots through spatial reductions with mandatory correlation choice', async () => {
+  clearSharedComputationCaches();
+  const timeAxis = createTimeAxis([10, 20], { bounds: { start: Float64Array.from([5, 15]), end: Float64Array.from([15, 25]) } });
+  const xch4 = {
+    name: 'CH4_column_volume_mixing_ratio_dry_air',
+    dims: ['time', 'lat', 'lon'], shape: [2, 2, 2], chunks: [1, 1, 2], nativeChunks: true,
+    attrs: {
+      units: 'ppbv',
+      standard_name: 'dry_atmosphere_mole_fraction_of_methane',
+      ancillary_variables: 'CH4_column_volume_mixing_ratio_dry_air_uncertainty',
+    },
+  };
+  const xch4Unc = {
+    name: 'CH4_column_volume_mixing_ratio_dry_air_uncertainty',
+    dims: ['time', 'lat', 'lon'], shape: [2, 2, 2], chunks: [1, 1, 2], nativeChunks: true,
+    attrs: {
+      units: 'ppbv',
+      standard_name: 'dry_atmosphere_mole_fraction_of_methane standard_error',
+    },
+  };
+  const uRan = { name: 'u_ran', dims: ['time', 'lat', 'lon'], shape: [2, 2, 2], chunks: [1, 1, 2], nativeChunks: true, attrs: { units: 'ppbv' } };
+  const uSys = { name: 'u_sys', dims: ['time', 'lat', 'lon'], shape: [2, 2, 2], chunks: [1, 1, 2], nativeChunks: true, attrs: { units: 'ppbv' } };
+  const info = {
+    variables: [xch4, xch4Unc, uRan, uSys],
+    coords: [
+      { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+      { name: 'lat', dim: 'lat', values: Float64Array.from([60, 61]), attrs: { units: 'degrees_north' } },
+      { name: 'lon', dim: 'lon', values: Float64Array.from([24, 25]), attrs: { units: 'degrees_east' } },
+    ],
+  };
+  const client = {
+    open: vi.fn(async () => info),
+    dispose: vi.fn(),
+    chunk: vi.fn(async (_href: string, name: string, indices: number[]) => {
+      const origin = [indices[0]!, indices[1]!, 0];
+      const shape = [1, 1, 2];
+      const fill = name === xch4.name ? 1860 + indices[0]! * 10 : name === xch4Unc.name ? 8 : name === 'u_ran' ? 4 : 3;
+      return { values: new Float64Array(2).fill(fill), shape, origin };
+    }),
+  };
+  const asset = { key: 'data', href: 'https://example.org/tropomi.zarr', start: 5, end: 25, metadata: {}, timeAxis, times: [10, 20] };
+  const makeFrame = (varDef: typeof xch4): NetCDFFrame => ({
+    asset, info, variable: varDef, axes: { x: 2, y: 1, time: 0 }, times: [10, 20], timeAxis, timeIndex: 0, selection: `data::${varDef.name}`, client,
+  });
+  const variables = [xch4, xch4Unc, uRan, uSys].map(v => ({ name: `data::${v.name}`, metadata: { 'viewer:time-dependent': true } }));
+  const source: NetCDFSource = {
+    groups: [{ id: 'data', label: 'Data', assets: [asset], variables }],
+    variables, client, open: client.open, rewrittenAssets: {}, rewrites: [], compatibility: false, resolveSelection: v => v,
+    frame: async (sel, instant) => {
+      const found = [xch4, xch4Unc, uRan, uSys].find(v => sel.endsWith(v.name))!;
+      return { ...makeFrame(found), timeIndex: instant >= 15 ? 1 : 0 };
+    },
+  };
+
+  // 1. Auto-discovered CF standard_error without spatialCorrelation must reject at library level.
+  const missingCorr = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: `data::${xch4.name}` },
+    { id: 'm', compute: { kind: 'mean', input: 'a' } },
+  ], new Map([['a', { source, variable: `data::${xch4.name}`, sourceTitle: 'TROPOMI' }]]));
+  try {
+    await expect((async () => { for await (const _ of missingCorr.series('m', [5, 25], new AbortController().signal)) { /* empty */ } })())
+      .rejects.toThrow(/explicit correlation assumption/);
+  } finally { missingCorr.dispose(); }
+
+  // 2. Spatial mean over 4 equal-weight cells with u = 8: independent -> 8 / sqrt(4) = 4; correlated -> 8; unit conversion scales both.
+  for (const [spatialCorrelation, expectedUnc] of [['independent', 4], ['correlated', 8]] as const) {
+    const graph = new SpatialComputation([
+      { id: 'a', featureId: 'f', variable: `data::${xch4.name}` },
+      { id: 'm', compute: { kind: 'mean', input: 'a', spatialCorrelation } },
+      { id: 'c', compute: { kind: 'convert', input: 'm', fromUnit: 'ppbv', toValue: '0.001', toUnit: 'ppmv' } },
+    ], new Map([['a', { source, variable: `data::${xch4.name}`, sourceTitle: 'TROPOMI' }]]));
+    try {
+      const parts = [];
+      for await (const part of graph.series('c', [5, 25], new AbortController().signal)) parts.push(part);
+      expect(parts.map(p => p.values[0])).toEqual([1.86, 1.87]);
+      expect(parts.map(p => p.uncertainty!.slots[0]!.values[0])).toEqual([expectedUnc * 0.001, expectedUnc * 0.001]);
+      expect(parts[0]!.uncertainty!.slots[0]!.assumptions).toEqual({ space: spatialCorrelation });
+    } finally { graph.dispose(); }
+  }
+
+  // 3. Separate random (u=4 -> 4/sqrt(4)=2) and systematic (u=3 -> 3) bindings propagate independently without needing spatialCorrelation.
+  const splitGraph = new SpatialComputation([
+    {
+      id: 'a', featureId: 'f', variable: `data::${xch4.name}`,
+      uncertainty: [{ variable: 'data::u_ran', role: 'random' }, { variable: 'data::u_sys', role: 'systematic' }],
+    },
+    { id: 'm', compute: { kind: 'mean', input: 'a' } },
+  ], new Map([['a', { source, variable: `data::${xch4.name}`, sourceTitle: 'TROPOMI' }]]));
+  try {
+    const parts = [];
+    for await (const part of splitGraph.series('m', [5, 25], new AbortController().signal)) parts.push(part);
+    const slots = parts[0]!.uncertainty!.slots;
+    expect(slots.map(s => [s.role, s.values[0]])).toEqual([['random', 2], ['systematic', 3]]);
+  } finally { splitGraph.dispose(); }
+});
+
+
 it('renders no computed raster, rather than an error, when an input has no frame at the requested time', async () => {
   const data = fixture();
   const covered = data.source.frame;

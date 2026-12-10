@@ -16,3 +16,4 @@ export { rewriteSTACDocument, type STACDocumentRewriter, type STACMetadataRewrit
 export { fetchSTACDocument, mirroredSTACHref, type MirrorContext, type STACDocumentMirror, type STACDocumentResponse } from './stac-mirrors.js';
 export { createSchemaRegistry, SCHEMA_HOST_ALLOWLIST, SchemaRegistry, type SchemaHosts, type SchemaResolution } from './schema-registry.js';
 export { ellipsoidAreaPrimitive, geographicCellArea, GRS80, WGS84, type Ellipsoid } from './geodesy.js';
+export * from './uncertainty.js';

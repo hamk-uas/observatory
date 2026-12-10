@@ -259,6 +259,51 @@ it('rejects duplicate values, empty paths, malformed escapes and alias cycles', 
   expect(() => serializeLayerQuery({ features: [{ id: 'a', path: ['one'] }], layers: [{ id: 'a', featureId: 'a', variable: 'NEE' }] })).toThrow();
 });
 
+it('round-trips layer uncertainty bindings and spatial-reduction correlation assumptions in URLs', () => {
+  const query = {
+    a: 'arctic-tropomi-ch4.arctic-tropomi-ch4-l3-2021',
+    b: 'a.data%3A%3ACH4_column_volume_mixing_ratio_dry_air',
+    c: 'weighted-mean(b,independent).Arctic%20mean',
+    d: 'sum(b,correlated)',
+    unc: JSON.stringify({
+      b: [
+        { variable: 'data::u_ran', role: 'random' },
+        { variable: 'data::u_sys', role: 'systematic' },
+      ],
+    }),
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers[0]).toEqual({
+    id: 'b',
+    featureId: 'a',
+    variable: 'data::CH4_column_volume_mixing_ratio_dry_air',
+    uncertainty: [
+      { variable: 'data::u_ran', role: 'random' },
+      { variable: 'data::u_sys', role: 'systematic' },
+    ],
+  });
+  expect(parsed.layers[1]).toEqual({ id: 'c', name: 'Arctic mean', compute: { kind: 'weighted-mean', input: 'b', spatialCorrelation: 'independent' } });
+  expect(parsed.layers[2]).toEqual({ id: 'd', compute: { kind: 'sum', input: 'b', spatialCorrelation: 'correlated' } });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+
+  // Explicit empty array disables metadata-declared uncertainty cleanly.
+  const detached = parseLayerQuery({ a: 'cat.item', b: 'a.xch4', unc: '{"b":[]}' });
+  expect(detached.layers[0]).toMatchObject({ uncertainty: [] });
+  expect(serializeLayerQuery(detached)).toEqual({ a: 'cat.item', b: 'a.xch4', unc: '{"b":[]}' });
+
+  // Reject invalid correlation keywords, self-referencing uncertainty variables, or non-data layer bindings.
+  for (const bad of [
+    { ...query, c: 'weighted-mean(b,unknown)' },
+    { ...query, c: 'weighted-mean(b,independent,extra)' },
+    { ...query, unc: '{"c":[]}' },
+    { ...query, unc: JSON.stringify({ b: [{ variable: 'data::CH4_column_volume_mixing_ratio_dry_air', role: 'standard_error' }] }) },
+    { ...query, unc: JSON.stringify({ b: [{ variable: 'data::u', role: 'invalid' }] }) },
+  ]) {
+    expect(() => parseLayerQuery(bad)).toThrow();
+  }
+});
+
+
 it('allocates one-letter then two-letter aliases and preserves an empty layer list', () => {
   expect(nextViewerAlias('abcdefghijklmnopqrstuvwxyz')).toBe('aa');
   expect(parseLayerQuery(featureViewerQuery(['station'], [])).layers).toEqual([]);

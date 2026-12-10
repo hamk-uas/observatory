@@ -4,6 +4,7 @@ import type { DataAsset, DataFeature } from './data.js';
 import { isRecord } from './document-fields.js';
 import type { ChunkVariable, DataChunkSource, VariableRelation } from './ndarray/chunked.js';
 import { floorSampleIndex, offsetTime, parseTimeStep, parseUTC, readVariableTemporalMetadata, sampleIndex, sampleTime, validateTimeSampling, validateTimezoneOffset, type TimeIntegration, type TimeSampling } from './temporal.js';
+import { discoverVariableUncertainties } from './uncertainty.js';
 
 export interface CSVSampling {
     readonly startColumn: string;
@@ -156,15 +157,40 @@ function assetMetadata(feature: DataFeature, asset: DataAsset): Record<string, u
 
 function variablesFrom(metadata: Readonly<Record<string, unknown>>): ChunkVariable[] {
     const columns = metadata['table:columns'];
-    if (Array.isArray(columns)) return columns.map(column => {
-        if (!isRecord(column) || typeof column.name !== 'string' || !column.name) throw new Error('Invalid table column metadata');
-        const related = column['obs:related'];
-        if (related !== undefined && (!Array.isArray(related) || related.some(relation => !isRecord(relation) || typeof relation.column !== 'string' || typeof relation.relation !== 'string'))) throw new Error(`Invalid relationships: ${column.name}`);
-        return { name: column.name, metadata: column, related: related as VariableRelation[] | undefined };
+    let base: ChunkVariable[] = [];
+    if (Array.isArray(columns)) {
+        base = columns.map(column => {
+            if (!isRecord(column) || typeof column.name !== 'string' || !column.name) throw new Error('Invalid table column metadata');
+            const related = column['obs:related'];
+            if (related !== undefined && (!Array.isArray(related) || related.some(relation => !isRecord(relation) || typeof relation.column !== 'string' || typeof relation.relation !== 'string'))) throw new Error(`Invalid relationships: ${column.name}`);
+            return { name: column.name, metadata: column, related: related as VariableRelation[] | undefined };
+        });
+    } else {
+        const variables = metadata['cube:variables'];
+        if (isRecord(variables)) base = Object.entries(variables).map(([name, value]) => ({ name, metadata: isRecord(value) ? value : {} }));
+    }
+    if (!base.length) return base;
+    const discovered = discoverVariableUncertainties(base.map(variable => ({
+        name: variable.name,
+        dims: Array.isArray(variable.metadata?.dimensions) ? variable.metadata.dimensions.filter((d): d is string => typeof d === 'string') : undefined,
+        attrs: variable.metadata ?? {},
+        related: variable.related,
+    })));
+    return base.map(variable => {
+        const components = discovered.get(variable.name);
+        if (!components?.length) return variable;
+        const existing = variable.related ?? [];
+        const extra: VariableRelation[] = components
+            .filter(comp => !existing.some(rel => rel.column === comp.variable && ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(rel.relation)))
+            .map(comp => ({
+                column: comp.variable,
+                relation: comp.role === 'random' ? 'random_uncertainty' : comp.role === 'systematic' ? 'systematic_uncertainty' : 'standard_error',
+                ...(comp.representation !== 'absolute' ? { uncertainty_type: 'relative' } : {}),
+                ...(comp.coverageFactor !== 1 ? { multiplier: comp.coverageFactor } : {}),
+                ...(comp.convention ? { convention: comp.convention } : {}),
+            }));
+        return extra.length ? { ...variable, related: [...existing, ...extra] } : variable;
     });
-    const variables = metadata['cube:variables'];
-    if (isRecord(variables)) return Object.entries(variables).map(([name, value]) => ({ name, metadata: isRecord(value) ? value : {} }));
-    return [];
 }
 
 /** Metadata-only discovery. Does not fetch data or guess quality companions from names. */

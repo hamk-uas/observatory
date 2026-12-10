@@ -218,11 +218,28 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
   const levels = multiscales?.levels.filter(level => Math.max(...level.shape) <= maximumPyramidAxis).reverse() ?? [];
   if (multiscales && !levels.length) levels.push(multiscales.levels[0]!);
   const prefix = levels[0] ? `${levels[0].path}/` : '';
-  const names = options.variables?.length ? options.variables
-    : store.nodes?.filter(node => node.kind === 'array' && (!prefix || node.path.startsWith(prefix)) && !node.path.slice(prefix.length).includes('/')).map(node => node.path.slice(prefix.length));
-  if (!names?.length) throw new Error('Zarr variable discovery requires consolidated metadata or STAC cube:variables');
+  const knownNodes = new Set(store.nodes?.filter(node => node.kind === 'array' && (!prefix || node.path.startsWith(prefix)) && !node.path.slice(prefix.length).includes('/')).map(node => node.path.slice(prefix.length)) ?? []);
+  const names = [...(options.variables?.length ? options.variables : knownNodes)];
+  if (!names.length) throw new Error('Zarr variable discovery requires consolidated metadata or STAC cube:variables');
   const opened: ZarrArray[] = [];
   for (let offset = 0; offset < names.length; offset += 4) opened.push(...await Promise.all(names.slice(offset, offset + 4).map(name => store.array(`${prefix}${name}`))));
+  // Include embedded companion uncertainty arrays referenced via CF ancillary_variables or UNC attributes when present in the store.
+  if (knownNodes.size) {
+    const extraNames: string[] = [];
+    for (const array of opened) {
+      for (const key of ['uncertainty_variables', 'unc_comps', 'ancillary_variables']) {
+        const raw = array.attrs[key];
+        const refs = typeof raw === 'string' ? raw.trim().split(/\s+/).filter(Boolean)
+          : Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string').map(v => v.trim()).filter(Boolean) : [];
+        for (const ref of refs) if (knownNodes.has(ref) && !names.includes(ref) && !extraNames.includes(ref)) extraNames.push(ref);
+      }
+    }
+    for (let offset = 0; offset < extraNames.length; offset += 4) {
+      const batch = extraNames.slice(offset, offset + 4);
+      opened.push(...await Promise.all(batch.map(name => store.array(`${prefix}${name}`))));
+      names.push(...batch);
+    }
+  }
   const arrays = new Map<string, ZarrArray>();
   let variables: NetCDFVariable[] = [];
   for (const [index, name] of names.entries()) {

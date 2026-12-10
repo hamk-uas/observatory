@@ -7,7 +7,7 @@ import FeatureSourceControl from '@observatory/map-viewer/components/FeatureSour
 import { defaultViewerLabels } from '@observatory/map-viewer/labels';
 import { useFeatureViewer } from '@observatory/map-viewer/viewer/useFeatureViewer';
 import { createFeatureSource, hasViewerAssets } from '@observatory/map-viewer/viewer/feature-source';
-import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
+import { isDataLayer, type LayerUncertaintyBinding } from '@observatory/map-viewer/viewer/layers';
 import { useDataWorkspace } from '../viewer/data-workspace';
 import { locale } from '../i18n';
 import { metadataFixLabels, samplingLabels } from '../viewer/viewer-labels';
@@ -20,8 +20,17 @@ const { messages } = explorer;
 const source = createFeatureSource(explorer.context);
 source.rememberFeature(props.feature);
 const requested: string[] = [];
-const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, explorer.resolveHref, source);
 const existing = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
+const existingUncertainties = computed(() => {
+  const feat = workspace.selection.value.features.find(f => JSON.stringify(f.path) === JSON.stringify(props.path));
+  const map: Record<string, readonly LayerUncertaintyBinding[] | undefined> = {};
+  for (const layer of workspace.selection.value.layers.filter(isDataLayer)) {
+    if (layer.featureId === feat?.id && layer.uncertainty !== undefined) map[layer.variable] = layer.uncertainty;
+  }
+  return map;
+});
+const userEditedUncertainty = reactive<Record<string, boolean>>({});
+const state = useFeatureViewer(() => props.feature.href, () => requested, () => undefined, explorer.resolveHref, source, undefined, () => existingUncertainties.value);
 const selected = ref(props.selected.length ? [...props.selected] : workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === existing?.id).map(layer => layer.variable));
 const variables = computed(() => state.variables.value.length ? state.variables.value : props.variables);
 watch(state.variables, values => {
@@ -41,18 +50,40 @@ const labels = { ...defaultViewerLabels, source: text.source, variables: text.va
   readMore: messages.browser.showMore, readLess: messages.browser.showLess };
 const hasData = computed(() => workspace.peerConnected.value && workspace.selection.value.layers.length > 0);
 const supported = computed(() => hasViewerAssets(props.feature, explorer.context.sourceAdapters));
+const selectedUncertainties = computed(() => {
+  const result: Record<string, readonly LayerUncertaintyBinding[] | undefined> = {};
+  for (const name of selected.value) {
+    const current = state.uncertainty[name];
+    if (userEditedUncertainty[name] || current?.length) result[name] = current ?? [];
+  }
+  return result;
+});
 const added = computed(() => {
   if (!workspace.peerConnected.value) return false;
   const feature = workspace.selection.value.features.find(feature => JSON.stringify(feature.path) === JSON.stringify(props.path));
-  const names = workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === feature?.id).map(layer => layer.variable);
-  return !!feature && selected.value.length > 0 && selected.value.every(name => names.includes(name));
+  const dataLayers = workspace.selection.value.layers.filter(isDataLayer).filter(layer => layer.featureId === feature?.id);
+  return !!feature && selected.value.length > 0 && selected.value.every(name => {
+    const found = dataLayers.find(l => l.variable === name);
+    if (!found) return false;
+    const desired = selectedUncertainties.value[name];
+    if (desired === undefined) return true;
+    return JSON.stringify(found.uncertainty ?? []) === JSON.stringify(desired);
+  });
 });
+function onUpdateUncertainty(variable: string, bindings: LayerUncertaintyBinding[]) {
+  userEditedUncertainty[variable] = true;
+  state.setVariableUncertainty(variable, bindings);
+}
 async function add() {
   adding.value = true;
   error.value = '';
   try {
     if (!workspace.tabs.value) throw new Error(messages.workspace.unavailable);
-    await workspace.tabs.value.add(props.path, selected.value);
+    await workspace.tabs.value.add(
+      props.path,
+      selected.value,
+      Object.keys(selectedUncertainties.value).length ? selectedUncertainties.value : undefined,
+    );
   }
   catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
   finally { adding.value = false; }
@@ -68,7 +99,7 @@ function openViewer() {
 </script>
 
 <template>
-  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event">
+  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event" @update:uncertainty="onUpdateUncertainty">
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="supported" class="viewer-actions">

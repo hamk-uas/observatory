@@ -1,11 +1,20 @@
 import type { LocationQuery } from 'vue-router';
+import type { LayerUncertaintyBinding } from '@observatory/map-viewer/viewer/layers';
 
 export type WorkspaceRole = 'catalog' | 'viewer';
 type Message =
   | { type: 'hello'; role: WorkspaceRole }
   | { type: 'bye'; role: WorkspaceRole }
   | { type: 'state'; role: WorkspaceRole; query: LocationQuery }
-  | { type: 'add'; role: 'catalog'; id: string; path: string[]; variables: string[]; catalogs?: Record<string, string> }
+  | {
+    type: 'add';
+    role: 'catalog';
+    id: string;
+    path: string[];
+    variables: string[];
+    catalogs?: Record<string, string>;
+    uncertainties?: Record<string, readonly LayerUncertaintyBinding[] | undefined>;
+  }
   | { type: 'ack'; role: 'viewer'; id: string; query: LocationQuery; error?: string }
   | { type: 'navigate'; role: WorkspaceRole; query: LocationQuery }
   | { type: 'focus'; role: WorkspaceRole };
@@ -17,7 +26,12 @@ export function connectWorkspaceChannel(options: {
   peer: (query: LocationQuery) => void;
   peerClosed?: () => void;
   /** `catalogs` holds the `stac.<key>` registration the path starts in, when the catalog page registers catalogs. */
-  add: (path: string[], variables: string[], catalogs: Record<string, string>) => Promise<void>;
+  add: (
+    path: string[],
+    variables: string[],
+    catalogs: Record<string, string>,
+    uncertainties?: Record<string, readonly LayerUncertaintyBinding[] | undefined>,
+  ) => Promise<void>;
   navigate: (query: LocationQuery) => Promise<void>;
   notify: () => void;
   /** A peer that cannot reach this tab's window asks it to come forward. */
@@ -71,7 +85,10 @@ export function connectWorkspaceChannel(options: {
           try {
             const before = JSON.stringify(options.query());
             const catalogs = message.catalogs && typeof message.catalogs === 'object' ? Object.fromEntries(Object.entries(message.catalogs).filter(([, value]) => typeof value === 'string')) : {};
-            await options.add(message.path, message.variables, catalogs);
+            const uncertainties = message.uncertainties && typeof message.uncertainties === 'object' && !Array.isArray(message.uncertainties)
+              ? message.uncertainties : undefined;
+            if (uncertainties !== undefined) await options.add(message.path, message.variables, catalogs, uncertainties);
+            else await options.add(message.path, message.variables, catalogs);
             if (before !== JSON.stringify(options.query())) options.notify();
             return { type: 'ack', role: 'viewer', id: message.id, query: options.query() };
           } catch (error) {
@@ -96,9 +113,17 @@ export function connectWorkspaceChannel(options: {
     disconnect() { post({ type: 'bye', role }); },
     navigate: (query: LocationQuery) => post({ type: 'navigate', role, query }),
     focus: () => post({ type: 'focus', role }),
-    add(path: string[], variables: readonly string[], catalogs: Readonly<Record<string, string>> = {}) {
+    add(
+      path: string[],
+      variables: readonly string[],
+      catalogs: Readonly<Record<string, string>> = {},
+      uncertainties?: Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>>,
+    ) {
       const id = crypto.randomUUID();
-      const message: Message = { type: 'add', role: 'catalog', id, path: [...path], variables: [...variables], catalogs: { ...catalogs } };
+      const message: Message = {
+        type: 'add', role: 'catalog', id, path: [...path], variables: [...variables], catalogs: { ...catalogs },
+        ...(uncertainties ? { uncertainties: JSON.parse(JSON.stringify(uncertainties)) } : {}),
+      };
       return new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);

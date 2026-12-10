@@ -3,10 +3,15 @@ import type Geometry from 'ol/geom/Geometry';
 import { transformExtent } from 'ol/proj';
 import { createTimeAxis, type TimeAxis } from '@observatory/data/temporal';
 import type { TemporalSeries } from '@observatory/data/computation';
+import {
+  createUncertaintySlot, discoverVariableUncertainties, maskUncertaintyState, multiplyUncertaintyStates,
+  resolveAxisCorrelation, scaleUncertaintyState, type CorrelationAssumption, type DeclaredUncertaintyComponent,
+  type UncertaintyCharacterisation, type UncertaintyComponentRole, type UncertaintyProvenance, type UncertaintySlot, type UncertaintyState,
+} from '@observatory/data/uncertainty';
 import type { NdDataArray } from '@observatory/data/ndarray';
 import type { GeometryLibrary } from './geometry';
 import { defaultViewerContext } from './context';
-import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, validateLayerGraph, type ComputeLayer, type ViewerLayer, type SpatialReductionKind } from './layers';
+import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, isSpatialReductionOperation, validateLayerGraph, type ComputeLayer, type DataLayer, type ViewerLayer, type SpatialReductionKind } from './layers';
 import { isAnnualRasterGroup, sourceAssetHref, type NetCDFFrame, type NetCDFSource } from './netcdf-source';
 import { rasterLayout, rasterVariableLabel } from './raster-tiles';
 import { computedUnit } from './computed-unit';
@@ -42,6 +47,132 @@ const areaTileSize = 256;
 // Computed frame hrefs are structural descriptions, not layer ids, so equivalent graphs share results.
 const computedHrefPrefix = '["compute"';
 const allMissing = (values: ArrayLike<number>) => { for (let index = 0; index < values.length; index++) if (!Number.isNaN(values[index])) return false; return true; };
+
+interface ReducedSlotTile {
+  readonly effectId: string;
+  readonly name: string;
+  readonly role: UncertaintyComponentRole;
+  readonly provenance: UncertaintyProvenance;
+  readonly mode: 'independent' | 'correlated';
+  readonly assumed: boolean;
+  readonly timeCorrelation?: UncertaintySlot['correlation'][string];
+  readonly existingAssumptions?: Readonly<Record<string, CorrelationAssumption>>;
+  /** Per reduced element: sum of `(factor * u)^2` for independent, or sum of `factor * signed_u` for correlated. */
+  readonly accum: Float64Array;
+}
+interface ReducedUncertaintyTile {
+  readonly characterisation: UncertaintyCharacterisation;
+  readonly slots: readonly ReducedSlotTile[];
+  readonly neglected?: readonly string[];
+  readonly uncharacterised?: readonly string[];
+}
+
+function expandToShape(values: ArrayLike<number>, shape: readonly number[], targetShape: readonly number[]): Float64Array {
+  if (shape.length === targetShape.length && shape.every((size, axis) => size === targetShape[axis])) {
+    return values instanceof Float64Array ? values : Float64Array.from(values);
+  }
+  const total = product(targetShape);
+  const out = new Float64Array(total);
+  const targetStrides = targetShape.map((_, axis) => product(targetShape.slice(axis + 1)));
+  const srcStrides = shape.map((_, axis) => product(shape.slice(axis + 1)));
+  for (let idx = 0; idx < total; idx++) {
+    let srcIdx = 0;
+    for (let axis = 0; axis < targetShape.length; axis++) {
+      const coord = Math.floor(idx / targetStrides[axis]!) % targetShape[axis]!;
+      srcIdx += (shape[axis] === 1 ? 0 : coord) * srcStrides[axis]!;
+    }
+    out[idx] = values[srcIdx]!;
+  }
+  return out;
+}
+
+function expandUncertaintyToShape(state: UncertaintyState | undefined, shape: readonly number[], targetShape: readonly number[]): UncertaintyState | undefined {
+  if (!state || (shape.length === targetShape.length && shape.every((size, axis) => size === targetShape[axis]))) return state;
+  return {
+    ...state,
+    slots: state.slots.map(slot => ({
+      ...slot,
+      values: expandToShape(slot.values, shape, targetShape),
+      signedValues: slot.signedValues && expandToShape(slot.signedValues, shape, targetShape),
+    })),
+    omittedProductTerm: state.omittedProductTerm && expandToShape(state.omittedProductTerm, shape, targetShape),
+  };
+}
+
+function reduceSpatialUncertaintyTile(
+  dataValues: ArrayLike<number>,
+  uncertainty: UncertaintyState | undefined,
+  dims: readonly string[],
+  axes: { x: number; y: number; time: number },
+  chunkShape: readonly number[],
+  spatialCorrelation: CorrelationAssumption | undefined,
+  spatialFactors?: ArrayLike<number>,
+): ReducedUncertaintyTile | undefined {
+  if (!uncertainty || (uncertainty.characterisation === 'unknown' && !uncertainty.slots.length)) return undefined;
+  const reducedShape = chunkShape.filter((_, axis) => axis !== axes.x && axis !== axes.y);
+  const reducedLen = product(reducedShape);
+  const spatialDims = [dims[axes.y]!, dims[axes.x]!];
+  const timeDim = axes.time >= 0 ? dims[axes.time] : undefined;
+  const width = chunkShape[axes.x]!, height = chunkShape[axes.y]!;
+  const factorAt = axes.x < axes.y ? (ix: number, iy: number) => ix * height + iy : (ix: number, iy: number) => iy * width + ix;
+  const chunkStrides = chunkShape.map((_, axis) => product(chunkShape.slice(axis + 1)));
+  const nonSpatialAxes = chunkShape.map((_, axis) => axis).filter(axis => axis !== axes.x && axis !== axes.y);
+  const reducedStrides = reducedShape.map((_, i) => product(reducedShape.slice(i + 1)));
+
+  const slots: ReducedSlotTile[] = uncertainty.slots.map(slot => {
+    const resolved = resolveAxisCorrelation(slot, spatialDims, spatialCorrelation, 'Spatial reduction');
+    if (resolved.correlation !== 'independent' && resolved.correlation !== 'correlated') {
+      throw new Error(`Unsupported spatial correlation structure on "${slot.name}"`);
+    }
+    const mode = resolved.correlation;
+    const accum = new Float64Array(reducedLen);
+    const srcSigned = slot.signedValues ?? slot.values;
+    for (let rIdx = 0; rIdx < reducedLen; rIdx++) {
+      let baseOffset = 0;
+      for (let k = 0; k < nonSpatialAxes.length; k++) {
+        const coord = Math.floor(rIdx / reducedStrides[k]!) % reducedShape[k]!;
+        baseOffset += coord * chunkStrides[nonSpatialAxes[k]!]!;
+      }
+      let sum = 0, corr = 0;
+      for (let iy = 0; iy < height; iy++) {
+        const yOffset = baseOffset + iy * chunkStrides[axes.y]!;
+        for (let ix = 0; ix < width; ix++) {
+          const cellOffset = yOffset + ix * chunkStrides[axes.x]!;
+          const dv = dataValues[cellOffset]!;
+          if (Number.isNaN(dv)) continue;
+          const factor = spatialFactors ? spatialFactors[factorAt(ix, iy)]! : 1;
+          if (Number.isNaN(factor)) continue;
+          const u = mode === 'independent' ? slot.values[cellOffset]! : srcSigned[cellOffset]!;
+          if (Number.isNaN(u)) continue;
+          const term = mode === 'independent' ? (factor * u) * (factor * u) : factor * u;
+          const adj = term - corr;
+          const next = sum + adj;
+          corr = Number.isFinite(next) ? next - sum - adj : 0;
+          sum = next;
+        }
+      }
+      accum[rIdx] = sum;
+    }
+    return {
+      effectId: slot.effectId,
+      name: slot.name,
+      role: slot.role,
+      provenance: slot.provenance,
+      mode,
+      assumed: resolved.assumed,
+      ...(timeDim && slot.correlation[timeDim] !== undefined ? { timeCorrelation: slot.correlation[timeDim] } : {}),
+      ...(slot.assumptions ? { existingAssumptions: slot.assumptions } : {}),
+      accum,
+    };
+  });
+
+  return {
+    characterisation: uncertainty.characterisation,
+    slots,
+    ...(uncertainty.neglected?.length ? { neglected: uncertainty.neglected } : {}),
+    ...(uncertainty.uncharacterised?.length ? { uncharacterised: uncertainty.uncharacterised } : {}),
+  };
+}
 
 interface CacheCounters { hits: number; misses: number; retries: number }
 const emptyCounters = (): CacheCounters => ({ hits: 0, misses: 0, retries: 0 });
@@ -382,8 +513,9 @@ export class SpatialComputation {
     return this.#display.get(key, run, this.#controller.signal, chunk => chunk.values.byteLength);
   }
   /** `signal` defaults to the graph's; work that also observes a request signal must pass a signal that aborts with it. */
-  #shared<T extends { values: { byteLength: number }; weights?: { byteLength: number } }>(tier: BlockCache, key: string, run: () => Promise<T>, signal = this.#controller.signal): Promise<T> {
-    return tier.get(key, run, signal, value => value.values.byteLength + (value.weights?.byteLength ?? 0));
+  #shared<T extends { values: { byteLength: number }; weights?: { byteLength: number }; uncertainty?: ReducedUncertaintyTile }>(tier: BlockCache, key: string, run: () => Promise<T>, signal = this.#controller.signal): Promise<T> {
+    return tier.get(key, run, signal, value => value.values.byteLength + (value.weights?.byteLength ?? 0)
+      + (value.uncertainty?.slots.reduce((sum, s) => sum + s.accum.byteLength, 0) ?? 0));
   }
   async #polygons(definition: string, projection: string, resolution: number): Promise<Geometry[]> {
     const key = JSON.stringify([definition, projection, projection === 'EPSG:4326' ? 0 : resolution]);
@@ -428,6 +560,46 @@ export class SpatialComputation {
     }
     return pending;
   }
+  #dataUncertaintyComponents(layer: DataLayer, frame: NetCDFFrame, source: NetCDFSource): DeclaredUncertaintyComponent[] {
+    const cubeVars = typeof frame.asset.metadata['cube:variables'] === 'object' && frame.asset.metadata['cube:variables'] !== null
+      ? frame.asset.metadata['cube:variables'] as Record<string, Record<string, unknown>> : {};
+    const discovered = discoverVariableUncertainties(frame.info.variables.map(v => ({
+      name: v.name,
+      dims: v.dims,
+      attrs: { ...(cubeVars[v.name] ?? {}), ...v.attrs },
+    })));
+    if (layer.uncertainty !== undefined) {
+      if (!layer.uncertainty.length) return [];
+      return layer.uncertainty.map(binding => {
+        const resolved = source.resolveSelection(binding.variable);
+        const varName = resolved.includes('::') ? resolved.slice(resolved.indexOf('::') + 2) : resolved;
+        const matched = (discovered.get(frame.variable.name) ?? []).find(c => c.variable === varName);
+        if (binding.role === 'random' || binding.role === 'systematic') {
+          const corrVal = binding.role === 'random' ? 'independent' as const : 'correlated' as const;
+          return {
+            variable: varName,
+            role: binding.role,
+            representation: matched?.representation ?? 'absolute',
+            coverageFactor: matched?.coverageFactor ?? 1,
+            correlation: Object.fromEntries(frame.variable.dims.map(dim => [dim, corrVal])),
+            provenance: 'selected',
+            convention: 'selected',
+          };
+        }
+        return matched ? { ...matched } : {
+          variable: varName,
+          role: 'standard_error',
+          representation: 'absolute',
+          coverageFactor: 1,
+          correlation: {},
+          provenance: 'selected',
+          convention: 'selected',
+        };
+      });
+    }
+    return discovered.get(frame.variable.name) ?? [];
+  }
+
   async #frame(id: string, instant: number): Promise<NetCDFFrame | undefined> {
     this.#controller.signal.throwIfAborted();
     const layer = this.#layers.get(id);
@@ -452,12 +624,36 @@ export class SpatialComputation {
         }
         attrs['viewer:color-range'] = colorRange;
       }
-      return { ...frame, variable: { ...frame.variable, attrs }, footprint: bbox ?? frame.footprint, client: { ...frame.client, chunk: (href, name, indices) =>
+      const cachedClient = { ...frame.client, chunk: (href: string, name: string, indices: number[]) =>
         this.#cached(JSON.stringify(['source', id, href, name, indices]), async () => {
           const chunk = await frame.client.chunk(href, name, indices);
           work.sourceReads++; work.sourceBytes += chunk.values.byteLength;
           return chunk;
-        }) } };
+        }) };
+      const uncComps = this.#dataUncertaintyComponents(layer, frame, source);
+      const uncertaintyChunk = uncComps.length ? async (indices: readonly number[], signal: AbortSignal): Promise<UncertaintyState> => {
+        const dataChunk = await cachedClient.chunk(frame.asset.href, frame.variable.name, [...indices]);
+        signal.throwIfAborted();
+        const slots = await Promise.all(uncComps.map(async comp => {
+          const compVar = frame.info.variables.find(v => v.name === comp.variable);
+          if (!compVar) throw new Error(`${frame.asset.key} lacks uncertainty variable ${comp.variable}`);
+          const compFrame: NetCDFFrame = { ...frame, variable: compVar, client: cachedClient };
+          const block = await readBlock(compFrame, dataChunk.origin, dataChunk.shape, signal);
+          return createUncertaintySlot({
+            source: sourceAssetHref(frame),
+            variable: frame.variable.name,
+            component: comp,
+            rawValues: block.values,
+            dataValues: dataChunk.values,
+            dataUnit: attrs.units,
+            uncertaintyUnit: compVar.attrs.units,
+          });
+        }));
+        return { characterisation: 'characterised', slots };
+      } : undefined;
+      const uncKey = uncComps.length ? uncComps.map(c => [c.variable, c.role, c.representation, c.coverageFactor, c.correlation]) : undefined;
+      return { ...frame, variable: { ...frame.variable, attrs }, footprint: bbox ?? frame.footprint, client: cachedClient,
+        ...(uncertaintyChunk ? { uncertaintyChunk, uncertaintyKey: uncKey } : {}) };
     }
     if (!isComputeLayer(layer) || isSpatialReduction(layer.compute.kind)) throw new Error(`Layer ${id} is not a raster`);
     const op = layer.compute;
@@ -516,14 +712,55 @@ export class SpatialComputation {
         cellBounds: coord.cellBounds && { start: coord.cellBounds.start.slice(0, 1), end: coord.cellBounds.end.slice(-1) } };
       return right && axis >= 0 && left.variable.shape[axis] === 1 ? right.info.coords.find(other => other.dim === coord.dim) ?? coord : coord;
     });
-    const identity = (frame: NetCDFFrame) => frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href] : [frame.asset.href, frame.variable.name];
+    const identity = (frame: NetCDFFrame) => frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href]
+      : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, frame.uncertaintyKey] : [frame.asset.href, frame.variable.name];
     const geometryDefinition = geometry && isGeometryLayer(geometry) ? geometry.geometry : undefined;
     const href = JSON.stringify(['compute', op.kind, op.kind === 'convert' ? [op.fromUnit, op.toValue, op.toUnit] : [], layer.unit ?? null,
       geometryDefinition ? [geometryDefinition, this.#geometries.revision(geometryDefinition)] : null, identity(left), right ? identity(right) : null]);
     const footprint = await this.footprint(id, left);
+    const hasDerivedUnc = !!(cellAreas || left.uncertaintyChunk || right?.uncertaintyChunk);
+    const uncertaintyChunk = hasDerivedUnc ? async (indices: readonly number[], signal: AbortSignal): Promise<UncertaintyState | undefined> => {
+      const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
+      const shape = variable.shape.map((size, axis) => Math.min(variable.chunks[axis]!, size - origin[axis]!));
+      if (cellAreas) return { characterisation: 'neglected', slots: [], neglected: ['cell_area'] };
+      if (factor !== undefined) {
+        const inner = await left.uncertaintyChunk?.(indices, signal);
+        return scaleUncertaintyState(inner, factor);
+      }
+      if (!right) {
+        if (!left.uncertaintyChunk) return undefined;
+        if (!geometry || !isGeometryLayer(geometry)) throw new Error('Binary masking requires a geometry layer');
+        const mask = await this.#mask(left, [geometry.geometry], origin[left.axes.x]!, origin[left.axes.y]!, shape[left.axes.x]!, shape[left.axes.y]!);
+        const inner = await left.uncertaintyChunk(indices, signal);
+        if (!inner) return undefined;
+        if (mask.fill === 'full') return inner;
+        if (mask.fill === 'empty') return maskUncertaintyState(inner, new Float64Array(product(shape)));
+        const width = shape[left.axes.x]!, height = shape[left.axes.y]!;
+        const strides = shape.map((_, axis) => product(shape.slice(axis + 1)));
+        const selection = Float64Array.from({ length: product(shape) }, (_, offset) =>
+          mask.values[Math.floor(offset / strides[left.axes.y]!) % height * width + Math.floor(offset / strides[left.axes.x]!) % width]!);
+        return maskUncertaintyState(inner, selection);
+      }
+      const readUncAligned = async (target: NetCDFFrame): Promise<{ values: Float64Array; unc?: UncertaintyState }> => {
+        const block = await readBlock(target, origin, shape, signal);
+        const expandedValues = expandToShape(block.values, block.shape, shape);
+        if (!target.uncertaintyChunk) return { values: expandedValues };
+        const sameChunking = target.variable.shape.every((size, axis) => size === 1 || target.variable.chunks[axis] === variable.chunks[axis]);
+        if (!sameChunking) throw new Error('Product uncertainty requires matching chunk layouts on uncertain inputs');
+        const targetIndices = indices.map((idx, axis) => target.variable.shape[axis] === 1 ? 0 : idx);
+        const rawUnc = await target.uncertaintyChunk(targetIndices, signal);
+        return { values: expandedValues, unc: expandUncertaintyToShape(rawUnc, block.shape, shape) };
+      };
+      const [leftAligned, rightAligned] = await Promise.all([readUncAligned(left), readUncAligned(right)]);
+      return multiplyUncertaintyStates(leftAligned.values, leftAligned.unc, rightAligned.values, rightAligned.unc, {
+        leftLabel: rasterVariableLabel(left),
+        rightLabel: rasterVariableLabel(right),
+      });
+    } : undefined;
     return { ...temporal, variable, selection: id, footprint, sourceAssetHref: sourceAssetHref(temporal), asset: { ...temporal.asset, href },
       times: cellAreas ? left.times.slice(0, 1) : temporal.times, timeAxis, timeIndex: cellAreas ? 0 : temporal.timeIndex,
       info: { ...left.info, coords, variables: [variable], overviews: undefined },
+      ...(uncertaintyChunk ? { uncertaintyChunk } : {}),
       client: { ...left.client, chunk: (_href, _name, indices, level) => {
         if (level) return Promise.reject(new Error('Computed rasters use native resolution only'));
         return this.#cached(JSON.stringify([href, indices]), async () => {
@@ -597,7 +834,8 @@ export class SpatialComputation {
         delete attrs['cf:standard_name'];
         delete attrs['viewer:color-scale'];
         delete attrs['viewer:color-range'];
-        yield { ...part, attrs, values: Float64Array.from(part.values, value => value * factor) };
+        const uncertainty = scaleUncertaintyState(part.uncertainty, factor);
+        yield { ...part, attrs, values: Float64Array.from(part.values, value => value * factor), ...(uncertainty ? { uncertainty } : {}) };
       }
       return;
     }
@@ -661,7 +899,7 @@ export class SpatialComputation {
   }
 
   /** Sum or mean statistics of factored data, without materialising intermediate raster chunks. */
-  async #fusedReduction(id: string, frame: NetCDFFrame, data: NetCDFFrame, statics: readonly FusedStatic[], mean: boolean, weighted: boolean, indices: readonly number[], signal: AbortSignal): Promise<Chunk & { weights?: Float64Array }> {
+  async #fusedReduction(id: string, frame: NetCDFFrame, data: NetCDFFrame, statics: readonly FusedStatic[], mean: boolean, weighted: boolean, spatialCorrelation: CorrelationAssumption | undefined, indices: readonly number[], signal: AbortSignal): Promise<Chunk & { weights?: Float64Array; uncertainty?: ReducedUncertaintyTile }> {
     const { x, y } = frame.axes;
     const origin = indices.map((index, axis) => index * frame.variable.chunks[axis]!);
     const shape = frame.variable.shape.map((size, axis) => Math.min(frame.variable.chunks[axis]!, size - origin[axis]!));
@@ -673,6 +911,24 @@ export class SpatialComputation {
     const block = await readBlock(data, origin, shape, signal);
     signal.throwIfAborted();
     if (allMissing(block.values)) return missing();
+    let areaWeights: { values: Float64Array<ArrayBuffer>; fill: 'empty' | 'partial' } | undefined;
+    if (mean && weighted) {
+      areaWeights = await this.#weights(frame, [{ kind: 'area', masks: staticFactors(statics).masks }],
+        origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal);
+    }
+    let uncertaintyTile: ReducedUncertaintyTile | undefined;
+    if (data.uncertaintyChunk) {
+      const sameChunking = data.variable.chunks.every((size, axis) => size === frame.variable.chunks[axis]);
+      if (!sameChunking) throw new Error('Fused spatial uncertainty requires matching chunk layout');
+      const rawUnc = await data.uncertaintyChunk(indices, signal);
+      const numeratorFactors = areaWeights
+        ? Float64Array.from(areaWeights.values, (area, idx) => (weights ? weights.values[idx]! : 1) * area)
+        : weights?.values;
+      uncertaintyTile = reduceSpatialUncertaintyTile(block.values, rawUnc, frame.variable.dims, frame.axes, block.shape, spatialCorrelation, numeratorFactors);
+      if (uncertaintyTile && (statics.some(s => s.kind === 'area') || weighted)) {
+        uncertaintyTile = { ...uncertaintyTile, neglected: [...new Set([...(uncertaintyTile.neglected ?? []), 'cell_area'])] };
+      }
+    }
     const api = await ndarray();
     const arrays: NdDataArray[] = [];
     try {
@@ -682,9 +938,7 @@ export class SpatialComputation {
       const factors = weights && await api.createDataArray({ name: 'weights', values: weights.values, dims: frame.variable.dims, shape: factorShape });
       if (factors) arrays.push(factors);
       let denominator: NdDataArray | undefined;
-      if (mean && weighted) {
-        const areaWeights = await this.#weights(frame, [{ kind: 'area', masks: staticFactors(statics).masks }],
-          origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal);
+      if (areaWeights) {
         denominator = await api.createDataArray({ name: 'cell_area', values: areaWeights.values, dims: frame.variable.dims, shape: factorShape, attrs: { units: 'm2' } });
         arrays.push(denominator);
       }
@@ -693,12 +947,12 @@ export class SpatialComputation {
           const stats = await api.spatialMeanStatistics(values, [x, y], denominator, factors);
           arrays.push(stats.sums, stats.weights);
           return { values: Float64Array.from(await stats.sums.toTypedArray()), weights: Float64Array.from(await stats.weights.toTypedArray()),
-            shape: stats.sums.shape, origin: [] };
+            shape: stats.sums.shape, origin: [], ...(uncertaintyTile ? { uncertainty: uncertaintyTile } : {}) };
         }
         // One compiled program (multiply, missing-aware sum and count); bit-identical to multiply-then-sum.
         const result = await api.weightedSumSpatial(values, factors!, [x, y]);
         arrays.push(result);
-        return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [] };
+        return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [], ...(uncertaintyTile ? { uncertainty: uncertaintyTile } : {}) };
       });
     } finally { arrays.forEach(array => array.dispose()); }
   }
@@ -740,10 +994,13 @@ export class SpatialComputation {
       const batch = reader.variable.readGroup;
       const groupKey = (indices: readonly number[]) => batch && JSON.stringify([reader.asset.href, reader.variable.name, indices.map((index, axis) => Math.floor(index / (batch[axis] ?? 1)))]);
       const span = batch?.[timeAxis] ?? 1;
-      const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href] : [frame.asset.href, frame.variable.name];
+      const spatialCorrelation = isSpatialReductionOperation(layer.compute) ? layer.compute.spatialCorrelation : undefined;
+      const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href]
+        : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, frame.uncertaintyKey] : [frame.asset.href, frame.variable.name];
       const reductionIdentity = dataFrame ? [mean ? 'mean' : 'sum', dataFrame.asset.href, dataFrame.variable.name,
-        spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics, this.#geometries), mean && weighted]
-        : [kind, ...identity];
+        spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics, this.#geometries), mean && weighted,
+        ...(dataFrame.uncertaintyChunk ? [[dataFrame.uncertaintyKey, spatialCorrelation ?? null]] : [])]
+        : [kind, ...identity, ...(frame.uncertaintyChunk ? [spatialCorrelation ?? null] : [])];
       for (let start = 0; start < axis.values.length; start += size) {
         const end = Math.min(start + size, axis.values.length);
         // Whole native time chunks are emitted even when the range covers only part of one: their
@@ -758,20 +1015,32 @@ export class SpatialComputation {
         const reduce = (indices: number[]) => this.#limited(() => {
           signal.throwIfAborted(); this.#controller.signal.throwIfAborted();
           // Fused reads observe the request signal: an entry left by an aborted request is retried by other requests.
-          return this.#shared(this.shared.reductions, JSON.stringify([...reductionIdentity, indices]), async (): Promise<Chunk & { weights?: Float64Array }> => {
-            if (dataFrame) return this.#fusedReduction(id, frame, dataFrame, fused!.statics, mean, weighted, indices, signal);
+          return this.#shared(this.shared.reductions, JSON.stringify([...reductionIdentity, indices]), async (): Promise<Chunk & { weights?: Float64Array; uncertainty?: ReducedUncertaintyTile }> => {
+            if (dataFrame) return this.#fusedReduction(id, frame, dataFrame, fused!.statics, mean, weighted, spatialCorrelation, indices, signal);
             const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, indices);
             const shape = chunk.shape.filter((_, axis) => axis !== frame.axes.x && axis !== frame.axes.y);
             if (allMissing(chunk.values)) return { values: new Float64Array(product(shape)).fill(NaN), shape, origin: [] };
+            let areaValues: Float64Array<ArrayBuffer> | undefined;
+            if (weighted) {
+              const areas = await this.#weights(frame, [{ kind: 'area', masks: [] }],
+                chunk.origin[frame.axes.x]!, chunk.origin[frame.axes.y]!, chunk.shape[frame.axes.x]!, chunk.shape[frame.axes.y]!);
+              areaValues = areas.values;
+            }
+            let uncertaintyTile: ReducedUncertaintyTile | undefined;
+            if (frame.uncertaintyChunk) {
+              const rawUnc = await frame.uncertaintyChunk(indices, signal);
+              uncertaintyTile = reduceSpatialUncertaintyTile(chunk.values, rawUnc, frame.variable.dims, frame.axes, chunk.shape, spatialCorrelation, areaValues);
+              if (uncertaintyTile && weighted) {
+                uncertaintyTile = { ...uncertaintyTile, neglected: [...new Set([...(uncertaintyTile.neglected ?? []), 'cell_area'])] };
+              }
+            }
             const api = await ndarray();
             const array = await api.createDataArray({ name: id, values: Float64Array.from(chunk.values), shape: chunk.shape, dims: frame.variable.dims });
             const arrays: NdDataArray[] = [array];
             try {
               let factors: NdDataArray | undefined;
-              if (weighted) {
-                const areas = await this.#weights(frame, [{ kind: 'area', masks: [] }],
-                  chunk.origin[frame.axes.x]!, chunk.origin[frame.axes.y]!, chunk.shape[frame.axes.x]!, chunk.shape[frame.axes.y]!);
-                factors = await api.createDataArray({ name: 'cell_area', values: areas.values, dims: frame.variable.dims,
+              if (areaValues) {
+                factors = await api.createDataArray({ name: 'cell_area', values: areaValues, dims: frame.variable.dims,
                   shape: frame.variable.dims.map((_, axis) => axis === frame.axes.x || axis === frame.axes.y ? chunk.shape[axis]! : 1),
                   attrs: { units: 'm2' } });
                 arrays.push(factors);
@@ -781,12 +1050,12 @@ export class SpatialComputation {
                   const stats = await api.spatialMeanStatistics(array, [frame.axes.x, frame.axes.y], factors);
                   arrays.push(stats.sums, stats.weights);
                   return { values: Float64Array.from(await stats.sums.toTypedArray()), weights: Float64Array.from(await stats.weights.toTypedArray()),
-                    shape: stats.sums.shape, origin: [] };
+                    shape: stats.sums.shape, origin: [], ...(uncertaintyTile ? { uncertainty: uncertaintyTile } : {}) };
                 }
                 const result = factors ? await api.weightedSumSpatial(array, factors, [frame.axes.x, frame.axes.y])
                   : await api.sumSpatial(array, [frame.axes.x, frame.axes.y]);
                 arrays.push(result);
-                return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [] };
+                return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [], ...(uncertaintyTile ? { uncertainty: uncertaintyTile } : {}) };
               });
             } finally { arrays.forEach(array => array.dispose()); }
           }, AbortSignal.any([signal, this.#controller.signal]));
@@ -794,22 +1063,99 @@ export class SpatialComputation {
         yield { weight: 1 / span, ...(span > 1 ? { group: JSON.stringify([reader.asset.href, Math.floor(start / size / span)]) } : {}), run: async () => {
           const reduced = await Promise.all(tiles.map(reduce));
           signal.throwIfAborted();
+          // Validate spatial correlation requirement even when every spatial tile in a polar-night frame is missing.
+          const uncSourceFrame = dataFrame ?? frame;
+          if (uncSourceFrame.uncertaintyChunk && !reduced.some(tile => tile.uncertainty)) {
+            const probeUnc = await uncSourceFrame.uncertaintyChunk(tiles[0]!, signal);
+            if (probeUnc?.slots.length) {
+              const spatialDims = [frame.variable.dims[frame.axes.y]!, frame.variable.dims[frame.axes.x]!];
+              for (const slot of probeUnc.slots) resolveAxisCorrelation(slot, spatialDims, spatialCorrelation, 'Spatial reduction');
+            }
+          }
           // Tiles are added in row-major order whatever order their reads finished in, so totals are deterministic.
-          const sums = new Float64Array(end - start), correction = new Float64Array(end - start), valid = new Uint8Array(end - start);
-          const weights = new Float64Array(end - start), weightCorrection = new Float64Array(end - start);
-          for (const tile of reduced) for (let i = 0; i < sums.length; i++) {
-            const value = tile.values[i]!;
-            if (Number.isNaN(value)) continue;
-            const adjusted = value - correction[i]!, total = sums[i]! + adjusted;
-            correction[i] = Number.isFinite(total) ? total - sums[i]! - adjusted : 0;
-            sums[i] = total; valid[i] = 1;
-            if (tile.weights) {
-              const adjustedWeight = tile.weights[i]! - weightCorrection[i]!, totalWeight = weights[i]! + adjustedWeight;
-              weightCorrection[i] = totalWeight - weights[i]! - adjustedWeight;
-              weights[i] = totalWeight;
+          const countT = end - start;
+          const sums = new Float64Array(countT), correction = new Float64Array(countT), valid = new Uint8Array(countT);
+          const weights = new Float64Array(countT), weightCorrection = new Float64Array(countT);
+          const firstUncTile = reduced.find(tile => tile.uncertainty)?.uncertainty;
+          const slotTotals = firstUncTile?.slots.map(slot => ({
+            meta: slot,
+            sums: new Float64Array(countT),
+            correction: new Float64Array(countT),
+          }));
+          for (const tile of reduced) {
+            for (let i = 0; i < sums.length; i++) {
+              const value = tile.values[i]!;
+              if (Number.isNaN(value)) continue;
+              const adjusted = value - correction[i]!, total = sums[i]! + adjusted;
+              correction[i] = Number.isFinite(total) ? total - sums[i]! - adjusted : 0;
+              sums[i] = total; valid[i] = 1;
+              if (tile.weights) {
+                const adjustedWeight = tile.weights[i]! - weightCorrection[i]!, totalWeight = weights[i]! + adjustedWeight;
+                weightCorrection[i] = totalWeight - weights[i]! - adjustedWeight;
+                weights[i] = totalWeight;
+              }
+            }
+            if (tile.uncertainty && slotTotals) {
+              for (let s = 0; s < slotTotals.length; s++) {
+                const target = slotTotals[s]!;
+                const srcAccum = tile.uncertainty.slots[s]!.accum;
+                for (let i = 0; i < countT; i++) {
+                  if (Number.isNaN(tile.values[i]!)) continue;
+                  const term = srcAccum[i]!;
+                  const adj = term - target.correction[i]!;
+                  const next = target.sums[i]! + adj;
+                  target.correction[i] = Number.isFinite(next) ? next - target.sums[i]! - adj : 0;
+                  target.sums[i] = next;
+                }
+              }
             }
           }
           const pick = (values: Float64Array) => Float64Array.from(picks, i => values[i]!);
+          const outValues = Float64Array.from(picks, i => valid[i - start] && (!mean || weights[i - start]! > 0)
+            ? sums[i - start]! / (mean ? weights[i - start]! : 1) : NaN);
+          let uncertainty: UncertaintyState | undefined;
+          if (firstUncTile && slotTotals) {
+            const slots: UncertaintySlot[] = slotTotals.map(({ meta, sums: slotSums }) => {
+              const values = new Float64Array(picks.length).fill(NaN);
+              const signedValues = new Float64Array(picks.length).fill(NaN);
+              for (let p = 0; p < picks.length; p++) {
+                const idx = picks[p]! - start;
+                if (!valid[idx] || (mean && !(weights[idx]! > 0))) continue;
+                const denom = mean ? weights[idx]! : 1;
+                if (meta.mode === 'independent') {
+                  const std = Math.sqrt(Math.max(0, slotSums[idx]!)) / denom;
+                  values[p] = std;
+                  signedValues[p] = std;
+                } else {
+                  const signed = slotSums[idx]! / denom;
+                  signedValues[p] = signed;
+                  values[p] = Math.abs(signed);
+                }
+              }
+              const assumptions: Record<string, CorrelationAssumption> = {
+                ...meta.existingAssumptions,
+                ...(meta.assumed && spatialCorrelation ? { space: spatialCorrelation } : {}),
+              };
+              const correlation: Record<string, UncertaintySlot['correlation'][string]> = {};
+              if (meta.timeCorrelation !== undefined) correlation.time = meta.timeCorrelation;
+              return {
+                effectId: meta.effectId,
+                name: meta.name,
+                role: meta.role,
+                values,
+                signedValues,
+                correlation,
+                provenance: meta.provenance,
+                ...(Object.keys(assumptions).length ? { assumptions } : {}),
+              };
+            });
+            uncertainty = {
+              characterisation: firstUncTile.characterisation,
+              slots,
+              ...(firstUncTile.neglected?.length ? { neglected: firstUncTile.neglected } : {}),
+              ...(firstUncTile.uncharacterised?.length ? { uncharacterised: firstUncTile.uncharacterised } : {}),
+            };
+          }
           const name = layer.name ?? `${kind}(${input})`;
           const attrs: Record<string, unknown> = { ...frame.variable.attrs, long_name: name, description: name,
             bbox: footprint, 'viewer:annual': annual,
@@ -821,8 +1167,8 @@ export class SpatialComputation {
           return { width: 1, axis: { ...axis, values: pick(axis.values), nominalValues: nominal && pick(nominal),
             bounds: axis.bounds && { start: pick(axis.bounds.start), end: pick(axis.bounds.end) },
             cellBounds: axis.cellBounds && { start: pick(axis.cellBounds.start), end: pick(axis.cellBounds.end) } },
-            values: Float64Array.from(picks, i => valid[i - start] && (!mean || weights[i - start]! > 0)
-              ? sums[i - start]! / (mean ? weights[i - start]! : 1) : NaN),
+            values: outValues,
+            ...(uncertainty ? { uncertainty } : {}),
             attrs };
         } };
       }

@@ -9,6 +9,8 @@ const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map(match 
 
 const translated: Record<string, (locale: Locale) => unknown> = {
   chart: locale => viewerTimeLabels[locale].chart,
+  aggregation: locale => viewerTimeLabels[locale].aggregation,
+  drawing: locale => viewerTimeLabels[locale].drawing,
   mapFrames: locale => viewerTimeLabels[locale].mapFrames,
   legend: locale => rasterLegendLabels[locale],
   metadataFix: locale => metadataFixLabels[locale],

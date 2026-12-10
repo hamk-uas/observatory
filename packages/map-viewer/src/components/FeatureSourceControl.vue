@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch, type UnwrapNestedRefs } from 'vue';
+import { computed, reactive, ref, watch, type UnwrapNestedRefs } from 'vue';
 import { ArrowLeft, Check, RotateCw, Settings2, Square, TriangleAlert } from '@lucide/vue';
-import { formatLabel, type ViewerLabels } from '../labels';
+import type { ChunkVariable } from '@observatory/data/ndarray';
+import { defaultSamplingLabels, formatLabel, type ViewerLabels } from '../labels';
 import type { useFeatureViewer } from '../viewer/useFeatureViewer';
+import type { LayerUncertaintyBinding } from '../viewer/layers';
 import MapSelector from './MapSelector.vue';
 import DescriptionText from './DescriptionText.vue';
 import NetCDFNotice from './NetCDFNotice.vue';
@@ -10,14 +12,80 @@ import { formatUnit } from '../units';
 import { formatNumber } from '../number-format';
 
 const props = defineProps<{ viewer: UnwrapNestedRefs<ReturnType<typeof useFeatureViewer>>; labels: ViewerLabels; inline?: boolean; embedded?: boolean; autoSelectSingle?: boolean }>();
-const emit = defineEmits<{ back: []; choose: [names: string[]] }>();
+const emit = defineEmits<{ back: []; choose: [names: string[]]; 'update:uncertainty': [variable: string, bindings: LayerUncertaintyBinding[]] }>();
 const expanded = defineModel<boolean>('expanded', { default: false });
 const settingsOpen = ref(false);
 const aggregation = ref('');
 watch(() => props.viewer.raster, raster => {
   aggregation.value = raster?.groups.find(group => group.variables.some(variable => props.viewer.selected.includes(variable.name)))?.id ?? raster?.groups[0]?.id ?? '';
 }, { immediate: true });
-const visibleVariables = computed(() => props.viewer.raster?.groups.find(group => group.id === aggregation.value)?.variables ?? props.viewer.variables);
+const activeGroup = computed(() => props.viewer.raster?.groups.find(group => group.id === aggregation.value));
+const visibleVariables = computed(() => activeGroup.value?.variables ?? props.viewer.variables);
+const companionPool = computed(() => activeGroup.value?.companions ?? activeGroup.value?.variables ?? props.viewer.variables);
+const splitUncertainty = reactive<Record<string, boolean>>({});
+const uncertaintyExpanded = reactive<Record<string, boolean>>({});
+watch(() => props.viewer.uncertainty, unc => {
+  if (!unc) return;
+  for (const [varName, bindings] of Object.entries(unc)) {
+    if (bindings?.length && uncertaintyExpanded[varName] === undefined) uncertaintyExpanded[varName] = true;
+    if (bindings?.some(b => b.role === 'random' || b.role === 'systematic') && splitUncertainty[varName] === undefined) {
+      splitUncertainty[varName] = true;
+    }
+  }
+}, { immediate: true, deep: true });
+
+function isUncertaintyOpen(variable: ChunkVariable): boolean {
+  if (uncertaintyExpanded[variable.name] !== undefined) return uncertaintyExpanded[variable.name]!;
+  return (props.viewer.uncertainty?.[variable.name]?.length ?? 0) > 0
+    || (variable.related ?? []).some(r => ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(r.relation));
+}
+
+function companionCandidates(variable: ChunkVariable) {
+  const declaredSet = new Set((variable.related ?? [])
+    .filter(r => ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(r.relation))
+    .map(r => r.column));
+  return companionPool.value.filter(candidate => candidate.name !== variable.name).map(candidate => {
+    const shortName = candidate.name.includes('::') ? candidate.name.slice(candidate.name.indexOf('::') + 2) : candidate.name;
+    const isDeclared = declaredSet.has(candidate.name) || declaredSet.has(shortName);
+    return {
+      value: candidate.name,
+      label: isDeclared
+        ? formatLabel(props.labels.sampling.uncertaintyMetadata ?? defaultSamplingLabels.uncertaintyMetadata!, { variable: shortName })
+        : shortName,
+    };
+  });
+}
+
+function bindingForRole(varName: string, role: LayerUncertaintyBinding['role']): string {
+  return props.viewer.uncertainty?.[varName]?.find(b => b.role === role)?.variable ?? '';
+}
+
+function updateBindings(varName: string, next: LayerUncertaintyBinding[]) {
+  props.viewer.setVariableUncertainty?.(varName, next);
+  emit('update:uncertainty', varName, next);
+}
+
+function toggleSplitUncertainty(varName: string, split: boolean) {
+  splitUncertainty[varName] = split;
+  const current = props.viewer.uncertainty?.[varName] ?? [];
+  if (split) {
+    const retained = current.filter(b => b.role === 'random' || b.role === 'systematic');
+    updateBindings(varName, retained);
+  } else {
+    const first = current[0]?.variable;
+    updateBindings(varName, first ? [{ variable: first, role: 'standard_error' }] : []);
+  }
+}
+
+function setStandardUncertainty(varName: string, target: string) {
+  updateBindings(varName, target ? [{ variable: target, role: 'standard_error' }] : []);
+}
+
+function setComponentUncertainty(varName: string, role: 'random' | 'systematic', target: string) {
+  const others = (props.viewer.uncertainty?.[varName] ?? []).filter(b => b.role !== role && (b.role === 'random' || b.role === 'systematic'));
+  const next = target ? [...others.filter(b => b.variable !== target), { variable: target, role }] : others;
+  updateBindings(varName, next);
+}
 const deselected = new Set<string>();
 watch([visibleVariables, () => props.autoSelectSingle], ([values, enabled]) => {
   if (!enabled) return;
@@ -48,7 +116,7 @@ function choose(name: string, checked: boolean) {
         <p v-if="viewer.status === 'preparing'" role="status">{{ labels.loading }}</p>
         <p v-if="timezoneWarning" class="warning" role="status"><TriangleAlert :size="16" aria-hidden="true" />{{ timezoneWarning }}</p>
         <details v-if="otherWarnings.length"><summary>{{ labels.hints }} ({{ formatNumber(otherWarnings.length) }})</summary><p v-for="warning in otherWarnings" :key="warning" class="warning">{{ warning }}</p></details>
-        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ formatNumber(viewer.selected.length) }}/{{ formatNumber(viewer.variables.length) }})</summary><fieldset><div v-for="variable in visibleVariables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.metadata?.title ?? variable.name }}</span><small v-if="variable.metadata?.unit ?? variable.metadata?.units">{{ formatUnit(variable.metadata?.unit ?? variable.metadata?.units) }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="viewer.feature?.href" :more="labels.readMore" :less="labels.readLess" /></div></fieldset></details>
+        <details v-if="viewer.variables.length" class="variables" :open="embedded"><summary>{{ labels.variables }} ({{ formatNumber(viewer.selected.length) }}/{{ formatNumber(viewer.variables.length) }})</summary><fieldset><div v-for="variable in visibleVariables" :key="variable.name" class="variable-option"><label><input type="checkbox" :checked="viewer.selected.includes(variable.name)" @change="choose(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ variable.metadata?.title ?? variable.name }}</span><small v-if="variable.metadata?.unit ?? variable.metadata?.units">{{ formatUnit(variable.metadata?.unit ?? variable.metadata?.units) }}</small><small v-if="variable.related?.length">+ {{ variable.related.map(relation => relation.column.includes('::') ? relation.column.slice(relation.column.indexOf('::') + 2) : relation.column).join(', ') }}</small></label><DescriptionText :text="typeof variable.metadata?.description === 'string' ? variable.metadata.description : undefined" :base-href="viewer.feature?.href" :more="labels.readMore" :less="labels.readLess" /><div v-if="viewer.selected.includes(variable.name) && companionCandidates(variable).length" class="uncertainty-pairing"><button v-if="!isUncertaintyOpen(variable)" type="button" class="uncertainty-open" :data-uncertainty-open="variable.name" @click="uncertaintyExpanded[variable.name] = true">+ {{ labels.sampling.uncertainty ?? defaultSamplingLabels.uncertainty }}</button><template v-else><label v-if="!splitUncertainty[variable.name]" class="uncertainty-field"><span>{{ labels.sampling.uncertainty ?? defaultSamplingLabels.uncertainty }}</span><select :data-uncertainty-select="variable.name" :value="bindingForRole(variable.name, 'standard_error')" @change="setStandardUncertainty(variable.name, ($event.target as HTMLSelectElement).value)"><option value="">{{ labels.sampling.uncertaintyNone ?? defaultSamplingLabels.uncertaintyNone }}</option><option v-for="cand in companionCandidates(variable)" :key="cand.value" :value="cand.value">{{ cand.label }}</option></select></label><template v-else><label class="uncertainty-field"><span>{{ labels.sampling.uncertaintyRandom ?? defaultSamplingLabels.uncertaintyRandom }}</span><select :data-uncertainty-random="variable.name" :value="bindingForRole(variable.name, 'random')" @change="setComponentUncertainty(variable.name, 'random', ($event.target as HTMLSelectElement).value)"><option value="">{{ labels.sampling.uncertaintyNone ?? defaultSamplingLabels.uncertaintyNone }}</option><option v-for="cand in companionCandidates(variable)" :key="cand.value" :value="cand.value">{{ cand.label }}</option></select></label><label class="uncertainty-field"><span>{{ labels.sampling.uncertaintySystematic ?? defaultSamplingLabels.uncertaintySystematic }}</span><select :data-uncertainty-systematic="variable.name" :value="bindingForRole(variable.name, 'systematic')" @change="setComponentUncertainty(variable.name, 'systematic', ($event.target as HTMLSelectElement).value)"><option value="">{{ labels.sampling.uncertaintyNone ?? defaultSamplingLabels.uncertaintyNone }}</option><option v-for="cand in companionCandidates(variable)" :key="cand.value" :value="cand.value">{{ cand.label }}</option></select></label></template><label v-if="companionCandidates(variable).length > 1 || splitUncertainty[variable.name]" class="uncertainty-split"><input type="checkbox" :data-uncertainty-split="variable.name" :checked="!!splitUncertainty[variable.name]" @change="toggleSplitUncertainty(variable.name, ($event.target as HTMLInputElement).checked)" /><span>{{ labels.sampling.uncertaintySplit ?? defaultSamplingLabels.uncertaintySplit }}</span></label></template></div></div></fieldset></details>
         <form v-if="settingsOpen && !viewer.raster" class="sampling" @submit.prevent="viewer.apply()">
           <label>{{ labels.sampling.startColumn }}<input v-model="viewer.settings.startColumn" required /></label>
           <label>{{ labels.sampling.endColumn }}<input v-model="viewer.settings.endColumn" /></label>
@@ -88,6 +156,13 @@ h1 { margin: 0; flex: 1; min-width: 0; font-size: 1.05rem; color: var(--heading)
 summary { cursor: pointer; font-size: 0.875rem; padding: 0.5rem 0; }
 fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; border: 0; margin: 0; padding: 0.4rem 0; }
 .variable-option { padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+.uncertainty-pairing { display: grid; gap: 0.45rem; margin: 0.45rem 0 0.15rem 1.25rem; }
+.uncertainty-open { justify-self: start; padding: 0.25rem 0.55rem; border: 1px dashed var(--border); border-radius: 4px; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.75rem; cursor: pointer; }
+.uncertainty-open:hover { border-color: var(--accent); color: var(--text); }
+.uncertainty-field { display: flex; flex-direction: column; align-items: stretch; gap: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-muted); }
+.uncertainty-field select { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.4rem 0.45rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-size: 0.8125rem; font-weight: 400; }
+.uncertainty-split { display: flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--text-muted); }
+.uncertainty-split input { margin: 0; accent-color: var(--accent); }
 fieldset label { display: flex; align-items: start; gap: 0.3rem; font-size: 0.8125rem; min-width: 0; flex-wrap: wrap; }
 fieldset small { color: var(--text-muted); }
 fieldset input { margin-top: 0.2rem; accent-color: var(--accent); }

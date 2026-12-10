@@ -1,7 +1,18 @@
 import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
+import { assertCorrelationAssumption, isCorrelationAssumption, type CorrelationAssumption } from '@observatory/data/uncertainty';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
 import type { MarkdownSource } from '../markdown';
+
+export type { CorrelationAssumption };
+export type UncertaintyBindingRole = 'standard_error' | 'random' | 'systematic';
+export interface LayerUncertaintyBinding {
+  readonly variable: string;
+  readonly role: UncertaintyBindingRole;
+}
+export function isUncertaintyBindingRole(value: unknown): value is UncertaintyBindingRole {
+  return value === 'standard_error' || value === 'random' || value === 'systematic';
+}
 
 /**
  * A source document of the viewer. href locates it; catalogPath identifies it in the host's STAC catalog (IDs below the
@@ -21,18 +32,45 @@ export function sourceCatalogHref(source: ViewerFeature | undefined, catalogLink
  * scale they set (see `rasterScaleId`); they are saved only when changed from the default in edit mode.
  */
 export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean; colorMinimum?: number; colorMaximum?: number }
-export interface DataLayer extends LayerState { featureId: string; variable: string }
+export interface DataLayer extends LayerState {
+  featureId: string;
+  variable: string;
+  /** Companion uncertainty variable(s) paired with `variable`; `[]` explicitly disables metadata-declared uncertainty. */
+  uncertainty?: readonly LayerUncertaintyBinding[];
+}
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
 export interface GeometryLayer extends LayerState { geometry: string; name?: string; geojsonNormalized?: boolean }
 export type SpatialReductionKind = 'sum' | 'mean' | 'weighted-sum' | 'weighted-mean';
 export function isSpatialReduction(kind: ComputeOperation['kind']): kind is SpatialReductionKind {
   return kind === 'sum' || kind === 'mean' || kind === 'weighted-sum' || kind === 'weighted-mean';
 }
-export type ComputeOperation = { kind: 'mask'; input: string; geometry: string } | { kind: 'multiply'; left: string; right: string } | { kind: SpatialReductionKind | 'area'; input: string }
+export type SpatialReductionOperation = { kind: SpatialReductionKind; input: string; spatialCorrelation?: CorrelationAssumption };
+export type ComputeOperation =
+  | { kind: 'mask'; input: string; geometry: string }
+  | { kind: 'multiply'; left: string; right: string }
+  | SpatialReductionOperation
+  | { kind: 'area'; input: string }
   | ({ kind: 'convert'; input: string } & UnitConversion);
+export function isSpatialReductionOperation(operation: ComputeOperation): operation is SpatialReductionOperation {
+  return isSpatialReduction(operation.kind);
+}
 export interface ComputeLayer extends LayerState { compute: ComputeOperation; name?: string; unit?: string }
-export interface ComputeInputOption { id: string; title: string; kind?: 'raster' | 'geometry' | 'series'; computed?: boolean }
+export interface ComputeInputOption {
+  id: string;
+  title: string;
+  kind?: 'raster' | 'geometry' | 'series';
+  computed?: boolean;
+  hasUncertainty?: boolean;
+  needsSpatialCorrelation?: boolean;
+}
 export function validComputeSelection(operation: ComputeOperation, inputs: readonly ComputeInputOption[]): boolean {
+  if (isSpatialReductionOperation(operation)) {
+    if (operation.spatialCorrelation !== undefined && !isCorrelationAssumption(operation.spatialCorrelation)) return false;
+    const selected = inputs.find(input => input.id === operation.input && input.kind === 'raster');
+    if (!selected) return false;
+    if (selected.needsSpatialCorrelation && operation.spatialCorrelation === undefined) return false;
+    return true;
+  }
   return computeInputs(operation).every((id, index) => inputs.some(input => input.id === id
     && (operation.kind === 'convert' ? input.kind === 'raster' || (input.kind === 'series' && input.computed)
       : input.kind === (operation.kind === 'mask' && index === 1 ? 'geometry' : 'raster'))));
@@ -74,6 +112,50 @@ export function rasterScaleId(id: string, layers: readonly ViewerLayer[]): strin
   }
   return id;
 }
+/** Inspects whether a layer carries uncertainty and whether reducing its spatial axes requires an explicit correlation assumption. */
+export function layerUncertaintyInfo(
+  id: string,
+  layers: readonly ViewerLayer[],
+  resolveVariable: (layer: DataLayer) => ChunkVariable | undefined,
+  visited = new Set<string>(),
+): { hasUncertainty: boolean; needsSpatialCorrelation: boolean } {
+  if (visited.has(id)) return { hasUncertainty: false, needsSpatialCorrelation: false };
+  const next = new Set(visited).add(id);
+  const layer = layers.find(candidate => candidate.id === id);
+  if (!layer || isGeometryLayer(layer)) return { hasUncertainty: false, needsSpatialCorrelation: false };
+  if (isDataLayer(layer)) {
+    if (layer.uncertainty !== undefined) {
+      if (!layer.uncertainty.length) return { hasUncertainty: false, needsSpatialCorrelation: false };
+      const def = resolveVariable(layer);
+      const needsSpatial = layer.uncertainty.some(binding => {
+        if (binding.role === 'random' || binding.role === 'systematic') return false;
+        const rel = def?.related?.find(r => r.column === binding.variable || r.column.endsWith(`::${binding.variable}`));
+        return rel?.spatialCorrelationDeclared !== true;
+      });
+      return { hasUncertainty: true, needsSpatialCorrelation: needsSpatial };
+    }
+    const def = resolveVariable(layer);
+    const uncRels = (def?.related ?? []).filter(r => ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(r.relation));
+    if (!uncRels.length) return { hasUncertainty: false, needsSpatialCorrelation: false };
+    const needsSpatial = uncRels.some(r => r.relation === 'standard_error' && r.spatialCorrelationDeclared !== true);
+    return { hasUncertainty: true, needsSpatialCorrelation: needsSpatial };
+  }
+  const op = layer.compute;
+  if (op.kind === 'area') return { hasUncertainty: false, needsSpatialCorrelation: false };
+  if (op.kind === 'multiply') {
+    const left = layerUncertaintyInfo(op.left, layers, resolveVariable, next);
+    const right = layerUncertaintyInfo(op.right, layers, resolveVariable, next);
+    return {
+      hasUncertainty: left.hasUncertainty || right.hasUncertainty,
+      needsSpatialCorrelation: left.needsSpatialCorrelation || right.needsSpatialCorrelation,
+    };
+  }
+  if (isSpatialReduction(op.kind)) {
+    const inner = layerUncertaintyInfo(op.input, layers, resolveVariable, next);
+    return { hasUncertainty: inner.hasUncertainty, needsSpatialCorrelation: false };
+  }
+  return layerUncertaintyInfo(op.input, layers, resolveVariable, next);
+}
 /** Validates the complete DAG, including currently hidden nodes. */
 export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
   const nodes = new Map(layers.map(layer => [layer.id, layer]));
@@ -86,9 +168,20 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
     const kind = isGeometryLayer(layer) ? 'geometry' : isSeriesLayer(layer, layers) ? 'series' : 'raster';
     if (visited.has(id)) return kind;
     visiting.add(id);
+    if (isDataLayer(layer) && layer.uncertainty !== undefined) {
+      if (!Array.isArray(layer.uncertainty)) throw new Error(`Invalid uncertainty bindings on layer ${id}`);
+      const seen = new Set<string>();
+      for (const binding of layer.uncertainty) {
+        if (!binding || typeof binding.variable !== 'string' || !binding.variable.trim() || binding.variable === layer.variable || !isUncertaintyBindingRole(binding.role) || seen.has(binding.variable)) {
+          throw new Error(`Invalid uncertainty binding on layer ${id}`);
+        }
+        seen.add(binding.variable);
+      }
+    }
     if (isComputeLayer(layer)) {
       const operation = layer.compute;
       if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
+      if (isSpatialReductionOperation(operation) && operation.spatialCorrelation !== undefined) assertCorrelationAssumption(operation.spatialCorrelation, `spatialCorrelation on layer ${id}`);
       const inputs = computeInputs(operation).map(visit);
       if (operation.kind === 'convert') validateUnitConversion(operation);
       if ((inputs[0] !== 'raster' && !(operation.kind === 'convert' && inputs[0] === 'series')) || (operation.kind === 'mask' && inputs[1] !== 'geometry') || (operation.kind === 'multiply' && inputs[1] !== 'raster')) {

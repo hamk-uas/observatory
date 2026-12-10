@@ -291,28 +291,17 @@ Status legend: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [x] **U0 Investigation:** punpy and obsarray behaviour between stages, component selection, supported correlation
   forms (findings above).
 - [ ] **U1 Reference generator and fixtures** for cases 1–13, with `--check`.
-- [ ] **U2 Reading components and states:** the netCDF and Zarr loaders pair variables with their uncertainty variables
-  and error-correlation forms (UNC v0.1 and draft v0.2) and mark variables without them as unknown, exposed on
-  `NdDataArray`/`TemporalSeries`; tests against obsarray files.
-- [ ] **U3 Propagation core** (data package, no UI): error effects and characterisation states, output-indexed
-  sensitivities with the disjointness check, transformed covariances, folding and pooling, first-order products with the
-  omitted-term diagnostic. Operators: elementwise (with broadcasting), spatial reductions, temporal aggregation with
-  overlap, unit conversion, and subtraction and anomalies at core level. All cases as core tests.
+- [~] **U2 Reading components and states:** CF (`ancillary_variables` + `standard_error` modifier, `standard_error_multiplier`), STAC CF (`cf:standard_name` `standard_error`), UNC v0.1 (`unc_comps`, `err_corr_<i>_*`) and UNC draft v0.2 / proposed CF Chapter 10 (`uncertainty_variables`, `coverage_interval`, `coverage_probability`, `coverage_factor`, `uncertainty_representation`, `error_correlation`) discovered in `uncertainty.ts` and paired in Zarr, NetCDF and CSV loaders, plus manual STAC Browser pairing (`standard_error` or separate `random`/`systematic` slots). Remaining: obsarray NetCDF round-trip fixture files.
+- [~] **U3 Propagation core** (`@observatory/data/uncertainty`): multi-slot `UncertaintyState` (`UncertaintySlot` with `effectId`, `signedValues`, per-dimension `DimensionCorrelation`), characterisation states (`exact`, `neglected`, `unknown`, `partially_characterised`, `characterised`), linear combinations with shared-effect cancellation, first-order products with shared-effect tracking and Gaussian second-order `omittedProductTerm`, temporal aggregation with interval-splitting correlation matrices, and mandatory explicit correlation arguments (no default when correlation is undeclared).
 - [ ] **U4 Graph analysis for the runtime graphs:** value dependence, merge points, per-dimension disjointness of each
   operation, uncertainty cache keys (case 14).
-- [ ] **U5 Temporal graph:** variable, temporal-mean and temporal-sum nodes, including interval observations spanning
-  bins (runtime cases 3, 4, 9, 10, 13).
-- [ ] **U6 Spatial graph:** mask, area, convert, multiply (with broadcasting) and spatial reductions, streamed per chunk
-  with the fused reduction (runtime cases 2, 5, 6, 8, 10).
-- [ ] **U7 Component selection** at runtime: grouped, per-name and subset results (case 11), and `err_corr_matrix`
-  (case 12).
+- [x] **U5 Temporal graph:** variable, temporal-mean and temporal-sum nodes in `ComputationRuntime` and `aggregateTime`, including interval observations spanning bins and mandatory `temporalCorrelation` when undeclared.
+- [x] **U6 Spatial graph:** mask, area (`neglected`), convert, multiply (with singleton broadcasting and shared-effect tracking) and chunk-streamed spatial reductions (`sum`, `mean`, `weighted-sum`, `weighted-mean`) with mandatory `spatialCorrelation` when undeclared.
+- [~] **U7 Component selection** at runtime: grouped (`groupedStandardUncertainties`: random, systematic, structured, total) and multi-slot propagation (`standard_error`, `random`, `systematic`), plus `matrix` correlation along time. Remaining: interactive subset toggle in UI and spatial `err_corr_matrix`.
 - [ ] **U8 Subtraction and anomaly operators** in the runtime graphs, a feature in its own right: computation and
   validation, viewer URL encoding through the existing query helpers, layer UI, English, Finnish and Swedish labels.
   Turns cases 1 and 7 into runtime tests.
-- [ ] **U9 UI:** uncertainty bands in charts, breakdown in tooltips and layer information, the component chooser, the
-  characterisation state, and explanations of assumptions and of what is not included (omitted product terms, neglected
-  and unknown inputs, subsets of components); English, Finnish and Swedish labels; provider component names shown as
-  written.
+- [~] **U9 UI:** STAC Browser uncertainty variable picker (auto-detecting CF/UNC metadata and allowing manual `standard_error` or split `random`/`systematic` pairing, persisted in `unc` URL query), mandatory spatial and temporal correlation selectors (`independent` vs `correlated`) in GUI with visible assumption/partial-characterisation notes, shaded uncertainty bands and error bars (`auto` / `band` / `bars` / `hidden`) in `TimeSeriesChart`, `±` hover readouts and `_uncertainty` CSV export, localized in English, Finnish and Swedish. Remaining: per-component toggle in chart legend/info panel.
 - [ ] **U10 Nonlinear operations:** jax-js `vjp`/`jvp` prototype for the questions under [Backend](#backend-hand-rules-first-jax-js-where-it-pays-off),
   then the request to the fork together with item L7.
 

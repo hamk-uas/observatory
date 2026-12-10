@@ -6,7 +6,8 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer } from '../viewer/layers';
 import { chartContentKey, type SeriesClient } from '../viewer/series-client';
-import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ColumnColors, ProbeResult } from '../viewer/series-protocol';
+import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ColumnColors, ProbeResult } from '../viewer/series-protocol';
+import type { CorrelationAssumption } from '@observatory/data/uncertainty';
 import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
@@ -75,6 +76,38 @@ const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: '
 const samples = computed(() => frame.value?.samples ?? 0);
 const aggregationStep = ref<string>();
 const methodOverride = ref<'mean' | 'sum'>();
+const temporalCorrelation = ref<CorrelationAssumption>();
+const uncertaintyMode = defineModel<ChartUncertaintyMode>('uncertaintyMode', { default: 'auto' });
+const temporalCorrelationSelection = computed({
+  get: () => temporalCorrelation.value ?? '',
+  set: (value: string) => { temporalCorrelation.value = value === 'independent' || value === 'correlated' ? value : undefined; },
+});
+const hasUncertainty = computed(() => !!frame.value?.hasUncertainty);
+const showTemporalCorrelation = computed(() => !!aggregationStep.value && !!frame.value?.needsTemporalCorrelation);
+const correlationPromptMessage = computed(() => frame.value?.needsTemporalCorrelationPrompt
+  ? (aggregationLabels.value.correlationRequired ?? defaultChartAggregationLabels.correlationRequired!)
+  : '');
+const uncertaintyNotes = computed(() => {
+  const meta = frame.value?.uncertaintyMetadata;
+  if (!meta) return [];
+  const items: string[] = [];
+  const parts: string[] = [];
+  for (const s of meta.spaceAssumptions ?? []) {
+    parts.push((s === 'independent' ? props.labels.uncertaintySpaceIndependent : props.labels.uncertaintySpaceCorrelated)
+      ?? (s === 'independent' ? defaultChartLabels.uncertaintySpaceIndependent! : defaultChartLabels.uncertaintySpaceCorrelated!));
+  }
+  for (const t of meta.timeAssumptions ?? []) {
+    parts.push((t === 'independent' ? props.labels.uncertaintyTimeIndependent : props.labels.uncertaintyTimeCorrelated)
+      ?? (t === 'independent' ? defaultChartLabels.uncertaintyTimeIndependent! : defaultChartLabels.uncertaintyTimeCorrelated!));
+  }
+  if (parts.length) {
+    items.push(formatLabel(props.labels.uncertaintyAssumptions ?? defaultChartLabels.uncertaintyAssumptions!, { assumptions: parts.join(', ') }));
+  }
+  if (meta.uncharacterised?.length) {
+    items.push(formatLabel(props.labels.uncertaintyPartial ?? defaultChartLabels.uncertaintyPartial!, { variables: meta.uncharacterised.join(', ') }));
+  }
+  return items;
+});
 const aggregationSelection = computed({
   get: () => aggregationStep.value ?? '',
   set: (value: string) => { aggregationStep.value = value || undefined; },
@@ -111,8 +144,10 @@ watch(aggregationStep, step => emit('aggregationStep', step));
 const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
   columnColors: props.columnColors,
   drawingMode: drawingMode.value,
+  ...(uncertaintyMode.value !== 'auto' ? { uncertaintyMode: uncertaintyMode.value } : {}),
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
   aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
+  ...(aggregationStep.value && temporalCorrelation.value ? { temporalCorrelation: temporalCorrelation.value } : {}),
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
   scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || props.labels.unknownUnit })) }));
 // Unchanged charts are not re-rendered when sibling layers change. Only content changes show the loading dots; zooming
@@ -463,6 +498,15 @@ async function download() {
           <ChartNoAxesColumnIncreasing v-if="drawingMode === 'columns'" :size="18" aria-hidden="true" />
           <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h6v-6h6V6h6" /></svg>
         </button>
+        <select v-if="hasUncertainty" v-model="uncertaintyMode" class="aggregation-method uncertainty-mode"
+          data-uncertainty-mode
+          :aria-label="labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay"
+          :title="labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay">
+          <option value="auto">{{ labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto }}</option>
+          <option value="band">{{ labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand }}</option>
+          <option value="bars">{{ labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars }}</option>
+          <option value="hidden">{{ labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
+        </select>
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
           <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="2" y="3" width="20" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -491,6 +535,14 @@ async function download() {
           <option value="mean">{{ aggregationLabels.mean }}</option>
           <option value="sum">{{ aggregationLabels.sum ?? defaultChartAggregationLabels.sum }}</option>
         </select>
+        <select v-if="showTemporalCorrelation" v-model="temporalCorrelationSelection" class="aggregation-method temporal-correlation"
+          data-temporal-correlation
+          :aria-label="aggregationLabels.temporalCorrelation ?? defaultChartAggregationLabels.temporalCorrelation"
+          :title="aggregationLabels.temporalCorrelation ?? defaultChartAggregationLabels.temporalCorrelation">
+          <option value="">{{ aggregationLabels.correlationChoose ?? defaultChartAggregationLabels.correlationChoose }}</option>
+          <option value="independent">{{ aggregationLabels.correlationIndependent ?? defaultChartAggregationLabels.correlationIndependent }}</option>
+          <option value="correlated">{{ aggregationLabels.correlationCorrelated ?? defaultChartAggregationLabels.correlationCorrelated }}</option>
+        </select>
         <button v-if="$slots.info" ref="infoButton" type="button" class="chart-info-button" aria-haspopup="dialog" :aria-expanded="infoOpen" :title="infoLabel" :aria-label="infoLabel" @click="infoOpen = !infoOpen"><Info :size="18" aria-hidden="true" /></button>
         <button type="button" :title="labels.resetZoom" :aria-label="labels.resetZoom" @click="resetZoom">
           <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -506,6 +558,8 @@ async function download() {
     </Teleport>
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
+    <p v-for="note in uncertaintyNotes" :key="note" class="chart-notice chart-uncertainty-note" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ note }}</span></p>
+    <p v-if="correlationPromptMessage" class="chart-notice" role="alert">{{ correlationPromptMessage }}</p>
     <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
     <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="formatLabel(labels.summary, { heading, samples: formatNumber(samples, locale) })">
       <svg v-if="frame" class="plot-grid" aria-hidden="true"><path class="grid" fill="none" :d="frame.gridPath" /></svg>
@@ -547,12 +601,13 @@ async function download() {
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
     <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || labels.noUnit }})</template></span></li></ul>
-    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }} {{ trackUnit(tracks[index]!) }}</strong><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }}<template v-if="series.uncertainty != null"> ± {{ number.format(series.uncertainty) }}</template> {{ trackUnit(tracks[index]!) }}</strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: ±{{ uVal == null ? 'NaN' : number.format(uVal) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
     <Teleport to="body">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
         <template v-for="(series, index) in active.series" :key="series.id">
-          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` : '' }}<strong>{{ series.value == null ? 'NaN' : number.format(series.value) }}</strong> {{ trackUnit(tracks[index]!) }}</span>
+          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` : '' }}<strong>{{ series.value == null ? 'NaN' : number.format(series.value) }}<template v-if="series.uncertainty != null"> ± {{ number.format(series.uncertainty) }}</template></strong> {{ trackUnit(tracks[index]!) }}</span>
+          <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: ±{{ uVal == null ? 'NaN' : number.format(uVal) }}</span>
           <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span>
         </template>
       </div>
@@ -569,7 +624,7 @@ header { position: relative; display: flex; flex-wrap: wrap; justify-content: sp
 header > div:first-child { min-width: 0; }
 h2 { margin: 0; font-size: 1rem; color: var(--heading); overflow-wrap: anywhere; }
 header span { color: var(--text-muted); font-size: 0.75rem; }
-.chart-actions { display: flex; gap: 0.25rem; flex-shrink: 0; }
+.chart-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; flex-shrink: 0; max-width: 100%; }
 .aggregation-control { position: relative; }
 .aggregation-control.active { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .aggregation-control:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }

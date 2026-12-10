@@ -2,7 +2,7 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource, type HrefResolver } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, rasterScaleId, type ChartLayer, type ComputeLayer, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, layerUncertaintyInfo, rasterScaleId, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
 import { SpatialComputation } from './spatial-computation';
 import { layerDependsOn } from './layer-info';
 import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRange } from '../time-range';
@@ -65,7 +65,15 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       const aliases = new Set(features().filter(feature => feature.href === entry.href).map(feature => feature.id));
       return JSON.stringify([...new Set(dataLayers.value.filter(layer => aliases.has(layer.featureId)).map(layer => layer.variable))].sort());
     });
-    return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source, series));
+    const requestedUnc = computed<Record<string, readonly LayerUncertaintyBinding[] | undefined>>(() => {
+      const aliases = new Set(features().filter(feature => feature.href === entry.href).map(feature => feature.id));
+      const map: Record<string, readonly LayerUncertaintyBinding[] | undefined> = {};
+      for (const layer of dataLayers.value) {
+        if (aliases.has(layer.featureId) && layer.uncertainty !== undefined) map[layer.variable] = layer.uncertainty;
+      }
+      return map;
+    });
+    return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source, series, () => requestedUnc.value));
   };
   type Session = { href: string; state: ReturnType<typeof createState>; scope: EffectScope };
   const sessions = shallowRef<Session[]>([]);
@@ -125,10 +133,24 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     try { computation.value = new SpatialComputation(layers(), new Map(allRasterLayers.value.map(layer => [layer.id, layer])), { geometries: source.context.geometries }); }
     catch (error) { computationErrors.value.graph = error instanceof Error ? error.message : String(error); }
   }, { immediate: true });
+  const uncertaintyInputs = computed<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>(() => {
+    const currentLayers = layers();
+    const resolveVar = (dataLayer: Extract<ViewerLayer, { featureId: string }>) => {
+      const entry = features().find(f => f.id === dataLayer.featureId);
+      const state = sessions.value.find(s => s.href === entry?.href)?.state;
+      if (!state) return undefined;
+      const varName = state.raster?.resolveSelection(dataLayer.variable) ?? dataLayer.variable;
+      return state.variables.find(v => v.name === varName);
+    };
+    return Object.fromEntries(currentLayers.map(layer => [layer.id, layerUncertaintyInfo(layer.id, currentLayers, resolveVar)]));
+  });
   // Visibility edits elsewhere (and republished layer objects) keep the same selection, so running series are not restarted.
   const reductions = computed<ComputeLayer[]>(previous => {
     const next = computeLayers.value.filter(layer => isSeriesLayer(layer, layers()) && !hidden().includes(layer.id));
-    const definition = (layer: ComputeLayer) => JSON.stringify([layer.id, layer.compute, layer.name, layer.unit]);
+    const depSignature = (id: string) => dataLayers.value
+      .filter(dl => layerDependsOn(id, dl.id, layers()))
+      .map(dl => [dl.id, dl.variable, dl.uncertainty ?? null]);
+    const definition = (layer: ComputeLayer) => JSON.stringify([layer.id, layer.compute, layer.name, layer.unit, depSignature(layer.id)]);
     return previous && previous.length === next.length && previous.every((layer, index) => definition(layer) === definition(next[index]!)) ? previous : next;
   });
   const computationBounds = computed<TimeRange[]>(() => reductions.value.flatMap(layer => {
@@ -518,5 +540,5 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     ? computation.value.frame(id, mapTime.value ?? 0)
     : Promise.resolve(undefined);
   onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, canReadRaster, rasterFrame };
+  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, canReadRaster, rasterFrame };
 }

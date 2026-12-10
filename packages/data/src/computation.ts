@@ -3,12 +3,27 @@ import {
     aggregateTime, assertInstant, createTimeAxis, floorSampleIndex, parseTimeStep, regularTimeAxis, sampleTime,
     updateCFTimeCellMethod, type TemporalAggregationState, type TimeAxis, type TimeSampling,
 } from './temporal.js';
+import {
+    assertCorrelationAssumption, concatenateUncertaintyStates, pickUncertaintyState,
+    type CorrelationAssumption, type UncertaintyState,
+} from './uncertainty.js';
+
+export type { CorrelationAssumption, UncertaintyState } from './uncertainty.js';
 
 export type ComputationRange = readonly [number, number];
 export type ComputationNode =
     | { readonly id: string; readonly kind: 'source'; readonly source: string }
     | { readonly id: string; readonly kind: 'variable'; readonly input: string; readonly variable: string }
-    | { readonly id: string; readonly kind: 'temporal-mean' | 'temporal-sum'; readonly input: string; readonly sampling: TimeSampling; readonly partial?: 'allow' | 'reject' };
+    | {
+        readonly id: string;
+        readonly kind: 'temporal-mean' | 'temporal-sum';
+        readonly input: string;
+        readonly sampling: TimeSampling;
+        readonly partial?: 'allow' | 'reject';
+        readonly splitTotals?: 'proportional';
+        /** Explicit temporal correlation assumption (`'independent'` | `'correlated'`); no default when metadata lacks temporal correlation. */
+        readonly temporalCorrelation?: CorrelationAssumption;
+    };
 export interface ComputationGraph { readonly nodes: readonly ComputationNode[]; readonly output: string }
 
 /** Borrowed, immutable-by-contract buffers. Raster cells are time-major; scalar series have width 1. */
@@ -20,6 +35,7 @@ export interface TemporalSeries {
     readonly aggregation?: TemporalAggregationState;
     readonly coverage?: Float64Array;
     readonly counts?: Uint32Array;
+    readonly uncertainty?: UncertaintyState;
 }
 export interface ComputationSource {
     /** Read all observations whose support intersects range, including end-labelled intervals. */
@@ -74,6 +90,13 @@ function validateSeries(series: TemporalSeries): void {
     for (const values of [series.coverage, series.counts]) {
         if (values && values.length !== series.values.length) throw new Error('Computation diagnostics do not match values');
     }
+    if (series.uncertainty) {
+        for (const slot of series.uncertainty.slots) {
+            if (slot.values.length !== series.values.length || (slot.signedValues && slot.signedValues.length !== series.values.length)) {
+                throw new Error('Computation uncertainty slot does not match values');
+            }
+        }
+    }
 }
 
 function compile(graph: ComputationGraph): Plan {
@@ -99,10 +122,13 @@ function compile(graph: ComputationGraph): Plan {
         } else if (node.kind === 'temporal-mean' || node.kind === 'temporal-sum') {
             sampleTime(node.sampling, 0);
             if (node.partial !== undefined && !['allow', 'reject'].includes(node.partial)) throw new Error('Invalid partial-coverage policy');
+            if (node.splitTotals !== undefined && node.splitTotals !== 'proportional') throw new Error('Invalid total-splitting policy');
+            if (node.temporalCorrelation !== undefined) assertCorrelationAssumption(node.temporalCorrelation, 'temporalCorrelation');
             const input = visit(node.input);
             plan = { node, input, dependencies: input.dependencies, key: JSON.stringify([
                 node.kind, input.key, node.sampling.origin, node.sampling.step,
                 node.sampling.timezoneOffsetMinutes ?? 0, node.partial ?? 'reject',
+                node.splitTotals ?? null, node.temporalCorrelation ?? null,
             ]) };
         } else {
             throw new Error(`Node ${id} does not produce a temporal variable`);
@@ -119,6 +145,7 @@ function pickSeries(series: TemporalSeries, indices: readonly number[]): Tempora
     const cells = indices.flatMap(index => Array.from({ length: series.width }, (_, cell) => index * series.width + cell));
     const pick = (values: Float64Array) => Float64Array.from(indices, index => values[index]!);
     const axis = series.axis;
+    const uncertainty = pickUncertaintyState(series.uncertainty, indices, series.width);
     return {
         ...series,
         axis: {
@@ -135,6 +162,7 @@ function pickSeries(series: TemporalSeries, indices: readonly number[]): Tempora
             weights: Float64Array.from(cells, index => series.aggregation!.weights[index]!),
             counts: Uint32Array.from(cells, index => series.aggregation!.counts[index]!),
         },
+        ...(uncertainty !== undefined ? { uncertainty } : {}),
     };
 }
 
@@ -178,6 +206,7 @@ function concatenate(parts: readonly TemporalSeries[]): TemporalSeries {
         for (const part of parts) { const values = get(part); output.set(values, offset); offset += values.length; }
         return output;
     };
+    const uncertainty = concatenateUncertaintyStates(parts.map(part => part.uncertainty), parts.map(part => part.values.length));
     return {
         ...first,
         axis: {
@@ -192,6 +221,7 @@ function concatenate(parts: readonly TemporalSeries[]): TemporalSeries {
             sums: join(part => part.aggregation!.sums), weights: join(part => part.aggregation!.weights),
             counts: Uint32Array.from(join(part => Float64Array.from(part.aggregation!.counts))),
         },
+        ...(uncertainty !== undefined ? { uncertainty } : {}),
     };
 }
 
@@ -201,6 +231,11 @@ function bufferBytes(series: TemporalSeries): number {
         series.values, series.axis.values, series.axis.nominalValues, series.axis.bounds?.start, series.axis.bounds?.end,
         series.axis.cellBounds?.start, series.axis.cellBounds?.end, series.coverage, series.counts,
         series.aggregation?.sums, series.aggregation?.weights, series.aggregation?.counts,
+        series.uncertainty?.omittedProductTerm,
+        ...(series.uncertainty?.slots.flatMap(slot => [
+            slot.values, slot.signedValues,
+            typeof slot.correlation.time === 'object' && slot.correlation.time.kind === 'matrix' ? slot.correlation.time.values : undefined,
+        ]) ?? []),
     ]) if (values) buffers.add(values.buffer);
     return [...buffers].reduce((bytes, buffer) => bytes + buffer.byteLength, 0);
 }
@@ -268,7 +303,12 @@ export class ComputationRuntime {
         const report = (status: ComputationProgress['status']) => request.onProgress?.({ node: plan.node.id, completed, total, status });
         try {
             signal.throwIfAborted();
-            const ranges = this.#ranges(plan, request.range);
+            const rawRanges = this.#ranges(plan, request.range);
+            const ranges = plan.node.kind !== 'variable'
+                && rawRanges.length > 1
+                && (plan.node.splitTotals === 'proportional' || (plan.input?.node.kind !== 'variable' && plan.node.temporalCorrelation !== undefined))
+                ? [[rawRanges[0]![0], rawRanges.at(-1)![1]] as const]
+                : rawRanges;
             total = ranges.length;
             report('running');
             const parts: TemporalSeries[] = [];
@@ -328,14 +368,25 @@ export class ComputationRuntime {
                 return result;
             }
             const input = plan.input!;
+            const inputRanges = this.#ranges(input, range);
             const parts: TemporalSeries[] = [];
-            for (const inputRange of this.#ranges(input, range)) parts.push(await this.#evaluateBlock(input, inputRange, sharedSignal));
-            const source = input.node.kind === 'variable' ? parts[0]! : concatenate(parts);
+            // Retain inter-bin correlation matrices across chained aggregations when propagating uncertainty or splitting interval totals.
+            if (input.node.kind !== 'variable' && inputRanges.length > 1 && (input.node.splitTotals === 'proportional' || plan.node.temporalCorrelation !== undefined)) {
+                parts.push(await this.#evaluateBlock(input, [inputRanges[0]![0], inputRanges.at(-1)![1]], sharedSignal));
+            } else {
+                for (const inputRange of inputRanges) parts.push(await this.#evaluateBlock(input, inputRange, sharedSignal));
+            }
+            const source = parts.length === 1 ? parts[0]! : concatenate(parts);
             const sampling = plan.node.sampling;
-            const target = regularTimeAxis(sampling, 1, floorSampleIndex(sampling, range[0]));
+            const firstBin = floorSampleIndex(sampling, range[0]);
+            const lastBin = floorSampleIndex(sampling, range[1] - 1);
+            const target = regularTimeAxis(sampling, lastBin - firstBin + 1, firstBin);
             const method = plan.node.kind === 'temporal-sum' ? 'sum' : 'mean';
             const result = aggregateTime(source.values, source.axis, target, {
-                method, width: source.width, partial: plan.node.partial, sourceAggregation: source.aggregation,
+                method, width: source.width, partial: plan.node.partial, splitTotals: plan.node.splitTotals,
+                sourceAggregation: source.aggregation,
+                uncertainty: source.uncertainty,
+                temporalCorrelation: plan.node.temporalCorrelation,
             });
             const attrs = Object.fromEntries(Object.entries(source.attrs).filter(([key]) => ![
                 '_FillValue', 'missing_value', 'scale_factor', 'add_offset', 'sampling_period_ms', 'sampling_calendar_step',

@@ -1,5 +1,6 @@
 import { watch } from 'vue';
 import type { LocationQuery, Router } from 'vue-router';
+import type { LayerUncertaintyBinding } from '@observatory/map-viewer/viewer/layers';
 import type { createDataWorkspace } from './data-workspace';
 import { connectWorkspaceChannel, type WorkspaceRole } from './workspace-channel';
 import { createTabNotification } from './tab-notification';
@@ -8,7 +9,11 @@ import { pathRegistrationQuery, type RegistrationContext } from '../catalog/regi
 export interface WorkspaceTabs {
   href(target: WorkspaceRole, query?: LocationQuery): string;
   open(target: WorkspaceRole, query?: LocationQuery, focus?: boolean): void;
-  add(path: string[], variables: readonly string[]): Promise<void>;
+  add(
+    path: string[],
+    variables: readonly string[],
+    uncertainties?: Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>>,
+  ): Promise<void>;
   close(): void;
 }
 
@@ -52,9 +57,9 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
     },
     peerClosed: resetPeer,
     navigate,
-    add: async (path, variables, catalogs) => {
+    add: async (path, variables, catalogs, uncertainties) => {
       const previous = workspace.viewer.value;
-      workspace.add(path, variables, catalogs);
+      workspace.add(path, variables, catalogs, uncertainties);
       const query = workspace.viewer.value;
       workspace.viewer.value = previous;
       const failure = await router.replace({ query });
@@ -133,11 +138,17 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
   }
   return {
     href, open,
-    async add(path: string[], variables: readonly string[]) {
+    async add(
+      path: string[],
+      variables: readonly string[],
+      uncertainties?: Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>>,
+    ) {
       if (!channel) throw new Error('This browser does not support communication between tabs.');
       checkPeer();
       if (!workspace.peerConnected.value) open('viewer', undefined, false);
-      await channel.add(path, variables, pathRegistrationQuery(path, workspace.catalog.value, explorer));
+      const regs = pathRegistrationQuery(path, workspace.catalog.value, explorer);
+      if (uncertainties !== undefined) await channel.add(path, variables, regs, uncertainties);
+      else await channel.add(path, variables, regs);
     },
     close() {
       stop();

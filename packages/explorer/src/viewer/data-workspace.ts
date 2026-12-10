@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import { useRoute, useRouter, type LocationQuery, type Router } from 'vue-router';
-import { isDataLayer } from '@observatory/map-viewer/viewer/layers';
+import { isDataLayer, type LayerUncertaintyBinding } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type LayerReference } from './layer-query';
 import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
 import { canonicalRegistrationQuery, mergePathRegistration, type RegistrationContext } from '../catalog/registrations';
@@ -19,7 +19,12 @@ export function createDataWorkspace(explorer: RegistrationContext) {
     catch { return { features: [], layers: [] }; }
   });
   /** Adds variables of the source at `path`; `catalogs` holds the `stac.<key>` registration the path starts in. */
-  function add(requestedPath: string[], variables: readonly string[], catalogs: Readonly<Record<string, string>> = {}) {
+  function add(
+    requestedPath: string[],
+    variables: readonly string[],
+    catalogs: Readonly<Record<string, string>> = {},
+    uncertainties?: Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>>,
+  ) {
     const { path, registrations } = mergePathRegistration(requestedPath, catalogs, viewer.value, explorer);
     const current = parseLayerQuery(viewer.value);
     const used = new Set([...current.features, ...current.layers].map(entry => entry.id));
@@ -28,12 +33,26 @@ export function createDataWorkspace(explorer: RegistrationContext) {
     const feature = existing ?? { id: allocate(), path: [...path] };
     const features = existing ? current.features : [...current.features, feature];
     const added: LayerReference[] = [];
+    const updatedLayers = current.layers.map(layer => {
+      if (!isDataLayer(layer) || layer.featureId !== feature.id || !variables.includes(layer.variable)) return layer;
+      const unc = uncertainties?.[layer.variable];
+      if (unc === undefined) return layer;
+      return { ...layer, uncertainty: [...unc] };
+    });
     for (const variable of new Set(variables)) {
-      if (!current.layers.some(layer => isDataLayer(layer) && layer.featureId === feature.id && layer.variable === variable)) added.push({ id: allocate(), featureId: feature.id, variable });
+      if (!updatedLayers.some(layer => isDataLayer(layer) && layer.featureId === feature.id && layer.variable === variable)) {
+        const unc = uncertainties?.[variable];
+        added.push({
+          id: allocate(),
+          featureId: feature.id,
+          variable,
+          ...(unc !== undefined ? { uncertainty: [...unc] } : {}),
+        });
+      }
     }
     // The first layers in the URL are topmost, so new ones go in front.
-    const layers = [...added, ...current.layers];
-    const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['hidden', 'units', 'listed', 'noOutline', 'noLabels', 'columns'].includes(key)));
+    const layers = [...added, ...updatedLayers];
+    const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'columns'].includes(key)));
     viewer.value = { ...extra, ...registrations, ...serializeLayerQuery({ features, layers, columnLayers: current.columnLayers }) };
   }
   return { catalog, viewer, selection, add, tabs, peerConnected, additions };

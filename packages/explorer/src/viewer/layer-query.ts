@@ -1,4 +1,8 @@
-import { isComputeLayer, isDataLayer, isGeometryLayer, validateLayerGraph, type ComputeOperation, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import {
+  isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, isSpatialReductionOperation, isUncertaintyBindingRole,
+  validateLayerGraph, type ComputeOperation, type CorrelationAssumption, type LayerUncertaintyBinding, type ViewerLayer,
+} from '@observatory/map-viewer/viewer/layers';
+import { isCorrelationAssumption } from '@observatory/data/uncertainty';
 import { parseGeometryDefinition } from '@observatory/map-viewer/viewer/geometry';
 import { parseUnit } from '@observatory/data/units';
 
@@ -24,12 +28,30 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
     if (computation) {
       const [, kind, arguments_, name] = computation;
       const inputs = arguments_!.split(',');
+      if (isSpatialReduction(kind as ComputeOperation['kind'])) {
+        if ((inputs.length !== 1 && inputs.length !== 2) || !aliasPattern.test(inputs[0]!)) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        let spatialCorrelation: CorrelationAssumption | undefined;
+        if (inputs.length === 2) {
+          const decoded = decodeURIComponent(inputs[1]!);
+          if (!isCorrelationAssumption(decoded)) throw new Error(`Invalid spatial correlation in viewer entry: ${id}`);
+          spatialCorrelation = decoded;
+        }
+        const compute: ComputeOperation = {
+          kind: kind as Extract<ComputeOperation['kind'], 'sum' | 'mean' | 'weighted-sum' | 'weighted-mean'>,
+          input: inputs[0]!,
+          ...(spatialCorrelation ? { spatialCorrelation } : {}),
+        };
+        layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+        continue;
+      }
       if (inputs.length !== (kind === 'convert' ? 4 : kind === 'mask' || kind === 'multiply' ? 2 : 1)
         || !(kind === 'convert' ? inputs.slice(0, 1) : inputs).every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
       const compute: ComputeOperation = kind === 'mask' ? { kind, input: inputs[0]!, geometry: inputs[1]! }
         : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! }
         : kind === 'convert' ? { kind, input: inputs[0]!, fromUnit: decodeURIComponent(inputs[1]!), toValue: decodeURIComponent(inputs[2]!), toUnit: decodeURIComponent(inputs[3]!) }
-        : { kind: kind === 'area' ? 'area' : kind === 'mean' ? 'mean' : kind === 'weighted-sum' ? 'weighted-sum' : kind === 'weighted-mean' ? 'weighted-mean' : 'sum', input: inputs[0]! };
+        : { kind: 'area', input: inputs[0]! };
       layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
       continue;
     }
@@ -85,6 +107,23 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
       layer.unit = value;
     }
   }
+  if (query.unc !== undefined) {
+    if (typeof query.unc !== 'string') throw new Error('Invalid uncertainty bindings.');
+    const unc: unknown = JSON.parse(query.unc);
+    if (!unc || typeof unc !== 'object' || Array.isArray(unc)) throw new Error('Invalid uncertainty bindings.');
+    for (const [id, rawList] of Object.entries(unc)) {
+      const layer = layers.find(candidate => candidate.id === id);
+      if (!layer || !isDataLayer(layer) || !Array.isArray(rawList)) throw new Error(`Invalid uncertainty binding for layer: ${id}`);
+      layer.uncertainty = rawList.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Invalid uncertainty entry for layer: ${id}`);
+        const { variable, role } = item as Record<string, unknown>;
+        if (typeof variable !== 'string' || !variable.trim() || !isUncertaintyBindingRole(role)) {
+          throw new Error(`Invalid uncertainty entry for layer: ${id}`);
+        }
+        return { variable, role };
+      });
+    }
+  }
   validateLayerGraph(layers);
   if (query.columns === undefined) return { features, layers };
   if (typeof query.columns !== 'string' || !query.columns) throw new Error('Invalid columns layer list.');
@@ -105,7 +144,9 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
     if (isComputeLayer(layer)) {
       const op = layer.compute;
       const inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry]
-        : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)] : [op.input];
+        : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)]
+        : isSpatialReductionOperation(op) && op.spatialCorrelation ? [op.input, op.spatialCorrelation]
+        : [op.input];
       query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
     } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;
   }
@@ -119,6 +160,8 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   }
   const units = Object.fromEntries(value.layers.filter(isComputeLayer).filter(layer => layer.unit !== undefined).map(layer => [layer.id, layer.unit]));
   if (Object.keys(units).length) query.units = JSON.stringify(units);
+  const unc = Object.fromEntries(value.layers.filter(isDataLayer).filter(layer => layer.uncertainty !== undefined).map(layer => [layer.id, layer.uncertainty]));
+  if (Object.keys(unc).length) query.unc = JSON.stringify(unc);
   if (value.columnLayers?.length) query.columns = [...new Set(value.columnLayers)].join(',');
   parseLayerQuery(query);
   return query;
@@ -136,9 +179,21 @@ export function nextViewerAlias(ids: Iterable<string>): string {
   throw new Error('The viewer URL supports at most 702 entries.');
 }
 
-export function featureViewerQuery(path: string[], variables: readonly string[]): Record<string, string> {
+export function featureViewerQuery(
+  path: string[],
+  variables: readonly string[],
+  uncertainties?: Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>>,
+): Record<string, string> {
   const features = [{ id: 'a', path }];
   const layers: LayerReference[] = [];
-  for (const variable of new Set(variables)) layers.push({ id: nextViewerAlias(['a', ...layers.map(layer => layer.id)]), featureId: 'a', variable });
+  for (const variable of new Set(variables)) {
+    const unc = uncertainties?.[variable];
+    layers.push({
+      id: nextViewerAlias(['a', ...layers.map(layer => layer.id)]),
+      featureId: 'a',
+      variable,
+      ...(unc !== undefined ? { uncertainty: [...unc] } : {}),
+    });
+  }
   return serializeLayerQuery({ features, layers });
 }

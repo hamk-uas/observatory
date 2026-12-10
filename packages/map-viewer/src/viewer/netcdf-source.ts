@@ -1,6 +1,7 @@
 import type { DataFeature, RasterMosaicPlan, RasterWindow } from '@observatory/data';
 import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
+import { discoverVariableUncertainties, type UncertaintyState } from '@observatory/data/uncertainty';
 import { MetadataRewriteSession } from '@observatory/data/metadata';
 import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite, type RasterOpenOptions } from './netcdf-client';
 import { rasterSourceAdaptersFor, type NativeMetadataPolicy, type RasterGroupAssignment, type RasterInspectionContext, type RasterSourceAdapter } from './source-adapters';
@@ -10,7 +11,7 @@ export type MetadataRewrite = RasterMetadataRewrite;
 /** A raster data asset of a feature: its href, catalog coverage (ms, end exclusive) and effective metadata, plus native times once opened. */
 export interface RasterAsset { key: string; href: string; start: number; end: number; metadata: Record<string, unknown>; times?: readonly number[]; timeAxis?: TimeAxis; timeAxes?: ReadonlyMap<string, TimeAxis>; coverage?: readonly [number, number] }
 /** Assets that form one selectable series of file partitions, and their selectable `group::variable` variables. */
-export interface RasterGroup { id: string; label: string; assets: RasterAsset[]; variables: ChunkVariable[] }
+export interface RasterGroup { id: string; label: string; assets: RasterAsset[]; variables: ChunkVariable[]; companions?: ChunkVariable[] }
 export interface RasterVariable extends ChunkVariable { group: string; variable: string }
 const datacube = 'https://stac-extensions.github.io/datacube/v2.2.0/schema.json';
 
@@ -368,7 +369,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       metadata = asset.metadata['cube:variables']; dimensions = record(asset.metadata['cube:dimensions']) ?? {};
     }
     // Zarr sources offer each channel of a variable with one extra (band or embedding) dimension as `name[dim=index]`.
-    const native = isZarrAsset(asset) ? await open(asset) : undefined;
+    const native = isZarrAsset(asset) ? await open(asset) : infos.get(asset.href) ? await open(asset) : undefined;
     const declaredEntries = Object.entries(metadata as Record<string, Record<string, unknown>>).flatMap(([name, definition]): [string, Record<string, unknown>][] => {
       const channels = native && !native.variables.some(variable => variable.name === name)
         ? native.variables.filter(variable => variable.name.startsWith(`${name}[`) && variable.name.endsWith(']')) : [];
@@ -376,11 +377,45 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       return channels.map(variable => [variable.name, { ...definition, dimensions: [...variable.dims],
         ...(typeof variable.attrs.long_name === 'string' ? { description: variable.attrs.long_name } : {}) }]);
     });
-    group.variables = declaredEntries.filter(([, value]) => value.type !== 'auxiliary' && value.variable_type !== 'auxiliary').map(([name, definition]) => ({
-      name: `${group.id}::${name}`, metadata: { ...definition, title: `${name} - ${group.label}`, 'viewer:kind': 'raster',
-        ...Object.assign({}, ...adapters.map(adapter => adapter.variableMetadata?.(name, definition, { feature, group }))),
-        'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal') },
+    // Also expose native raster companion arrays opened via Zarr/NetCDF CF/UNC attributes even if omitted from STAC cube:variables.
+    const allEntries = [...declaredEntries];
+    if (native) {
+      for (const nv of native.variables) {
+        if (!allEntries.some(([name]) => name === nv.name) && rasterAxes(native, nv, dimensions)) {
+          allEntries.push([nv.name, { dimensions: [...nv.dims], ...(nv.attrs.units ? { unit: nv.attrs.units } : {}), ...(nv.attrs.long_name ? { description: nv.attrs.long_name } : {}) }]);
+        }
+      }
+    }
+    const spatialDims = Object.entries(dimensions).filter(([, dim]) => record(dim)?.type === 'spatial' || ['x', 'y'].includes(String(record(dim)?.axis))).map(([dim]) => dim);
+    const discovered = discoverVariableUncertainties(allEntries.map(([name, definition]) => {
+      const nativeVar = native?.variables.find(v => v.name === name);
+      const dims = Array.isArray(definition.dimensions) ? definition.dimensions.map(String) : nativeVar ? [...nativeVar.dims] : undefined;
+      return { name, dims, attrs: { ...nativeVar?.attrs, ...definition } };
     }));
+    const buildChunkVar = ([name, definition]: [string, Record<string, unknown>]): ChunkVariable => {
+      const nativeVar = native?.variables.find(v => v.name === name);
+      const varSpatialDims = spatialDims.length ? spatialDims
+        : (native && nativeVar ? (() => { const ax = rasterAxes(native, nativeVar, dimensions); return ax ? [nativeVar.dims[ax.y]!, nativeVar.dims[ax.x]!] : []; })() : []);
+      const comps = discovered.get(name);
+      const related = comps?.map(comp => ({
+        column: `${group.id}::${comp.variable}`,
+        relation: comp.role === 'random' ? 'random_uncertainty' : comp.role === 'systematic' ? 'systematic_uncertainty' : 'standard_error',
+        ...(comp.representation !== 'absolute' ? { uncertainty_type: comp.representation === 'percent' ? 'percent' : 'relative' } : {}),
+        ...(comp.coverageFactor !== 1 ? { multiplier: comp.coverageFactor } : {}),
+        ...(comp.convention ? { convention: comp.convention } : {}),
+        spatialCorrelationDeclared: varSpatialDims.length > 0 && varSpatialDims.every(dim => comp.correlation[dim] !== undefined),
+        temporalCorrelationDeclared: comp.correlation.time !== undefined,
+      }));
+      return {
+        name: `${group.id}::${name}`,
+        metadata: { ...nativeVar?.attrs, ...definition, title: `${name} - ${group.label}`, 'viewer:kind': 'raster',
+          ...Object.assign({}, ...adapters.map(adapter => adapter.variableMetadata?.(name, definition, { feature, group }))),
+          'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal') },
+        ...(related?.length ? { related } : {}),
+      };
+    };
+    group.companions = allEntries.map(buildChunkVar);
+    group.variables = declaredEntries.filter(([, value]) => value.type !== 'auxiliary' && value.variable_type !== 'auxiliary').map(buildChunkVar);
   } catch (error) {
     failures.push(error);
     groups.delete(group.id);
@@ -401,10 +436,10 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
     variables: ordered.flatMap(group => group.variables),
     async frame(selection: string, instant: number) {
       selection = resolveSelection(selection);
-      const group = [...groups.values()].find(group => group.variables.some(variable => variable.name === selection));
+      const group = [...groups.values()].find(group => group.variables.some(variable => variable.name === selection) || group.companions?.some(variable => variable.name === selection));
       if (!group) throw new Error(`Unknown raster selection: ${selection}`);
       const variableName = selection.slice(group.id.length + 2);
-      const timed = group.variables.find(variable => variable.name === selection)?.metadata?.['viewer:time-dependent'];
+      const timed = (group.variables.find(variable => variable.name === selection) ?? group.companions?.find(variable => variable.name === selection))?.metadata?.['viewer:time-dependent'];
       const covers = (asset: RasterAsset) => instant >= asset.start && instant < asset.end;
       const candidates = timed ? [...group.assets].sort((left, right) => Number(covers(right)) - Number(covers(left))) : group.assets.slice(0, 1);
       for (const asset of candidates) {
@@ -464,6 +499,10 @@ export type NetCDFFrame = NonNullable<Awaited<ReturnType<Awaited<ReturnType<type
   sourceAssetHref?: string;
   /** Effective cell-edge footprint in WGS84; null means no geometry-selected cells. */
   footprint?: number[] | null;
+  /** Lazy chunk-level propagated uncertainty state aligned with `client.chunk`. */
+  uncertaintyChunk?: (indices: readonly number[], signal: AbortSignal) => Promise<UncertaintyState | undefined>;
+  /** Cache key component identifying the uncertainty bindings of a source frame when uncertainty is active. */
+  uncertaintyKey?: unknown;
 };
 export function sourceAssetHref(frame: NetCDFFrame): string { return frame.sourceAssetHref ?? frame.asset.href; }
 export { createNetCDFClient };

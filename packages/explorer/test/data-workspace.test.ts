@@ -223,3 +223,30 @@ it('keeps the workspace when the connected peer is in a tab it cannot reach, clo
     expect(window.name).toBe('observatory-unreachable-viewer-catalog');
   } finally { viewer.close(); tabs.close(); open.mockRestore(); }
 });
+
+it('adds and updates variable uncertainty bindings from STAC Browser into the viewer query', () => {
+  const workspace = createDataWorkspace(explorer);
+  workspace.add(['arctic-tropomi-ch4', 'arctic-tropomi-ch4-l3-2021'], ['data::CH4_column_volume_mixing_ratio_dry_air'], {}, {
+    'data::CH4_column_volume_mixing_ratio_dry_air': [
+      { variable: 'data::CH4_column_volume_mixing_ratio_dry_air_uncertainty', role: 'standard_error' },
+    ],
+  });
+  expect(workspace.selection.value.layers[0]).toEqual({
+    id: 'b',
+    featureId: 'a',
+    variable: 'data::CH4_column_volume_mixing_ratio_dry_air',
+    uncertainty: [{ variable: 'data::CH4_column_volume_mixing_ratio_dry_air_uncertainty', role: 'standard_error' }],
+  });
+
+  // Changing uncertainty pairing in STAC Browser updates the existing layer alias in place.
+  workspace.add(['arctic-tropomi-ch4', 'arctic-tropomi-ch4-l3-2021'], ['data::CH4_column_volume_mixing_ratio_dry_air'], {}, {
+    'data::CH4_column_volume_mixing_ratio_dry_air': [],
+  });
+  expect(workspace.selection.value.layers[0]).toEqual({
+    id: 'b',
+    featureId: 'a',
+    variable: 'data::CH4_column_volume_mixing_ratio_dry_air',
+    uncertainty: [],
+  });
+});
+

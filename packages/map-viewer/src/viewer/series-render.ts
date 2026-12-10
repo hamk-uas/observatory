@@ -7,7 +7,16 @@ import { lowerBound } from '@observatory/data/utils';
 import { escapeMarkup } from '../markup';
 
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
-export interface SeriesSegment { time: Float64Array; nominalValues?: Float64Array; values: ArrayLike<number>; bounds?: TimeBounds; integration?: 'instantaneous'; timezoneOffsetMinutes?: number }
+export interface SeriesSegment {
+  time: Float64Array;
+  nominalValues?: Float64Array;
+  values: ArrayLike<number>;
+  /** 1-sigma standard uncertainty half-width (`value ± uncertainty`) aligned with `values`. */
+  uncertainty?: ArrayLike<number>;
+  bounds?: TimeBounds;
+  integration?: 'instantaneous';
+  timezoneOffsetMinutes?: number;
+}
 export interface RenderLayer { id: string; color: string; scale: string; segments: readonly SeriesSegment[]; annual?: boolean }
 export interface ScaleDomain { key: string; min: number; max: number; step: number }
 
@@ -152,11 +161,11 @@ function* stepPoints(layer: RenderLayer, range: TimeRange) {
   }
 }
 
-function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false): [number, number, number] {
+function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, includeUncertainty = false): [number, number, number] {
   let minimum = Infinity;
   let maximum = -Infinity;
   let count = 0;
-  for (const { time, values, bounds } of layer.segments) {
+  for (const { time, values, uncertainty, bounds } of layer.segments) {
     const to = bounds ? time.length : lowerBound(time, range[1]);
     const from = bounds ? 0 : lowerBound(time, range[0]);
     for (let index = from; index < to; index++) {
@@ -164,8 +173,10 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false): [
       count++;
       const value = values[index]!;
       if (!Number.isFinite(value)) continue;
-      if (value < minimum) minimum = value;
-      if (value > maximum) maximum = value;
+      const u = includeUncertainty && uncertainty ? uncertainty[index]! : 0;
+      const delta = Number.isFinite(u) && u > 0 ? u : 0;
+      if (value - delta < minimum) minimum = value - delta;
+      if (value + delta > maximum) maximum = value + delta;
     }
   }
   if (stepped) for (const { value } of stepPoints(layer, range)) {
@@ -173,6 +184,146 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false): [
     minimum = Math.min(minimum, value); maximum = Math.max(maximum, value);
   }
   return [minimum, maximum, count];
+}
+
+/** Step-interval runs of `(start, end, low, high)` inside `range` for shaded uncertainty bands and error bars. */
+function collectUncertaintySpans(layer: RenderLayer, range: TimeRange) {
+  const cadence = layerCadence(layer);
+  const spans: { start: number; end: number; mid: number; low: number; high: number; connected: boolean }[] = [];
+  let prevEnd = NaN;
+  for (const { time, values, uncertainty, bounds } of layer.segments) {
+    if (!uncertainty) continue;
+    if (bounds) {
+      for (let i = 0; i < time.length; i++) {
+        const start = Math.max(range[0], bounds.start[i]!);
+        const end = Math.min(range[1], bounds.end[i]!);
+        if (end <= start) continue;
+        const v = values[i]!, u = uncertainty[i]!;
+        if (!Number.isFinite(v) || !Number.isFinite(u) || u < 0) { prevEnd = NaN; continue; }
+        const mid = Math.max(range[0], Math.min(range[1], (bounds.start[i]! + bounds.end[i]!) / 2));
+        spans.push({ start, end, mid, low: v - u, high: v + u, connected: start === prevEnd });
+        prevEnd = end;
+      }
+      continue;
+    }
+    const step = time.length > 1 ? time[1]! - time[0]! : Number.isFinite(cadence) ? cadence : 0;
+    const gap = 1.5 * (step || Infinity);
+    const from = Math.max(0, lowerBound(time, range[0]) - 1);
+    const to = Math.min(time.length, lowerBound(time, range[1]) + 1);
+    for (let i = from; i < to; i++) {
+      const t = time[i]!, v = values[i]!, u = uncertainty[i]!;
+      if (!Number.isFinite(v) || !Number.isFinite(u) || u < 0) { prevEnd = NaN; continue; }
+      const left = i > 0 && time[i]! - time[i - 1]! <= gap ? (time[i - 1]! + t) / 2 : t - step * 0.5;
+      const right = i + 1 < time.length && time[i + 1]! - t <= gap ? (t + time[i + 1]!) / 2 : t + step * 0.5;
+      const start = Math.max(range[0], left);
+      const end = Math.min(range[1], Math.max(start, right));
+      if (end < range[0] || start > range[1]) continue;
+      if (end === start && (t < range[0] || t >= range[1])) continue;
+      spans.push({ start, end, mid: t, low: v - u, high: v + u, connected: Math.abs(start - prevEnd) <= 1e-6 });
+      prevEnd = end;
+    }
+  }
+  return spans;
+}
+
+export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>): string {
+  const spans = collectUncertaintySpans(layer, range);
+  if (!spans.length) return '';
+  const kx = area.width / (range[1] - range[0]);
+  const ky = area.height / (scale.max - scale.min);
+  const bottom = area.top + area.height;
+  const yAt = (val: number) => (bottom - (val - scale.min) * ky).toFixed(1);
+  const xAt = (t: number) => (area.left + (t - range[0]) * kx).toFixed(1);
+
+  // Dense envelope path bounded by plot pixel width.
+  if (spans.length > area.width) {
+    const w = Math.max(1, Math.ceil(area.width));
+    const colLow = new Float64Array(w).fill(Infinity);
+    const colHigh = new Float64Array(w).fill(-Infinity);
+    for (const span of spans) {
+      const c0 = Math.max(0, Math.min(w - 1, Math.floor((span.start - range[0]) * kx)));
+      const c1 = Math.max(c0, Math.min(w - 1, Math.floor((span.end - range[0]) * kx)));
+      for (let c = c0; c <= c1; c++) {
+        if (span.low < colLow[c]!) colLow[c] = span.low;
+        if (span.high > colHigh[c]!) colHigh[c] = span.high;
+      }
+    }
+    const parts: string[] = [];
+    let c = 0;
+    while (c < w) {
+      while (c < w && !Number.isFinite(colLow[c]!)) c++;
+      if (c >= w) break;
+      const runStart = c;
+      while (c < w && Number.isFinite(colLow[c]!)) c++;
+      const runEnd = c - 1;
+      const x0 = (area.left + runStart).toFixed(1);
+      parts.push(`M${x0} ${yAt(colHigh[runStart]!)}`);
+      for (let k = runStart; k <= runEnd; k++) {
+        const xr = (area.left + Math.min(area.width, k + 1)).toFixed(1);
+        if (k > runStart) parts.push(`V${yAt(colHigh[k]!)}`);
+        parts.push(`H${xr}`);
+      }
+      for (let k = runEnd; k >= runStart; k--) {
+        const xl = (area.left + k).toFixed(1);
+        parts.push(`V${yAt(colLow[k]!)}H${xl}`);
+      }
+      parts.push('Z');
+    }
+    return parts.join('');
+  }
+
+  // Exact stepped band polygons per contiguous run.
+  const parts: string[] = [];
+  let idx = 0;
+  while (idx < spans.length) {
+    const run = [spans[idx]!];
+    idx++;
+    while (idx < spans.length && spans[idx]!.connected) {
+      run.push(spans[idx]!);
+      idx++;
+    }
+    const first = run[0]!;
+    const minWidth = first.end > first.start ? xAt(first.end) : (Number(xAt(first.start)) + 1).toFixed(1);
+    parts.push(`M${xAt(first.start)} ${yAt(first.high)}`);
+    for (let k = 0; k < run.length; k++) {
+      const s = run[k]!;
+      if (k > 0) parts.push(`V${yAt(s.high)}`);
+      parts.push(`H${k === 0 && s.end <= s.start ? minWidth : xAt(s.end)}`);
+    }
+    for (let k = run.length - 1; k >= 0; k--) {
+      const s = run[k]!;
+      parts.push(`V${yAt(s.low)}H${xAt(s.start)}`);
+    }
+    parts.push('Z');
+  }
+  return parts.join('');
+}
+
+export function uncertaintyErrorBarsPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>): string {
+  const spans = collectUncertaintySpans(layer, range).filter(s => s.mid >= range[0] && s.mid <= range[1]);
+  if (!spans.length) return '';
+  const kx = area.width / (range[1] - range[0]);
+  const ky = area.height / (scale.max - scale.min);
+  const bottom = area.top + area.height;
+  const yAt = (val: number) => (bottom - (val - scale.min) * ky).toFixed(1);
+  const maxBars = Math.max(1, Math.floor(area.width / 4));
+  const stride = Math.max(1, Math.ceil(spans.length / maxBars));
+  const spacingPx = spans.length > 1 ? area.width / (spans.length / stride) : area.width;
+  const cap = spacingPx >= 6 ? Math.min(3.5, Math.max(1.5, spacingPx * 0.22)) : 0;
+  const parts: string[] = [];
+  for (let i = 0; i < spans.length; i += stride) {
+    const s = spans[i]!;
+    const cx = area.left + (s.mid - range[0]) * kx;
+    if (cx < area.left || cx > area.left + area.width) continue;
+    const xText = cx.toFixed(1);
+    const yh = yAt(s.high), yl = yAt(s.low);
+    parts.push(`M${xText} ${yh}V${yl}`);
+    if (cap > 0) {
+      const xl = (cx - cap).toFixed(1), xr = (cx + cap).toFixed(1);
+      parts.push(`M${xl} ${yh}H${xr}M${xl} ${yl}H${xr}`);
+    }
+  }
+  return parts.join('');
 }
 
 /** Min/max per pixel column (first, extremes in order, last), so dense data keeps its envelope. */
@@ -294,6 +445,11 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   }) } : layer);
   const area = plotArea(spec);
   const drawingMode = spec.drawingMode ?? 'stepped-line';
+  const uncertaintyMode: 'band' | 'bars' | 'hidden' = spec.uncertaintyMode === 'hidden' ? 'hidden'
+    : spec.uncertaintyMode === 'band' ? 'band'
+    : spec.uncertaintyMode === 'bars' ? 'bars'
+    : drawingMode === 'columns' ? 'bars' : 'band';
+  const showUncertainty = uncertaintyMode !== 'hidden';
   const annualLayers = layers.filter(layer => layer.annual);
   const annualOnly = layers.length > 0 && annualLayers.length === layers.length && layers.every(layer => layer.segments.every(segment => !segment.timezoneOffsetMinutes));
   const range: TimeRange = spec.range;
@@ -302,7 +458,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const extents = new Map(spec.scales.map(scale => [scale.key, [Infinity, -Infinity]]));
   let samples = 0;
   for (const layer of layers) {
-    const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line');
+    const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line', showUncertainty);
     const extent = extents.get(layer.scale);
     const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
     const bars = drawingMode === 'columns' && Number.isFinite(minimum);
@@ -341,8 +497,20 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     }
   });
   const columns: ChartColumn[] = [];
+  const uncertaintyUnderlay: string[] = [];
+  const uncertaintyOverlay: string[] = [];
   const lines = layers.map(layer => {
     const scale = scales.find(candidate => candidate.key === layer.scale);
+    if (scale && showUncertainty) {
+      if (uncertaintyMode === 'band') {
+        const band = uncertaintyBandPath(layer, range, area, scale);
+        if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
+      } else {
+        const bars = uncertaintyErrorBarsPath(layer, range, area, scale);
+        const stroke = drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
+        if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
+      }
+    }
     let previousEnd = -Infinity;
     const partition = layer.segments.every(segment => {
       if (!segment.bounds) return false;
@@ -382,8 +550,8 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   });
   const gridPath = grid.join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`
-    + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${lines.reverse().join('')}</svg>`;
-  return { svg, gridPath, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns, drawingMode };
+    + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${uncertaintyUnderlay.reverse().join('')}${lines.reverse().join('')}${uncertaintyOverlay.reverse().join('')}</svg>`;
+  return { svg, gridPath, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns, drawingMode, uncertaintyMode };
 }
 
 function pathMarkup(layer: RenderLayer, d: string): string {
