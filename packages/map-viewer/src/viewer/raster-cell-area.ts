@@ -59,11 +59,11 @@ export function rasterCellAreas(frame: NetCDFFrame) {
     || parsed?.projName === 'longlat'
     || (!parsed && !isWebMercator(projection) && olProjection.getUnits() === 'degrees');
   const webMercator = isWebMercator(projection);
-  const toGeographic = webMercator || (!parsed && !geographic) ? getTransform(projection, 'EPSG:4326') : undefined;
+  const toGeographic = webMercator || (!parsed?.inverse && !geographic) ? getTransform(projection, 'EPSG:4326') : undefined;
   const toMeter = parsed && typeof parsed.to_meter === 'number' && Number.isFinite(parsed.to_meter) ? parsed.to_meter : 1;
   // Inverse-project directly onto the CRS's own ellipsoid without datum-shifting to WGS 84.
   const toNativeRadiansDegrees = (point: number[]): [number, number] => {
-    if (parsed) {
+    if (parsed?.inverse) {
       const inv = parsed.inverse({ x: point[0]! * toMeter, y: point[1]! * toMeter });
       if (!inv || !Number.isFinite(inv.x) || !Number.isFinite(inv.y)) throw new Error('Cell area: invalid projected cell edge');
       return [inv.x, inv.y / radians];

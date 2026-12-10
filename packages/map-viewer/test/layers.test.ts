@@ -138,39 +138,41 @@ it('groups explicit CF definitions across features in layer order, retaining dif
 
 it('highlights every member of a grouped row and clears on leave, cancellation, removal, collapse and unmount', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const highlights: string[][] = [];
   const wrapper = mount(ViewerLayers, { props: {
     layers: [layer('b', 'a'), layer('c', 'a'), { id: 'g', geometry: 'builtin(finland)' }, layer('r', 'a')],
     rasters: ['r'], sources: [], label: 'Layers', removeLabel: 'Remove layer',
+    onHighlight: (ids: string[]) => highlights.push(ids),
   } });
   try {
     await wrapper.get('.selector-toggle').trigger('click');
     const rows = wrapper.findAll('[data-layer-id]');
     await rows[0]!.trigger('pointerenter');
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([['b', 'c']]);
+    expect(highlights.at(-1)).toEqual(['b', 'c']);
     expect(rows[0]!.classes()).toContain('is-highlighted');
     expect(rows[0]!.get('.layer-highlight').attributes('data-blur-halo')).toBe('ignore');
     expect(rows[0]!.attributes('data-blur-halo')).toBeUndefined();
     await rows[0]!.trigger('pointerleave');
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(highlights.at(-1)).toEqual([]);
     expect(wrapper.find('.is-highlighted').exists()).toBe(false);
     await wrapper.get('[data-layer-id="g"]').trigger('pointerenter');
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([['g']]);
+    expect(highlights.at(-1)).toEqual(['g']);
     await wrapper.get('[data-layer-id="g"]').trigger('pointercancel');
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(highlights.at(-1)).toEqual([]);
     await wrapper.get('[data-layer-id="r"]').trigger('pointerenter');
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([['r']]);
+    expect(highlights.at(-1)).toEqual(['r']);
     await wrapper.get('.selector-toggle').trigger('click');
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(highlights.at(-1)).toEqual([]);
     expect(wrapper.find('.is-highlighted').exists()).toBe(false);
     await wrapper.get('.selector-toggle').trigger('click');
     await wrapper.get('[data-layer-id="r"]').trigger('pointerenter');
     await wrapper.setProps({ layers: [layer('b', 'a')] });
-    expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+    expect(highlights.at(-1)).toEqual([]);
     await wrapper.get('[data-layer-id]').trigger('pointerenter');
     expect(wrapper.emitted('update:layers')).toBeUndefined();
     expect(wrapper.emitted('update:hidden')).toBeUndefined();
   } finally { wrapper.unmount(); }
-  expect(wrapper.emitted('highlight')!.at(-1)).toEqual([[]]);
+  expect(highlights.at(-1)).toEqual([]);
 });
 
 it('does not group by variable name or infer missing CF definitions', () => {
