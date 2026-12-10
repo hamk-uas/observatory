@@ -220,9 +220,6 @@ before `pnpm install`: `schemas/stac-schema-explorer` is also a workspace packag
 - [ ] Reconcile [semantics-extension-plan.md](docs/semantics-extension-plan.md)
   with the now-existing `stac-semantics` proposal; distinguish remaining
   adoption/embedding work from repository creation already done.
-- [ ] Complete open-source release preparation, including an explicit software
-  license and review of bundled third-party/data notices. Intent to release is
-  not itself a license; there is currently no root license file.
 - [ ] Embedded-metadata field descriptions (format and convention schemas) are
   English only; STAC core has `x-i18n` translations through `schema-i18n.mjs`,
   these schemas do not yet. The crosswalk notes are English data too.

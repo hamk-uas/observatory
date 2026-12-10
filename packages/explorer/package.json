@@ -1,6 +1,7 @@
 {
   "name": "@observatory/explorer",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "description": "STAC Browser and Data viewer pages for Observatory web apps, with catalog-to-viewer tab pairing, layer URLs and shared site helpers.",
   "type": "module",
   "files": [

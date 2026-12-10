@@ -2,6 +2,7 @@
   "name": "@observatory/lab",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Observatory lab: the root README, API docs, a STAC Browser and a Data viewer.",
   "type": "module",
   "scripts": {

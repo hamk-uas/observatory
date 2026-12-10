@@ -1,0 +1,30 @@
+Observatory
+Copyright 2025-2026 HAMK Häme University of Applied Sciences and authors
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software, schemas, and data notices:
+
+- Bundled STAC specification schemas, STAC community extension schemas, Zarr
+  convention schemas, and CF/netCDF/TIFF format schemas under
+  packages/data/src/schemas/ are synced from hamk-uas/stac-schema-explorer
+  (https://github.com/hamk-uas/stac-schema-explorer), which incorporates
+  upstream schemas and documentation under their respective open-source
+  licenses (Apache License 2.0, and CC0 1.0 Universal for CF Metadata
+  Conventions v1.13 descriptions). See schemas/stac-schema-explorer/NOTICE for
+  details.
+
+- Bundled Finland administrative boundary geometries under
+  packages/explorer/src/finland/boundaries-2025/ contain National Land Survey
+  of Finland "Division into administrative areas (vector), 1:10 000" data
+  (2025 edition, distributed via Paituli), licensed under CC-BY-4.0
+  (https://creativecommons.org/licenses/by/4.0/), with English mainland region
+  names from PREBAS NBEave.xlsx (https://zenodo.org/records/7850309). This data
+  remains subject to its original CC-BY-4.0 terms rather than Apache-2.0.
+
+- The vendored tarball under packages/data/vendor/ packages
+  hamk-uas/jax-js-nonconsuming (fork of ekzhang/jax-js), licensed under the
+  MIT License.
+
+- Workspace patches under patches/ apply targeted fixes to OpenLayers
+  (BSD-2-Clause License) and zarrita (MIT License).

@@ -386,3 +386,7 @@ One-time setup you need to do in GitHub:
 4. Push to `main` (or run the workflow manually from the **Actions** tab via **Run workflow**).
 
 After the workflow finishes, the site URL appears in the workflow run's **deploy** job and under **Settings → Pages**.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for third-party software, schema, and bundled data notices (including the National Land Survey of Finland boundaries, which remain under CC-BY-4.0).

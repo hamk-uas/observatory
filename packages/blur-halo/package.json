@@ -1,6 +1,7 @@
 {
   "name": "@observatory/blur-halo",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "description": "Backdrop blur and dark halo that follow the rendered text and shapes of an element instead of its box.",
   "type": "module",
   "exports": {
