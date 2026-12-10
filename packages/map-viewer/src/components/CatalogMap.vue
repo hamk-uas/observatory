@@ -31,7 +31,7 @@ import type { EventsKey } from 'ol/events';
 import { registerDebugMap } from '../viewer/debug';
 import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
-import { createNumberFormatter } from '../number-format';
+import { createNumberFormatter, formatUncertainty, formatValueWithUncertainty } from '../number-format';
 
 const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
 /** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
@@ -76,6 +76,11 @@ const target = ref<HTMLDivElement>();
 let map: Map | undefined;
 const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
 const number = computed(() => createNumberFormatter(props.locale ?? 'en', { maximumSignificantDigits: 6 }));
+function formatRasterValue(value: number, uncertainty?: number): string {
+  if (uncertainty === undefined) return number.value.format(value);
+  const pair = formatValueWithUncertainty(value, uncertainty, props.locale ?? 'en');
+  return `${pair.value} ± ${pair.uncertainty}`;
+}
 let observer: IntersectionObserver | undefined;
 const theme = window.matchMedia?.('(prefers-color-scheme: dark)');
 let dark = theme?.matches ?? false;
@@ -1038,8 +1043,8 @@ onBeforeUnmount(() => {
         <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
         <strong v-if="entry.raster.sourceTitle" class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</strong>
         <span class="raster-tooltip-asset">{{ entry.raster.frame.asset.key }}</span>
-        <span class="raster-tooltip-value">{{ number.format(entry.value) }}<template v-if="entry.uncertainty !== undefined"> ± {{ number.format(entry.uncertainty) }}</template> <span>{{ formatUnit(entry.raster.frame.variable.attrs.units) }}</span></span>
-        <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: ±{{ number.format(compValue) }}</span>
+        <span class="raster-tooltip-value">{{ formatRasterValue(entry.value, entry.uncertainty) }}<template v-if="formatUnit(entry.raster.frame.variable.attrs.units)">{{ ' ' }}<span>{{ formatUnit(entry.raster.frame.variable.attrs.units) }}</span></template><template v-if="entry.uncertainty !== undefined">{{ ' (±1σ)' }}</template></span>
+        <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: ±{{ formatUncertainty(compValue, props.locale ?? 'en') }}</span>
       </div>
     </div>
   </Teleport>

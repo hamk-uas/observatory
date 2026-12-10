@@ -12,7 +12,7 @@ import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
-import { createNumberFormatter, formatNumber } from '../number-format';
+import { createNumberFormatter, formatNumber, formatUncertainty, formatValueWithUncertainty } from '../number-format';
 import { markdownText, uniqueDescriptions } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
 import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, formatLabel, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels } from '../labels';
@@ -78,6 +78,30 @@ const aggregationStep = ref<string>();
 const methodOverride = ref<'mean' | 'sum'>();
 const temporalCorrelation = ref<CorrelationAssumption>();
 const uncertaintyMode = defineModel<ChartUncertaintyMode>('uncertaintyMode', { default: 'auto' });
+const effectiveUncertaintyMode = computed<'band' | 'bars' | 'hidden'>(() =>
+  uncertaintyMode.value === 'auto'
+    ? (frame.value?.uncertaintyMode ?? (drawingMode.value === 'columns' ? 'bars' : 'band'))
+    : uncertaintyMode.value,
+);
+const uncertaintyDisplayLabel = computed(() => props.labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay!);
+const uncertaintyModeLabel = computed(() => {
+  switch (uncertaintyMode.value) {
+    case 'band': return props.labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!;
+    case 'bars': return props.labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!;
+    case 'hidden': return props.labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden!;
+    default: return props.labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto!;
+  }
+});
+function formatSeriesReadout(value: number | null, uncertainty: number | null | undefined): string {
+  if (value == null) {
+    return uncertainty != null ? `NaN ± ${formatUncertainty(uncertainty, props.locale)}` : 'NaN';
+  }
+  if (uncertainty != null) {
+    const pair = formatValueWithUncertainty(value, uncertainty, props.locale);
+    return `${pair.value} ± ${pair.uncertainty}`;
+  }
+  return number.value.format(value);
+}
 const temporalCorrelationSelection = computed({
   get: () => temporalCorrelation.value ?? '',
   set: (value: string) => { temporalCorrelation.value = value === 'independent' || value === 'correlated' ? value : undefined; },
@@ -498,15 +522,30 @@ async function download() {
           <ChartNoAxesColumnIncreasing v-if="drawingMode === 'columns'" :size="18" aria-hidden="true" />
           <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h6v-6h6V6h6" /></svg>
         </button>
-        <select v-if="hasUncertainty" v-model="uncertaintyMode" class="aggregation-method uncertainty-mode"
-          data-uncertainty-mode
-          :aria-label="labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay"
-          :title="labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay">
-          <option value="auto">{{ labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto }}</option>
-          <option value="band">{{ labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand }}</option>
-          <option value="bars">{{ labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars }}</option>
-          <option value="hidden">{{ labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
-        </select>
+        <div v-if="hasUncertainty" class="aggregation-control uncertainty-control" :class="{ active: uncertaintyMode !== 'auto' }" :data-uncertainty-display="effectiveUncertaintyMode">
+          <svg v-if="effectiveUncertaintyMode === 'band'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9h6V5h6V1h6v14h-6v4h-6v4H3Z" fill="currentColor" fill-opacity="0.28" stroke="none" />
+            <path d="M3 16h6v-4h6V8h6" />
+          </svg>
+          <svg v-else-if="effectiveUncertaintyMode === 'bars'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 17h6v-5h6V7h6" stroke-opacity="0.45" />
+            <path d="M6 13.5v7M4.5 13.5h3M4.5 20.5h3M12 8.5v7M10.5 8.5h3M10.5 15.5h3M18 3.5v7M16.5 3.5h3M16.5 10.5h3" stroke-width="1.35" />
+          </svg>
+          <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9h6V5h6V1h6v14h-6v4h-6v4H3Z" fill="currentColor" fill-opacity="0.14" stroke="none" />
+            <path d="M3 16h6v-4h6V8h6" stroke-opacity="0.45" />
+            <path d="M4 4l16 16" />
+          </svg>
+          <select v-model="uncertaintyMode" class="uncertainty-select"
+            data-uncertainty-mode
+            :aria-label="`${uncertaintyDisplayLabel}: ${uncertaintyModeLabel}`"
+            :title="`${uncertaintyDisplayLabel}: ${uncertaintyModeLabel}`">
+            <option value="auto">{{ labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto }}</option>
+            <option value="band">{{ labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand }}</option>
+            <option value="bars">{{ labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars }}</option>
+            <option value="hidden">{{ labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
+          </select>
+        </div>
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
           <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="2" y="3" width="20" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -601,13 +640,13 @@ async function download() {
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
     <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || labels.noUnit }})</template></span></li></ul>
-    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ tracks[index]!.sourceTitle }}: {{ tracks[index]!.variable }} </template>{{ series.value == null ? 'NaN' : number.format(series.value) }}<template v-if="series.uncertainty != null"> ± {{ number.format(series.uncertainty) }}</template> {{ trackUnit(tracks[index]!) }}</strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: ±{{ uVal == null ? 'NaN' : number.format(uVal) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` }}</template>{{ formatSeriesReadout(series.value, series.uncertainty) }}<template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
     <Teleport to="body">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
         <template v-for="(series, index) in active.series" :key="series.id">
-          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` : '' }}<strong>{{ series.value == null ? 'NaN' : number.format(series.value) }}<template v-if="series.uncertainty != null"> ± {{ number.format(series.uncertainty) }}</template></strong> {{ trackUnit(tracks[index]!) }}</span>
-          <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: ±{{ uVal == null ? 'NaN' : number.format(uVal) }}</span>
+          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` : '' }}<strong>{{ formatSeriesReadout(series.value, series.uncertainty) }}</strong><template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></span>
+          <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span>
           <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span>
         </template>
       </div>
@@ -628,7 +667,7 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 .aggregation-control { position: relative; }
 .aggregation-control.active { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .aggregation-control:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
-.aggregation-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.aggregation-select, .uncertainty-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
 .series-legend li { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; max-width: 100%; }
 .series-legend li > span:last-child { min-width: 0; }

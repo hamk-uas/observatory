@@ -877,3 +877,35 @@ it.each([false, true])('keeps legends below plots and only re-renders when the c
     expect(charts[0]!.updates).toBe(updatesWhileLoading);
   } finally { wrapper.unmount(); }
 });
+
+it('shows a collapsed icon-only uncertainty display control and formats probe readouts with GUM precision and (±1σ)', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient(async time => ({
+    time,
+    layers: [{ id: 'a', value: 1.23456, uncertainty: 0.1234, uncertaintyComponents: { u_ran: 0.0996, u_sys: 0.0728 }, quality: {}, y: 40 }],
+  }));
+  const bounds = [0, 10000] as const;
+  const wrapper = mount(TimeSeriesChart, { props: { client, variable: { name: 'ch4' }, series: [layer('a', 'ppb')], bounds, range: bounds } });
+  try {
+    charts[0]!.listener!({ ...renderChart(charts[0]!.spec!, []), hasUncertainty: true, uncertaintyMode: 'band' });
+    await flushPromises();
+    const control = wrapper.get('.uncertainty-control');
+    expect(control.attributes('data-uncertainty-display')).toBe('band');
+    expect(control.classes()).not.toContain('active');
+    const select = wrapper.get('[data-uncertainty-mode]');
+    expect(select.attributes('aria-label')).toBe('Uncertainty display: Auto (band or error bars)');
+    await select.setValue('bars');
+    expect(control.attributes('data-uncertainty-display')).toBe('bars');
+    expect(control.classes()).toContain('active');
+    expect(select.attributes('aria-label')).toBe('Uncertainty display: Error bars (±1σ)');
+    await select.setValue('hidden');
+    expect(control.attributes('data-uncertainty-display')).toBe('hidden');
+    expect(control.classes()).toContain('active');
+    await wrapper.setProps({ cursorTime: 5000 });
+    await flushPromises();
+    const readout = wrapper.get('output').text();
+    expect(readout).toContain('1.23 ± 0.12 ppb (±1σ)');
+    expect(readout).toContain('u_ran: ±0.10');
+    expect(readout).toContain('u_sys: ±0.073');
+  } finally { wrapper.unmount(); }
+});
