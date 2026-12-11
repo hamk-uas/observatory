@@ -558,7 +558,7 @@ function updateDrawInteraction() {
   hoveredPolygonCornerIndex = undefined;
   hoveredRectCorner = undefined;
   if (map && props.interactive && props.drawMode === 'rectangle') {
-    let start: [number, number] | undefined;
+    let drag: { start: [number, number]; downPixel: readonly number[]; moved: boolean } | undefined;
     drawInteraction = new PointerInteraction({
       handleDownEvent: event => {
         const original = event.originalEvent as PointerEvent | MouseEvent;
@@ -567,23 +567,34 @@ function updateDrawInteraction() {
         if (!code) return false;
         hideTooltip();
         const hit = hitRectangleCorner(event.pixel);
-        start = hit ? hit.opposite : clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
+        drag = {
+          start: hit ? hit.opposite : clampLonLat(toLonLat(event.coordinate, code) as [number, number]),
+          downPixel: [...event.pixel],
+          moved: false,
+        };
         return true;
       },
       handleDragEvent: event => {
-        if (!start || !map) return;
+        if (!drag || !map) return;
+        if (!drag.moved && Math.hypot(event.pixel[0]! - drag.downPixel[0]!, event.pixel[1]! - drag.downPixel[1]!) >= 4) {
+          drag.moved = true;
+        }
+        if (!drag.moved) return;
         const code = map.getView().getProjection().getCode();
         const current = clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
-        emit('draw-rectangle', [start[0], start[1], current[0], current[1]]);
+        emit('draw-rectangle', [drag.start[0], drag.start[1], current[0], current[1]]);
       },
       handleUpEvent: event => {
-        if (!start || !map) return false;
-        const code = map.getView().getProjection().getCode();
-        const current = clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
-        if (current[0] !== start[0] || current[1] !== start[1]) {
-          emit('draw-rectangle', [start[0], start[1], current[0], current[1]]);
+        if (!drag || !map) return false;
+        const { start, moved } = drag;
+        drag = undefined;
+        if (moved) {
+          const code = map.getView().getProjection().getCode();
+          const current = clampLonLat(toLonLat(event.coordinate, code) as [number, number]);
+          if (current[0] !== start[0] || current[1] !== start[1]) {
+            emit('draw-rectangle', [start[0], start[1], current[0], current[1]]);
+          }
         }
-        start = undefined;
         return false;
       },
     });
@@ -591,7 +602,7 @@ function updateDrawInteraction() {
     if (target.value) target.value.style.cursor = 'crosshair';
   } else if (map && props.interactive && props.drawMode === 'polygon') {
     // Allow dragging existing polygon corners and click/click-dragging edges while leaving other drags free for panning.
-    let draggingCorner: number | undefined;
+    let draggingCorner: { index: number; downPixel: readonly number[]; moved: boolean } | undefined;
     let draggingEdge: { edgeIndex: number; downPixel: readonly number[]; moved: boolean } | undefined;
     drawInteraction = new PointerInteraction({
       handleDownEvent: event => {
@@ -600,7 +611,7 @@ function updateDrawInteraction() {
         const corner = hitPolygonCorner(event.pixel);
         if (corner !== undefined) {
           hideTooltip();
-          draggingCorner = corner;
+          draggingCorner = { index: corner, downPixel: [...event.pixel], moved: false };
           hoveredPolygonCornerIndex = corner;
           if (target.value) target.value.style.cursor = 'grabbing';
           emit('draw-hover', undefined);
@@ -617,8 +628,13 @@ function updateDrawInteraction() {
       handleDragEvent: event => {
         if (!map) return;
         const code = map.getView().getProjection().getCode();
-        if (draggingCorner !== undefined) {
-          emit('draw-move-point', { index: draggingCorner, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+        if (draggingCorner) {
+          if (!draggingCorner.moved && Math.hypot(event.pixel[0]! - draggingCorner.downPixel[0]!, event.pixel[1]! - draggingCorner.downPixel[1]!) >= 4) {
+            draggingCorner.moved = true;
+          }
+          if (draggingCorner.moved) {
+            emit('draw-move-point', { index: draggingCorner.index, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+          }
           return;
         }
         if (draggingEdge) {
@@ -637,10 +653,13 @@ function updateDrawInteraction() {
       handleUpEvent: event => {
         if (!map) return false;
         const code = map.getView().getProjection().getCode();
-        if (draggingCorner !== undefined) {
-          emit('draw-move-point', { index: draggingCorner, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+        if (draggingCorner) {
+          const { index, moved } = draggingCorner;
           draggingCorner = undefined;
           suppressNextPolygonClick = true;
+          if (moved) {
+            emit('draw-move-point', { index, point: clampLonLat(toLonLat(event.coordinate, code) as [number, number]) });
+          }
           if (target.value) target.value.style.cursor = 'grab';
           return false;
         }
