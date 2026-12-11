@@ -1,5 +1,7 @@
 import { fromUrl, type GeoTIFFImage } from 'geotiff';
-import { cfValueType, normalizeGeoTIFFNoData } from '@observatory/data/ndarray';
+import {
+  cfRuntimeDType, cfValueType, geoTIFFSampleDType, normalizeGeoTIFFNoData, parseGeoTIFFCRS, type NdAttributes, type NdCoordinate,
+} from '@observatory/data/ndarray';
 import type { NetCDFInfo } from './netcdf-client';
 
 /**
@@ -13,10 +15,8 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
   const tiff = await fromUrl(href, options, controller.signal);
   try {
     const base = await tiff.getImage();
-    const keys = base.getGeoKeys();
-    const epsg: unknown = keys?.ProjectedCSTypeGeoKey ?? keys?.GeographicTypeGeoKey;
-    if (epsg !== 3067 && epsg !== 4326) throw new Error(`Unsupported GeoTIFF CRS: EPSG:${String(epsg)}`);
-    const projection = `EPSG:${epsg}`;
+    const keys = base.getGeoKeys() as Record<string, unknown> | null | undefined;
+    const { crs: projection, geographic } = parseGeoTIFFCRS(keys);
     const [x, y] = base.getOrigin();
     const [dx, dy] = base.getResolution();
     if (![x, y, dx, dy].every(Number.isFinite) || dx! <= 0 || dy! >= 0 || base.getFileDirectory().hasTag('ModelTransformation')) {
@@ -44,16 +44,27 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
       const width = image.getWidth(), height = image.getHeight();
       const stepX = dx! * base.getWidth() / width, stepY = dy! * base.getHeight() / height;
       if (index && (width >= images[index - 1]!.getWidth() || height >= images[index - 1]!.getHeight())) throw new Error('Invalid GeoTIFF overview order');
-      const coords = [
-        { name: 'x', dim: 'x', values: Float64Array.from({ length: width }, (_, i) => x! + (i + 0.5) * stepX), attrs: { axis: 'X', units: epsg === 4326 ? 'degrees_east' : 'm' } },
-        { name: 'y', dim: 'y', values: Float64Array.from({ length: height }, (_, i) => y! + (i + 0.5) * stepY), attrs: { axis: 'Y', units: epsg === 4326 ? 'degrees_north' : 'm' } },
+      const levelPacking = index ? packing(await image.getGDALMetadata(0), basePacking) : basePacking;
+      const storageDtype = geoTIFFSampleDType(
+        typeof image.getSampleFormat === 'function' ? image.getSampleFormat(0) : undefined,
+        typeof image.getBitsPerSample === 'function' ? image.getBitsPerSample(0) : undefined,
+      );
+      const dtype = storageDtype
+        ? cfRuntimeDType(storageDtype, levelPacking.scale === 1 && levelPacking.offset === 0 ? {} : { scale_factor: levelPacking.scale, add_offset: levelPacking.offset })
+        : (levelPacking.scale === 1 && levelPacking.offset === 0 ? 'float32' : 'float64');
+      const xAttrs: NdAttributes = geographic ? { standard_name: 'longitude', axis: 'X', units: 'degrees_east' } : { axis: 'X', units: 'm' };
+      const yAttrs: NdAttributes = geographic ? { standard_name: 'latitude', axis: 'Y', units: 'degrees_north' } : { axis: 'Y', units: 'm' };
+      const coords: NdCoordinate[] = [
+        { name: 'x', dim: 'x', values: Float64Array.from({ length: width }, (_, i) => x! + (i + 0.5) * stepX), attrs: xAttrs },
+        { name: 'y', dim: 'y', values: Float64Array.from({ length: height }, (_, i) => y! + (i + 0.5) * stepY), attrs: yAttrs },
       ];
       levels.push({ projection, coords, variables: [{ name: 'band_1', dims: ['y', 'x'], shape: [height, width],
         chunks: [image.getTileHeight(), image.getTileWidth()], nativeChunks: true,
-        attrs: { ...(typeof metadata?.UNITTYPE === 'string' ? { units: metadata.UNITTYPE } : {}),
+        dtype, ...(storageDtype ? { storageDtype } : {}), crs: projection,
+        attrs: { crs: projection, ...(typeof metadata?.UNITTYPE === 'string' ? { units: metadata.UNITTYPE } : {}),
           ...(typeof metadata?.DESCRIPTION === 'string' ? { long_name: metadata.DESCRIPTION } : {}) } }] });
       images.push(image);
-      packings.push(index ? packing(await image.getGDALMetadata(0), basePacking) : basePacking);
+      packings.push(levelPacking);
     }
     const info: NetCDFInfo = { ...levels[0]!, overviews: levels.slice(1) };
     return {

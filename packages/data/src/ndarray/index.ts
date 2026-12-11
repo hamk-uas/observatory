@@ -1,11 +1,12 @@
 export * from './types.js';
+export * from '../crs.js';
 export * from './chunked.js';
 export * from './csv.js';
 export * from './feature-cube.js';
 export { aggregateTimeArray } from './temporal.js';
 export { ensureArrayBackend } from './backend.js';
 export { createDataArray, createDataset, wrapBackendArray, type BackendArraySpec, type DataArraySpec, type DatasetSpec } from './data-array.js';
-export { loadNetCDF, openNetCDF, applyCFPacking, cfValueType, decodeCFValues, type LazyNetCDF, type NetCDFVariable, type NetCDFChunk, type NetCDFChunkValues, type LoadNetCDFOptions, type H5Module } from './netcdf.js';
+export { loadNetCDF, openNetCDF, applyCFPacking, cfValueType, decodeCFValues, resolveNetCDFGridMappings, resolveVariableCRS, type LazyNetCDF, type NetCDFGridMappings, type NetCDFVariable, type NetCDFChunk, type NetCDFChunkValues, type LoadNetCDFOptions, type H5Module } from './netcdf.js';
 export { readNetCDFMetadata, type NetCDFMetadata, type NetCDFMetadataNode, type ReadNetCDFMetadataOptions } from './netcdf-metadata.js';
 export { loadGeoTIFF, normalizeGeoTIFFNoData, type LoadGeoTIFFOptions } from './geotiff.js';
 export { gridGeometry, selectDisplayVariable, type GridAxes, type GridGeometry } from './grid.js';

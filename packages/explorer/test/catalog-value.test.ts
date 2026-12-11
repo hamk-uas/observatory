@@ -3,13 +3,21 @@ import { describe, expect, it } from 'vitest';
 import CatalogValue from '../src/components/CatalogValue.vue';
 
 describe('CatalogValue', () => {
-  it('groups numeric metadata with thin spaces without rewriting string identifiers or source values', () => {
-    const value = [1234567.89, 1000, 'EPSG:4326', '2026-09-29'];
+  it('groups numeric metadata with thin spaces in proportional sans without rewriting string identifiers or source values', () => {
+    const value = [1234567.89, 1000, true, 'EPSG:4326', '2026-09-29'];
     const wrapper = mount(CatalogValue, { props: { value } });
+    const scalarNum = mount(CatalogValue, { props: { value: 500000 } });
     try {
-      expect(wrapper.text()).toBe('1\u202f234\u202f567.89, 1\u202f000, EPSG:4326, 2026-09-29');
+      expect(wrapper.text()).toBe('1\u202f234\u202f567.89, 1\u202f000, true, EPSG:4326, 2026-09-29');
+      expect(wrapper.findAll('.value-number').map(el => el.text())).toEqual(['1\u202f234\u202f567.89', '1\u202f000']);
+      expect(wrapper.findAll('.value-scalar').map(el => el.text())).toEqual(['true']);
+      expect(scalarNum.classes()).toContain('value-number');
+      expect(scalarNum.classes()).not.toContain('value-scalar');
       expect(value[0]).toBe(1234567.89);
-    } finally { wrapper.unmount(); }
+    } finally {
+      wrapper.unmount();
+      scalarNum.unmount();
+    }
   });
   it('renders nested descriptions as CommonMark while retaining literal identifiers and warned values', () => {
     const value = [{ name: '*literal_name*', description: '**Flux** [guide](guide.md)' },

@@ -1,8 +1,12 @@
-import type { DataFeature, RasterMosaicPlan, RasterWindow } from '@observatory/data';
+import {
+  epsgNumber, extractProjJsonCRS, extractWktEpsgCode, isWGS84GeographicCRS, normalizeCRSCode, parseCFGridMapping,
+  type DataFeature, type RasterMosaicPlan, type RasterWindow,
+} from '@observatory/data';
 import type { ChunkVariable, NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTemporalMetadata, timeAxisCoverage, type TimeAxis } from '@observatory/data/temporal';
 import { discoverVariableUncertainties, type UncertaintyState } from '@observatory/data/uncertainty';
 import { MetadataRewriteSession } from '@observatory/data/metadata';
+import { ensureProjection } from '../catalog/spatial';
 import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite, type RasterOpenOptions } from './netcdf-client';
 import { rasterSourceAdaptersFor, type NativeMetadataPolicy, type RasterGroupAssignment, type RasterInspectionContext, type RasterSourceAdapter } from './source-adapters';
 import { asRecord as record } from '@observatory/data/utils';
@@ -96,6 +100,49 @@ export function coordinateAxis(coordinate: NdCoordinate): 'x' | 'y' | 'time' | u
   if (coordinate.attrs.axis === 'T' || coordinate.attrs.standard_name === 'time' || / since /i.test(String(coordinate.attrs.units))) return 'time';
 }
 
+function projectedCoordinateAxis(coordinate: NdCoordinate): 'x' | 'y' | undefined {
+  if (coordinate.attrs.axis === 'X' || coordinate.attrs.standard_name === 'projection_x_coordinate') return 'x';
+  if (coordinate.attrs.axis === 'Y' || coordinate.attrs.standard_name === 'projection_y_coordinate') return 'y';
+  return undefined;
+}
+
+function resolveDeclaredReferenceSystem(value: unknown): { crs: string; proj4Defs?: Readonly<Record<string, string>> } | undefined {
+  if (value === undefined || value === null) return undefined;
+  const direct = normalizeCRSCode(value) ?? extractProjJsonCRS(value)
+    ?? (typeof value === 'string' ? extractWktEpsgCode(value) : undefined);
+  if (direct) return { crs: direct };
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = parseCFGridMapping({ crs_wkt: value });
+    if (parsed) {
+      const def = parsed.proj4 ?? parsed.wkt;
+      return { crs: parsed.crs, ...(def ? { proj4Defs: { [parsed.crs]: def } } : {}) };
+    }
+  }
+  return undefined;
+}
+
+function stacDeclaredCRS(metadata: Readonly<Record<string, unknown>>): { crs: string; proj4Defs?: Readonly<Record<string, string>> } | undefined {
+  const fromProj = normalizeCRSCode(metadata['proj:code'] ?? metadata['proj:epsg'])
+    ?? extractProjJsonCRS(metadata['proj:projjson'])
+    ?? (typeof metadata['proj:wkt2'] === 'string' ? extractWktEpsgCode(metadata['proj:wkt2']) : undefined);
+  if (fromProj) return { crs: fromProj };
+  if (typeof metadata['proj:wkt2'] === 'string' && metadata['proj:wkt2'].trim()) {
+    const resolved = resolveDeclaredReferenceSystem(metadata['proj:wkt2']);
+    if (resolved) return resolved;
+  }
+  const dimensions = record(metadata['cube:dimensions']);
+  if (dimensions) {
+    for (const dim of Object.values(dimensions)) {
+      const entry = record(dim);
+      if (entry?.type === 'spatial' && (entry.axis === 'x' || entry.axis === 'y') && entry.reference_system !== undefined) {
+        const resolved = resolveDeclaredReferenceSystem(entry.reference_system);
+        if (resolved) return resolved;
+      }
+    }
+  }
+  return undefined;
+}
+
 export function netCDFTimes(coordinate: NdCoordinate): number[] {
   return Array.from(createTimeAxis(decodeCFTime(coordinate.values, String(coordinate.attrs.units), String(coordinate.attrs.calendar ?? 'standard'))).values);
 }
@@ -107,14 +154,18 @@ export function nearestTimeIndex(times: readonly number[], instant: number): num
 }
 
 export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable, dimensions?: Record<string, unknown>) {
+  const varProjection = variable.crs ?? info.projection;
   const axis = (kind: 'x' | 'y' | 'time') => variable.dims.findIndex(dim => info.coords.some(coord => {
     if (coord.dim !== dim) return false;
-    if (info.projection && (coord.attrs.axis === 'X' || coord.attrs.axis === 'Y')) return coord.attrs.axis.toLowerCase() === kind;
+    if (varProjection && projectedCoordinateAxis(coord)) return projectedCoordinateAxis(coord) === kind;
     const native = coordinateAxis(coord);
     if (native) return native === kind;
     if (coord.attrs.units != null || coord.attrs.standard_name != null || coord.attrs.axis != null) return false;
     const declared = record(dimensions?.[dim]);
-    return declared?.type === 'spatial' && declared.axis === kind && (declared.reference_system == null || declared.reference_system === 4326);
+    if (declared?.type !== 'spatial' || declared.axis !== kind) return false;
+    if (declared.reference_system == null) return !varProjection || isWGS84GeographicCRS(varProjection);
+    const declaredRef = resolveDeclaredReferenceSystem(declared.reference_system);
+    return !!declaredRef && (!varProjection || declaredRef.crs === varProjection);
   }));
   const x = axis('x'); const y = axis('y'); const time = axis('time');
   if (x < 0 || y < 0 || variable.shape.some((size, index) => index !== x && index !== y && index !== time && size !== 1)) return undefined;
@@ -123,15 +174,20 @@ export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable, dimension
 
 export function cubeMetadata(info: NetCDFInfo) {
   const dimensions: Record<string, unknown> = {};
+  const epsg = epsgNumber(info.projection);
+  const wkt = info.projection && info.proj4Defs?.[info.projection] && /^\s*(?:PROJ|GEOG|GEOD)/i.test(info.proj4Defs[info.projection]!)
+    ? info.proj4Defs[info.projection] : undefined;
+  const referenceSystem: number | string = epsg ?? wkt ?? 4326;
   for (const coord of info.coords) {
-    const kind = info.projection && coord.attrs.axis === 'X' ? 'x' : info.projection && coord.attrs.axis === 'Y' ? 'y' : coordinateAxis(coord);
+    const projectedKind = info.projection ? projectedCoordinateAxis(coord) : undefined;
+    const kind = projectedKind ?? coordinateAxis(coord);
     if (!coord.values.length) continue;
     const first = coord.values[0]!; const last = coord.values.at(-1)!;
     if (kind === 'time') {
       const times = netCDFTimes(coord);
       const step = times.length > 1 && times.every((time, index) => !index || time - times[index - 1]! === times[1]! - times[0]!) ? `PT${(times[1]! - times[0]!) / 1000}S` : null;
       dimensions[coord.name] = { type: 'temporal', extent: [new Date(times[0]!).toISOString(), new Date(times.at(-1)!).toISOString()], ...(step ? { step } : {}) };
-    } else if (kind) dimensions[coord.name] = { type: 'spatial', axis: kind, extent: [Math.min(first, last), Math.max(first, last)], reference_system: info.projection ? Number(info.projection.slice(5)) : 4326,
+    } else if (kind) dimensions[coord.name] = { type: 'spatial', axis: kind, extent: [Math.min(first, last), Math.max(first, last)], reference_system: referenceSystem,
       ...(coord.values.length > 1 ? { step: (last - first) / (coord.values.length - 1) } : {}) };
     else dimensions[coord.name] = { type: 'additional', extent: [Math.min(first, last), Math.max(first, last)], ...(coord.attrs.units ? { unit: coord.attrs.units } : {}) };
   }
@@ -245,9 +301,25 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           console.warn(rewrite.message, { source: asset.href, diff: rewrite.diff });
         }
         for (const adapter of adapters) if (adapter.repairInfo) info = await adapter.repairInfo(info, { feature, asset, client }) ?? info;
+        if (!info.projection) {
+          const stacCrs = stacDeclaredCRS(asset.metadata);
+          if (stacCrs) {
+            const defs = stacCrs.proj4Defs ? { ...info.proj4Defs, ...stacCrs.proj4Defs } : info.proj4Defs;
+            await ensureProjection(stacCrs.crs, defs);
+            info = {
+              ...info,
+              projection: stacCrs.crs,
+              ...(defs ? { proj4Defs: defs } : {}),
+              variables: info.variables.map(v => v.crs ? v : { ...v, crs: stacCrs.crs }),
+            };
+          } else {
+            info = { ...info, projection: 'EPSG:4326' };
+          }
+        }
         const group = [...groups.values()].find(group => group.assets.includes(asset));
         if (group && group.assets.length > 1) {
           const grid = JSON.stringify({
+            projection: info.projection ?? 'EPSG:4326',
             coordinates: info.coords.filter(coord => coordinateAxis(coord) !== 'time').map(coord => ({ name: coord.name, dim: coord.dim, attrs: coord.attrs, values: Array.from(coord.values) })),
             variables: info.variables.filter(variable => rasterAxes(info, variable)).map(variable => ({ name: variable.name, dims: variable.dims, unit: variable.attrs.units, cellMethods: variable.attrs.cell_methods })),
           });
@@ -344,6 +416,19 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           rewrittenAssets[asset.key] = after.assets[asset.key];
           asset.metadata = { ...asset.metadata, ...record(after.assets[asset.key]) };
         }
+        if (group) {
+          for (const cv of [...group.variables, ...(group.companions ?? [])]) {
+            const varName = cv.name.slice(group.id.length + 2);
+            const nv = info.variables.find(v => v.name === varName);
+            if (!nv || !cv.metadata) continue;
+            const mutable = cv.metadata as Record<string, unknown>;
+            mutable['viewer:crs'] = nv.crs ?? info.projection ?? 'EPSG:4326';
+            mutable['viewer:dims'] = [...nv.dims];
+            mutable['viewer:shape'] = [...nv.shape];
+            if (nv.dtype) mutable['viewer:dtype'] = nv.dtype;
+            if (nv.storageDtype) mutable['viewer:storage-dtype'] = nv.storageDtype;
+          }
+        }
         return info;
       }).catch(error => { infos.delete(asset.href); throw error; });
       infos.set(asset.href, pending);
@@ -392,6 +477,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       const dims = Array.isArray(definition.dimensions) ? definition.dimensions.map(String) : nativeVar ? [...nativeVar.dims] : undefined;
       return { name, dims, attrs: { ...nativeVar?.attrs, ...definition } };
     }));
+    const stacCrs = stacDeclaredCRS(asset.metadata);
     const buildChunkVar = ([name, definition]: [string, Record<string, unknown>]): ChunkVariable => {
       const nativeVar = native?.variables.find(v => v.name === name);
       const varSpatialDims = spatialDims.length ? spatialDims
@@ -406,11 +492,24 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
         spatialCorrelationDeclared: varSpatialDims.length > 0 && varSpatialDims.every(dim => comp.correlation[dim] !== undefined),
         temporalCorrelationDeclared: comp.correlation.time !== undefined,
       }));
+      const declaredDims = Array.isArray(definition.dimensions) ? definition.dimensions.map(String) : undefined;
+      const resolvedCrs = nativeVar?.crs ?? native?.projection ?? stacCrs?.crs ?? 'EPSG:4326';
+      const resolvedDims = nativeVar ? [...nativeVar.dims] : declaredDims;
       return {
         name: `${group.id}::${name}`,
-        metadata: { ...nativeVar?.attrs, ...definition, title: `${name} - ${group.label}`, 'viewer:kind': 'raster',
+        metadata: {
+          ...nativeVar?.attrs,
+          ...definition,
+          title: `${name} - ${group.label}`,
+          'viewer:kind': 'raster',
+          'viewer:crs': resolvedCrs,
+          ...(resolvedDims ? { 'viewer:dims': resolvedDims } : {}),
+          ...(nativeVar ? { 'viewer:shape': [...nativeVar.shape] } : {}),
+          ...(nativeVar?.dtype ? { 'viewer:dtype': nativeVar.dtype } : {}),
+          ...(nativeVar?.storageDtype ? { 'viewer:storage-dtype': nativeVar.storageDtype } : {}),
           ...Object.assign({}, ...adapters.map(adapter => adapter.variableMetadata?.(name, definition, { feature, group }))),
-          'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal') },
+          'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal'),
+        },
         ...(related?.length ? { related } : {}),
       };
     };
@@ -454,7 +553,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           ...variable.attrs,
         } };
         const axes = rasterAxes(info, variable, record(asset.metadata['cube:dimensions']));
-        if (!axes) throw new Error(`${variableName}: only regular geographic rasters with optional time and singleton extra axes are supported`);
+        if (!axes) throw new Error(`${variableName}: only regular geographic or projected rasters with optional time and singleton extra axes are supported`);
         const timeAxis = asset.timeAxes?.get(variable.name);
         const times = timeAxis ? Array.from(timeAxis.values) : [];
         const bounds = timeAxis?.bounds;

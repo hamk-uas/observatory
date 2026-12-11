@@ -51,10 +51,14 @@ function columnsOf(rows: readonly Record<string, unknown>[]): string[] {
   return columns;
 }
 
+function isNumberValue(value: unknown): boolean {
+  return typeof value === 'number' || typeof value === 'bigint';
+}
+
 function scalarText(value: unknown): string {
   if (value === null) return 'null';
   if (value === '') return '∅';
-  if (typeof value === 'number' || typeof value === 'bigint') return formatNumber(value, locale);
+  if (isNumberValue(value)) return formatNumber(value as number | bigint, locale);
   return String(value);
 }
 
@@ -81,9 +85,9 @@ const keyInfo = computed(() => {
   <span v-else-if="kind === 'empty'" class="value-empty">{{ Array.isArray(value) ? '[]' : isRecord(value) ? '{}' : scalarText(value) }}</span>
   <a v-else-if="kind === 'link'" :href="asLink(value)" rel="noreferrer" target="_blank">{{ value }}</a>
   <span v-else-if="kind === 'text'" class="value-text">{{ value }}</span>
-  <span v-else-if="kind === 'scalar'" class="value-scalar">{{ scalarText(value) }}</span>
+  <span v-else-if="kind === 'scalar'" :class="isNumberValue(value) ? 'value-number' : 'value-scalar'">{{ scalarText(value) }}</span>
   <span v-else-if="kind === 'inline-list'" class="value-inline-list">
-    <template v-for="(item, index) of (value as unknown[])" :key="index"><template v-if="index > 0">, </template><span :class="typeof item === 'string' ? 'value-text' : 'value-scalar'">{{ scalarText(item) }}</span></template>
+    <template v-for="(item, index) of (value as unknown[])" :key="index"><template v-if="index > 0">, </template><span :class="typeof item === 'string' ? 'value-text' : isNumberValue(item) ? 'value-number' : 'value-scalar'">{{ scalarText(item) }}</span></template>
   </span>
   <ul v-else-if="kind === 'link-list'" class="value-list">
     <li v-for="(item, index) of (visibleItems as string[])" :key="index"><a :href="asLink(item)" rel="noreferrer" target="_blank">{{ item }}</a></li>
@@ -121,6 +125,7 @@ const keyInfo = computed(() => {
 
 <style scoped>
 .value-empty, .value-scalar { font-family: ui-monospace, 'Cascadia Code', monospace; font-size: var(--font-size-small); }
+.value-number { font-variant-numeric: tabular-nums; font-size: var(--font-size-small); }
 .value-empty { color: var(--muted); }
 .value-text { white-space: pre-line; overflow-wrap: anywhere; }
 a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
@@ -137,7 +142,7 @@ a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
   top: 0.15rem;
   min-width: 1.25rem;
   color: var(--muted);
-  font-family: ui-monospace, 'Cascadia Code', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: var(--font-size-label);
   text-align: right;
 }

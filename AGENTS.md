@@ -33,7 +33,7 @@ access alone does not mean its instructions have been loaded.
 
 | Location | Owns |
 | --- | --- |
-| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, CSV/XLSX/NetCDF/Zarr, units, temporal, computation, opt-in `dlm-js` 1D time-series trend fitting (`@observatory/data/dlm`) and punpy-compatible uncertainty primitives (`@observatory/data/uncertainty`); [embedded metadata](docs/embedded-metadata.md) reading and documentation (`@observatory/data/embedded`; netCDF/TIFF readers come from `stac-schema-explorer/readers`). No application UI. |
+| [packages/data/src](packages/data/src) | STAC validation/metadata, lazy catalog hierarchy, catalog registration, arrays, shared CRS/CF `grid_mapping`/GeoTIFF/WKT parsing and storage/runtime `dtype` metadata (`crs.ts`), CSV/XLSX/NetCDF/Zarr, units, temporal, computation, opt-in `dlm-js` 1D time-series trend fitting (`@observatory/data/dlm`) and punpy-compatible uncertainty primitives (`@observatory/data/uncertainty`); [embedded metadata](docs/embedded-metadata.md) reading and documentation (`@observatory/data/embedded`; netCDF/TIFF readers come from `stac-schema-explorer/readers`). No application UI. |
 | [packages/map-viewer/src](packages/map-viewer/src) | Vue/OpenLayers viewer, charts, legends, overlays, rendering, feature-source lifetime and spatial computation. English label defaults, no app-specific locale selection. |
 | [packages/explorer/src](packages/explorer/src) | Catalog and viewer pages, URL state, tab pairing, translated labels, site helpers, optional Finland geometries and display/unit presets. |
 | [packages/blur-halo/src](packages/blur-halo/src) | Text/shape-following backdrop blur and halo, including Vue integration. |
@@ -78,7 +78,9 @@ the views. README, Best practices and API pages are English.
   substitute assumptions from upstream jax-js.
 - Computation is an explicit graph: spatial sums do not implicitly apply area
   weights, masks do not imply regridding, and conversions require compatible
-  declared units. Keep temporal bounds, missingness, quality and source rights.
+  declared units. Keep CRS, dimensions/shape, runtime/storage `dtype`, temporal
+  bounds, missingness, quality and source rights across the graph and surface
+  them in layer/computation information.
   Uncertainty is propagated jointly from the original error effects (`UncertaintySlot`s keyed by source/variable/component),
   never stage by stage from intermediate standard uncertainties that lose correlation information between data derived
   from the same original data; when reducing or aggregating along an axis whose error correlation is not declared in
@@ -133,10 +135,13 @@ semantic tokens before adding CSS; do not fork shared controls in an instance.
 - **Typography and spacing:** system sans is the default through `--font-sans`;
   hosts can override it. Use the existing body/UI/small/label size tokens,
   roughly 1.5 line height, and compact, consistent spacing. Use monospace for
-  code/identifiers and tabular numerals for aligned numeric readouts. Format
-  displayed numbers and counts with `formatNumber`/`createNumberFormatter`
-  (SI thin-space grouping, locale decimals), keeping raw values in inputs,
-  identifiers and exports.
+  code/identifiers and tabular numerals (`tabular-nums` in proportional sans)
+  for aligned numeric readouts. Format displayed numbers and counts with
+  `formatNumber`/`createNumberFormatter` (SI thin-space grouping, locale
+  decimals), keeping raw values in inputs, identifiers and exports; never
+  combine monospace fonts with thin-space thousands grouping (where spaces read
+  as code/list separators) — use proportional sans for formatted numbers, or
+  omit grouping spaces inside monospace expressions.
   Cards use `--radius-lg`/`--radius-md`, restrained card shadows; navigation and
   pill actions use `--radius-pill`. Dense data controls need not become cards.
 - **Map surfaces are different from pages:** white overlay ink and pale-green

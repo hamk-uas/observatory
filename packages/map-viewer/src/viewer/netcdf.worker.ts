@@ -35,7 +35,14 @@ async function openFile(href: string, configuration?: RasterOpenOptions): Promis
     return file;
   }
   const native = await openNetCDF(href, { rangeRequests: true });
-  return { info: { variables: [...native.variables.values()], coords: [...native.coords.values()] }, dispose: () => native.dispose(),
+  return {
+    info: {
+      variables: [...native.variables.values()],
+      coords: [...native.coords.values()],
+      ...(native.crs ? { projection: native.crs } : {}),
+      ...(native.proj4Defs ? { proj4Defs: native.proj4Defs } : {}),
+    },
+    dispose: () => native.dispose(),
     // Typed values only: rendering and graph inputs need no backend array here, so jax-js is never initialised in this worker.
     readChunk: async (name, indices) => {
       const { values, shape, origin } = await native.readChunkValues(name, indices);

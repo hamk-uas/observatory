@@ -1,6 +1,7 @@
 import GeoJSON from 'ol/format/GeoJSON';
 import type Geometry from 'ol/geom/Geometry';
 import { transformExtent } from 'ol/proj';
+import { normalizeCRSCode } from '@observatory/data';
 import { createTimeAxis, type TimeAxis } from '@observatory/data/temporal';
 import type { TemporalSeries } from '@observatory/data/computation';
 import {
@@ -239,13 +240,18 @@ async function timed<T>(run: () => Promise<T>): Promise<T> {
   try { return await run(); } finally { work.kernels++; work.kernelMs += performance.now() - start; }
 }
 
+export function frameProjection(frame: Pick<NetCDFFrame, 'info' | 'variable'>): string {
+  const raw = frame.info.projection ?? frame.variable.crs ?? (typeof frame.variable.attrs.crs === 'string' ? frame.variable.attrs.crs : undefined);
+  return (raw ? normalizeCRSCode(raw) ?? raw : undefined) ?? 'EPSG:4326';
+}
+
 // V8 hashes strings longer than 16383 characters by length only, so cache keys embedding whole coordinate arrays
 // collide and every lookup compares their long shared prefixes. Each distinct grid is interned once as a short id.
 const gridIdsByContent = new Map<string, string>();
 const gridIdsByArrays = new WeakMap<object, WeakMap<object, Map<string, string>>>();
 /** Exact identity of CRS and x/y coordinates (including orientation); equal grids share an id across assets and graphs. */
 function spatialGridKey(frame: NetCDFFrame): string {
-  const projection = frame.info.projection ?? 'EPSG:4326';
+  const projection = frameProjection(frame);
   const [x, y] = [frame.axes.x, frame.axes.y].map(axis => frame.info.coords.find(coord => coord.dim === frame.variable.dims[axis])!.values);
   let byY = gridIdsByArrays.get(x!);
   if (!byY) gridIdsByArrays.set(x!, byY = new WeakMap());
@@ -264,7 +270,7 @@ function spatialGridKey(frame: NetCDFFrame): string {
 /** Spatial axes match exactly; singleton non-spatial axes may broadcast without coordinate alignment. */
 export function assertMatchingGrids(left: NetCDFFrame, right: NetCDFFrame): void {
   rasterLayout(left); rasterLayout(right);
-  if ((left.info.projection ?? 'EPSG:4326') !== (right.info.projection ?? 'EPSG:4326')
+  if (frameProjection(left) !== frameProjection(right)
     || left.variable.dims.length !== right.variable.dims.length
     || left.axes.x !== right.axes.x || left.axes.y !== right.axes.y || left.axes.time !== right.axes.time
     || left.variable.dims.some((dim, axis) => dim !== right.variable.dims[axis] || (left.variable.shape[axis] !== right.variable.shape[axis]
@@ -638,7 +644,11 @@ export class SpatialComputation {
           : `sphere R=${ellipsoid.semiMajorAxis} m`);
       attrs.description = `Ellipsoidal cell area (${surface}); geometry masks retained, source missing values ignored. No terrain correction.`;
     }
-    const variable = { ...left.variable, name: id, attrs,
+    const projection = frameProjection(left);
+    const computedDtype: 'float32' | 'float64' = cellAreas || right || factor !== undefined ? 'float64' : (left.variable.dtype ?? 'float64');
+    attrs.crs = projection;
+    const { storageDtype: _storageDtype, ...leftVariable } = left.variable;
+    const variable = { ...leftVariable, name: id, dtype: computedDtype, crs: projection, attrs,
       shape: left.variable.shape.map((size, axis) => cellAreas && axis !== left.axes.x && axis !== left.axes.y ? 1 : Math.max(size, right?.variable.shape[axis] ?? size)),
       chunks: left.variable.chunks.map((size, axis) => cellAreas && axis !== left.axes.x && axis !== left.axes.y ? 1
         : left.variable.shape[axis] === 1 && right ? right.variable.chunks[axis]! : size) };
@@ -702,7 +712,7 @@ export class SpatialComputation {
     } : undefined;
     return { ...temporal, variable, selection: id, footprint, sourceAssetHref: sourceAssetHref(temporal), asset: { ...temporal.asset, href },
       times: cellAreas ? left.times.slice(0, 1) : temporal.times, timeAxis, timeIndex: cellAreas ? 0 : temporal.timeIndex,
-      info: { ...left.info, coords, variables: [variable], overviews: undefined },
+      info: { ...left.info, projection, coords, variables: [variable], overviews: undefined },
       ...(uncertaintyChunk ? { uncertaintyChunk } : {}),
       client: { ...left.client, chunk: (_href, _name, indices, level) => {
         if (level) return Promise.reject(new Error('Computed rasters use native resolution only'));
@@ -721,7 +731,7 @@ export class SpatialComputation {
           }
           const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
           const shape = variable.shape.map((size, axis) => Math.min(variable.chunks[axis]!, size - origin[axis]!));
-          const missing = () => ({ origin, shape, values: new Float64Array(product(shape)).fill(NaN) });
+          const missing = () => ({ origin, shape, values: (computedDtype === 'float32' ? new Float32Array(product(shape)) : new Float64Array(product(shape))).fill(NaN) });
           let mask: MaskBlock | undefined;
           if (!right && factor === undefined) {
             if (!geometry || !isGeometryLayer(geometry)) throw new Error('Binary masking requires a geometry layer');
@@ -758,7 +768,8 @@ export class SpatialComputation {
             return await timed(async () => {
               const result = right || factor !== undefined ? await api.multiplyArrays(input, other, true) : await api.maskArray(input, other);
               arrays.push(result);
-              return { origin, shape: result.shape, values: Float64Array.from(await result.toTypedArray()) };
+              const typed = await result.toTypedArray();
+              return { origin, shape: result.shape, values: computedDtype === 'float32' ? Float32Array.from(typed) : Float64Array.from(typed) };
             });
           } finally { arrays.forEach(array => array.dispose()); }
         });
@@ -772,7 +783,8 @@ export class SpatialComputation {
       for await (const part of this.series(layer.compute.input, range, signal)) {
         signal.throwIfAborted(); this.#controller.signal.throwIfAborted();
         const factor = conversionFactor(layer.compute, part.attrs.units);
-        const attrs: Record<string, unknown> = { ...part.attrs, units: computedUnit(layer.unit, layer.compute.toUnit) };
+        const attrs: Record<string, unknown> = { ...part.attrs, units: computedUnit(layer.unit, layer.compute.toUnit), 'viewer:dtype': 'float64' };
+        delete attrs['viewer:storage-dtype'];
         delete attrs.standard_name;
         delete attrs['cf:standard_name'];
         delete attrs['viewer:color-scale'];
@@ -1100,10 +1112,16 @@ export class SpatialComputation {
             };
           }
           const name = layer.name ?? `${kind}(${input})`;
+          const gridCrs = frameProjection(frame);
+          const reducedDims = frame.variable.dims.filter((_, axis) => axis !== frame.axes.x && axis !== frame.axes.y);
           const attrs: Record<string, unknown> = { ...frame.variable.attrs, long_name: name, description: name,
+            crs: gridCrs, 'viewer:crs': gridCrs,
+            'viewer:dims': reducedDims.length ? reducedDims : ['time'],
+            'viewer:dtype': 'float64',
             bbox: footprint, 'viewer:annual': annual,
             cell_methods: `${String(frame.variable.attrs.cell_methods ?? '').replace(/\barea:\s*\w+/g, '').trim()} area: ${mean ? 'mean' : 'sum'}`.trim(),
             spatial_weighting: weighted ? 'cell-area' : 'uniform' };
+          delete attrs['viewer:storage-dtype'];
           const units = computedUnit(layer.unit, frame.variable.attrs.units, 'm2', kind === 'weighted-sum');
           if (units === undefined) delete attrs.units; else attrs.units = units;
           for (const key of ['_FillValue', 'missing_value', 'scale_factor', 'add_offset', 'valid_min', 'valid_max', 'valid_range']) delete attrs[key];

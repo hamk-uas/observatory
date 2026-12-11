@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { DataCollection, DataFeature, STACCollection, STACFeature } from '@observatory/data';
-import { featureRights, layerRights, rightsFields, type LayerDetails } from '../src/viewer/layer-info';
+import { computationGraphNodes, featureRights, layerRights, propagateGraphTechnicalMetadata, rightsFields, type LayerDetails, type LayerTechnicalDetails } from '../src/viewer/layer-info';
 import type { ViewerLayer } from '../src/viewer/layers';
 import { defaultViewerLabels } from '../src/labels';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
@@ -435,4 +435,80 @@ it('links every STAC source to the catalog by path: the source, its Collection w
   ]);
   // A member's Collection is the source itself, so it is not repeated under the member.
   expect(details[1]!.collection).toBeUndefined();
+});
+
+it('propagates and displays CRS, array dimensions, and runtime/storage dtypes across layers and computational graphs', async () => {
+  const trend: ViewerLayer = { id: 't', name: 'Trend', compute: { kind: 'linear-trend', input: 's' } };
+  const areaNode: ViewerLayer = { id: 'ar', name: 'Area', compute: { kind: 'area', input: 'm' } };
+  const graph: ViewerLayer[] = [
+    layers[0]!,
+    layers[2]!,
+    layers[3]!,
+    areaNode,
+    { id: 'p', name: 'Product', compute: { kind: 'multiply', left: 'm', right: 'ar' } },
+    layers[5]!,
+    trend,
+  ];
+  const baseTechnical: LayerTechnicalDetails = {
+    a: { id: 'a', title: 'Flux', kind: 'raster', crs: 'EPSG:3035', dims: ['time', 'y', 'x'], shape: [12, 1200, 800], dtype: 'float64', storageDtype: 'int16' },
+    g: { id: 'g', title: 'Finland', kind: 'geometry', crs: 'EPSG:4326', sourceCrs: 'EPSG:3067' },
+  };
+  const titles = new Map(graph.map(l => [l.id, 'name' in l && l.name ? l.name : l.id === 'a' ? 'Flux' : 'Finland']));
+  const propagated = propagateGraphTechnicalMetadata(graph, baseTechnical, titles, {
+    t: { 'viewer:crs': 'EPSG:3035', 'viewer:dims': ['time'], 'viewer:shape': [10], 'viewer:dtype': 'float64' },
+  });
+
+  expect(propagated.m).toMatchObject({ crs: 'EPSG:3035', dims: ['time', 'y', 'x'], shape: [12, 1200, 800], dtype: 'float64' });
+  expect(propagated.m?.storageDtype).toBeUndefined();
+  expect(propagated.ar).toMatchObject({ crs: 'EPSG:3035', dims: ['time', 'y', 'x'], shape: [1, 1200, 800], dtype: 'float64' });
+  expect(propagated.p).toMatchObject({ crs: 'EPSG:3035', dims: ['time', 'y', 'x'], shape: [12, 1200, 800], dtype: 'float64' });
+  expect(propagated.s).toMatchObject({ crs: 'EPSG:3035', dims: ['time'], shape: [12], dtype: 'float64' });
+  expect(propagated.t).toMatchObject({ crs: 'EPSG:3035', dims: ['time'], shape: [10], dtype: 'float64' });
+  expect(computationGraphNodes(['t'], graph, propagated).map(n => n.id)).toEqual(['a', 'g', 'm', 'ar', 'p', 's', 't']);
+
+  const sourcePanel = mount(LayerInfoPanel, {
+    props: {
+      row: { id: 'a', raster: true, geometry: false, layers: [graph[0]!] },
+      title: 'Flux', layers: graph, inputs, details, technical: baseTechnical,
+      labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer, editable: false,
+    },
+  });
+  try {
+    const text = sourcePanel.get('.technical-section').text();
+    expect(text).toContain('EPSG:3035');
+    expect(text).toContain('time (12), y (1\u202f200), x (800)');
+    expect(text).toContain('float64 (stored int16)');
+    // Monospace <code> wraps identifiers only, never formatted numeric counts.
+    expect(sourcePanel.findAll('.technical-section code').map(el => el.text())).toEqual(['EPSG:3035', 'time', 'y', 'x', 'float64', 'int16']);
+  } finally {
+    sourcePanel.unmount();
+  }
+
+  const computePanel = mount(LayerInfoPanel, {
+    props: {
+      row: { id: 't', raster: false, geometry: false, layers: [trend] },
+      title: 'Trend', layers: graph,
+      inputs: [...inputs, { id: 'ar', title: 'Area', kind: 'raster', computed: true }, { id: 't', title: 'Trend', kind: 'series', computed: true }],
+      details, technical: baseTechnical,
+      computedMetadata: { t: { 'viewer:crs': 'EPSG:3035', 'viewer:dims': ['time'], 'viewer:shape': [10], 'viewer:dtype': 'float64' } },
+      labels: defaultViewerLabels.layerInfo, computeLabels: defaultViewerLabels.addLayer, editable: false,
+    },
+  });
+  try {
+    expect(computePanel.get('.technical-section').text()).toContain('EPSG:3035');
+    expect(computePanel.get('.technical-section').text()).toContain('time (10)');
+    const nodeItems = computePanel.findAll('.graph-metadata-list li').map(li => li.text());
+    expect(nodeItems).toHaveLength(7);
+    expect(nodeItems[0]).toContain('EPSG:3035 · time (12), y (1\u202f200), x (800) · float64 (stored int16)');
+    expect(nodeItems[1]).toContain('EPSG:4326 (source EPSG:3067)');
+    expect(nodeItems[3]).toContain('EPSG:3035 · time (1), y (1\u202f200), x (800) · float64');
+    expect(nodeItems[5]).toContain('EPSG:3035 · time (12) · float64');
+    expect(nodeItems[6]).toContain('EPSG:3035 · time (10) · float64');
+    for (const codeEl of computePanel.findAll('.graph-metadata-list code')) {
+      expect(codeEl.text()).not.toContain('\u202f');
+      expect(codeEl.text()).not.toMatch(/^\d/);
+    }
+  } finally {
+    computePanel.unmount();
+  }
 });

@@ -1,7 +1,7 @@
 import type { DataCollection, DataComponent, DataFeature } from '@observatory/data';
 import { getSTACDocumentPathSchemaInfo, type STACFieldScope, type STACSchemaInfo, type STACValuePathSegment } from '@observatory/data/metadata';
 import { resolveHref } from '../markdown';
-import { computeInputs, isComputeLayer, isLinearTrendOperation, isSpatialReductionOperation, type ViewerLayer } from './layers';
+import { computeInputs, isComputeLayer, isGeometryLayer, isLinearTrendOperation, isSeriesLayer, isSpatialReduction, isSpatialReductionOperation, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
 import { isRecord as record } from '@observatory/data/utils';
 
@@ -130,3 +130,218 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   }
   return `${layer.compute.kind}(${inputs.join(', ')})`;
 }
+
+export interface LayerTechnicalMetadata {
+  readonly id: string;
+  readonly title?: string;
+  readonly kind: 'raster' | 'series' | 'geometry' | 'compute-raster' | 'compute-series';
+  readonly operation?: string;
+  readonly crs?: string;
+  readonly sourceCrs?: string;
+  readonly dims?: readonly string[];
+  readonly shape?: readonly (number | undefined)[];
+  readonly dtype?: string;
+  readonly storageDtype?: string;
+}
+
+export type LayerTechnicalDetails = Readonly<Record<string, LayerTechnicalMetadata>>;
+
+const SPATIAL_DIM_PATTERN = /^(?:x|y|lon|longitude|lat|latitude|easting|northing)$/i;
+
+function isSpatialDimName(dim: string, index: number, dims: readonly string[]): boolean {
+  if (SPATIAL_DIM_PATTERN.test(dim)) return true;
+  if (dims.some(d => SPATIAL_DIM_PATTERN.test(d))) return false;
+  return dims.length >= 2 && index >= dims.length - 2;
+}
+
+function runtimeSeriesOverrides(attrs: Readonly<Record<string, unknown>> | undefined) {
+  if (!attrs) return {};
+  const crs = typeof attrs['viewer:crs'] === 'string' ? attrs['viewer:crs'] : typeof attrs.crs === 'string' ? attrs.crs : undefined;
+  const dims = Array.isArray(attrs['viewer:dims']) && attrs['viewer:dims'].every(d => typeof d === 'string')
+    ? attrs['viewer:dims'] as string[] : undefined;
+  const shape = Array.isArray(attrs['viewer:shape']) && attrs['viewer:shape'].every(n => typeof n === 'number' && Number.isFinite(n))
+    ? attrs['viewer:shape'] as number[] : undefined;
+  const dtype = typeof attrs['viewer:dtype'] === 'string' ? attrs['viewer:dtype'] : undefined;
+  return { crs, dims, shape, dtype };
+}
+
+/**
+ * Propagates CRS, array dimensions, shape, and runtime `dtype` across every layer and compute node in `layers`,
+ * combining source/frame metadata in `base` with runtime series metadata in `computedAttrs`.
+ */
+export function propagateGraphTechnicalMetadata(
+  layers: readonly ViewerLayer[],
+  base: LayerTechnicalDetails = {},
+  titles?: ReadonlyMap<string, string>,
+  computedAttrs: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {},
+): Record<string, LayerTechnicalMetadata> {
+  const byId = new Map(layers.map(layer => [layer.id, layer]));
+  const resolved = new Map<string, LayerTechnicalMetadata>();
+  const visiting = new Set<string>();
+
+  const resolve = (id: string): LayerTechnicalMetadata | undefined => {
+    const cached = resolved.get(id);
+    if (cached) return cached;
+    if (visiting.has(id)) return base[id];
+    const layer = byId.get(id);
+    if (!layer) return base[id];
+    const title = titles?.get(id);
+    if (!isComputeLayer(layer)) {
+      const own = base[id]
+        ? { ...base[id], ...(title && !base[id]!.title ? { title } : {}) }
+        : isGeometryLayer(layer)
+          ? { id, ...(title ? { title } : {}), kind: 'geometry' as const, crs: 'EPSG:4326' }
+          : undefined;
+      if (own) resolved.set(id, own);
+      return own;
+    }
+
+    visiting.add(id);
+    const op = layer.compute;
+    const live = base[id];
+    const runtime = runtimeSeriesOverrides(computedAttrs[id]);
+    const nodeTitle = title ?? layer.name ?? `${op.kind}(${computeInputs(op).join(', ')})`;
+    let meta: LayerTechnicalMetadata;
+
+    if (op.kind === 'mask') {
+      const input = resolve(op.input);
+      meta = {
+        id,
+        title: nodeTitle,
+        kind: 'compute-raster',
+        operation: 'mask',
+        crs: live?.crs ?? input?.crs,
+        dims: live?.dims ?? input?.dims,
+        shape: live?.shape ?? input?.shape,
+        dtype: live?.dtype ?? input?.dtype ?? 'float64',
+      };
+    } else if (op.kind === 'area') {
+      const input = resolve(op.input);
+      const dims = live?.dims ?? input?.dims;
+      const shape = live?.shape ?? (dims && input?.shape && input.shape.length === dims.length
+        ? input.shape.map((size, idx) => isSpatialDimName(dims[idx]!, idx, dims) ? size : 1)
+        : undefined);
+      meta = {
+        id,
+        title: nodeTitle,
+        kind: 'compute-raster',
+        operation: 'area',
+        crs: live?.crs ?? input?.crs,
+        ...(dims ? { dims } : {}),
+        ...(shape ? { shape } : {}),
+        dtype: 'float64',
+      };
+    } else if (op.kind === 'multiply') {
+      const left = resolve(op.left);
+      const right = resolve(op.right);
+      const dims = live?.dims ?? left?.dims ?? right?.dims;
+      const shape = live?.shape ?? (left?.shape && right?.shape && left.shape.length === right.shape.length
+        ? left.shape.map((l, idx) => {
+          const r = right.shape![idx];
+          return l !== undefined && r !== undefined ? Math.max(l, r) : (l ?? r);
+        })
+        : (left?.shape ?? right?.shape));
+      meta = {
+        id,
+        title: nodeTitle,
+        kind: 'compute-raster',
+        operation: 'multiply',
+        crs: live?.crs ?? left?.crs ?? right?.crs,
+        ...(dims ? { dims } : {}),
+        ...(shape ? { shape } : {}),
+        dtype: 'float64',
+      };
+    } else if (op.kind === 'convert') {
+      const input = resolve(op.input);
+      const series = isSeriesLayer(layer, layers);
+      meta = {
+        id,
+        title: nodeTitle,
+        kind: series ? 'compute-series' : 'compute-raster',
+        operation: 'convert',
+        crs: runtime.crs ?? live?.crs ?? input?.crs,
+        dims: runtime.dims ?? live?.dims ?? input?.dims,
+        shape: runtime.shape ?? live?.shape ?? input?.shape,
+        dtype: 'float64',
+      };
+    } else if (isSpatialReduction(op.kind) && 'input' in op) {
+      const input = resolve(op.input);
+      const inDims = input?.dims;
+      const nonSpatialIndices = inDims
+        ? inDims.map((_, idx) => idx).filter(idx => !isSpatialDimName(inDims[idx]!, idx, inDims))
+        : [];
+      const dims = runtime.dims ?? (nonSpatialIndices.length && inDims ? nonSpatialIndices.map(idx => inDims[idx]!) : ['time']);
+      const shape = runtime.shape ?? (nonSpatialIndices.length && input?.shape && input.shape.length === inDims?.length
+        ? nonSpatialIndices.map(idx => input.shape![idx])
+        : undefined);
+      meta = {
+        id,
+        title: nodeTitle,
+        kind: 'compute-series',
+        operation: op.kind,
+        crs: runtime.crs ?? input?.crs,
+        dims,
+        ...(shape ? { shape } : {}),
+        dtype: runtime.dtype ?? 'float64',
+      };
+    } else if (isLinearTrendOperation(op)) {
+      const input = resolve(op.input);
+      meta = {
+        id,
+        title: nodeTitle,
+        kind: 'compute-series',
+        operation: 'linear-trend',
+        crs: runtime.crs ?? input?.crs,
+        dims: runtime.dims ?? input?.dims ?? ['time'],
+        ...(runtime.shape ?? input?.shape ? { shape: runtime.shape ?? input?.shape } : {}),
+        dtype: 'float64',
+      };
+    } else {
+      meta = { id, title: nodeTitle, kind: 'compute-series', dtype: 'float64' };
+    }
+
+    visiting.delete(id);
+    resolved.set(id, meta);
+    return meta;
+  };
+
+  for (const layer of layers) resolve(layer.id);
+  return Object.fromEntries(resolved);
+}
+
+/** Ordered dependency nodes (inputs first, output last, deduplicated) of a computational graph rooted at `ids`. */
+export function computationGraphNodes(
+  ids: readonly string[],
+  layers: readonly ViewerLayer[],
+  technical: LayerTechnicalDetails,
+): LayerTechnicalMetadata[] {
+  const byId = new Map(layers.map(layer => [layer.id, layer]));
+  const visited = new Set<string>();
+  const ordered: LayerTechnicalMetadata[] = [];
+  const visit = (id: string) => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const layer = byId.get(id);
+    if (layer && isComputeLayer(layer)) {
+      for (const dep of computeInputs(layer.compute)) visit(dep);
+    }
+    const meta = technical[id];
+    if (meta) ordered.push(meta);
+  };
+  for (const id of ids) visit(id);
+  return ordered;
+}
+
+/** Formats dimension names and optional axis lengths, e.g. `time (366), y (1 200), x (800)`. */
+export function formatLayerDimensions(
+  dims: readonly string[] | undefined,
+  shape: readonly (number | undefined)[] | undefined,
+  formatCount: (value: number) => string = String,
+): string | undefined {
+  if (!dims?.length) return undefined;
+  return dims.map((dim, idx) => {
+    const size = shape?.[idx];
+    return typeof size === 'number' && Number.isFinite(size) ? `${dim} (${formatCount(size)})` : dim;
+  }).join(', ');
+}
+

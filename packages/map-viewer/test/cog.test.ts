@@ -63,16 +63,49 @@ it('reads only a requested overview tile, applies native packing and nodata, and
   float32Cog.dispose();
 });
 
-it.each(['crs', 'rotation', 'mask', 'bands', 'strips'])('rejects unsupported %s instead of misrepresenting data', async kind => {
-  const native = image(4);
-  if (kind === 'crs') native.getGeoKeys = () => ({ ProjectedCSTypeGeoKey: 3035 });
+it.each(['crs-user', 'crs-geocentric', 'linear-units', 'rotation', 'mask', 'bands', 'strips'])('rejects unsupported %s instead of misrepresenting data', async kind => {
+  const native = image(4) as Record<string, unknown>;
+  if (kind === 'crs-user') native.getGeoKeys = () => ({ ProjectedCSTypeGeoKey: 32767 });
+  if (kind === 'crs-geocentric') native.getGeoKeys = () => ({ GTModelTypeGeoKey: 3, GeocentricCSTypeGeoKey: 4978 });
+  if (kind === 'linear-units') native.getGeoKeys = () => ({ ProjectedCSTypeGeoKey: 3067, ProjLinearUnitsGeoKey: 9002 });
   if (kind === 'rotation') native.getFileDirectory = () => ({ hasTag: () => true, getValue: () => 0 });
   if (kind === 'mask') native.getFileDirectory = () => ({ hasTag: () => false, getValue: () => 4 });
   if (kind === 'bands') native.getSamplesPerPixel = () => 2;
   if (kind === 'strips') native.isTiled = false;
   vi.mocked(fromUrl).mockResolvedValue({ getImage: async () => native, getImageCount: async () => 1 } as unknown as Awaited<ReturnType<typeof fromUrl>>);
   await expect(openCOGRaster('https://example.org/data.tif')).rejects.toThrow(/GeoTIFF/);
-  expect(native.readRasters).not.toHaveBeenCalled();
+  expect((native.readRasters as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+});
+
+it('supports projected and geographic ETRS89 GeoTIFFs (EPSG:3035, EPSG:4258) and reports storage/runtime dtypes', async () => {
+  const laea = {
+    ...image(4),
+    getGeoKeys: () => ({ ProjectedCSTypeGeoKey: 3035 }),
+    getSampleFormat: () => 2,
+    getBitsPerSample: () => 16,
+  };
+  vi.mocked(fromUrl).mockResolvedValue({ getImage: async () => laea, getImageCount: async () => 1 } as unknown as Awaited<ReturnType<typeof fromUrl>>);
+  const projected = await openCOGRaster('https://example.org/laea.tif');
+  expect(projected.info.projection).toBe('EPSG:3035');
+  expect(projected.info.coords.map(c => c.attrs.units)).toEqual(['m', 'm']);
+  expect(projected.info.variables[0]).toMatchObject({ crs: 'EPSG:3035', storageDtype: 'int16', dtype: 'float64' });
+  projected.dispose();
+
+  const geogEtrs = {
+    ...image(2),
+    getGeoKeys: () => ({ GTModelTypeGeoKey: 2, GeographicTypeGeoKey: 4258 }),
+    getOrigin: () => [20, 65],
+    getResolution: () => [0.5, -0.5],
+    getGDALMetadata: async () => null,
+    getSampleFormat: () => 3,
+    getBitsPerSample: () => 32,
+  };
+  vi.mocked(fromUrl).mockResolvedValue({ getImage: async () => geogEtrs, getImageCount: async () => 1 } as unknown as Awaited<ReturnType<typeof fromUrl>>);
+  const geographic = await openCOGRaster('https://example.org/etrs-geog.tif');
+  expect(geographic.info.projection).toBe('EPSG:4258');
+  expect(geographic.info.coords.map(c => c.attrs.units)).toEqual(['degrees_east', 'degrees_north']);
+  expect(geographic.info.variables[0]).toMatchObject({ crs: 'EPSG:4258', storageDtype: 'float32', dtype: 'float32' });
+  geographic.dispose();
 });
 
 const level = (size: number, step: number): NetCDFInfo => ({

@@ -2,6 +2,10 @@ import { decodeAttributes } from 'stac-schema-explorer/readers';
 import type { NdAttributes, NdAttributeValue, NdCoordinate, NdDataArray, NdDataset, NdDType, NdTypedArray } from './types.js';
 import { createDataArray, createDataset } from './data-array.js';
 import { createTimeAxis, decodeCFTime, readVariableTemporalMetadata } from '../temporal.js';
+import {
+    cfRuntimeDType, h5DTypeToStorageDType, parseCFGridMapping, parseGridMappingAttribute,
+    type ResolvedCRS, type StorageDType,
+} from '../crs.js';
 
 /** Attribute shape as exposed by h5wasm: an empty attribute (HDF5 null dataspace) has `value` and `shape` `null`. */
 export interface H5Attribute {
@@ -162,16 +166,24 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
     for (const dim of dimensions) if (dim.coordinate) coords.set(dim.name, dim.coordinate);
     attachTimeBounds(coords, datasets, dimensions);
 
+    const allAttrs = new Map<string, NdAttributes>();
+    for (const [name, dataset] of datasets) allAttrs.set(name, publicAttributes(decodeAttributes(dataset.attrs)));
+    const fileAttrs = publicAttributes(decodeAttributes(file.attrs));
+    const resolvedGridMappings = resolveNetCDFGridMappings(allAttrs, coords, fileAttrs);
+
     const variables = new Map<string, NdDataArray>();
     const created: NdDataArray[] = [];
     try {
         for (const [name, dataset] of datasets) {
             const attrs = decodeAttributes(dataset.attrs);
             if (attrs.CLASS === 'DIMENSION_SCALE') continue;
+            if (resolvedGridMappings.mappingNames.has(name) && dataset.shape.length === 0) continue;
             if (only && !only.includes(name)) continue;
             if (!isNumericDtype(dataset.dtype)) continue;
             const dims = resolveDims(dataset, attrs, dimensions);
-            const array = await toDataArray(name, dataset, attrs, dims, coords);
+            const crs = resolveVariableCRS(attrs, dims, coords, resolvedGridMappings)?.crs;
+            const enrichedAttrs = crs && attrs.crs === undefined ? { ...attrs, crs } : attrs;
+            const array = await toDataArray(name, dataset, enrichedAttrs, dims, coords);
             created.push(array);
             variables.set(name, array);
         }
@@ -180,7 +192,9 @@ async function decodeFile(file: H5File, h5: H5Module, only?: readonly string[]):
         throw error;
     }
 
-    return createDataset({ attrs: publicAttributes(decodeAttributes(file.attrs)), variables: created, coords: coords.values() });
+    const datasetAttrs = resolvedGridMappings.primary?.crs && fileAttrs.crs === undefined
+        ? { ...fileAttrs, crs: resolvedGridMappings.primary.crs } : fileAttrs;
+    return createDataset({ attrs: datasetAttrs, variables: created, coords: coords.values() });
 }
 
 function attachTimeBounds(coords: Map<string, NdCoordinate>, datasets: Map<string, H5Dataset>, dimensions: DimensionInfo[]): void {
@@ -312,12 +326,100 @@ function publicAttributes(attrs: NdAttributes): NdAttributes {
     return result;
 }
 
+export interface NetCDFGridMappings {
+    readonly mappingNames: ReadonlySet<string>;
+    readonly byName: ReadonlyMap<string, ResolvedCRS>;
+    readonly global?: ResolvedCRS;
+    readonly primary?: ResolvedCRS;
+    readonly proj4Defs: Readonly<Record<string, string>>;
+}
+
+export function resolveNetCDFGridMappings(
+    allAttrs: ReadonlyMap<string, NdAttributes>,
+    coords: ReadonlyMap<string, NdCoordinate>,
+    fileAttrs: NdAttributes,
+): NetCDFGridMappings {
+    let xUnit: string | undefined;
+    let yUnit: string | undefined;
+    for (const coord of coords.values()) {
+        if (!xUnit && (coord.attrs.standard_name === 'projection_x_coordinate' || coord.attrs.axis === 'X') && typeof coord.attrs.units === 'string') {
+            xUnit = coord.attrs.units;
+        }
+        if (!yUnit && (coord.attrs.standard_name === 'projection_y_coordinate' || coord.attrs.axis === 'Y') && typeof coord.attrs.units === 'string') {
+            yUnit = coord.attrs.units;
+        }
+    }
+    const axisUnits = { x: xUnit, y: yUnit };
+    const mappingNames = new Set<string>();
+    for (const [name, attrs] of allAttrs) {
+        for (const ref of parseGridMappingAttribute(attrs.grid_mapping)) mappingNames.add(ref);
+        if (typeof attrs.grid_mapping_name === 'string') mappingNames.add(name);
+    }
+    const byName = new Map<string, ResolvedCRS>();
+    const proj4Defs: Record<string, string> = {};
+    const recordDef = (resolved: ResolvedCRS | undefined) => {
+        if (!resolved) return;
+        const def = resolved.proj4 ?? resolved.wkt;
+        if (def && resolved.crs !== 'EPSG:4326' && resolved.crs !== 'EPSG:3857') proj4Defs[resolved.crs] = def;
+    };
+    for (const name of mappingNames) {
+        const gmAttrs = allAttrs.get(name);
+        if (!gmAttrs) continue;
+        const resolved = parseCFGridMapping(gmAttrs, axisUnits);
+        if (resolved) {
+            byName.set(name, resolved);
+            recordDef(resolved);
+        }
+    }
+    const global = parseCFGridMapping(fileAttrs, axisUnits);
+    recordDef(global);
+    const unique = [...new Map([...byName.values()].map(item => [item.crs, item])).values()];
+    const primary = unique.length === 1 ? unique[0] : unique.length === 0 ? global : undefined;
+    return { mappingNames, byName, global, primary, proj4Defs };
+}
+
+export function resolveVariableCRS(
+    attrs: NdAttributes,
+    dims: readonly string[],
+    coords: ReadonlyMap<string, NdCoordinate>,
+    mappings: NetCDFGridMappings,
+): ResolvedCRS | undefined {
+    for (const ref of parseGridMappingAttribute(attrs.grid_mapping)) {
+        const found = mappings.byName.get(ref);
+        if (found) return found;
+    }
+    const inline = parseCFGridMapping(attrs);
+    if (inline) return inline;
+    const hasProjectedAxis = dims.some(dim => {
+        const coord = coords.get(dim);
+        return coord && (coord.attrs.standard_name === 'projection_x_coordinate' || coord.attrs.standard_name === 'projection_y_coordinate'
+            || coord.attrs.axis === 'X' || coord.attrs.axis === 'Y');
+    });
+    if (hasProjectedAxis && mappings.primary) return mappings.primary;
+    const hasLon = dims.some(dim => {
+        const coord = coords.get(dim);
+        return coord && (coord.attrs.standard_name === 'longitude' || /^degrees?_e(?:ast)?$/i.test(String(coord.attrs.units)));
+    });
+    const hasLat = dims.some(dim => {
+        const coord = coords.get(dim);
+        return coord && (coord.attrs.standard_name === 'latitude' || /^degrees?_n(?:orth)?$/i.test(String(coord.attrs.units)));
+    });
+    if (hasLon && hasLat) return mappings.global ?? { crs: 'EPSG:4326', geographic: true };
+    return mappings.global;
+}
+
 export interface NetCDFVariable {
     readonly name: string;
     readonly dims: readonly string[];
     readonly shape: readonly number[];
     readonly chunks: readonly number[];
     readonly nativeChunks: boolean;
+    /** Runtime decoded numeric element type (`float32` or `float64`). */
+    readonly dtype?: NdDType;
+    /** On-disk / encoded storage element type (e.g. `int16`, `float32`, `uint8`). */
+    readonly storageDtype?: StorageDType;
+    /** Resolved CRS identifier for this variable (e.g. `EPSG:3067`, `EPSG:4326`, or `CF:...`). */
+    readonly crs?: string;
     /**
      * Decoded bytes of the storage chunks one chunk read decodes, when it differs from the chunk's own cells, e.g. when
      * every channel of an interleaved storage chunk is decoded to read one. Renderers budget their reads with it.
@@ -350,6 +452,10 @@ export interface LazyNetCDF {
     readonly variables: ReadonlyMap<string, NetCDFVariable>;
     readonly coords: ReadonlyMap<string, NdCoordinate>;
     readonly attrs: NdAttributes;
+    /** Primary CRS of the dataset when resolved from CF `grid_mapping` or global CRS attributes. */
+    readonly crs?: string;
+    /** PROJ.4 or WKT definitions keyed by CRS code for non-EPSG or pre-resolved CF grid mappings. */
+    readonly proj4Defs?: Readonly<Record<string, string>>;
     /** Chunk indices, not element offsets. Returned data is owned by the caller. */
     readChunk(name: string, indices: readonly number[], signal?: AbortSignal): Promise<NetCDFChunk>;
     /** Like `readChunk`, but returns caller-owned values without copying them through the array backend. */
@@ -500,15 +606,32 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
             }
         }
         attachTimeBounds(coords, datasets, dimensions);
+        const allAttrs = new Map<string, NdAttributes>();
+        for (const [name, dataset] of datasets) allAttrs.set(name, publicAttributes(decodeAttributes(dataset.attrs)));
+        const fileAttrs = publicAttributes(decodeAttributes(file.attrs));
+        const resolvedGridMappings = resolveNetCDFGridMappings(allAttrs, coords, fileAttrs);
         const variables = new Map<string, NetCDFVariable>();
         for (const [name, dataset] of datasets) {
             const attrs = decodeAttributes(dataset.attrs);
-            if (attrs.CLASS === 'DIMENSION_SCALE' || !isNumericDtype(dataset.dtype) || (options.variables && !options.variables.includes(name))) continue;
+            if (attrs.CLASS === 'DIMENSION_SCALE' || !isNumericDtype(dataset.dtype)) continue;
+            if (resolvedGridMappings.mappingNames.has(name) && dataset.shape.length === 0) continue;
+            if (options.variables && !options.variables.includes(name)) continue;
             const dims = resolveDims(dataset, attrs, dimensions, true);
             const native = dataset.metadata?.chunks;
             const chunks = native ?? dataset.shape.map((length, axis) => coords.get(dims[axis]!)?.attrs.axis === 'T' || /time/i.test(dims[axis]!) ? 1 : Math.min(length, 256));
-            variables.set(name, { name, dims, shape: [...dataset.shape], chunks: [...chunks], nativeChunks: !!native, attrs: publicAttributes(attrs) });
+            const pubAttrs = publicAttributes(attrs);
+            const storageDtype = h5DTypeToStorageDType(dataset.dtype, dataset.metadata);
+            const dtype = cfRuntimeDType(storageDtype, pubAttrs);
+            const resolvedCrs = resolveVariableCRS(pubAttrs, dims, coords, resolvedGridMappings);
+            const varAttrs = resolvedCrs?.crs && pubAttrs.crs === undefined ? { ...pubAttrs, crs: resolvedCrs.crs } : pubAttrs;
+            variables.set(name, {
+                name, dims, shape: [...dataset.shape], chunks: [...chunks], nativeChunks: !!native,
+                dtype, ...(storageDtype ? { storageDtype } : {}), ...(resolvedCrs?.crs ? { crs: resolvedCrs.crs } : {}),
+                attrs: varAttrs,
+            });
         }
+        const spatialVarCrs = [...new Set([...variables.values()].map(v => v.crs).filter((c): c is string => !!c))];
+        const datasetCrs = resolvedGridMappings.primary?.crs ?? (spatialVarCrs.length === 1 ? spatialVarCrs[0] : undefined);
         const hyperslab = (name: string, indices: readonly number[], signal?: AbortSignal) => {
             signal?.throwIfAborted();
             if (disposed) throw new Error('NetCDF session disposed');
@@ -524,7 +647,10 @@ export async function openNetCDF(source: ArrayBuffer | Uint8Array | string, opti
             return { variable, origin, shape, values };
         };
         return {
-            variables, coords, attrs: publicAttributes(decodeAttributes(file.attrs)), dispose,
+            variables, coords, attrs: datasetCrs && fileAttrs.crs === undefined ? { ...fileAttrs, crs: datasetCrs } : fileAttrs,
+            ...(datasetCrs ? { crs: datasetCrs } : {}),
+            ...(Object.keys(resolvedGridMappings.proj4Defs).length ? { proj4Defs: resolvedGridMappings.proj4Defs } : {}),
+            dispose,
             async readChunkValues(name, indices, signal) {
                 const { origin, shape, values } = hyperslab(name, indices, signal);
                 return { origin, shape, values };

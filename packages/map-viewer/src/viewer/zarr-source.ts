@@ -1,5 +1,9 @@
 import { openZarrStore, readZarrGrid, readZarrMultiscales, readZarrRegion, zarrItemSize, type ZarrGrid, type ZarrStore } from '@observatory/data/zarr';
-import { applyCFPacking, cfValueType, type NdAttributes, type NdCoordinate, type NetCDFVariable } from '@observatory/data/ndarray';
+import {
+  applyCFPacking, cfRuntimeDType, cfValueType, h5DTypeToStorageDType, normalizeCRSCode,
+  parseGridMappingAttribute, resolveNetCDFGridMappings, resolveVariableCRS,
+  type NdAttributes, type NdCoordinate, type NetCDFVariable,
+} from '@observatory/data/ndarray';
 import { createTimeAxis, decodeCFTime } from '@observatory/data/temporal';
 import { MetadataRewriteSession } from '@observatory/data/metadata';
 import type { NetCDFInfo, RasterOpenOptions } from './netcdf-client';
@@ -171,17 +175,22 @@ function gridCoordinates(grid: ZarrGrid, geographic: boolean): NdCoordinate[] {
   ];
 }
 
-function gridProjection(grid: ZarrGrid): string | undefined {
+function gridProjection(grid: ZarrGrid): string {
   if (!grid.crs) {
-    if (/^lat/i.test(grid.dimensions[0]) && /^lon/i.test(grid.dimensions[1])) return undefined;
+    if (/^lat/i.test(grid.dimensions[0]) && /^lon/i.test(grid.dimensions[1])) return 'EPSG:4326';
     throw new Error('Zarr spatial:transform lacks proj:code; the coordinate reference system is unknown');
   }
-  if (grid.crs === 'EPSG:4326' || grid.crs === 'OGC:CRS84') return undefined;
-  if (!/^EPSG:\d+$/.test(grid.crs)) throw new Error(`Unsupported Zarr proj:code ${grid.crs}`);
-  return grid.crs;
+  const normalized = normalizeCRSCode(grid.crs);
+  if (!normalized) throw new Error(`Unsupported Zarr proj:code ${grid.crs}`);
+  return normalized;
+}
+
+function isGeographicZarrGrid(grid: ZarrGrid, projection: string): boolean {
+  return projection === 'EPSG:4326' || projection === 'EPSG:4258';
 }
 
 const isSpatialCoordinate = (coord: NdCoordinate) => coord.attrs.axis === 'X' || coord.attrs.axis === 'Y'
+  || coord.attrs.standard_name === 'projection_x_coordinate' || coord.attrs.standard_name === 'projection_y_coordinate'
   || coord.attrs.standard_name === 'latitude' || coord.attrs.standard_name === 'longitude' || /^degrees?_(?:e|n)/i.test(String(coord.attrs.units));
 const isTimeCoordinate = (coord: NdCoordinate) => coord.attrs.axis === 'T' || coord.attrs.standard_name === 'time' || / since /i.test(String(coord.attrs.units));
 
@@ -223,7 +232,11 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
   if (!names.length) throw new Error('Zarr variable discovery requires consolidated metadata or STAC cube:variables');
   const opened: ZarrArray[] = [];
   for (let offset = 0; offset < names.length; offset += 4) opened.push(...await Promise.all(names.slice(offset, offset + 4).map(name => store.array(`${prefix}${name}`))));
-  // Include embedded companion uncertainty arrays referenced via CF ancillary_variables or UNC attributes when present in the store.
+  // Include embedded companion uncertainty or CF grid_mapping arrays when present in the store.
+  const gridMappingCandidates = new Set<string>();
+  for (const array of opened) {
+    for (const ref of parseGridMappingAttribute(array.attrs.grid_mapping)) gridMappingCandidates.add(ref);
+  }
   if (knownNodes.size) {
     const extraNames: string[] = [];
     for (const array of opened) {
@@ -234,22 +247,47 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
         for (const ref of refs) if (knownNodes.has(ref) && !names.includes(ref) && !extraNames.includes(ref)) extraNames.push(ref);
       }
     }
+    for (const ref of gridMappingCandidates) {
+      if (knownNodes.has(ref) && !names.includes(ref) && !extraNames.includes(ref)) extraNames.push(ref);
+    }
     for (let offset = 0; offset < extraNames.length; offset += 4) {
       const batch = extraNames.slice(offset, offset + 4);
       opened.push(...await Promise.all(batch.map(name => store.array(`${prefix}${name}`))));
       names.push(...batch);
     }
+  } else if (gridMappingCandidates.size) {
+    for (const ref of gridMappingCandidates) {
+      if (names.includes(ref)) continue;
+      const gm = await optionalArray(store, `${prefix}${ref}`);
+      if (gm) { opened.push(gm); names.push(ref); }
+    }
   }
   const arrays = new Map<string, ZarrArray>();
+  const allArrayAttrs = new Map<string, NdAttributes>();
   let variables: NetCDFVariable[] = [];
   for (const [index, name] of names.entries()) {
     const array = opened[index]!;
+    const varAttrs = attributes(array.attrs);
+    allArrayAttrs.set(name, varAttrs);
+    // 0-D CF grid_mapping dummy arrays carry CRS attributes only and are not raster data variables.
+    if (array.shape.length === 0 && (gridMappingCandidates.has(name) || typeof varAttrs.grid_mapping_name === 'string')) continue;
     const legacy = array.attrs._ARRAY_DIMENSIONS;
     const dims = array.dimensionNames ?? (Array.isArray(legacy) && legacy.every(value => typeof value === 'string') ? legacy : undefined)
       ?? rewrite?.dimensions ?? options.defaultDimensions;
     if (!dims || dims.length !== array.shape.length || dims.some(dim => typeof dim !== 'string' || !dim)) throw new Error(`${name}: Zarr dimension names are missing or invalid`);
+    const storageDtype = h5DTypeToStorageDType(array.dtype);
+    const dtype = cfRuntimeDType(storageDtype, varAttrs);
     arrays.set(name, array);
-    variables.push({ name, dims: dims.map(dim => { if (typeof dim !== 'string') throw new Error(`${name}: unnamed dimension`); return dim; }), shape: array.shape, chunks: array.chunks, nativeChunks: true, attrs: attributes(array.attrs) });
+    variables.push({
+      name,
+      dims: dims.map(dim => { if (typeof dim !== 'string') throw new Error(`${name}: unnamed dimension`); return dim; }),
+      shape: array.shape,
+      chunks: array.chunks,
+      nativeChunks: true,
+      dtype,
+      ...(storageDtype ? { storageDtype } : {}),
+      attrs: varAttrs,
+    });
   }
   if (rewrite) {
     for (const attributes of [store.attributes, ...opened.map(array => array.attrs)]) {
@@ -280,7 +318,7 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
   const grids: ZarrGrid[] = levels.length
     ? levels.map(level => ({ crs: multiscales!.crs, dimensions: multiscales!.dimensions, transform: level.transform, shape: level.shape, registration: groupAttributes['spatial:registration'] === 'node' ? 'node' : 'pixel' }))
     : [readZarrGrid(groupAttributes)].filter((grid): grid is ZarrGrid => !!grid);
-  const projection = grids[0] && gridProjection(grids[0]);
+  const gridProj = grids[0] ? gridProjection(grids[0]) : undefined;
   if (options.dateRows) {
     const dates = await store.array(options.dateRows);
     if (dates.shape.length !== 2 || dates.shape[1] !== 3) throw new Error(`${options.dateRows} must contain [year, month, day] rows`);
@@ -298,7 +336,7 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
     createTimeAxis(times);
     coords.push({ name: 'time', dim: 'time', values: times, attrs: { standard_name: 'time', units: 'milliseconds since 1970-01-01T00:00:00Z' } });
   }
-  if (grids[0]) coords.push(...gridCoordinates(grids[0], !projection));
+  if (grids[0] && gridProj) coords.push(...gridCoordinates(grids[0], isGeographicZarrGrid(grids[0], gridProj)));
   else if (options.meshCoordinates) {
     for (const [name, axis, units] of [['latitude', 1, 'degrees_north'], ['longitude', 2, 'degrees_east']] as const) {
       const array = await store.array(name);
@@ -336,11 +374,21 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
   for (const variable of variables) for (let axis = 0; axis < variable.dims.length; axis++) {
     if (coords.find(coord => coord.dim === variable.dims[axis])?.values.length !== variable.shape[axis]) throw new Error(`${variable.name}: coordinate length disagrees with Zarr shape`);
   }
+  const coordMap = new Map(coords.map(coord => [coord.dim, coord]));
+  const cfMappings = !gridProj
+    ? resolveNetCDFGridMappings(allArrayAttrs, coordMap, attributes(groupAttributes))
+    : undefined;
+  const projection = gridProj ?? cfMappings?.primary?.crs
+    ?? (coords.some(c => c.attrs.standard_name === 'longitude' || /^degrees?_e(?:ast)?$/i.test(String(c.attrs.units)))
+      && coords.some(c => c.attrs.standard_name === 'latitude' || /^degrees?_n(?:orth)?$/i.test(String(c.attrs.units)))
+      ? 'EPSG:4326' : undefined);
+  const proj4Defs = cfMappings && Object.keys(cfMappings.proj4Defs).length ? cfMappings.proj4Defs : undefined;
   const spatialAxes = (dims: readonly string[]) => dims.flatMap((dim, axis) => isSpatialCoordinate(coords.find(coord => coord.dim === dim)!) ? [axis] : []);
   const windowed = (variable: NetCDFVariable, array: ZarrArray, shards: readonly number[] | undefined): NetCDFVariable => {
     const window = readWindow(array, spatialAxes(variable.dims));
     const group = readGroup(array, window, shards);
-    return { ...variable, shape: array.shape, chunks: window, readBytes: windowBytes(array, window), ...(group ? { readGroup: group } : {}) };
+    const varCrs = gridProj ?? (cfMappings ? resolveVariableCRS(variable.attrs, variable.dims, coordMap, cfMappings)?.crs : undefined) ?? projection;
+    return { ...variable, ...(varCrs ? { crs: varCrs } : {}), shape: array.shape, chunks: window, readBytes: windowBytes(array, window), ...(group ? { readGroup: group } : {}) };
   };
   const shardShapes = new Map(await Promise.all(names.map(async name => [name, await store.shards(`${prefix}${name}`)] as const)));
   variables = variables.map(variable => arrays.has(variable.name) ? windowed(variable, arrays.get(variable.name)!, shardShapes.get(variable.name)) : variable);
@@ -379,7 +427,7 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
   const overviews: NetCDFInfo[] = [];
   for (const [level, grid] of grids.entries()) {
     if (!level) continue;
-    const levelCoords = [...coords.filter(coord => !grid.dimensions.includes(coord.dim)), ...gridCoordinates(grid, !projection)];
+    const levelCoords = [...coords.filter(coord => !grid.dimensions.includes(coord.dim)), ...gridCoordinates(grid, isGeographicZarrGrid(grid, projection ?? 'EPSG:4326'))];
     const levelVariables = await Promise.all(variables.map(async variable => {
       const layout = layouts.get(variable.name)!;
       const array = await arrayAt(layout.paths[level]!);
@@ -391,9 +439,9 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
       const { readGroup: _base, ...rest } = variable;
       return { ...rest, shape: array.shape.filter(keep), chunks: window.filter(keep), readBytes: windowBytes(array, window), ...(group ? { readGroup: group.filter(keep) } : {}) };
     }));
-    overviews.push({ variables: levelVariables, coords: levelCoords, ...(projection ? { projection } : {}) });
+    overviews.push({ variables: levelVariables, coords: levelCoords, ...(projection ? { projection } : {}), ...(proj4Defs ? { proj4Defs } : {}) });
   }
-  const info: NetCDFInfo = { variables, coords, ...(projection ? { projection } : {}), ...(overviews.length ? { overviews } : {}), ...(rewrites.length ? { rewrites } : {}) };
+  const info: NetCDFInfo = { variables, coords, ...(projection ? { projection } : {}), ...(proj4Defs ? { proj4Defs } : {}), ...(overviews.length ? { overviews } : {}), ...(rewrites.length ? { rewrites } : {}) };
   return raster(info, async (name, level) => {
     const layout = layouts.get(name);
     if (!layout) throw new Error(`Unknown Zarr variable: ${name}`);

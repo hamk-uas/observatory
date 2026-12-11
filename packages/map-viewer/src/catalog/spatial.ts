@@ -10,40 +10,105 @@ import { containsExtent, createEmpty, extend, getCenter, type Extent } from 'ol/
 import { get as getProjection, getTransform } from 'ol/proj';
 import { fromEPSGCode, register } from 'ol/proj/proj4';
 import proj4 from 'proj4';
+import {
+  builtinProj4Definition, extractProjJsonCRS, extractWktEpsgCode, normalizeCRSCode,
+} from '@observatory/data';
 import { isRecord as record } from '@observatory/data/utils';
 
 export const finlandExtent = [19, 59, 32, 70.2];
-proj4.defs('EPSG:3067', '+proj=utm +zone=35 +ellps=GRS80 +units=m +no_defs +type=crs');
-register(proj4);
 
+/** Shared pre-registered CRSs available synchronously without network access. */
+export const PREREGISTERED_CRS_CODES = Object.freeze([
+  'EPSG:4258',
+  'EPSG:3067',
+  'EPSG:3006',
+  'EPSG:3035',
+  'EPSG:3034',
+  'EPSG:3413',
+  'EPSG:3995',
+  'EPSG:3031',
+  'EPSG:6933',
+  'EPSG:6931',
+]);
+
+for (const code of PREREGISTERED_CRS_CODES) {
+  const def = builtinProj4Definition(code);
+  if (def) proj4.defs(code, def);
+}
+register(proj4);
 
 function numbers(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(number => typeof number === 'number' && Number.isFinite(number));
 }
 
-function projection(value: unknown): string | undefined {
-  const code = typeof value === 'number' ? `EPSG:${value}` : typeof value === 'string' ? value : undefined;
+/**
+ * Registers custom PROJ.4 or WKT1 definitions (for example synthesized from NetCDF CF `grid_mapping` variables)
+ * with `proj4` and OpenLayers. Rejects definitions that `proj4`/OpenLayers cannot parse into a usable CRS.
+ */
+export function registerProj4Definitions(defs?: Readonly<Record<string, string>>): void {
+  if (!defs) return;
+  let added = false;
+  for (const [code, def] of Object.entries(defs)) {
+    if (!code || !def || getProjection(code)) continue;
+    try {
+      proj4.defs(code, def);
+      added = true;
+    } catch (cause) {
+      throw new Error(`Unsupported CRS definition for ${code}`, { cause });
+    }
+  }
+  if (added) register(proj4);
+  for (const code of Object.keys(defs)) {
+    if (!getProjection(code)) throw new Error(`Unsupported CRS definition for ${code}`);
+  }
+}
+
+/**
+ * Resolves a CRS identifier synchronously if it is built into OpenLayers, already registered, or covered by
+ * Observatory's shared pre-registered CRS definitions (including WGS84 UTM, ETRS89 UTM, and Finnish GK zones).
+ */
+export function resolveRegisteredProjection(value: unknown): string | undefined {
+  const code = normalizeCRSCode(value) ?? (typeof value === 'string' && getProjection(value.trim()) ? value.trim() : undefined);
   if (!code) return undefined;
   if (getProjection(code)) return code;
-  const utm = /^EPSG:(326|327)(\d{2})$/.exec(code);
-  if (utm && Number(utm[2]) >= 1 && Number(utm[2]) <= 60) {
-    proj4.defs(code, `+proj=utm +zone=${Number(utm[2])} ${utm[1] === '327' ? '+south ' : ''}+datum=WGS84 +units=m +no_defs`);
+  const builtin = builtinProj4Definition(code);
+  if (builtin) {
+    proj4.defs(code, builtin);
     register(proj4);
-    return code;
+    return getProjection(code) ? code : undefined;
+  }
+  if (proj4.defs(code)) {
+    register(proj4);
+    return getProjection(code) ? code : undefined;
   }
   return undefined;
 }
 
+const pendingEpsgLookups = new Map<string, Promise<string>>();
+
 /**
- * Makes an EPSG projection known to OpenLayers: UTM zones (EPSG:326xx/327xx) are defined locally, other codes are looked
- * up once from epsg.io. Rejects codes whose definition cannot be loaded.
+ * Makes a CRS known to OpenLayers: shared pre-registrations and supplied `defs` (such as CF `grid_mapping` PROJ/WKT)
+ * resolve locally without network traffic; unknown `EPSG:<code>` identifiers are looked up once from `epsg.io`.
+ * Rejects codes whose definition cannot be loaded.
  */
-export async function ensureProjection(code: string): Promise<string> {
-  if (projection(code)) return code;
-  if (!/^EPSG:\d+$/.test(code)) throw new Error(`Unsupported projection ${code}`);
-  try { await fromEPSGCode(code); }
-  catch { throw new Error(`Unknown projection ${code}: its definition could not be loaded`); }
-  return code;
+export async function ensureProjection(code: string, defs?: Readonly<Record<string, string>>): Promise<string> {
+  if (defs) registerProj4Definitions(defs);
+  const resolved = resolveRegisteredProjection(code);
+  if (resolved) return resolved;
+  const normalized = normalizeCRSCode(code) ?? code.trim();
+  if (!/^EPSG:\d+$/.test(normalized)) throw new Error(`Unsupported projection ${code}`);
+  let lookup = pendingEpsgLookups.get(normalized);
+  if (!lookup) {
+    lookup = (async () => {
+      try { await fromEPSGCode(normalized); }
+      catch { throw new Error(`Unknown projection ${normalized}: its definition could not be loaded`); }
+      if (!getProjection(normalized)) throw new Error(`Unknown projection ${normalized}: its definition could not be loaded`);
+      return normalized;
+    })();
+    pendingEpsgLookups.set(normalized, lookup);
+    lookup.catch(() => { if (pendingEpsgLookups.get(normalized) === lookup) pendingEpsgLookups.delete(normalized); });
+  }
+  return lookup;
 }
 
 function position(value: unknown): boolean {
@@ -139,7 +204,13 @@ function parseSpatialGeometries(value: Record<string, unknown>, inherited?: unkn
   }
   const properties = record(value.properties) ? value.properties : value;
   const parent = record(inherited) ? (record(inherited.properties) ? inherited.properties : inherited) : {};
-  const source = projection(properties['proj:code'] ?? properties['proj:epsg'] ?? parent['proj:code'] ?? parent['proj:epsg']);
+  const declaredSource = properties['proj:code'] ?? properties['proj:epsg']
+    ?? extractProjJsonCRS(properties['proj:projjson'])
+    ?? (typeof properties['proj:wkt2'] === 'string' ? extractWktEpsgCode(properties['proj:wkt2']) : undefined)
+    ?? parent['proj:code'] ?? parent['proj:epsg']
+    ?? extractProjJsonCRS(parent['proj:projjson'])
+    ?? (typeof parent['proj:wkt2'] === 'string' ? extractWktEpsgCode(parent['proj:wkt2']) : undefined);
+  const source = resolveRegisteredProjection(declaredSource);
   if (source) {
     if (record(properties['proj:geometry'])) {
       try {
@@ -174,7 +245,10 @@ function parseSpatialGeometries(value: Record<string, unknown>, inherited?: unkn
     const horizontal = Object.values(dimensions).filter(record).filter(dimension => dimension.type === 'spatial');
     const longitude = horizontal.find(dimension => dimension.axis === 'x');
     const latitude = horizontal.find(dimension => dimension.axis === 'y');
-    const crs = projection(longitude?.reference_system ?? latitude?.reference_system ?? 4326);
+    const rawRef = longitude?.reference_system ?? latitude?.reference_system ?? 4326;
+    const refCode = typeof rawRef === 'string' ? (normalizeCRSCode(rawRef) ?? extractWktEpsgCode(rawRef) ?? rawRef)
+      : record(rawRef) ? extractProjJsonCRS(rawRef) : rawRef;
+    const crs = resolveRegisteredProjection(refCode);
     if (crs && longitude && latitude && numbers(longitude.extent) && numbers(latitude.extent)
       && longitude.extent.length === 2 && latitude.extent.length === 2) {
       return bboxGeometry([longitude.extent[0], latitude.extent[0], longitude.extent[1], latitude.extent[1]], crs);
@@ -284,7 +358,7 @@ export function spatialFrame(geometries: Geometry[], targetProjection?: string):
   const extent = createEmpty();
   for (const geometry of geometries) extend(extent, geometry.getExtent());
   const inFinland = containsExtent(finlandExtent, extent);
-  const selectedProjection = targetProjection === undefined ? (inFinland ? 'EPSG:3067' : 'EPSG:4326') : projection(targetProjection);
+  const selectedProjection = targetProjection === undefined ? (inFinland ? 'EPSG:3067' : 'EPSG:4326') : resolveRegisteredProjection(targetProjection);
   if (!selectedProjection) throw new Error(`Unknown map projection: ${targetProjection}. Register the projection before using it.`);
   return { extent: inFinland ? [...finlandExtent] : extent, projection: selectedProjection };
 }

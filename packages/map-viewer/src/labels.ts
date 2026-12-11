@@ -122,6 +122,7 @@ export interface LayerInfoLabels {
   catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
   editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; geojsonEvenOddNotice?: string;
+  technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
 }
 export const defaultLayerInfoLabels: LayerInfoLabels = {
   providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' }, collection: 'Collection',
@@ -139,6 +140,13 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   editLayer: 'Edit layer',
   spatialCorrelationMissing: 'Spatial error correlation: not selected',
   geojsonEvenOddNotice: 'This imported GeoJSON contained self-intersecting rings and was converted to a valid RFC 7946 / OGC Simple Features polygon using the GDAL standard even-odd winding rule.',
+  technical: 'Data structure and CRS',
+  crs: 'CRS',
+  crsWithSource: '{crs} (source {sourceCrs})',
+  dimensions: 'Dimensions',
+  dtype: 'Data type',
+  dtypeWithStorage: '{dtype} (stored {storageDtype})',
+  graphMetadata: 'Computational graph metadata',
   unitHint: 'Changes unit metadata only; numerical values are not converted. Leave blank to calculate automatically.',
 };
 

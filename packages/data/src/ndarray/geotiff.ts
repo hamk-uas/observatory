@@ -2,6 +2,7 @@ import { fromArrayBuffer } from 'geotiff';
 import type { NdAttributeValue, NdCoordinate, NdDataset, NdTypedArray } from './types.js';
 import type { GridAxes } from './grid.js';
 import { createDataArray, createDataset } from './data-array.js';
+import { geoTIFFSampleDType, parseGeoTIFFCRS } from '../crs.js';
 
 export interface LoadGeoTIFFOptions {
     /** Variable name for the band; defaults to `band_1`. */
@@ -48,8 +49,9 @@ export async function loadGeoTIFF(source: ArrayBuffer | Uint8Array | string, opt
     const [originX, originY] = image.getOrigin();
     const [stepX, stepY] = image.getResolution();
     const geoKeys = image.getGeoKeys() as Record<string, unknown> | undefined;
-    const geographic = geoKeys?.GTModelTypeGeoKey === GEOGRAPHIC_MODEL;
-    const epsg = geographic ? geoKeys?.GeographicTypeGeoKey : geoKeys?.ProjectedCSTypeGeoKey;
+    const hasGeoKey = geoKeys?.ProjectedCSTypeGeoKey !== undefined || geoKeys?.GeographicTypeGeoKey !== undefined || geoKeys?.GTModelTypeGeoKey === 3;
+    const resolvedCrs = hasGeoKey ? parseGeoTIFFCRS(geoKeys) : undefined;
+    const geographic = resolvedCrs ? resolvedCrs.geographic : geoKeys?.GTModelTypeGeoKey === GEOGRAPHIC_MODEL;
     const axes = options.axes ?? (geographic ? { x: 'lon', y: 'lat' } : { x: 'x', y: 'y' });
 
     const raster = await image.readRasters({ interleave: true }) as ArrayLike<number>;
@@ -68,10 +70,16 @@ export async function loadGeoTIFF(source: ArrayBuffer | Uint8Array | string, opt
         { name: axes.y, dim: axes.y, values: centres(originY, stepY, height), attrs: { units: coordUnits.y } },
     ];
     const attrs: Record<string, NdAttributeValue> = { ...options.attrs };
-    if (typeof epsg === 'number') attrs.crs = `EPSG:${epsg}`;
+    if (resolvedCrs) attrs.crs = resolvedCrs.crs;
+    const storageDtype = geoTIFFSampleDType(
+        typeof image.getSampleFormat === 'function' ? image.getSampleFormat(0) : undefined,
+        typeof image.getBitsPerSample === 'function' ? image.getBitsPerSample(0) : undefined,
+    );
+    if (storageDtype && attrs.storage_dtype === undefined) attrs.storage_dtype = storageDtype;
     const array = await createDataArray({ name: options.name ?? 'band_1', values, shape: [height, width], dims: [axes.y, axes.x], attrs, coords });
     const datasetAttrs: Record<string, NdAttributeValue> = {};
     if (typeof source === 'string') datasetAttrs.source = source;
+    if (resolvedCrs) datasetAttrs.crs = resolvedCrs.crs;
     return createDataset({ attrs: datasetAttrs, variables: [array], coords });
 }
 

@@ -19,7 +19,7 @@ import Polygon, { fromExtent } from 'ol/geom/Polygon';
 import type { FeatureLike } from 'ol/Feature';
 import { Circle, Fill, Stroke, Style, Text } from 'ol/style';
 import { Map as MapIcon } from '@lucide/vue';
-import { geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, spatialFrame, spatialGeometries, unionExtents } from '../catalog/spatial';
+import { ensureProjection, geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, resolveRegisteredProjection, spatialFrame, spatialGeometries, unionExtents } from '../catalog/spatial';
 import { clampLonLat, type CustomPolygonMode, type CustomPolygonPreview, type MapHoverTarget } from '../viewer/custom-polygon';
 import { layerColor } from '../viewer/series-data';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
@@ -809,8 +809,23 @@ function createView(projection: string) {
     resolutions: projection === 'EPSG:3067' ? finlandTileGrid.getResolutions() : undefined, ...props.viewOptions });
 }
 
+let requestedDynamicProjection = '';
+
 function update() {
   if (!visible || !target.value || (!shapes.value.length && !props.interactive)) return;
+  if (props.projection && !resolveRegisteredProjection(props.projection) && /^EPSG:\d+$/i.test(props.projection.trim())) {
+    const code = props.projection.trim().toUpperCase();
+    if (requestedDynamicProjection !== code) {
+      requestedDynamicProjection = code;
+      ensureProjection(code).then(() => {
+        if (props.projection?.trim().toUpperCase() === code) { dirty = true; update(); }
+      }, error => {
+        if (requestedDynamicProjection === code) requestedDynamicProjection = '';
+        emit('raster-error', error instanceof Error ? error.message : String(error));
+      });
+    }
+    return;
+  }
   let frame: ReturnType<typeof spatialFrame>;
   try {
     frame = spatialFrame(
