@@ -21,7 +21,7 @@ export const finlandMainland = { definition: 'builtin(finland_mainland)', title:
 const alandCode = '21';
 const mainlandTitle = { en: 'Mainland Finland (administrative area without Åland, 2025)', fi: 'Manner-Suomi (hallinnollinen alue ilman Ahvenanmaata, 2025)', sv: 'Fastlandsfinland (administrativt område utan Åland, 2025)' };
 const metadata = {
-  title: boundaries.title, date: boundaries.date, license: boundaries.license, attribution: boundaries.attribution,
+  title: boundaries.title, date: boundaries.date, crs: boundaries.crs, license: boundaries.license, attribution: boundaries.attribution,
   use_constraints: boundaries.description,
   english_names_source: boundaries.englishNamesSource,
   providers: [{ name: 'National Land Survey of Finland', roles: ['producer', 'licensor'], url: boundaries.source }],

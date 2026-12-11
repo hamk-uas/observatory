@@ -160,3 +160,25 @@ it('dissolves axis-aligned tile extents into exact outer boundaries, handling st
   expect((diagonal as MultiPolygon).getPolygons()).toHaveLength(2);
   expect((diagonal as MultiPolygon).getArea()).toBe(200);
 });
+
+it('pre-registers Nordic, European, Polar, Global and UTM CRSs and reads proj:wkt2 / proj:projjson footprints synchronously', () => {
+  const wide = spatialGeometries({ bbox: [14, 58, 32, 73] });
+  for (const crs of ['EPSG:4258', 'EPSG:3035', 'EPSG:3034', 'EPSG:3006', 'EPSG:25835', 'EPSG:3879', 'EPSG:3413', 'EPSG:3995', 'EPSG:3031', 'EPSG:6933', 'EPSG:32635']) {
+    expect(spatialFrame(wide, crs).projection).toBe(crs);
+  }
+  const byWkt = spatialGeometries({
+    'proj:wkt2': 'PROJCRS["ETRS89-extended / LAEA Europe",BASEGEOGCRS["ETRS89",ID["EPSG",4258]],ID["EPSG",3035]]',
+    'proj:bbox': [4321000, 3210000, 4331000, 3220000],
+  });
+  expect(byWkt).toHaveLength(1);
+  expect(byWkt[0]!.getExtent()[0]).toBeCloseTo(10, 0);
+  expect(byWkt[0]!.getExtent()[1]).toBeCloseTo(52, 0);
+
+  const byProjJson = spatialGeometries({
+    'proj:projjson': { type: 'ProjectedCRS', id: { authority: 'EPSG', code: 3879 } },
+    'proj:bbox': [25496000, 6670000, 25504000, 6678000],
+  });
+  expect(byProjJson).toHaveLength(1);
+  expect(byProjJson[0]!.getExtent()[0]).toBeCloseTo(25, 0);
+  expect(byProjJson[0]!.getExtent()[1]).toBeCloseTo(60.15, 0);
+});

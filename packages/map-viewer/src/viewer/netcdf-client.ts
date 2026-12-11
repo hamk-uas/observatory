@@ -1,12 +1,20 @@
 import type { NdCoordinate, NetCDFVariable } from '@observatory/data/ndarray';
-import { ensureProjection } from '../catalog/spatial';
+import { ensureProjection, registerProj4Definitions } from '../catalog/spatial';
 
 export interface RasterMetadataRewrite {
   asset: string; message: string; diff: string;
   /** Metadata being rewritten; legacy rewrites without a target describe STAC. */
   target?: 'STAC' | 'Zarr';
 }
-export interface NetCDFInfo { variables: NetCDFVariable[]; coords: NdCoordinate[]; projection?: string; overviews?: NetCDFInfo[]; rewrites?: RasterMetadataRewrite[] }
+export interface NetCDFInfo {
+  variables: NetCDFVariable[];
+  coords: NdCoordinate[];
+  projection?: string;
+  /** Custom PROJ.4 / WKT1 definitions keyed by CRS identifier (e.g. from CF `grid_mapping` variables). */
+  proj4Defs?: Readonly<Record<string, string>>;
+  overviews?: NetCDFInfo[];
+  rewrites?: RasterMetadataRewrite[];
+}
 /**
  * A verified, session-only repair of a Zarr store's metadata. Native values that conflict with it are rejected, so the
  * repair cannot silently override corrected stores. It must stay structured-clone serializable (it reaches the workers).
@@ -121,7 +129,8 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
       // Projected rasters (for example UTM zones from Zarr proj:code) need their projection known to OpenLayers before use.
       const opened = request<NetCDFInfo>(0, { type: 'open', href, options }).then(async info => {
         infos.set(href, info);
-        if (info.projection) await ensureProjection(info.projection);
+        if (info.proj4Defs) registerProj4Definitions(info.proj4Defs);
+        if (info.projection) await ensureProjection(info.projection, info.proj4Defs);
         return info;
       });
       configured[0]?.add(href);

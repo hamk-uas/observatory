@@ -1,20 +1,14 @@
 import { get as getProjection, getTransform } from 'ol/proj';
 import proj4, { type ProjectionDefinition } from 'proj4';
-import { ellipsoidAreaPrimitive, geographicCellArea, GRS80, WGS84, type Ellipsoid } from '@observatory/data';
+import {
+  ellipsoidAreaPrimitive, geographicCellArea, GRS80, isWebMercatorCRS, isWGS84GeographicCRS, WGS84, type Ellipsoid,
+} from '@observatory/data';
 import type { NetCDFFrame } from './netcdf-source';
 import { rasterLayout } from './raster-tiles';
 import '../catalog/spatial';
 
 const radians = Math.PI / 180;
 export { ellipsoidAreaPrimitive, geographicCellArea, GRS80, WGS84, type Ellipsoid };
-
-function isWGS84Geographic(code: string): boolean {
-  return code === 'EPSG:4326' || code === 'CRS:84' || code === 'OGC:CRS84';
-}
-
-function isWebMercator(code: string): boolean {
-  return code === 'EPSG:3857' || code === 'EPSG:900913' || code === 'EPSG:3785';
-}
 
 function ellipsoidFromProj(parsed: ProjectionDefinition, code: string): Ellipsoid {
   const { a, b, rf, sphere, ellps } = parsed;
@@ -38,7 +32,7 @@ function ellipsoidFromProj(parsed: ProjectionDefinition, code: string): Ellipsoi
 /** Resolves the reference ellipsoid of a registered CRS (WGS 84 for EPSG:4326/CRS84 and Web Mercator). */
 export function projectionEllipsoid(code: string): Ellipsoid {
   if (!getProjection(code)) throw new Error(`Cell area: unsupported projection ${code}`);
-  if (isWGS84Geographic(code) || isWebMercator(code)) return WGS84;
+  if (isWGS84GeographicCRS(code) || isWebMercatorCRS(code)) return WGS84;
   if (proj4.defs(code)) return ellipsoidFromProj(proj4.Proj(code) as unknown as ProjectionDefinition, code);
   return WGS84;
 }
@@ -51,14 +45,14 @@ export function rasterCellAreas(frame: NetCDFFrame) {
   const projection = frame.info.projection ?? 'EPSG:4326';
   const olProjection = getProjection(projection);
   if (!olProjection) throw new Error(`Cell area: unsupported projection ${projection}`);
-  const parsed = !isWGS84Geographic(projection) && !isWebMercator(projection) && proj4.defs(projection)
+  const parsed = !isWGS84GeographicCRS(projection) && !isWebMercatorCRS(projection) && proj4.defs(projection)
     ? proj4.Proj(projection) as unknown as ProjectionDefinition
     : undefined;
   const ellipsoid = parsed ? ellipsoidFromProj(parsed, projection) : WGS84;
-  const geographic = isWGS84Geographic(projection)
+  const geographic = isWGS84GeographicCRS(projection)
     || parsed?.projName === 'longlat'
-    || (!parsed && !isWebMercator(projection) && olProjection.getUnits() === 'degrees');
-  const webMercator = isWebMercator(projection);
+    || (!parsed && !isWebMercatorCRS(projection) && olProjection.getUnits() === 'degrees');
+  const webMercator = isWebMercatorCRS(projection);
   const toGeographic = webMercator || (!parsed?.inverse && !geographic) ? getTransform(projection, 'EPSG:4326') : undefined;
   const toMeter = parsed && typeof parsed.to_meter === 'number' && Number.isFinite(parsed.to_meter) ? parsed.to_meter : 1;
   // Inverse-project directly onto the CRS's own ellipsoid without datum-shifting to WGS 84.

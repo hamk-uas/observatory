@@ -10,10 +10,11 @@ import RightsSources from './RightsSources.vue';
 import { isComputeLayer, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { parseGeometryDefinition } from '../viewer/geometry';
 import { useViewerContext } from '../viewer/context';
-import { computationExpression, layerDependsOn, layerRights, type LayerDetails } from '../viewer/layer-info';
+import { computationExpression, computationGraphNodes, layerDependsOn, layerRights, propagateGraphTechnicalMetadata, type LayerDetails, type LayerTechnicalDetails, type LayerTechnicalMetadata } from '../viewer/layer-info';
+import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false });
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
 const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': [] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
@@ -81,6 +82,63 @@ const editActionLabel = computed(() => layer.value
     ? (props.labels.editGeometry ?? defaultLayerInfoLabels.editGeometry)
     : (props.labels.editLayer ?? defaultLayerInfoLabels.editLayer));
 const sources = computed(() => layerRights(props.row.layers.map(layer => layer.id), error.value ? props.layers : candidate.value, props.details));
+const activeGraph = computed(() => error.value ? props.layers : candidate.value);
+const resolvedTechnical = computed(() => propagateGraphTechnicalMetadata(activeGraph.value, props.technical ?? {}, titles.value, props.computedMetadata ?? {}));
+const rowTechnical = computed(() => props.row.layers
+  .map(entry => resolvedTechnical.value[entry.id])
+  .filter((meta): meta is LayerTechnicalMetadata => !!meta && !!(meta.crs || meta.dims?.length || meta.dtype)));
+const graphNodes = computed(() => {
+  if (!layer.value) return [];
+  const nodes = computationGraphNodes([layer.value.id], activeGraph.value, resolvedTechnical.value)
+    .filter(meta => !!(meta.crs || meta.dims?.length || meta.dtype));
+  return nodes.length > 1 ? nodes : [];
+});
+interface TokenPart { code: boolean; text: string }
+
+function tokenizeTemplate(template: string, codeValues: Readonly<Record<string, string>>): TokenPart[] {
+  const parts: TokenPart[] = [];
+  let cursor = 0;
+  for (const match of template.matchAll(/\{(\w+)\}/g)) {
+    const start = match.index ?? 0;
+    if (start > cursor) parts.push({ code: false, text: template.slice(cursor, start) });
+    const key = match[1]!;
+    if (codeValues[key] !== undefined) parts.push({ code: true, text: codeValues[key]! });
+    else parts.push({ code: false, text: match[0] });
+    cursor = start + match[0].length;
+  }
+  if (cursor < template.length) parts.push({ code: false, text: template.slice(cursor) });
+  return parts;
+}
+
+function crsParts(meta: LayerTechnicalMetadata): TokenPart[] {
+  if (!meta.crs) return [];
+  if (meta.sourceCrs && meta.sourceCrs !== meta.crs) {
+    const template = props.labels.crsWithSource ?? defaultLayerInfoLabels.crsWithSource!;
+    return tokenizeTemplate(template, { crs: meta.crs, sourceCrs: meta.sourceCrs });
+  }
+  return [{ code: true, text: meta.crs }];
+}
+
+function dimensionParts(meta: LayerTechnicalMetadata): { dim: string; size?: string }[] {
+  if (!meta.dims?.length) return [];
+  return meta.dims.map((dim, idx) => {
+    const rawSize = meta.shape?.[idx];
+    return {
+      dim,
+      ...(typeof rawSize === 'number' && Number.isFinite(rawSize) ? { size: formatNumber(rawSize, props.locale) } : {}),
+    };
+  });
+}
+
+function dtypeParts(meta: LayerTechnicalMetadata): TokenPart[] {
+  const primary = meta.dtype ?? meta.storageDtype;
+  if (!primary) return [];
+  if (meta.dtype && meta.storageDtype && meta.storageDtype !== meta.dtype) {
+    const template = props.labels.dtypeWithStorage ?? defaultLayerInfoLabels.dtypeWithStorage!;
+    return tokenizeTemplate(template, { dtype: meta.dtype, storageDtype: meta.storageDtype });
+  }
+  return [{ code: true, text: primary }];
+}
 function save() { if (props.editable && !error.value) emit('save', [...candidate.value]); }
 onMounted(() => panel.value?.focus({ preventScroll: true }));
 </script>
@@ -95,6 +153,17 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
     <div v-if="isCustomGeometry && editable && geometryLayer" class="geometry-actions">
       <button class="geometry-action edit-geometry-button" type="button" @click="emit('edit-geometry', geometryLayer.id)"><Pencil :size="14" aria-hidden="true" />{{ labels.editGeometry }}</button>
     </div>
+    <section v-if="rowTechnical.length" class="technical-section">
+      <h3>{{ labels.technical ?? defaultLayerInfoLabels.technical }}</h3>
+      <div v-for="meta in rowTechnical" :key="meta.id" class="technical-entry">
+        <strong v-if="rowTechnical.length > 1 && meta.title" class="technical-entry-title">{{ meta.title }}</strong>
+        <dl class="technical-metadata">
+          <template v-if="crsParts(meta).length"><dt>{{ labels.crs ?? defaultLayerInfoLabels.crs }}</dt><dd><template v-for="(part, idx) in crsParts(meta)" :key="idx"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></dd></template>
+          <template v-if="dimensionParts(meta).length"><dt>{{ labels.dimensions ?? defaultLayerInfoLabels.dimensions }}</dt><dd class="tabular"><template v-for="(entry, idx) in dimensionParts(meta)" :key="`${entry.dim}-${idx}`"><template v-if="idx > 0">, </template><code>{{ entry.dim }}</code><template v-if="entry.size !== undefined"> ({{ entry.size }})</template></template></dd></template>
+          <template v-if="dtypeParts(meta).length"><dt>{{ labels.dtype ?? defaultLayerInfoLabels.dtype }}</dt><dd><template v-for="(part, idx) in dtypeParts(meta)" :key="idx"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></dd></template>
+        </dl>
+      </div>
+    </section>
     <template v-if="layer && !editable">
       <h3>{{ labels.computation }}</h3>
       <code class="expression">{{ expression }}</code>
@@ -103,6 +172,12 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <p v-if="layer.compute.kind === 'convert'">{{ computeLabels.conversionHint }}</p>
       <p v-if="layer.compute.kind === 'linear-trend'">{{ computeLabels.linearTrendHint }}</p>
       <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
+      <div v-if="graphNodes.length" class="graph-metadata">
+        <h4>{{ labels.graphMetadata ?? defaultLayerInfoLabels.graphMetadata }}</h4>
+        <ol class="graph-metadata-list">
+          <li v-for="node in graphNodes" :key="node.id"><span class="graph-node-title">{{ node.title ?? node.id }}</span> <span class="graph-node-meta tabular"><template v-if="crsParts(node).length"><template v-for="(part, idx) in crsParts(node)" :key="`c-${idx}`"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></template><template v-if="dimensionParts(node).length"><template v-if="crsParts(node).length"> · </template><template v-for="(entry, idx) in dimensionParts(node)" :key="`d-${entry.dim}-${idx}`"><template v-if="idx > 0">, </template><code>{{ entry.dim }}</code><template v-if="entry.size !== undefined"> ({{ entry.size }})</template></template></template><template v-if="dtypeParts(node).length"><template v-if="crsParts(node).length || dimensionParts(node).length"> · </template><template v-for="(part, idx) in dtypeParts(node)" :key="`t-${idx}`"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></template></span></li>
+        </ol>
+      </div>
     </template>
     <template v-if="!editable">
       <p v-if="geometryBuiltin?.selector">{{ geometryBuiltin.selector.label }}: {{ geometryBuiltin.selector.options.find(option => option.value === (geometryDefinition?.type === 'builtin' ? geometryDefinition.selection : undefined))?.title ?? (geometryDefinition?.type === 'builtin' ? geometryDefinition.selection : undefined) }}</p>
@@ -120,6 +195,12 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <template v-if="layer">
         <h3>{{ labels.computation }}</h3>
         <code class="expression">{{ expression }}</code>
+        <div v-if="graphNodes.length" class="graph-metadata">
+          <h4>{{ labels.graphMetadata ?? defaultLayerInfoLabels.graphMetadata }}</h4>
+          <ol class="graph-metadata-list">
+            <li v-for="node in graphNodes" :key="node.id"><span class="graph-node-title">{{ node.title ?? node.id }}</span> <span class="graph-node-meta tabular"><template v-if="crsParts(node).length"><template v-for="(part, idx) in crsParts(node)" :key="`c-${idx}`"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></template><template v-if="dimensionParts(node).length"><template v-if="crsParts(node).length"> · </template><template v-for="(entry, idx) in dimensionParts(node)" :key="`d-${entry.dim}-${idx}`"><template v-if="idx > 0">, </template><code>{{ entry.dim }}</code><template v-if="entry.size !== undefined"> ({{ entry.size }})</template></template></template><template v-if="dtypeParts(node).length"><template v-if="crsParts(node).length || dimensionParts(node).length"> · </template><template v-for="(part, idx) in dtypeParts(node)" :key="`t-${idx}`"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></template></span></li>
+          </ol>
+        </div>
         <ComputeInputs v-model="computation" :layers="inputs" :labels="computeLabels" />
         <p>{{ computeLabels.computePending }}</p>
         <label class="name">{{ computeLabels.name }}<input v-model="name" type="text" /></label>
@@ -162,6 +243,18 @@ form { display: grid; gap: 0.5rem; }
 .keep-listed, .hide-footprint, .hide-label { display: flex; align-items: start; gap: 0.4rem; margin: 0.5rem 0; }
 .keep-listed input, .hide-footprint input, .hide-label input { flex: none; accent-color: var(--accent); }
 .expression { white-space: pre-wrap; overflow-wrap: anywhere; }
+.technical-section { margin: 0.5rem 0; }
+.technical-entry + .technical-entry { margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px solid var(--border); }
+.technical-entry-title { display: block; margin-bottom: 0.2rem; font-size: 0.8rem; }
+.technical-metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.2rem 0.65rem; margin: 0.25rem 0; }
+.technical-metadata dt { color: var(--text-muted); font-weight: 600; }
+.technical-metadata dd { margin: 0; overflow-wrap: anywhere; }
+.tabular { font-variant-numeric: tabular-nums; }
+.graph-metadata { margin: 0.45rem 0; }
+.graph-metadata h4 { margin: 0.4rem 0 0.25rem; font-size: 0.78rem; color: var(--text-muted); }
+.graph-metadata-list { margin: 0; padding-inline-start: 1.15rem; display: grid; gap: 0.2rem; font-size: 0.78rem; }
+.graph-node-title { font-weight: 600; }
+.graph-node-meta { color: var(--text-muted); }
 .layer-rights > :deep(.source-rights:first-child) { border-top: 0; padding-top: 0; margin-top: 0.5rem; }
 summary { cursor: pointer; font-weight: 600; }
 .name { display: grid; gap: 0.3rem; font-weight: 600; }

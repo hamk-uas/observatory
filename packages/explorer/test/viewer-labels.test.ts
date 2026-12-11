@@ -13,6 +13,7 @@ const translated: Record<string, (locale: Locale) => unknown> = {
   drawing: locale => viewerTimeLabels[locale].drawing,
   mapFrames: locale => viewerTimeLabels[locale].mapFrames,
   legend: locale => rasterLegendLabels[locale],
+  layerInfo: locale => layerInfoLabels[locale],
   metadataFix: locale => metadataFixLabels[locale],
   notices: locale => viewerNoticeLabels[locale],
   sampling: locale => samplingLabels[locale],

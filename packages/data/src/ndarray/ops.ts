@@ -4,6 +4,7 @@ import type { NdAttributes, NdAttributeValue, NdBackendArray, NdCoordinate, NdDa
 import { ensureArrayBackend } from './backend.js';
 import { wrapBackendArray, createDataArray } from './data-array.js';
 import { geographicCellArea, WGS84, type Ellipsoid } from '../geodesy.js';
+import { normalizeCRSCode } from '../crs.js';
 import { multiplyUnitExpressions } from '../units.js';
 import { REGULAR_AXIS_TOLERANCE, regularAxisStep, regularAxisTolerance } from '../utils.js';
 
@@ -124,16 +125,26 @@ async function cellAreas(template: NdDataArray, scale: number, dtype: NdDataArra
         const area = geographicCellArea(0, south, 2 * halfLon, north, ellipsoid) * scale;
         values.fill(area, row * longitude.values.length, (row + 1) * longitude.values.length);
     }
+    const crsAttr: Record<string, NdAttributeValue> = typeof template.attrs.crs === 'string' ? { crs: template.attrs.crs } : {};
     return createDataArray({ name: 'cell_area', dims: [latDim, lonDim], shape: [latitude.values.length, longitude.values.length], values,
-        attrs: scale === 1 ? { units: 'm2', standard_name: 'cell_area' } : { units: 'Mt mol-1 m-2' }, coords: [latitude, longitude] });
+        attrs: scale === 1 ? { units: 'm2', standard_name: 'cell_area', ...crsAttr } : { units: 'Mt mol-1 m-2', ...crsAttr }, coords: [latitude, longitude] });
 }
 
+function assertCompatibleArrayCRS(left: NdDataArray, right: NdDataArray, operation: string): string | undefined {
+    const leftCrs = typeof left.attrs.crs === 'string' ? (normalizeCRSCode(left.attrs.crs) ?? left.attrs.crs) : undefined;
+    const rightCrs = typeof right.attrs.crs === 'string' ? (normalizeCRSCode(right.attrs.crs) ?? right.attrs.crs) : undefined;
+    if (leftCrs && rightCrs && leftCrs !== rightCrs) {
+        throw new Error(`${operation} requires matching grid CRSs (${leftCrs} vs ${rightCrs})`);
+    }
+    return leftCrs ?? rightCrs;
+}
 
 /**
  * Multiplies `array` by `mask` and sums over the mask's dimensions, treating NaN as 0.
  * The remaining dimensions (e.g. time) and their coordinates are kept; the result is float64.
  */
 export async function sumMasked(array: NdDataArray, mask: NdDataArray): Promise<NdDataArray> {
+    const crs = assertCompatibleArrayCRS(array, mask, 'Masking');
     await ensureArrayBackend();
     const intermediates: JaxArray[] = [alignGrid(mask, array)];
     const axes = mask.dims.map(dim => array.dims.indexOf(dim));
@@ -152,7 +163,7 @@ export async function sumMasked(array: NdDataArray, mask: NdDataArray): Promise<
             values: owned(total),
             dims: array.dims.filter((_, axis) => !axes.includes(axis)),
             dtype: 'float64',
-            attrs: derivedAttributes(array.attrs, {}),
+            attrs: derivedAttributes(array.attrs, crs ? { crs } : {}),
             coords: array.coords.values(),
         });
     } finally {
@@ -166,7 +177,8 @@ export async function multiplyArrays(left: NdDataArray, right: NdDataArray, broa
         && !(broadcast && (left.shape[i] === 1 || right.shape[i] === 1)))) || left.dims.length !== right.dims.length) {
         throw new Error('Multiplication requires matching dimensions and shapes');
     }
-    const attrs = { ...derivedAttributes(left.attrs, {}) };
+    const crs = assertCompatibleArrayCRS(left, right, 'Multiplication');
+    const attrs = { ...derivedAttributes(left.attrs, crs ? { crs } : {}) };
     const units = multiplyUnitExpressions(left.attrs.units, right.attrs.units);
     if (units === undefined) delete attrs.units; else attrs.units = units;
     await ensureArrayBackend();

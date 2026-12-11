@@ -1,11 +1,15 @@
 import type { GeometryState, useLayerViewer } from './useLayerViewer';
-import type { DataFeature } from '@observatory/data';
+import { normalizeCRSCode, type DataFeature } from '@observatory/data';
 import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, sourceCatalogHref, type CatalogLink, type ComputeInputOption, type GeometryLayer, type ViewerFeature, type ViewerLayer } from './layers';
 import type { GeometryLibrary } from './geometry';
 import { defaultViewerContext } from './context';
-import { featureRights, rightsFields, type LayerDetails } from './layer-info';
+import { featureRights, propagateGraphTechnicalMetadata, rightsFields, type LayerDetails, type LayerTechnicalDetails, type LayerTechnicalMetadata } from './layer-info';
 import { resolveHref as safeHref } from '../markdown';
 import { featureCollection } from './collection-metadata';
+import type { RasterDisplay } from './raster-tiles';
+import { frameProjection } from './spatial-computation';
+import { spatialGeometries } from '../catalog/spatial';
+import { asRecord as record } from '@observatory/data/utils';
 
 type Sessions = ReturnType<typeof useLayerViewer>['sessions']['value'];
 
@@ -68,4 +72,109 @@ export function geometryLayerTitle(layer: GeometryLayer, geometries: Readonly<Re
 export function layerInfoTitles(layers: readonly ViewerLayer[], geometries: Readonly<Record<string, GeometryState>>): ComputeInputOption[] {
   return layers.map(layer => ({ id: layer.id, title: isGeometryLayer(layer) ? geometryLayerTitle(layer, geometries)
     : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable }));
+}
+
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string') ? value as string[] : undefined;
+}
+
+function numberList(value: unknown): number[] | undefined {
+  return Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'number' && Number.isFinite(item)) ? value as number[] : undefined;
+}
+
+/**
+ * Builds CRS, dimensions, shape, and `dtype` metadata for every layer and computation node in the viewer.
+ */
+export function buildLayerTechnicalDetails(
+  layers: readonly ViewerLayer[],
+  sources: readonly ViewerFeature[],
+  sessions: Sessions,
+  geometries: Readonly<Record<string, GeometryState>>,
+  rasters: readonly RasterDisplay[] = [],
+  computedMetadata: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {},
+  library: GeometryLibrary = defaultViewerContext.geometries,
+): LayerTechnicalDetails {
+  const titles = new Map(layerInfoTitles(layers, geometries).map(item => [item.id, item.title]));
+  const base: Record<string, LayerTechnicalMetadata> = {};
+
+  for (const layer of layers) {
+    const title = titles.get(layer.id);
+    if (isGeometryLayer(layer)) {
+      const source = library.source(layer.geometry);
+      const rawSourceCrs = source?.metadata?.crs;
+      const sourceCrs = typeof rawSourceCrs === 'string' ? (normalizeCRSCode(rawSourceCrs) ?? rawSourceCrs) : undefined;
+      base[layer.id] = {
+        id: layer.id,
+        title,
+        kind: 'geometry',
+        crs: 'EPSG:4326',
+        ...(sourceCrs && sourceCrs !== 'EPSG:4326' ? { sourceCrs } : {}),
+      };
+      continue;
+    }
+
+    const display = rasters.find(raster => raster.id === layer.id);
+    if (display) {
+      const { frame } = display;
+      base[layer.id] = {
+        id: layer.id,
+        title,
+        kind: isComputeLayer(layer) ? 'compute-raster' : 'raster',
+        ...(isComputeLayer(layer) ? { operation: layer.compute.kind } : {}),
+        crs: frameProjection(frame),
+        dims: [...frame.variable.dims],
+        shape: [...frame.variable.shape],
+        ...(frame.variable.dtype ? { dtype: frame.variable.dtype } : {}),
+        ...(!isComputeLayer(layer) && frame.variable.storageDtype ? { storageDtype: frame.variable.storageDtype } : {}),
+      };
+      continue;
+    }
+
+    if (!isDataLayer(layer)) continue;
+    const entry = sources.find(source => source.id === layer.featureId);
+    const state = sessions.find(session => session.href === entry?.href)?.state;
+    const feature = state?.feature ?? entry?.feature;
+    if (state?.raster) {
+      const selection = state.raster.resolveSelection(layer.variable);
+      const variable = state.raster.variables.find(v => v.name === selection);
+      const meta = variable?.metadata;
+      const crs = typeof meta?.['viewer:crs'] === 'string' ? meta['viewer:crs']
+        : feature ? (normalizeCRSCode(feature.effectiveProperties['proj:code'] ?? feature.effectiveProperties['proj:epsg']) ?? 'EPSG:4326')
+        : undefined;
+      const dims = stringList(meta?.['viewer:dims']) ?? stringList(meta?.dimensions);
+      const shape = numberList(meta?.['viewer:shape']);
+      const dtype = typeof meta?.['viewer:dtype'] === 'string' ? meta['viewer:dtype'] : undefined;
+      const storageDtype = typeof meta?.['viewer:storage-dtype'] === 'string' ? meta['viewer:storage-dtype'] : undefined;
+      base[layer.id] = {
+        id: layer.id,
+        title,
+        kind: 'raster',
+        ...(crs ? { crs } : {}),
+        ...(dims ? { dims } : {}),
+        ...(shape ? { shape } : {}),
+        ...(dtype ? { dtype } : {}),
+        ...(storageDtype ? { storageDtype } : {}),
+      };
+    } else if (state && !['idle', 'preparing'].includes(state.status)) {
+      const props = feature?.effectiveProperties;
+      const crs = props
+        ? (normalizeCRSCode(props['proj:code'] ?? props['proj:epsg'])
+          ?? (feature && spatialGeometries(feature.stac.raw).length ? 'EPSG:4326' : undefined))
+        : undefined;
+      const cubeDims = record(props?.['cube:dimensions']);
+      const declaredTimeDim = cubeDims
+        ? Object.entries(cubeDims).find(([, dim]) => record(dim)?.type === 'temporal')?.[0]
+        : undefined;
+      base[layer.id] = {
+        id: layer.id,
+        title,
+        kind: 'series',
+        ...(crs ? { crs } : {}),
+        dims: [declaredTimeDim ?? 'time'],
+        dtype: 'float64',
+      };
+    }
+  }
+
+  return propagateGraphTechnicalMetadata(layers, base, titles, computedMetadata);
 }

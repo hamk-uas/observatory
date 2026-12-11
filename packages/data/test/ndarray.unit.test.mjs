@@ -970,3 +970,81 @@ test('createDataArray and createDataset build synthetic datasets', async () => {
     dataset.dispose();
   }
 });
+
+test('extracts root WKT EPSG codes, synthesizes CF grid_mapping CRSs, and carries storage/runtime dtypes and CRS in NetCDF and ops', async () => {
+  const { extractWktEpsgCode, parseCFGridMapping, openNetCDF, multiplyArrays } = await import('../dist/ndarray.js');
+
+  // Nested ellipsoid/datum/base-CRS EPSG codes must never shadow the outer projected CRS authority code.
+  const wkt3067 = 'PROJCS["ETRS89 / TM35FIN(E,N)",GEOGCS["ETRS89",DATUM["European_Terrestrial_Reference_System_1989",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],AUTHORITY["EPSG","6258"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],AUTHORITY["EPSG","4258"]],PROJECTION["Transverse_Mercator"],AUTHORITY["EPSG","3067"]]';
+  assert.equal(extractWktEpsgCode(wkt3067), 'EPSG:3067');
+  assert.equal(extractWktEpsgCode('PROJCRS["ETRS89-extended / LAEA Europe",BASEGEOGCRS["ETRS89",ID["EPSG",4258]],ID["EPSG",3035]]'), 'EPSG:3035');
+
+  // CF parameter synthesis recognizes canonical ETRS89 CRSs and custom non-EPSG projections, and rejects unsupported grid mappings.
+  assert.equal(parseCFGridMapping({
+    grid_mapping_name: 'lambert_azimuthal_equal_area',
+    latitude_of_projection_origin: 52, longitude_of_projection_origin: 10,
+    false_easting: 4321000, false_northing: 3210000,
+    semi_major_axis: 6378137, inverse_flattening: 298.257222101,
+  })?.crs, 'EPSG:3035');
+  assert.equal(parseCFGridMapping({
+    grid_mapping_name: 'latitude_longitude',
+    semi_major_axis: 6378137, inverse_flattening: 298.257222101,
+  })?.crs, 'EPSG:4258');
+  const sphericalSin = parseCFGridMapping({
+    grid_mapping_name: 'sinusoidal', longitude_of_projection_origin: 0, earth_radius: 6371007.181,
+  });
+  assert.match(sphericalSin?.crs ?? '', /^CF:sinusoidal#[0-9a-f]{8}$/);
+  assert.match(sphericalSin?.proj4 ?? '', /\+proj=sinu .*\+R=6371007\.181/);
+  assert.throws(() => parseCFGridMapping({ grid_mapping_name: 'rotated_latitude_longitude' }), /Unsupported CF grid_mapping_name/);
+
+  // NetCDF4 with int16 packed values and a CF grid_mapping variable resolves CRS, storageDtype, and runtime dtype even when variables filter omits crs.
+  const ncPath = join(dir, 'projected-etrs.nc');
+  const nc = new h5.File(ncPath, 'w');
+  nc.create_dataset({ name: 'y', data: [6652000, 6651000], dtype: '<d' });
+  scale(nc.get('y'), 'y', 0);
+  nc.get('y').create_attribute('standard_name', 'projection_y_coordinate');
+  nc.get('y').create_attribute('units', 'm');
+  nc.create_dataset({ name: 'x', data: [500000, 501000, 502000], dtype: '<d' });
+  scale(nc.get('x'), 'x', 1);
+  nc.get('x').create_attribute('standard_name', 'projection_x_coordinate');
+  nc.get('x').create_attribute('units', 'm');
+  nc.create_dataset({ name: 'crs', data: new Int32Array([0]), shape: [], dtype: '<i' });
+  nc.get('crs').create_attribute('grid_mapping_name', 'transverse_mercator');
+  nc.get('crs').create_attribute('crs_wkt', wkt3067);
+  nc.create_dataset({ name: 'biomass', data: new Int16Array([10, 20, -9999, 30, 40, 50]), shape: [2, 3], dtype: '<h' });
+  nc.get('biomass').create_attribute('_Netcdf4Coordinates', new Int32Array([0, 1]), [2], '<i');
+  nc.get('biomass').create_attribute('grid_mapping', 'crs: y x');
+  nc.get('biomass').create_attribute('scale_factor', new Float64Array([0.1]), [1], '<d');
+  nc.get('biomass').create_attribute('_FillValue', new Int16Array([-9999]), [1], '<h');
+  nc.close();
+
+  const projectedBytes = await readFile(ncPath);
+  const session = await openNetCDF(projectedBytes, { h5, scratchDir: dir, variables: ['biomass'] });
+  try {
+    assert.equal(session.crs, 'EPSG:3067');
+    const biomass = session.variables.get('biomass');
+    assert.equal(biomass.crs, 'EPSG:3067');
+    assert.equal(biomass.storageDtype, 'int16');
+    assert.equal(biomass.dtype, 'float64');
+    assert.deepEqual(biomass.dims, ['y', 'x']);
+    assert.deepEqual(biomass.shape, [2, 3]);
+  } finally {
+    session.dispose();
+  }
+
+  // Array binary operations reject mismatched CRSs and preserve matching CRSs.
+  const a3067 = await createDataArray({ name: 'a', dims: ['y', 'x'], shape: [2, 2], values: new Float32Array([1, 2, 3, 4]), attrs: { crs: 'EPSG:3067' } });
+  const b3035 = await createDataArray({ name: 'b', dims: ['y', 'x'], shape: [2, 2], values: new Float32Array([1, 1, 1, 1]), attrs: { crs: 'EPSG:3035' } });
+  const b3067 = await createDataArray({ name: 'b2', dims: ['y', 'x'], shape: [2, 2], values: new Float32Array([2, 2, 2, 2]), attrs: { crs: 'EPSG:3067' } });
+  let prod;
+  try {
+    await assert.rejects(multiplyArrays(a3067, b3035), /matching grid CRSs/);
+    prod = await multiplyArrays(a3067, b3067);
+    assert.equal(prod.attrs.crs, 'EPSG:3067');
+  } finally {
+    prod?.dispose();
+    a3067.dispose();
+    b3035.dispose();
+    b3067.dispose();
+  }
+});

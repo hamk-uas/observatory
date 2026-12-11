@@ -129,7 +129,7 @@ describe('Zarr spatial and proj conventions', () => {
       '1/rgb': { shape: [1, 2, 2], values: Float64Array.from([100, 101, 102, 103]), dims: ['lat', 'lon', 'band'] },
     });
     const file = await openZarrRaster('https://example.org/store', { variables: ['rgb'] });
-    expect(file.info.projection).toBeUndefined();
+    expect(file.info.projection).toBe('EPSG:4326');
     expect(file.info.variables.map(variable => variable.name)).toEqual(['rgb[band=0]', 'rgb[band=1]']);
     expect(Array.from(file.info.coords.find(coord => coord.dim === 'lon')!.values)).toEqual([-135, -45, 45, 135]);
     expect(file.info.overviews).toHaveLength(1);
@@ -147,6 +147,21 @@ describe('Zarr spatial and proj conventions', () => {
     const original = await openZarrRaster('https://example.org/store', { variables: ['emb'] });
     const reopened = await openZarrRaster('https://example.org/store', { variables: ['emb'] }, original.info);
     expect(Array.from((await reopened.readChunk('emb[band=2]', [0, 0])).values)).toEqual([12, 13, 14, 15, 16, 17]);
+  });
+
+  it('resolves Zarr CRS from CF grid_mapping and proj:wkt2 and exposes storage/runtime dtypes', async () => {
+    store(
+      { '': {} },
+      {
+        spatial_ref: { shape: [], values: Int32Array.from([0]), attributes: { grid_mapping_name: 'lambert_azimuthal_equal_area', crs_wkt: 'PROJCRS["ETRS89 / LAEA",BASEGEOGCRS["ETRS89",ID["EPSG",4258]],ID["EPSG",3035]]' } },
+        y: { shape: [2], values: Float64Array.from([3210500, 3209500]), dims: ['y'], attributes: { standard_name: 'projection_y_coordinate', units: 'm' } },
+        x: { shape: [3], values: Float64Array.from([4321500, 4322500, 4323500]), dims: ['x'], attributes: { standard_name: 'projection_x_coordinate', units: 'm' } },
+        stock: { shape: [2, 3], values: Int32Array.from([1, 2, 3, 4, 5, 6]), dims: ['y', 'x'], attributes: { grid_mapping: 'spatial_ref', units: 'kg' } },
+      },
+    );
+    const file = await openZarrRaster('https://example.org/store', { variables: ['stock'] });
+    expect(file.info.projection).toBe('EPSG:3035');
+    expect(file.info.variables[0]).toMatchObject({ name: 'stock', crs: 'EPSG:3035', storageDtype: 'int32', dtype: 'float64' });
   });
 
   it('rejects rotated grids and projected transforms without a CRS', async () => {

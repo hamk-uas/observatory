@@ -1,6 +1,10 @@
 import { NetCDFReader } from 'netcdfjs';
 import { createDataArray } from './data-array.js';
-import { applyCFPacking, type LazyNetCDF, type LoadNetCDFOptions, type NetCDFVariable } from './netcdf.js';
+import {
+    applyCFPacking, resolveNetCDFGridMappings, resolveVariableCRS,
+    type LazyNetCDF, type LoadNetCDFOptions, type NetCDFVariable,
+} from './netcdf.js';
+import { h5DTypeToStorageDType } from '../crs.js';
 import type { NdAttributes, NdCoordinate } from './types.js';
 
 function describe(reader: NetCDFReader, name: string): NetCDFVariable {
@@ -9,7 +13,13 @@ function describe(reader: NetCDFReader, name: string): NetCDFVariable {
     const dims = variable.dimensions.map(index => reader.dimensions[index]!.name);
     const shape = variable.dimensions.map(index => index === reader.recordDimension.id ? reader.recordDimension.length : reader.dimensions[index]!.size);
     const attrs: NdAttributes = Object.fromEntries(variable.attributes.map((attribute: { name: string; value: number | string }) => [attribute.name, attribute.value]));
-    return { name, dims, shape, attrs, nativeChunks: false, chunks: shape.map((size, axis) => /time/i.test(dims[axis]!) ? 1 : Math.min(size, 256)) };
+    const storageDtype = h5DTypeToStorageDType(variable.type);
+    return {
+        name, dims, shape, attrs, nativeChunks: false,
+        dtype: 'float64',
+        ...(storageDtype ? { storageDtype } : {}),
+        chunks: shape.map((size, axis) => /time/i.test(dims[axis]!) ? 1 : Math.min(size, 256)),
+    };
 }
 
 function read(reader: NetCDFReader, bytes: Uint8Array, variable: NetCDFVariable, origin: readonly number[], shape: readonly number[]) {
@@ -47,14 +57,31 @@ export async function readClassicArray(bytes: Uint8Array, name: string, coords: 
 export function openClassicNetCDF(bytes: Uint8Array, options: LoadNetCDFOptions): LazyNetCDF {
     const reader = new NetCDFReader(bytes);
     const coords = new Map<string, NdCoordinate>();
-    const variables = new Map<string, NetCDFVariable>();
+    const allAttrs = new Map<string, NdAttributes>();
     for (const declaration of reader.variables) {
+        const attrs: NdAttributes = Object.fromEntries(declaration.attributes.map((attribute: { name: string; value: number | string }) => [attribute.name, attribute.value]));
+        allAttrs.set(declaration.name, attrs);
         if (declaration.type === 'char') continue;
         const variable = describe(reader, declaration.name);
         if (variable.dims.length === 1 && variable.dims[0] === variable.name) {
             coords.set(variable.name, { name: variable.name, dim: variable.name, attrs: variable.attrs, values: read(reader, bytes, variable, [0], variable.shape) });
-        } else if (!options.variables || options.variables.includes(variable.name)) variables.set(variable.name, variable);
+        }
     }
+    const fileAttrs: NdAttributes = Object.fromEntries(reader.globalAttributes.map(attribute => [attribute.name, attribute.value]));
+    const resolvedGridMappings = resolveNetCDFGridMappings(allAttrs, coords, fileAttrs);
+    const variables = new Map<string, NetCDFVariable>();
+    for (const declaration of reader.variables) {
+        if (declaration.type === 'char') continue;
+        const variable = describe(reader, declaration.name);
+        if (variable.dims.length === 1 && variable.dims[0] === variable.name) continue;
+        if (resolvedGridMappings.mappingNames.has(variable.name) && variable.shape.length === 0) continue;
+        if (options.variables && !options.variables.includes(variable.name)) continue;
+        const resolvedCrs = resolveVariableCRS(variable.attrs, variable.dims, coords, resolvedGridMappings);
+        const varAttrs = resolvedCrs?.crs && variable.attrs.crs === undefined ? { ...variable.attrs, crs: resolvedCrs.crs } : variable.attrs;
+        variables.set(variable.name, { ...variable, ...(resolvedCrs?.crs ? { crs: resolvedCrs.crs } : {}), attrs: varAttrs });
+    }
+    const spatialVarCrs = [...new Set([...variables.values()].map(v => v.crs).filter((c): c is string => !!c))];
+    const datasetCrs = resolvedGridMappings.primary?.crs ?? (spatialVarCrs.length === 1 ? spatialVarCrs[0] : undefined);
     let disposed = false;
     const hyperslab = (name: string, indices: readonly number[], signal?: AbortSignal) => {
         signal?.throwIfAborted();
@@ -67,7 +94,9 @@ export function openClassicNetCDF(bytes: Uint8Array, options: LoadNetCDFOptions)
         return { variable, origin, shape, values: read(reader, bytes, variable, origin, shape) };
     };
     return {
-        variables, coords, attrs: Object.fromEntries(reader.globalAttributes.map(attribute => [attribute.name, attribute.value])),
+        variables, coords, attrs: datasetCrs && fileAttrs.crs === undefined ? { ...fileAttrs, crs: datasetCrs } : fileAttrs,
+        ...(datasetCrs ? { crs: datasetCrs } : {}),
+        ...(Object.keys(resolvedGridMappings.proj4Defs).length ? { proj4Defs: resolvedGridMappings.proj4Defs } : {}),
         dispose() { disposed = true; },
         async readChunkValues(name, indices, signal) {
             const { origin, shape, values } = hyperslab(name, indices, signal);

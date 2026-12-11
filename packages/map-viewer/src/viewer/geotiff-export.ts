@@ -1,4 +1,5 @@
 import { get as getProjection } from 'ol/proj';
+import { epsgNumber, isWGS84GeographicCRS } from '@observatory/data';
 import type { NetCDFFrame } from './netcdf-source';
 import { rasterLayout, rasterReadBudget, rasterVariableLabel } from './raster-tiles';
 
@@ -46,16 +47,14 @@ function escapeXmlAscii(value: string): string {
 }
 
 function geoKeyDirectoryFor(projection = 'EPSG:4326'): number[] {
-  if (projection === 'EPSG:4326' || projection === 'CRS:84' || projection === 'OGC:CRS84') {
+  if (isWGS84GeographicCRS(projection)) {
     return [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, 4326];
   }
-  const match = /^EPSG:(\d+)$/.exec(projection);
-  if (!match) throw new Error(`Unsupported GeoTIFF CRS: ${projection}`);
-  const epsg = Number(match[1]);
-  if (!Number.isSafeInteger(epsg) || epsg <= 0 || epsg > 65535) {
+  const epsg = epsgNumber(projection);
+  if (epsg === undefined || epsg > 65535) {
     throw new Error(`Unsupported GeoTIFF CRS: ${projection}`);
   }
-  const geographic = epsg === 4326 || getProjection(projection)?.getUnits() === 'degrees';
+  const geographic = epsg === 4326 || epsg === 4258 || getProjection(projection)?.getUnits() === 'degrees';
   return geographic
     ? [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, epsg]
     : [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg];

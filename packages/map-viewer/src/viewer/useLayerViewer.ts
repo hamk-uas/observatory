@@ -13,7 +13,7 @@ import { addCoverage, clampRange, spreadInstants, uncoveredRanges, type TimeRang
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
 import { isAnnualRasterGroup } from './netcdf-source';
 import { rasterSourceAdaptersFor, type RasterColorRange, type RasterSourceAdapter } from './source-adapters';
-import type { DataFeature } from '@observatory/data';
+import { normalizeCRSCode, type DataFeature } from '@observatory/data';
 import type { GeometryFeature } from './geometry';
 import { isGlobalSpatialRecord, spatialGeometries } from '../catalog/spatial';
 import { createEmpty, extend, isEmpty } from 'ol/extent';
@@ -639,7 +639,20 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
             if (getStatus() !== 'ready') return 'waiting';
             throw new Error(`No observations available for ${node.variable}.`);
           }
-          return loaded;
+          const featureCrs = state.feature
+            ? (normalizeCRSCode(state.feature.effectiveProperties['proj:code'] ?? state.feature.effectiveProperties['proj:epsg'])
+              ?? (spatialGeometries(state.feature.stac.raw).length ? 'EPSG:4326' : undefined))
+            : undefined;
+          return {
+            ...loaded,
+            attrs: {
+              ...loaded.attrs,
+              ...(featureCrs ? { crs: featureCrs, 'viewer:crs': featureCrs } : {}),
+              'viewer:dims': ['time'],
+              'viewer:shape': [loaded.values.length],
+              'viewer:dtype': 'float64',
+            },
+          };
         }
         if (!isComputeLayer(node)) throw new Error(`Invalid input layer: ${layerId}`);
         if (!isPluginSeriesLayer(node, layers())) {
@@ -667,7 +680,13 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
           if (inner === 'waiting') return 'waiting';
           const factor = conversionFactor(op, inner.attrs.units ?? inner.attrs.unit);
           const units = computedUnit(node.unit, op.toUnit);
-          const attrs: Record<string, unknown> = { ...inner.attrs };
+          const attrs: Record<string, unknown> = {
+            ...inner.attrs,
+            'viewer:dims': Array.isArray(inner.attrs['viewer:dims']) ? inner.attrs['viewer:dims'] : ['time'],
+            'viewer:shape': [inner.values.length],
+            'viewer:dtype': 'float64',
+          };
+          delete attrs['viewer:storage-dtype'];
           if (units === undefined) { delete attrs.units; delete attrs.unit; }
           else { attrs.units = units; attrs.unit = units; }
           delete attrs.standard_name;
@@ -707,14 +726,21 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
           ...(op.obsNoise ? { obsNoise: op.obsNoise } : {}),
           signal,
         });
+        const inputCrs = inputSeries.attrs['viewer:crs'] ?? inputSeries.attrs.crs;
+        const trendAttrs: Record<string, unknown> = {
+          ...fitted.attrs,
+          ...(typeof inputCrs === 'string' ? { crs: inputCrs, 'viewer:crs': inputCrs } : {}),
+          'viewer:dims': ['time'],
+          'viewer:shape': [fitted.values.length],
+          'viewer:dtype': 'float64',
+        };
+        delete trendAttrs['viewer:storage-dtype'];
         if (node.unit !== undefined) {
           const units = computedUnit(node.unit, fitted.attrs.units ?? fitted.attrs.unit);
-          const attrs: Record<string, unknown> = { ...fitted.attrs };
-          if (units === undefined) { delete attrs.units; delete attrs.unit; }
-          else { attrs.units = units; attrs.unit = units; }
-          return { ...fitted, attrs };
+          if (units === undefined) { delete trendAttrs.units; delete trendAttrs.unit; }
+          else { trendAttrs.units = units; trendAttrs.unit = units; }
         }
-        return fitted;
+        return { ...fitted, attrs: trendAttrs };
       })();
       memo.set(cacheKey, promise);
       return promise;
@@ -798,5 +824,5 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     ? computation.value.frame(id, mapTime.value ?? 0)
     : Promise.resolve(undefined);
   onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, canReadRaster, rasterFrame };
+  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, allRasters: rasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, canReadRaster, rasterFrame };
 }

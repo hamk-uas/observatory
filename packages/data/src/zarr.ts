@@ -7,6 +7,7 @@
  * @module
  */
 import { unreachableError } from './utils.js';
+import { extractProjJsonCRS, extractWktEpsgCode } from './crs.js';
 import { FetchStore, get, open, registry, root, slice, withMaybeConsolidatedMetadata, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
 
 export type { ZarrArray };
@@ -489,6 +490,12 @@ export interface ZarrGrid {
   registration: 'pixel' | 'node';
 }
 
+function zarrProjCRS(attributes: Readonly<Record<string, unknown>>): string | undefined {
+  return string(attributes['proj:code'])
+    ?? extractProjJsonCRS(attributes['proj:projjson'])
+    ?? (typeof attributes['proj:wkt2'] === 'string' ? extractWktEpsgCode(attributes['proj:wkt2']) : undefined);
+}
+
 /**
  * Reads the `spatial:`/`proj:` convention fields of a group's or array's attributes
  * (https://github.com/zarr-conventions/spatial, https://github.com/zarr-conventions/proj). Returns `undefined` when
@@ -505,7 +512,7 @@ export function readZarrGrid(attributes: Readonly<Record<string, unknown>>): Zar
   const registration = attributes['spatial:registration'] ?? 'pixel';
   if (registration !== 'pixel' && registration !== 'node') throw new Error(`Unsupported spatial:registration ${String(registration)}`);
   if (!shape.every(size => Number.isSafeInteger(size) && size > 0)) throw new Error('spatial:shape must contain positive integers');
-  return { crs: string(attributes['proj:code']), dimensions: dimensions as [string, string], transform: transform as ZarrGrid['transform'], shape: shape as [number, number], registration };
+  return { crs: zarrProjCRS(attributes), dimensions: dimensions as [string, string], transform: transform as ZarrGrid['transform'], shape: shape as [number, number], registration };
 }
 
 /**
@@ -517,7 +524,7 @@ export async function readZarrMultiscales(store: ZarrStore, path = ''): Promise<
   const attributes = path ? (await store.group(path)).attrs as Record<string, unknown> : store.attributes;
   const layout = (attributes.multiscales as { layout?: unknown } | undefined)?.layout;
   if (!Array.isArray(layout) || !layout.length) throw new Error(`Zarr group "${path}" has no multiscales layout`);
-  let crs = string(attributes['proj:code']);
+  let crs = zarrProjCRS(attributes);
   const dimensions = Array.isArray(attributes['spatial:dimensions']) ? attributes['spatial:dimensions'] as string[] : ['y', 'x'];
   if (dimensions.length !== 2 || dimensions.some(name => typeof name !== 'string')) throw new Error('spatial:dimensions must name two dimensions');
   const levels = await Promise.all(layout.map(async (entry: Record<string, unknown>) => {
@@ -525,7 +532,7 @@ export async function readZarrMultiscales(store: ZarrStore, path = ''): Promise<
     if (!asset) throw new Error('multiscales layout entry without an asset');
     const levelPath = path ? `${path.replace(/\/+$/, '')}/${asset}` : asset;
     const levelAttributes = (await store.group(levelPath)).attrs as Record<string, unknown>;
-    crs ??= string(levelAttributes['proj:code']);
+    crs ??= zarrProjCRS(levelAttributes);
     const transform = numbers(entry['spatial:transform'], 6) ?? numbers(levelAttributes['spatial:transform'], 6);
     const shape = numbers(entry['spatial:shape'], 2) ?? numbers(levelAttributes['spatial:shape'], 2);
     if (!transform || !shape) throw new Error(`multiscales level "${asset}" has no spatial:transform and spatial:shape`);
