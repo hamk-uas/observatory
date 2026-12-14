@@ -32,6 +32,7 @@ export function mergeAggregationSeries(parts: readonly AggregationSeries[]): Agg
   const axis: TimeAxis = {
     values: Float64Array.from(rows, row => row.time),
     integration: first.integration, timezoneOffsetMinutes: first.timezoneOffsetMinutes,
+    ...(first.calendar ? { calendar: first.calendar } : {}),
     nominalValues: nonempty.every(part => part.axis.nominalValues)
       ? Float64Array.from(rows, row => row.part.axis.nominalValues![row.index]!) : undefined,
     bounds: first.bounds ? {

@@ -2,10 +2,10 @@ import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assertCorrelationAssumption, isCorrelationAssumption, type CorrelationAssumption } from '@observatory/data/uncertainty';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
-import { isTrendObsNoiseMode, type TrendObsNoiseMode } from './series-plugins';
+import { isDlmTrendComponent, isTrendObsNoiseMode, type DlmTrendComponent, type TrendObsNoiseMode } from './series-plugins';
 import type { MarkdownSource } from '../markdown';
 
-export { isTrendObsNoiseMode, type TrendObsNoiseMode };
+export { isDlmTrendComponent, isTrendObsNoiseMode, type DlmTrendComponent, type TrendObsNoiseMode };
 export type { CorrelationAssumption };
 export type UncertaintyBindingRole = 'standard_error' | 'random' | 'systematic';
 export interface LayerUncertaintyBinding {
@@ -57,18 +57,45 @@ export interface LinearTrendOperation {
   /** Observation uncertainty mode (`'auto'` when omitted). */
   obsNoise?: TrendObsNoiseMode;
 }
+export interface DlmTrendOperation {
+  kind: 'dlm-trend';
+  input: string;
+  /** Extracted state signal (`'level'` when omitted). */
+  component?: DlmTrendComponent;
+  /** Number of trigonometric seasonal harmonics (`0`, `1`, or `2`; `2` when omitted). */
+  harmonics?: 0 | 1 | 2;
+  /** Autoregressive order (`0` or `1`; `1` when omitted). */
+  arOrder?: 0 | 1;
+  /** Optional start date (`YYYY-MM-DD`, inclusive 00:00 UTC). */
+  startDate?: string;
+  /** Optional end date (`YYYY-MM-DD`, inclusive through 24:00 UTC). */
+  endDate?: string;
+  /** Observation uncertainty mode (`'auto'` when omitted). */
+  obsNoise?: TrendObsNoiseMode;
+  /** Optional custom seasonal fundamental period in days (auto from CF calendar when omitted). */
+  periodDays?: number;
+  /** Optional forecast horizon in days beyond the last observation (`0` when omitted). */
+  forecastDays?: number;
+}
 export type ComputeOperation =
   | { kind: 'mask'; input: string; geometry: string }
   | { kind: 'multiply'; left: string; right: string }
   | SpatialReductionOperation
   | { kind: 'area'; input: string }
   | ({ kind: 'convert'; input: string } & UnitConversion)
-  | LinearTrendOperation;
+  | LinearTrendOperation
+  | DlmTrendOperation;
 export function isSpatialReductionOperation(operation: ComputeOperation): operation is SpatialReductionOperation {
   return isSpatialReduction(operation.kind);
 }
 export function isLinearTrendOperation(operation: ComputeOperation): operation is LinearTrendOperation {
   return operation.kind === 'linear-trend';
+}
+export function isDlmTrendOperation(operation: ComputeOperation): operation is DlmTrendOperation {
+  return operation.kind === 'dlm-trend';
+}
+export function isTrendOperation(operation: ComputeOperation): operation is LinearTrendOperation | DlmTrendOperation {
+  return operation.kind === 'linear-trend' || operation.kind === 'dlm-trend';
 }
 
 function parseStrictIsoDate(value: string): { year: number; month: number; day: number; startMs: number; nextDayMs: number } | undefined {
@@ -114,6 +141,34 @@ export function validateLinearTrendOperation(operation: LinearTrendOperation): v
   }
 }
 
+export function validateDlmTrendOperation(operation: DlmTrendOperation): void {
+  if (operation.startDate === '' || operation.endDate === '') {
+    throw new Error('Empty trend date bound must be omitted rather than an empty string.');
+  }
+  parseLinearTrendBounds(operation);
+  if (operation.component !== undefined && !isDlmTrendComponent(operation.component)) {
+    throw new Error(`Invalid dlm-trend component: ${String(operation.component)}`);
+  }
+  if (operation.harmonics !== undefined && operation.harmonics !== 0 && operation.harmonics !== 1 && operation.harmonics !== 2) {
+    throw new Error(`Invalid dlm-trend harmonics: ${String(operation.harmonics)}`);
+  }
+  if (operation.component === 'seasonal' && operation.harmonics === 0) {
+    throw new Error('Seasonal output component requires at least 1 seasonal harmonic.');
+  }
+  if (operation.arOrder !== undefined && operation.arOrder !== 0 && operation.arOrder !== 1) {
+    throw new Error(`Invalid dlm-trend arOrder: ${String(operation.arOrder)}`);
+  }
+  if (operation.obsNoise !== undefined && !isTrendObsNoiseMode(operation.obsNoise)) {
+    throw new Error(`Invalid dlm-trend obsNoise mode: ${String(operation.obsNoise)}`);
+  }
+  if (operation.periodDays !== undefined && (!Number.isFinite(operation.periodDays) || operation.periodDays <= 0 || operation.periodDays > 100_000)) {
+    throw new Error('DLM seasonal period must be a positive finite number of days.');
+  }
+  if (operation.forecastDays !== undefined && (!Number.isSafeInteger(operation.forecastDays) || operation.forecastDays < 0 || operation.forecastDays > 36_525)) {
+    throw new Error('DLM forecast horizon must be an integer between 0 and 36525 days.');
+  }
+}
+
 export interface ComputeLayer extends LayerState { compute: ComputeOperation; name?: string; unit?: string }
 export interface ComputeInputOption {
   id: string;
@@ -127,6 +182,11 @@ export interface ComputeInputOption {
 export function validComputeSelection(operation: ComputeOperation, inputs: readonly ComputeInputOption[]): boolean {
   if (isLinearTrendOperation(operation)) {
     try { validateLinearTrendOperation(operation); }
+    catch { return false; }
+    return inputs.some(input => input.id === operation.input && input.kind === 'series');
+  }
+  if (isDlmTrendOperation(operation)) {
+    try { validateDlmTrendOperation(operation); }
     catch { return false; }
     return inputs.some(input => input.id === operation.input && input.kind === 'series');
   }
@@ -148,7 +208,7 @@ export function computeInputs(operation: ComputeOperation): string[] {
 }
 export function isSeriesLayer(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): boolean {
   if (!isComputeLayer(layer) || visited.has(layer.id)) return false;
-  if (isSpatialReduction(layer.compute.kind) || layer.compute.kind === 'linear-trend') return true;
+  if (isSpatialReduction(layer.compute.kind) || isTrendOperation(layer.compute)) return true;
   if (layer.compute.kind !== 'convert') return false;
   const inputId = layer.compute.input;
   const input = layers.find(candidate => candidate.id === inputId);
@@ -157,7 +217,7 @@ export function isSeriesLayer(layer: ViewerLayer, layers: readonly ViewerLayer[]
 /** True when `layer` is evaluated by a 1D time-series computation plugin (directly or through unit conversion). */
 export function isPluginSeriesLayer(layer: ViewerLayer, layers: readonly ViewerLayer[], visited = new Set<string>()): boolean {
   if (!isComputeLayer(layer) || visited.has(layer.id)) return false;
-  if (layer.compute.kind === 'linear-trend') return true;
+  if (isTrendOperation(layer.compute)) return true;
   if (layer.compute.kind !== 'convert') return false;
   const inputId = layer.compute.input;
   const input = layers.find(candidate => candidate.id === inputId);
@@ -225,7 +285,7 @@ export function layerUncertaintyInfo(
       needsSpatialCorrelation: left.needsSpatialCorrelation || right.needsSpatialCorrelation,
     };
   }
-  if (op.kind === 'linear-trend') {
+  if (isTrendOperation(op)) {
     return { hasUncertainty: true, needsSpatialCorrelation: false };
   }
   if (isSpatialReduction(op.kind)) {
@@ -258,14 +318,15 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
     }
     if (isComputeLayer(layer)) {
       const operation = layer.compute;
-      if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert', 'linear-trend'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
+      if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert', 'linear-trend', 'dlm-trend'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
       if (isSpatialReductionOperation(operation) && operation.spatialCorrelation !== undefined) assertCorrelationAssumption(operation.spatialCorrelation, `spatialCorrelation on layer ${id}`);
       const inputs = computeInputs(operation).map(visit);
       if (operation.kind === 'convert') validateUnitConversion(operation);
-      if (operation.kind === 'linear-trend') {
-        validateLinearTrendOperation(operation);
+      if (isTrendOperation(operation)) {
+        if (isLinearTrendOperation(operation)) validateLinearTrendOperation(operation);
+        else validateDlmTrendOperation(operation);
         if (inputs[0] !== 'series' && inputs[0] !== 'data') {
-          throw new Error(`Invalid inputs for linear-trend layer ${id}`);
+          throw new Error(`Invalid inputs for ${operation.kind} layer ${id}`);
         }
       } else {
         const isRasterOrData = (k: string | undefined) => k === 'raster' || k === 'data';

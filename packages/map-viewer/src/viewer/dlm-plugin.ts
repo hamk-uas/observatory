@@ -8,8 +8,9 @@
  * @module
  */
 import type { TemporalSeries } from '@observatory/data/computation';
+import type { DlmModelFit } from '@observatory/data/dlm';
 import type { DlmWorkerRequest, DlmWorkerResponse } from './dlm.worker';
-import type { LinearTrendPluginRequest, TimeSeriesComputationPlugin } from './series-plugins';
+import type { DlmTrendPluginRequest, LinearTrendPluginRequest, TimeSeriesComputationPlugin } from './series-plugins';
 
 interface PendingCall {
   resolve(series: TemporalSeries): void;
@@ -17,6 +18,28 @@ interface PendingCall {
 }
 
 const abortedError = () => new DOMException('Computation cancelled', 'AbortError');
+const MAX_INLINE_CACHE = 8;
+
+function inlineModelKey(series: TemporalSeries, req: DlmTrendPluginRequest): string {
+  const sampleHead = Array.from(series.values.subarray(0, 8));
+  const sampleTail = Array.from(series.values.subarray(Math.max(0, series.values.length - 8)));
+  return JSON.stringify([
+    series.values.length,
+    sampleHead,
+    sampleTail,
+    series.axis.values[0] ?? null,
+    series.axis.values.at(-1) ?? null,
+    series.axis.calendar ?? series.attrs['cf:calendar'] ?? series.attrs.calendar ?? null,
+    series.attrs.units ?? series.attrs.unit ?? null,
+    series.uncertainty?.characterisation ?? null,
+    series.uncertainty?.slots.map(s => [s.effectId, s.values[0] ?? null, s.values.at(-1) ?? null, s.assumptions ?? null]) ?? null,
+    req.range ?? null,
+    req.harmonics ?? null,
+    req.arOrder ?? 1,
+    req.obsNoise ?? 'auto',
+    req.periodDays ?? null,
+  ]);
+}
 
 /**
  * Creates a `TimeSeriesComputationPlugin` backed by `@observatory/data/dlm` (`dlm-js`).
@@ -28,6 +51,7 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
   let worker: Worker | undefined;
   let nextId = 0;
   const pending = new Map<number, PendingCall>();
+  const inlineCache = new Map<string, Promise<DlmModelFit>>();
 
   const ensureWorker = (): Worker => {
     if (!worker) {
@@ -50,9 +74,32 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
     return worker;
   };
 
+  const dispatchWorker = (signal: AbortSignal, buildMessage: (id: number) => DlmWorkerRequest): Promise<TemporalSeries> => {
+    const activeWorker = ensureWorker();
+    const id = ++nextId;
+    return new Promise<TemporalSeries>((resolve, reject) => {
+      const onAbort = () => {
+        if (!pending.delete(id)) return;
+        const cancelMsg: DlmWorkerRequest = { id, type: 'cancel' };
+        activeWorker.postMessage(cancelMsg);
+        reject(abortedError());
+      };
+      if (signal.aborted) {
+        reject(abortedError());
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      pending.set(id, {
+        resolve: series => { signal.removeEventListener('abort', onAbort); resolve(series); },
+        reject: error => { signal.removeEventListener('abort', onAbort); reject(error); },
+      });
+      activeWorker.postMessage(buildMessage(id));
+    });
+  };
+
   return {
     name: 'observatory:dlm',
-    operations: ['linear-trend'],
+    operations: ['linear-trend', 'dlm-trend'],
     async runLinearTrend(request: LinearTrendPluginRequest): Promise<TemporalSeries> {
       request.signal.throwIfAborted();
       const useWorker = options.worker ?? typeof Worker === 'function';
@@ -67,34 +114,65 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
         });
         return structuredClone(result.series);
       }
-
-      const activeWorker = ensureWorker();
-      const id = ++nextId;
-      return new Promise<TemporalSeries>((resolve, reject) => {
-        const onAbort = () => {
-          if (!pending.delete(id)) return;
-          const cancelMsg: DlmWorkerRequest = { id, type: 'cancel' };
-          activeWorker.postMessage(cancelMsg);
-          reject(abortedError());
-        };
-        if (request.signal.aborted) {
-          reject(abortedError());
-          return;
+      return dispatchWorker(request.signal, id => ({
+        id,
+        type: 'linear-trend',
+        series: request.series,
+        ...(request.range ? { range: [request.range[0], request.range[1]] } : {}),
+        ...(request.obsNoise ? { obsNoise: request.obsNoise } : {}),
+      }));
+    },
+    async runDlmTrend(request: DlmTrendPluginRequest): Promise<TemporalSeries> {
+      request.signal.throwIfAborted();
+      const useWorker = options.worker ?? typeof Worker === 'function';
+      if (!useWorker) {
+        const { fitDlmModel, extractDlmComponent } = await import('@observatory/data/dlm');
+        request.signal.throwIfAborted();
+        const key = inlineModelKey(request.series, request);
+        let fitPromise = inlineCache.get(key);
+        if (fitPromise) {
+          inlineCache.delete(key);
+          inlineCache.set(key, fitPromise);
+        } else {
+          const clonedSeries = structuredClone(request.series);
+          fitPromise = fitDlmModel(clonedSeries, {
+            range: request.range,
+            harmonics: request.harmonics,
+            arOrder: request.arOrder,
+            obsNoise: request.obsNoise,
+            periodDays: request.periodDays,
+          });
+          fitPromise.catch(() => {
+            if (inlineCache.get(key) === fitPromise) inlineCache.delete(key);
+          });
+          inlineCache.set(key, fitPromise);
+          while (inlineCache.size > MAX_INLINE_CACHE) {
+            const oldest = inlineCache.keys().next().value;
+            if (oldest === undefined) break;
+            inlineCache.delete(oldest);
+          }
         }
-        request.signal.addEventListener('abort', onAbort, { once: true });
-        pending.set(id, {
-          resolve: series => { request.signal.removeEventListener('abort', onAbort); resolve(series); },
-          reject: error => { request.signal.removeEventListener('abort', onAbort); reject(error); },
+        const modelFit = await fitPromise;
+        request.signal.throwIfAborted();
+        const extracted = await extractDlmComponent(modelFit, {
+          component: request.component,
+          forecastDays: request.forecastDays,
+          signal: request.signal,
         });
-        const message: DlmWorkerRequest = {
-          id,
-          type: 'linear-trend',
-          series: request.series,
-          ...(request.range ? { range: [request.range[0], request.range[1]] } : {}),
-          ...(request.obsNoise ? { obsNoise: request.obsNoise } : {}),
-        };
-        activeWorker.postMessage(message);
-      });
+        return structuredClone(extracted.series);
+      }
+      return dispatchWorker(request.signal, id => ({
+        id,
+        type: 'dlm-trend',
+        series: request.series,
+        ...(request.range ? { range: [request.range[0], request.range[1]] } : {}),
+        ...(request.component ? { component: request.component } : {}),
+        ...(request.harmonics !== undefined ? { harmonics: request.harmonics } : {}),
+        ...(request.arOrder !== undefined ? { arOrder: request.arOrder } : {}),
+        ...(request.obsNoise ? { obsNoise: request.obsNoise } : {}),
+        ...(request.periodDays !== undefined ? { periodDays: request.periodDays } : {}),
+        ...(request.forecastDays !== undefined ? { forecastDays: request.forecastDays } : {}),
+      }));
     },
   };
 }

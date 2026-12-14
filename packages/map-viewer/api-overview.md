@@ -61,11 +61,12 @@ A {@link index.ViewerLayer} is a {@link index.DataLayer} (a STAC Item/Collection
 - **Unit conversion** (`convert`): exact positive factor scaling on rasters and computed 1D series, propagating standard
   uncertainties.
 - **Opt-in 1D time-series plugins** ({@link viewer/series-plugins.TimeSeriesComputationPlugin}): `linear-trend`
-  ({@link index.LinearTrendOperation}), enabled when the viewer context includes
-  {@link viewer/dlm-plugin.dlmTimeSeriesPlugin}. Accepts both spatially reduced raster series and tabular CSV
-  `DataLayer`s, runs in a dedicated lazy worker (`dlm.worker.ts`), and emits the smoothed trend level together with its
-  `±1σ` standard uncertainty on a synchronized chart. Viewers that omit `dlmTimeSeriesPlugin` hide the operation and
-  bundle zero `dlm-js` code.
+  ({@link index.LinearTrendOperation}) and `dlm-trend` ({@link index.DlmTrendOperation}), enabled when the viewer
+  context includes {@link viewer/dlm-plugin.dlmTimeSeriesPlugin}. Accept both spatially reduced raster series and
+  tabular CSV `DataLayer`s, run in a dedicated lazy worker (`dlm.worker.ts`) with shared MLE fit caching across output
+  components (`level`, `slope`, `level+seasonal`, `seasonal`), derive seasonal periods from CF `calendar` metadata,
+  support optional `dlmForecast` horizons, and emit the smoothed trajectory with its `±1σ` standard uncertainty on a
+  synchronized chart. Viewers that omit `dlmTimeSeriesPlugin` hide these operations and bundle zero `dlm-js` code.
 
 ## Core composables and helpers (`@observatory/map-viewer`)
 

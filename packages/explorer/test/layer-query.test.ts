@@ -238,6 +238,61 @@ it('round-trips linear-trend layers over tabular or reduced series and rejects i
   }
 });
 
+it('round-trips dlm-trend layers with canonical key=value parameters and rejects invalid or duplicate options', () => {
+  const query = {
+    a: 'catalog.station',
+    b: 'a.ch4',
+    c: 'dlm-trend(b).Default%20DLM',
+    d: 'dlm-trend(b,out=slope).Growth%20rate',
+    e: 'dlm-trend(b,out=level%2Bseasonal,harmonics=1,ar=0,noise=residuals,period=365%2E25,forecast=1826,start=2020-01-01,end=2024-12-31).Custom%20DLM',
+    f: 'convert(d,ppbv%20year%5E-1,0%2E001,ppmv%20year%5E-1)',
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers.find(l => l.id === 'c')).toEqual({
+    id: 'c',
+    name: 'Default DLM',
+    compute: { kind: 'dlm-trend', input: 'b' },
+  });
+  expect(parsed.layers.find(l => l.id === 'd')).toEqual({
+    id: 'd',
+    name: 'Growth rate',
+    compute: { kind: 'dlm-trend', input: 'b', component: 'slope' },
+  });
+  expect(parsed.layers.find(l => l.id === 'e')).toEqual({
+    id: 'e',
+    name: 'Custom DLM',
+    compute: {
+      kind: 'dlm-trend',
+      input: 'b',
+      component: 'level+seasonal',
+      harmonics: 1,
+      arOrder: 0,
+      obsNoise: 'residuals',
+      periodDays: 365.25,
+      forecastDays: 1826,
+      startDate: '2020-01-01',
+      endDate: '2024-12-31',
+    },
+  });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+
+  for (const bad of [
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,out=level)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,harmonics=2)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,ar=1)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,noise=auto)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,out=seasonal,harmonics=0)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,out=slope,out=slope)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,forecast=0)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,period=-10)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,unknown=1)' },
+    { a: 'builtin(finland_administrative)', b: 'dlm-trend(a)' },
+  ]) {
+    expect(() => parseLayerQuery(bad)).toThrow();
+  }
+});
+
 it('resolves a Collection COG layer directly without turning its Items into collection assets', async () => {
   const collection = { stac_version: '1.1.0', type: 'Collection', id: 'carbon_stock', description: 'Carbon stock', license: 'CC-BY-4.0',
     item_assets: { carbon_stock_tiff: { type: 'image/tiff; application=geotiff; profile=cloud-optimized', roles: ['data'] } },

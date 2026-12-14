@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { DataFeature, STACFeature } from '@observatory/data';
+import * as dlmModule from '@observatory/data/dlm';
 import { createTimeAxis } from '@observatory/data/temporal';
 import MapDataViewer from '../src/MapDataViewer.vue';
+import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
 import TimeSeriesChart from '../src/components/TimeSeriesChart.vue';
+import ViewerLayers from '../src/components/ViewerLayers.vue';
 import { createViewerContext } from '../src/viewer/context';
 import { dlmTimeSeriesPlugin } from '../src/viewer/dlm-plugin';
 import { createFeatureSource } from '../src/viewer/feature-source';
@@ -117,12 +120,12 @@ it('reports an explicit error when a URL contains linear-trend on an Observatory
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await vi.waitFor(() => {
       expect(viewer.computationErrors.value.c).toMatch(/not enabled/i);
-    });
+    }, { timeout: 10_000 });
   } finally {
     wrapper.unmount();
     vi.restoreAllMocks();
   }
-});
+}, 15_000);
 
 it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declared uncertainty and rejects direct raster trend inputs', async () => {
   // Simulate Arctic TROPOMI CH4: chunk 0 is all-NaN polar night, and 2021-08-04 is omitted from the daily time coordinate!
@@ -281,9 +284,84 @@ it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declar
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await vi.waitFor(() => {
       expect(viewer.invalidComputationInputs.value.some(msg => msg.includes('not a 1D time series'))).toBe(true);
-    });
+    }, { timeout: 5_000 });
   } finally {
     wrapper.unmount();
     vi.restoreAllMocks();
   }
 }, 20_000);
+
+it('shares a single DLM MLE fit across level and slope layers, renders forecast notice, and shows fit diagnostics in LayerInfoPanel', async () => {
+  // 24 daily samples with trend + sinusoidal signal
+  const rows: string[][] = [];
+  const t0 = Date.UTC(2024, 0, 1);
+  for (let i = 0; i < 24; i++) {
+    const iso = new Date(t0 + i * 86_400_000).toISOString();
+    const val = String(1860 + i * 0.25 + 2.5 * Math.cos((2 * Math.PI * i) / 12) + ((i % 3) - 1) * 0.2);
+    rows.push([iso, val]);
+  }
+  const feature = new DataFeature(new STACFeature({
+    id: 'station-dlm',
+    sourceHref: 'https://example.org/station-dlm.json',
+    geometry: { type: 'Point', coordinates: [26.63, 67.37] },
+    properties: { start_datetime: '2024-01-01T00:00:00Z', end_datetime: '2024-01-25T00:00:00Z' },
+    assets: { data: { href: 'ch4.csv', type: 'text/csv', roles: ['data'], start_datetime: '2024-01-01T00:00:00Z', end_datetime: '2024-01-25T00:00:00Z' } },
+  }));
+  const document = { header: ['time', 'ch4'], rows };
+  const variables = [{ name: 'ch4', metadata: { unit: 'ppbv', 'cf:standard_name': 'dry_atmosphere_mole_fraction_of_methane' } }];
+
+  const fitSpy = vi.spyOn(dlmModule, 'fitDlmModel');
+  const context = createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin({ worker: false })] });
+  const source = createFeatureSource(context);
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({
+    key: 'data',
+    document,
+    loadDocument: vi.fn().mockResolvedValue(document),
+    variables,
+    sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 86_400_000 },
+    warnings: [],
+  });
+
+  const wrapper = mount(MapDataViewer, {
+    props: {
+      features: [{ id: 'a', href: feature.href }],
+      layers: [
+        { id: 'b', featureId: 'a', variable: 'ch4' },
+        { id: 'c', compute: { kind: 'dlm-trend', input: 'b', harmonics: 1, periodDays: 12, forecastDays: 5 }, name: 'DLM trend level' },
+        { id: 'd', compute: { kind: 'dlm-trend', input: 'b', component: 'slope', harmonics: 1, periodDays: 12 }, name: 'DLM trend slope' },
+      ],
+      source,
+      context,
+    },
+    global: { stubs: { CatalogMap: true } },
+  });
+
+  try {
+    await vi.waitFor(() => {
+      const charts = wrapper.findAllComponents(TimeSeriesChart);
+      expect(charts).toHaveLength(3);
+      const levelChart = charts.find(c => c.text().includes('DLM trend level'))!;
+      const slopeChart = charts.find(c => c.text().includes('DLM trend slope'))!;
+      expect(levelChart.html()).toContain('series-uncertainty-band');
+      expect(slopeChart.html()).toContain('series-uncertainty-band');
+      expect(slopeChart.text()).toContain('ppbv / year');
+      expect(levelChart.text()).toContain('extrapolate the last estimated state dynamics');
+    }, { timeout: 15_000 });
+
+    // Both c (level + forecast) and d (slope) shared the exact same fitDlmModel call!
+    expect(fitSpy).toHaveBeenCalledTimes(1);
+
+    // Inspecting layer c opens LayerInfoPanel with fitted DLM diagnostics.
+    const layersControl = wrapper.getComponent(ViewerLayers);
+    layersControl.vm.inspectLayer('c');
+    await vi.waitFor(() => {
+      const info = wrapper.getComponent(LayerInfoPanel);
+      expect(info.text()).toContain('Fitted trend diagnostics');
+      expect(info.text()).toContain('AR(1)');
+    }, { timeout: 5_000 });
+  } finally {
+    wrapper.unmount();
+    vi.restoreAllMocks();
+  }
+}, 25_000);

@@ -6,7 +6,7 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, layerVariableName, rasterScaleId, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isSeriesLayer, layerVariableName, rasterScaleId, type CatalogLink, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
 import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import { provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
@@ -344,7 +344,12 @@ const chartInfoRow = (chart: { id: string; layers: readonly { id: string }[] }):
   layers: chart.layers.flatMap(series => layers.value.filter(layer => layer.id === series.id)) });
 const chartComputationNotice = (chart: { layers: readonly { id: string }[] }) => {
   const msgs = chart.layers.map(l => viewer.computationErrors.value[l.id]).filter((m): m is string => !!m);
-  return msgs.length ? msgs.join(' ') : undefined;
+  if (msgs.length) return msgs.join(' ');
+  const hasForecast = chart.layers.some(l => {
+    const def = layers.value.find(candidate => candidate.id === l.id);
+    return def && isComputeLayer(def) && isDlmTrendOperation(def.compute) && (def.compute.forecastDays ?? 0) > 0;
+  });
+  return hasForecast ? labels.value.addLayer.dlmForecastNotice : undefined;
 };
 const builtinLayers = context.geometries.list();
 const nonLayerErrors = computed(() => [

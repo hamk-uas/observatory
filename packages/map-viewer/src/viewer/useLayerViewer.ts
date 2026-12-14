@@ -2,7 +2,7 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource, type HrefResolver } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isGeometryLayer, isLinearTrendOperation, isPluginSeriesLayer, isSeriesLayer, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isPluginSeriesLayer, isSeriesLayer, isTrendOperation, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
 import { attachDataFrameUncertainty, SpatialComputation } from './spatial-computation';
 import { findSeriesPlugin, mergeTemporalSeriesParts } from './series-plugins';
 import { computedUnit } from './computed-unit';
@@ -189,12 +189,16 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const inner = seriesLayerBounds(computeInputs(layer.compute)[0]!, new Set(visited).add(id));
     if (!inner.length) return [];
     const union: TimeRange = [Math.min(...inner.map(b => b[0])), Math.max(...inner.map(b => b[1]))];
-    if (isLinearTrendOperation(layer.compute)) {
+    if (isTrendOperation(layer.compute)) {
       try {
         const { start, end } = parseLinearTrendBounds(layer.compute);
         const from = start !== undefined ? Math.max(union[0], start) : union[0];
-        const until = end !== undefined ? Math.min(union[1], end) : union[1];
-        return until > from ? [[from, until]] : [];
+        let until = end !== undefined ? Math.min(union[1], end) : union[1];
+        if (!(until > from)) return [];
+        if (isDlmTrendOperation(layer.compute) && layer.compute.forecastDays && layer.compute.forecastDays > 0) {
+          until += layer.compute.forecastDays * 86_400_000;
+        }
+        return [[from, until]];
       } catch { return []; }
     }
     return [union];
@@ -254,10 +258,10 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     if (sessionDataIds.size && session.state.timeBounds[1] > 1) {
       for (const pLayer of pluginSeriesLayers.value) {
         if (![...sessionDataIds].some(dlId => layerDependsOn(pLayer.id, dlId, layers()))) continue;
-        // Walk to any linear-trend node(s) feeding pLayer to determine required CSV coverage.
-        const trendNodes = computeLayers.value.filter(cl => isLinearTrendOperation(cl.compute) && layerDependsOn(pLayer.id, cl.id, layers()));
+        // Walk to any trend node(s) feeding pLayer to determine required CSV coverage.
+        const trendNodes = computeLayers.value.filter(cl => isTrendOperation(cl.compute) && layerDependsOn(pLayer.id, cl.id, layers()));
         for (const tn of trendNodes) {
-          if (!isLinearTrendOperation(tn.compute)) continue;
+          if (!isTrendOperation(tn.compute)) continue;
           try {
             const { start, end } = parseLinearTrendBounds(tn.compute);
             from = Math.min(from, start ?? session.state.timeBounds[0]);
@@ -474,9 +478,9 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   }, { immediate: true });
   const geometryLoading = computed(() => Object.values(geometries.value).some(state => state.status === 'loading'));
   const invalidComputationInputs = computed(() => {
-    const rasterConsumers = computeLayers.value.filter(layer => !isLinearTrendOperation(layer.compute) && !isPluginSeriesLayer(layer, layers()));
+    const rasterConsumers = computeLayers.value.filter(layer => !isTrendOperation(layer.compute) && !isPluginSeriesLayer(layer, layers()));
     const rasterUsed = new Set(rasterConsumers.flatMap(layer => computeInputs(layer.compute)));
-    const seriesUsed = new Set(computeLayers.value.flatMap(layer => isLinearTrendOperation(layer.compute) ? [layer.compute.input] : []));
+    const seriesUsed = new Set(computeLayers.value.flatMap(layer => isTrendOperation(layer.compute) ? [layer.compute.input] : []));
     const messages: string[] = [];
     for (const layer of dataLayers.value) {
       const entry = features().find(feature => feature.id === layer.featureId);
@@ -699,11 +703,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
             ...(uncertainty ? { uncertainty } : {}),
           };
         }
-        if (!isLinearTrendOperation(op)) throw new Error(`Unsupported series operation: ${op.kind}`);
-        const plugin = findSeriesPlugin(source.context.seriesPlugins, 'linear-trend');
-        if (!plugin?.runLinearTrend) {
-          throw new Error('Linear trend computation is not enabled in this viewer.');
-        }
+        if (!isTrendOperation(op)) throw new Error(`Unsupported series operation: ${op.kind}`);
         const { start, end } = parseLinearTrendBounds(op);
         const inputBoundsList = seriesLayerBounds(op.input);
         let fitRange: TimeRange | undefined;
@@ -720,12 +720,36 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         }
         const inputSeries = await evaluateSeriesNode(op.input, fitRange);
         if (inputSeries === 'waiting') return 'waiting';
-        const fitted = await plugin.runLinearTrend({
-          series: inputSeries,
-          ...(fitRange ? { range: fitRange } : {}),
-          ...(op.obsNoise ? { obsNoise: op.obsNoise } : {}),
-          signal,
-        });
+
+        let fitted: TemporalSeries;
+        if (isLinearTrendOperation(op)) {
+          const plugin = findSeriesPlugin(source.context.seriesPlugins, 'linear-trend');
+          if (!plugin?.runLinearTrend) {
+            throw new Error('Linear trend computation is not enabled in this viewer.');
+          }
+          fitted = await plugin.runLinearTrend({
+            series: inputSeries,
+            ...(fitRange ? { range: fitRange } : {}),
+            ...(op.obsNoise ? { obsNoise: op.obsNoise } : {}),
+            signal,
+          });
+        } else {
+          const plugin = findSeriesPlugin(source.context.seriesPlugins, 'dlm-trend');
+          if (!plugin?.runDlmTrend) {
+            throw new Error('DLM trend computation is not enabled in this viewer.');
+          }
+          fitted = await plugin.runDlmTrend({
+            series: inputSeries,
+            ...(fitRange ? { range: fitRange } : {}),
+            ...(op.component ? { component: op.component } : {}),
+            ...(op.harmonics !== undefined ? { harmonics: op.harmonics } : {}),
+            ...(op.arOrder !== undefined ? { arOrder: op.arOrder } : {}),
+            ...(op.obsNoise ? { obsNoise: op.obsNoise } : {}),
+            ...(op.periodDays !== undefined ? { periodDays: op.periodDays } : {}),
+            ...(op.forecastDays !== undefined ? { forecastDays: op.forecastDays } : {}),
+            signal,
+          });
+        }
         const inputCrs = inputSeries.attrs['viewer:crs'] ?? inputSeries.attrs.crs;
         const trendAttrs: Record<string, unknown> = {
           ...fitted.attrs,

@@ -55,15 +55,45 @@ available input series by default, or an optional user-specified ISO `YYYY-MM-DD
 ```text
 c=linear-trend(b)
 d=linear-trend(b,2020-01-01,2024-12-31,residuals).Window%20trend
+e=dlm-trend(b)
+f=dlm-trend(b,out=slope).Growth%20rate
+g=dlm-trend(b,out=level%2Bseasonal,harmonics=1,ar=0,period=365%2E25,forecast=1826,start=2020-01-01,end=2024-12-31)
 ```
 
 Leading and trailing missing (`NaN`) samples are trimmed so the trend spans actual observations within the window, while
 interior `NaN` gaps—and **omitted cadence frames or sampling gaps** (for example `2021-08-04`, which has no frame in the
-364-frame Arctic TROPOMI CH4 2021 Zarr store)—are expanded with `NaN` query slots (`fillTrendQueryGaps`) before
-smoothing. The RTS smoother then evaluates continuous state means and widening 1-sigma uncertainty bounds across every
-interval without changing `nobs`, likelihood, or parameter estimates. Timestamps are normalized by the median positive
-step ($\tau_k = (t_k - t_0)/\Delta t_{\text{base}}$) so the continuous-time Jordan transition matrix $G(\Delta\tau_k)$
-stays well-conditioned on both regular and irregular axes.
+364-frame Arctic TROPOMI CH4 2021 Zarr store, or omitted months/years on calendar `P1M`/`P1Y` series)—are expanded with
+`NaN` query slots (`tryExpandCalendarGrid` / `fillTrendQueryGaps`) before smoothing. The RTS smoother then evaluates
+continuous state means and widening 1-sigma uncertainty bounds across every interval without changing `nobs`,
+likelihood, or parameter estimates.
+
+### CF calendar and seasonal period (`seasonLength`)
+
+Time coordinates preserve their declared CF `calendar` (`TimeAxis.calendar`, normalized via `normalizeCFCalendar`).
+Unless overridden with an explicit `periodDays`, `cfCalendarYearDays` derives the mean solar/calendar year length
+automatically from the CF calendar:
+
+| CF `calendar` | Year length (days) | Calendar-monthly (`P1M`) `seasonLength` |
+| --- | --- | --- |
+| `standard`, `gregorian`, `proleptic_gregorian` (and omitted default) | `365.2425` (`365 + 97/400`) | `12` |
+| `julian` | `365.25` | `12` |
+| `noleap`, `365_day` | `365` | `12` |
+| `all_leap`, `366_day` | `366` | `12` |
+| `360_day` | `360` | `12` |
+| `none` | `undefined` (requires explicit `periodDays` if `harmonics > 0`) | — |
+
+On annual (`P1Y`) series where `seasonLength <= 2`, default `harmonics` reduces automatically to `0`, while explicit
+`harmonics > seasonLength / 2` fails explicitly at the Nyquist limit.
+
+### Shared MLE fit caching across output components
+
+D-3 returns **trend level** ($\mu_t$), **trend slope** ($\beta_t$ in `<unit> / year`), and **trend + seasonal**
+($\mu_t + s_t$, with covariance-aware variance $\text{Var}(\mu_t + s_t) = \text{Var}(\mu_t) + \text{Var}(s_t) + 2\text{Cov}(\mu_t, s_t)$),
+plus optional $h$-step ahead forecasting (`dlmForecast`). Because each layer in Observatory's DAG represents one 1D
+quantity with its own unit and visibility, `@observatory/data/dlm` separates model estimation (`fitDlmModel`) from
+state/forecast extraction (`extractDlmComponent`), and `dlm.worker.ts` maintains an 8-entry reference-counted LRU cache
+of `Promise<DlmModelFit>` keyed by structural series digest and model parameters. Adding both **DLM trend level** and
+**DLM trend slope** layers therefore runs `dlmMLE` only once.
 
 ## Uncertainty semantics
 
@@ -78,9 +108,11 @@ invented or discarded:
     $\hat{s} = \sqrt{\text{RSS}/(n_{\text{obs}}-2)}$ + `dlmFit` (irregular timestamps).
 - **Separating independent vs. 100%-correlated-in-time (`systematic`) components:**
   - Passing a constant systematic calibration offset into `dlmFit`'s `obsStd` would falsely shrink it by $1/\sqrt{N}$.
-  - Slots with `correlation.time === 'correlated'` are therefore separated and propagated analytically through the exact
-    weighted least-squares sensitivities ($\sum_j \partial\hat{\mu}_t/\partial y_j = 1$), preserving constant offsets on
-    the trend level and cancelling them on the slope.
+  - Slots with `correlation.time === 'correlated'` are therefore separated and propagated analytically: via exact
+    weighted least-squares sensitivities in `fitLinearTrend`, and via an exact two-pass scalar-observation
+    Bryson-Frazier RTS smoother (`propagateSystematicSlotDlm`) using the fitted $(G_t, F, W_t, V_t, C_0)$ in
+    `fitDlmModel` (preserving constant additive offsets identically on `level` and `level+seasonal`, cancelling them to
+    `0` on `slope` and `seasonal`, and propagating time-varying drifts into all states and forecast steps).
   - Independent and undeclared-in-time slots combine into `obsStd` for `dlmFit`; when temporal correlation was
     undeclared (as in spatially reduced satellite series where only spatial correlation was specified), `assumptions.time
     = 'independent'` is recorded on the output slot alongside any upstream `space` assumption so `TimeSeriesChart`
@@ -103,17 +135,19 @@ Status legend: `[ ]` not started, `[~]` in progress, `[x]` done.
   (`order: 1`, `processStd: [0, 0]`, `dtype: 'f64'`) over both tabular CSV and spatially reduced raster 1D series,
   optional `[startDate, endDate]` bounds, `'auto' | 'input' | 'residuals'` observation noise, analytical
   systematic-in-time propagation, URL query round-trip, and `en` / `fi` / `sv` UI labels.
-- [ ] **D3 Dynamic Linear Model (`dlm-trend`):** time-varying local linear trend (`order: 1`, level process std fixed
+- [x] **D3 Dynamic Linear Model (`dlm-trend`):** time-varying local linear trend (`order: 1`, level process std fixed
   to `0`, fitted slope process std $\sigma_{\text{trend}}$), trigonometric seasonal harmonics (`harmonics: 0 | 1 | 2`,
-  fundamental period `365.25` days with tied harmonic process-noise groups matching D-3's
-  `groups: [0, 1, 2, 2, 2, 2, 3]`), and optional `AR(1)` (`arCoefficients` fitted jointly via `dlmMLE`), using
-  `stuffIntegerTimestamps` for gapped integer-cadence series.
-- [ ] **D4 Trend slope series (`dlm-slope` / component selector):** expose state 1 ($\beta_t \pm \sigma_{\beta,t}$ in
-  `<unit> / year`, D-3 Figs. 6–8) as a selectable 1D output layer with derived rate units (`divideUnits(unit, 'year')`)
-  for both static linear regression and time-varying DLM trends.
-- [ ] **D5 Forecasting (`dlmForecast`):** optional forecast horizon (`forecastDays`) appending `dlmForecast` state
-  means and monotonically widening uncertainty bands beyond the last observation, paired with a localized non-physical
-  extrapolation notice (D-3 §4.3).
+  fundamental period derived automatically from the CF `calendar`—`365.2425` d Gregorian, `365.25` d Julian, `365`/`366`/`360` d
+  model calendars, `12` steps monthly—with optional `periodDays` override and tied harmonic process-noise groups
+  matching D-3's `groups: [0, 1, 2, 2, 2, 2, 3]`), optional `AR(1)` (`arCoefficients` fitted jointly via `dlmMLE`),
+  exact Bryson-Frazier propagation of systematic-in-time uncertainty slots, and fitted parameter diagnostics surfaced in
+  `LayerInfoPanel` (`en` / `fi` / `sv`).
+- [x] **D4 Output component selector & shared MLE cache:** extract `'level'` ($\mu_t$), `'slope'` ($\beta_t \pm \sigma_{\beta,t}$
+  in `<unit> / year` via `divideUnits`), `'level+seasonal'` ($\mu_t + s_t$ with full state covariance), or `'seasonal'`
+  ($s_t$), sharing one reference-counted `fitDlmModel` entry in `dlm.worker.ts` across sibling layers.
+- [x] **D5 Forecasting (`dlmForecast`):** optional integer `forecastDays` horizon appending `dlmForecast` state means
+  and monotonically widening uncertainty bands beyond the last observation, extending viewer timeline bounds and
+  showing a localized non-physical extrapolation notice on the chart (`en` / `fi` / `sv`).
 - [ ] **D6 Priors and transferable parameters (`dlmPrior`):** optional Inverse-Gamma / Normal MAP priors (`dlmPrior`)
   and preset/transferable process-noise parameters (D-3 Fig. 9) to stabilize sparse ROIs and skip multi-second MLE when
   configured.

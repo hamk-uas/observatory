@@ -274,6 +274,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       timezoneOffsetMinutes: declared.timezoneOffsetMinutes, toleranceMilliseconds: declared.toleranceMilliseconds } : undefined;
     if (semantics.boundsColumns) throw new Error('Raster integration requires native CF bounds or offsets, not CSV column names');
     return createTimeAxis(times, { sampling, timezoneOffsetMinutes: declared?.timezoneOffsetMinutes,
+      calendar: typeof coordinate.attrs.calendar === 'string' ? coordinate.attrs.calendar : undefined,
       cellBounds: coordinate.cellBounds ?? coordinate.bounds, ...semantics });
   }
   async function open(asset: RasterAsset) {
@@ -335,7 +336,9 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           const declared = readTemporalMetadata(primaryMetadata, temporal.name) ?? readTemporalMetadata(primaryMetadata);
           const sampling = declared?.step ? { step: declared.step, origin: declared.origin ?? times[0]!,
             timezoneOffsetMinutes: declared.timezoneOffsetMinutes, toleranceMilliseconds: declared.toleranceMilliseconds } : undefined;
-          asset.timeAxis = createTimeAxis(times, { sampling, timezoneOffsetMinutes: declared?.timezoneOffsetMinutes, cellBounds: temporal.cellBounds ?? temporal.bounds });
+          asset.timeAxis = createTimeAxis(times, { sampling, timezoneOffsetMinutes: declared?.timezoneOffsetMinutes,
+            calendar: typeof temporal.attrs.calendar === 'string' ? temporal.attrs.calendar : undefined,
+            cellBounds: temporal.cellBounds ?? temporal.bounds });
           asset.times = times;
         }
         const timeAxes = new Map<string, TimeAxis>();

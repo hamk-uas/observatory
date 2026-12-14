@@ -1,7 +1,7 @@
 import type { DataCollection, DataComponent, DataFeature } from '@observatory/data';
 import { getSTACDocumentPathSchemaInfo, type STACFieldScope, type STACSchemaInfo, type STACValuePathSegment } from '@observatory/data/metadata';
 import { resolveHref } from '../markdown';
-import { computeInputs, isComputeLayer, isGeometryLayer, isLinearTrendOperation, isSeriesLayer, isSpatialReduction, isSpatialReductionOperation, type ViewerLayer } from './layers';
+import { computeInputs, isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSeriesLayer, isSpatialReduction, isSpatialReductionOperation, isTrendOperation, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
 import { isRecord as record } from '@observatory/data/utils';
 
@@ -127,6 +127,15 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   else if (isLinearTrendOperation(layer.compute)) {
     if (layer.compute.startDate || layer.compute.endDate) inputs.push(`${layer.compute.startDate ?? ''}..${layer.compute.endDate ?? ''}`);
     if (layer.compute.obsNoise && layer.compute.obsNoise !== 'auto') inputs.push(layer.compute.obsNoise);
+  } else if (isDlmTrendOperation(layer.compute)) {
+    const op = layer.compute;
+    if (op.component && op.component !== 'level') inputs.push(`out=${op.component}`);
+    if (op.harmonics !== undefined && op.harmonics !== 2) inputs.push(`harmonics=${op.harmonics}`);
+    if (op.arOrder !== undefined && op.arOrder !== 1) inputs.push(`ar=${op.arOrder}`);
+    if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(`noise=${op.obsNoise}`);
+    if (op.periodDays !== undefined) inputs.push(`period=${op.periodDays}d`);
+    if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
+    if (op.startDate || op.endDate) inputs.push(`${op.startDate ?? ''}..${op.endDate ?? ''}`);
   }
   return `${layer.compute.kind}(${inputs.join(', ')})`;
 }
@@ -284,13 +293,13 @@ export function propagateGraphTechnicalMetadata(
         ...(shape ? { shape } : {}),
         dtype: runtime.dtype ?? 'float64',
       };
-    } else if (isLinearTrendOperation(op)) {
+    } else if (isTrendOperation(op)) {
       const input = resolve(op.input);
       meta = {
         id,
         title: nodeTitle,
         kind: 'compute-series',
-        operation: 'linear-trend',
+        operation: op.kind,
         crs: runtime.crs ?? input?.crs,
         dims: runtime.dims ?? input?.dims ?? ['time'],
         ...(runtime.shape ?? input?.shape ? { shape: runtime.shape ?? input?.shape } : {}),

@@ -7,12 +7,12 @@ import './map-controls.css';
 import { parseUnit } from '@observatory/data/units';
 import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
-import { isComputeLayer, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, validateDlmTrendOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { parseGeometryDefinition } from '../viewer/geometry';
 import { useViewerContext } from '../viewer/context';
 import { computationExpression, computationGraphNodes, layerDependsOn, layerRights, propagateGraphTechnicalMetadata, type LayerDetails, type LayerTechnicalDetails, type LayerTechnicalMetadata } from '../viewer/layer-info';
-import { formatNumber } from '../number-format';
-import { defaultLayerInfoLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
+import { createNumberFormatter, formatNumber, formatValueWithUncertainty } from '../number-format';
+import { defaultLayerInfoLabels, formatLabel, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 
 const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
 const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': [] }>();
@@ -64,6 +64,10 @@ const error = computed(() => {
   if (isLinearTrendOperation(computation.value)) {
     try { validateLinearTrendOperation(computation.value); }
     catch { return props.computeLabels.invalidTrendRange; }
+  }
+  if (isDlmTrendOperation(computation.value)) {
+    try { validateDlmTrendOperation(computation.value); }
+    catch { return props.computeLabels.invalidDlmOptions; }
   }
   if (!validComputeSelection(computation.value, inputs.value)) return props.labels.invalid;
   try { if (unit.value.trim()) parseUnit(unit.value.trim()); validateLayerGraph(candidate.value); return ''; }
@@ -139,6 +143,66 @@ function dtypeParts(meta: LayerTechnicalMetadata): TokenPart[] {
   }
   return [{ code: true, text: primary }];
 }
+const sigFmt = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 4 }));
+const fitSummaryRows = computed(() => {
+  if (!layer.value) return [];
+  const raw = props.computedMetadata?.[layer.value.id]?.['dlm:summary'];
+  if (!raw || typeof raw !== 'object') return [];
+  const s = raw as Record<string, unknown>;
+  const rows: { label: string; value: string; codePrefix?: string }[] = [];
+  if (typeof s.nobs === 'number' && Number.isFinite(s.nobs)) {
+    rows.push({ label: props.labels.fitObservations ?? defaultLayerInfoLabels.fitObservations!, value: formatNumber(s.nobs, props.locale) });
+  }
+  const cal = typeof s.calendar === 'string' ? s.calendar : undefined;
+  const pDays = typeof s.periodDays === 'number' && Number.isFinite(s.periodDays) ? s.periodDays
+    : typeof s.yearDays === 'number' && Number.isFinite(s.yearDays) ? s.yearDays : undefined;
+  if (cal && pDays !== undefined) {
+    rows.push({
+      label: props.labels.fitCalendarPeriod ?? defaultLayerInfoLabels.fitCalendarPeriod!,
+      value: formatLabel(props.labels.fitCalendarDays ?? defaultLayerInfoLabels.fitCalendarDays!, {
+        calendar: cal,
+        days: sigFmt.value.format(pDays),
+      }),
+    });
+  }
+  if (typeof s.slopePerYear === 'number' && Number.isFinite(s.slopePerYear)) {
+    const std = typeof s.slopePerYearStd === 'number' && Number.isFinite(s.slopePerYearStd) && s.slopePerYearStd > 0 ? s.slopePerYearStd : undefined;
+    if (std !== undefined) {
+      const pair = formatValueWithUncertainty(s.slopePerYear, std, props.locale);
+      rows.push({
+        label: props.labels.fitSlopePerYear ?? defaultLayerInfoLabels.fitSlopePerYear!,
+        value: formatLabel(props.labels.fitSlopeValue ?? defaultLayerInfoLabels.fitSlopeValue!, { slope: pair.value, std: pair.uncertainty }),
+      });
+    } else {
+      rows.push({
+        label: props.labels.fitSlopePerYear ?? defaultLayerInfoLabels.fitSlopePerYear!,
+        value: sigFmt.value.format(s.slopePerYear),
+      });
+    }
+  }
+  if (typeof s.estimatedObsStd === 'number' && Number.isFinite(s.estimatedObsStd)) {
+    rows.push({ label: props.labels.fitObsStd ?? defaultLayerInfoLabels.fitObsStd!, value: sigFmt.value.format(s.estimatedObsStd) });
+  }
+  if (s.kind === 'dlm-trend') {
+    if (typeof s.trendProcessStd === 'number' && Number.isFinite(s.trendProcessStd)) {
+      rows.push({ label: props.labels.fitTrendProcessStd ?? defaultLayerInfoLabels.fitTrendProcessStd!, value: sigFmt.value.format(s.trendProcessStd) });
+    }
+    if (typeof s.harmonics === 'number' && s.harmonics > 0 && typeof s.seasonalProcessStd === 'number' && Number.isFinite(s.seasonalProcessStd)) {
+      rows.push({ label: props.labels.fitSeasonalProcessStd ?? defaultLayerInfoLabels.fitSeasonalProcessStd!, value: sigFmt.value.format(s.seasonalProcessStd) });
+    }
+    if (typeof s.arOrder === 'number' && s.arOrder > 0 && typeof s.arCoefficient === 'number' && Number.isFinite(s.arCoefficient)) {
+      const arStd = typeof s.arProcessStd === 'number' && Number.isFinite(s.arProcessStd) ? `, ${sigFmt.value.format(s.arProcessStd)}` : '';
+      rows.push({ label: props.labels.fitArParam ?? defaultLayerInfoLabels.fitArParam!, value: `${sigFmt.value.format(s.arCoefficient)}${arStd}` });
+    }
+  }
+  if (typeof s.deviance === 'number' && Number.isFinite(s.deviance) && typeof s.rmse === 'number' && Number.isFinite(s.rmse)) {
+    rows.push({
+      label: props.labels.fitDevianceRmse ?? defaultLayerInfoLabels.fitDevianceRmse!,
+      value: `${sigFmt.value.format(s.deviance)} / ${sigFmt.value.format(s.rmse)}`,
+    });
+  }
+  return rows;
+});
 function save() { if (props.editable && !error.value) emit('save', [...candidate.value]); }
 onMounted(() => panel.value?.focus({ preventScroll: true }));
 </script>
@@ -171,7 +235,14 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <p v-if="layer.compute.kind === 'area'">{{ computeLabels.areaHint }}</p>
       <p v-if="layer.compute.kind === 'convert'">{{ computeLabels.conversionHint }}</p>
       <p v-if="layer.compute.kind === 'linear-trend'">{{ computeLabels.linearTrendHint }}</p>
+      <p v-if="layer.compute.kind === 'dlm-trend'">{{ computeLabels.dlmTrendHint }}</p>
       <p v-if="layer.unit">{{ labels.unit }}: {{ layer.unit }}</p>
+      <div v-if="fitSummaryRows.length" class="technical-section fit-diagnostics">
+        <h4>{{ labels.fitDiagnostics ?? defaultLayerInfoLabels.fitDiagnostics }}</h4>
+        <dl class="technical-metadata">
+          <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}</dd></template>
+        </dl>
+      </div>
       <div v-if="graphNodes.length" class="graph-metadata">
         <h4>{{ labels.graphMetadata ?? defaultLayerInfoLabels.graphMetadata }}</h4>
         <ol class="graph-metadata-list">
@@ -200,6 +271,12 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
           <ol class="graph-metadata-list">
             <li v-for="node in graphNodes" :key="node.id"><span class="graph-node-title">{{ node.title ?? node.id }}</span> <span class="graph-node-meta tabular"><template v-if="crsParts(node).length"><template v-for="(part, idx) in crsParts(node)" :key="`c-${idx}`"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></template><template v-if="dimensionParts(node).length"><template v-if="crsParts(node).length"> · </template><template v-for="(entry, idx) in dimensionParts(node)" :key="`d-${entry.dim}-${idx}`"><template v-if="idx > 0">, </template><code>{{ entry.dim }}</code><template v-if="entry.size !== undefined"> ({{ entry.size }})</template></template></template><template v-if="dtypeParts(node).length"><template v-if="crsParts(node).length || dimensionParts(node).length"> · </template><template v-for="(part, idx) in dtypeParts(node)" :key="`t-${idx}`"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></template></span></li>
           </ol>
+        </div>
+        <div v-if="fitSummaryRows.length" class="technical-section fit-diagnostics">
+          <h4>{{ labels.fitDiagnostics ?? defaultLayerInfoLabels.fitDiagnostics }}</h4>
+          <dl class="technical-metadata">
+            <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}</dd></template>
+          </dl>
         </div>
         <ComputeInputs v-model="computation" :layers="inputs" :labels="computeLabels" />
         <p>{{ computeLabels.computePending }}</p>

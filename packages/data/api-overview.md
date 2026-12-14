@@ -566,21 +566,26 @@ to fit univariate 1D state-space trend models on a {@link computation.TemporalSe
 applications that do not import it.
 
 ```ts
-import { fitLinearTrend } from '@observatory/data/dlm';
+import { extractDlmComponent, fitDlmModel, fitLinearTrend } from '@observatory/data/dlm';
 
-const { series, summary } = await fitLinearTrend(observations, {
+const model = await fitDlmModel(observations, {
     range: [Date.UTC(2020, 0, 1), Date.UTC(2025, 0, 1)],
-    obsNoise: 'auto', // uses declared input uncertainty when characterised, else residual MLE
+    harmonics: 2, // tied harmonic process std; period derived from CF calendar unless periodDays is set
+    arOrder: 1,   // AR(1) fitted jointly by autodiff MLE
+    obsNoise: 'auto',
     signal,
 });
-// series.values holds the smoothed trend level; series.uncertainty carries its 1-sigma uncertainty slots.
-// summary.slopePerYear ± summary.slopePerYearStd reports the fitted slope per Julian year (365.25 d).
+const level = await extractDlmComponent(model, { component: 'level', forecastDays: 365, signal });
+const slope = await extractDlmComponent(model, { component: 'slope', signal }); // in `<unit> / year`
+const linear = await fitLinearTrend(observations, { obsNoise: 'auto', signal });
 ```
 
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
+	<dt style="margin:0;">{@link dlm.fitDlmTrend}</dt><dd style="margin:0;">Fits a state-space Dynamic Linear Model (<code>order: 1</code>, zero level process noise, tied seasonal harmonics with CF-calendar period, optional <code>AR(1)</code>) and extracts the requested component and optional forecast.</dd>
+	<dt style="margin:0;">{@link dlm.fitDlmModel}</dt><dd style="margin:0;">Estimates DLM parameters via <code>dlmMLE</code> and propagates systematic-in-time uncertainty slots via an exact Bryson-Frazier smoother, returning a reusable {@link dlm.DlmModelFit}.</dd>
+	<dt style="margin:0;">{@link dlm.extractDlmComponent}</dt><dd style="margin:0;">Extracts <code>'level'</code>, <code>'slope'</code> (<code>&lt;unit&gt; / year</code>), <code>'level+seasonal'</code> or <code>'seasonal'</code> and optional <code>dlmForecast</code> steps from a {@link dlm.DlmModelFit}.</dd>
 	<dt style="margin:0;">{@link dlm.fitLinearTrend}</dt><dd style="margin:0;">Fits a 1st-order polynomial DLM with zero process noise (<code>order: 1</code>, <code>processStd: [0, 0]</code>), expanding omitted cadence frames/gaps with <code>NaN</code> smoother query slots and returning the smoothed trend level with its 1-sigma {@link uncertainty.UncertaintyState}.</dd>
-	<dt style="margin:0;">{@link dlm.LinearTrendOptions}</dt><dd style="margin:0;">Optional half-open fit window (<code>range</code>), observation-noise mode (<code>obsNoise</code>) and <code>AbortSignal</code>.</dd>
-	<dt style="margin:0;">{@link dlm.LinearTrendResult}</dt><dd style="margin:0;">Output trend {@link computation.TemporalSeries} paired with its {@link dlm.LinearTrendFitSummary}.</dd>
-	<dt style="margin:0;">{@link dlm.LinearTrendFitSummary}</dt><dd style="margin:0;">Diagnostic summary: contributing sample count (<code>nobs</code>), resolved noise mode, estimated residual <code>obsStd</code>, slope and 1-sigma uncertainty per Julian year, Kalman deviance and RMSE.</dd>
+	<dt style="margin:0;">{@link dlm.DlmTrendOptions}</dt><dd style="margin:0;">Combined structural, observation-noise, CF period override (<code>periodDays</code>), component and forecast options for {@link dlm.fitDlmTrend}.</dd>
+	<dt style="margin:0;">{@link dlm.DlmTrendFitSummary}</dt><dd style="margin:0;">Fitted DLM diagnostics: <code>nobs</code>, CF <code>calendar</code>, <code>periodDays</code>, <code>seasonLength</code>, fitted process <code>σ</code> values, <code>AR(1)</code> coefficient, MLE iterations, deviance, RMSE and forecast step count.</dd>
 	<dt style="margin:0;">{@link dlm.DlmObsNoiseMode}</dt><dd style="margin:0;">Observation-noise selection: <code>'auto'</code>, <code>'input'</code> (analytical propagation of 100%-correlated-in-time systematic slots alongside <code>dlmFit</code> observation noise) or <code>'residuals'</code> (maximum likelihood).</dd>
 </dl>

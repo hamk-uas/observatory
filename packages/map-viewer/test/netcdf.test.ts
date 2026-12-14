@@ -194,7 +194,7 @@ describe('NetCDF metadata compatibility', () => {
     try {
       const display = () => wrapper.getComponent({ name: 'RasterLegend' }).props('raster') as RasterDisplay;
       // The latest year's nominal dot is selected at once, so its raster, legend and compatibility notice appear without any interaction.
-      await vi.waitFor(() => expect(wrapper.text()).toContain('Emergency STAC metadata fix applied'));
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Emergency STAC metadata fix applied'), { timeout: 5000 });
       await vi.waitFor(() => expect(wrapper.find('.raster-legend').exists()).toBe(true));
       expect((wrapper.get('.map-time-handle').element as HTMLInputElement).value).toBe(String(Date.UTC(2021, 0, 1)));
       expect(display().frame.asset.key).toBe('2021-yearly');

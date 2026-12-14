@@ -86,6 +86,28 @@ export interface AddLayerLabels {
   correlationCorrelated: string;
   spatialCorrelationHint: string;
   linearTrend: string;
+  dlmTrend: string;
+  dlmComponent: string;
+  dlmComponentLevel: string;
+  dlmComponentSlope: string;
+  dlmComponentLevelSeasonal: string;
+  dlmComponentSeasonal: string;
+  dlmTrendSlopeName: string;
+  dlmTrendSeasonalName: string;
+  dlmSeasonalName: string;
+  dlmHarmonics: string;
+  dlmHarmonics2: string;
+  dlmHarmonics1: string;
+  dlmHarmonics0: string;
+  dlmArOrder: string;
+  dlmAr1: string;
+  dlmAr0: string;
+  dlmPeriodDays: string;
+  dlmPeriodAutoPlaceholder: string;
+  dlmForecastDays: string;
+  dlmTrendHint: string;
+  dlmForecastNotice: string;
+  invalidDlmOptions: string;
   trendStartDate: string;
   trendEndDate: string;
   trendObsNoise: string;
@@ -123,6 +145,9 @@ export interface LayerInfoLabels {
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
   editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; geojsonEvenOddNotice?: string;
   technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
+  fitDiagnostics?: string; fitObservations?: string; fitCalendarPeriod?: string; fitCalendarDays?: string;
+  fitSlopePerYear?: string; fitSlopeValue?: string; fitObsStd?: string; fitTrendProcessStd?: string;
+  fitSeasonalProcessStd?: string; fitArParam?: string; fitDevianceRmse?: string;
 }
 export const defaultLayerInfoLabels: LayerInfoLabels = {
   providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' }, collection: 'Collection',
@@ -147,6 +172,17 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   dtype: 'Data type',
   dtypeWithStorage: '{dtype} (stored {storageDtype})',
   graphMetadata: 'Computational graph metadata',
+  fitDiagnostics: 'Fitted trend diagnostics',
+  fitObservations: 'Contributing observations',
+  fitCalendarPeriod: 'Calendar / period',
+  fitCalendarDays: '{calendar} ({days} d)',
+  fitSlopePerYear: 'Linear slope',
+  fitSlopeValue: '{slope} ± {std} / year',
+  fitObsStd: 'Observation noise (MLE σ)',
+  fitTrendProcessStd: 'Trend process σ (per step)',
+  fitSeasonalProcessStd: 'Seasonal process σ (per step)',
+  fitArParam: 'AR(1) (φ, σ)',
+  fitDevianceRmse: 'Deviance / RMSE',
   unitHint: 'Changes unit metadata only; numerical values are not converted. Leave blank to calculate automatically.',
 };
 
@@ -354,6 +390,28 @@ export const defaultViewerLabels: ViewerLabels = {
     correlationIndependent: 'Independent (0% correlation)', correlationCorrelated: '100% correlated (systematic)',
     spatialCorrelationHint: 'Required to propagate uncertainty across grid cells when spatial error correlation is not declared in metadata.',
     linearTrend: 'Linear trend (DLM)',
+    dlmTrend: 'Dynamic linear model (DLM)',
+    dlmComponent: 'Output series',
+    dlmComponentLevel: 'Trend level (μ)',
+    dlmComponentSlope: 'Trend slope / growth rate (β, per year)',
+    dlmComponentLevelSeasonal: 'Trend + seasonal cycle (μ + s)',
+    dlmComponentSeasonal: 'Seasonal cycle (s)',
+    dlmTrendSlopeName: 'DLM trend slope',
+    dlmTrendSeasonalName: 'DLM trend + seasonal',
+    dlmSeasonalName: 'DLM seasonal cycle',
+    dlmHarmonics: 'Seasonal harmonics',
+    dlmHarmonics2: '2 harmonics (annual + semi-annual)',
+    dlmHarmonics1: '1 harmonic (annual)',
+    dlmHarmonics0: 'None (0 harmonics)',
+    dlmArOrder: 'Autoregressive component',
+    dlmAr1: 'AR(1) (fitted by MLE)',
+    dlmAr0: 'None',
+    dlmPeriodDays: 'Seasonal period (days, optional)',
+    dlmPeriodAutoPlaceholder: 'Auto from CF calendar (e.g. 365.2425)',
+    dlmForecastDays: 'Forecast horizon (days, optional)',
+    dlmTrendHint: 'Decomposes a 1D time series into a time-varying trend (fixed zero level noise, MLE slope noise), optional trigonometric seasonal harmonics (tied process noise, period from CF calendar unless overridden) and AR(1) residuals (dlm-js), returning the selected component and its ±1σ uncertainty.',
+    dlmForecastNotice: 'Forecast values extrapolate the last estimated state dynamics forward without a physical model; uncertainty widens with horizon.',
+    invalidDlmOptions: 'Enter valid ISO dates (YYYY-MM-DD), a positive seasonal period, and an integer forecast horizon (0–36525 days).',
     trendStartDate: 'Start date (UTC, optional)',
     trendEndDate: 'End date (UTC, inclusive, optional)',
     trendObsNoise: 'Observation uncertainty',

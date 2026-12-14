@@ -166,6 +166,7 @@ it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular
   const withoutDlm = mount(AddLayerPanel, { props: { builtins: [], labels: defaultViewerLabels.addLayer, layers } });
   try {
     expect(withoutDlm.find('option[value="linear-trend"]').exists()).toBe(false);
+    expect(withoutDlm.find('option[value="dlm-trend"]').exists()).toBe(false);
   } finally { withoutDlm.unmount(); }
 
   const dlmContext = createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin({ worker: false })] });
@@ -175,6 +176,7 @@ it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular
   });
   try {
     expect(withDlm.find('option[value="linear-trend"]').exists()).toBe(true);
+    expect(withDlm.find('option[value="dlm-trend"]').exists()).toBe(true);
     await withDlm.get('select').setValue('linear-trend');
     expect(withDlm.get<HTMLInputElement>('.name input').element.value).toBe('Linear trend (DLM)');
 
@@ -201,6 +203,45 @@ it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular
     expect(withDlm.emitted('add')![1]).toEqual([{
       name: 'Linear trend (DLM)',
       compute: { kind: 'linear-trend', input: 't', startDate: '2020-01-01', endDate: '2023-12-31', obsNoise: 'residuals' },
+    }]);
+
+    // Switch to full DLM trend: updates preset names per output component and validates period/forecast/harmonics.
+    await withDlm.get('select').setValue('dlm-trend');
+    expect(withDlm.get<HTMLInputElement>('.name input').element.value).toBe('Dynamic linear model (DLM)');
+
+    await withDlm.get('[data-dlm-component]').setValue('slope');
+    expect(withDlm.get<HTMLInputElement>('.name input').element.value).toBe('DLM trend slope');
+
+    await withDlm.get('[data-dlm-component]').setValue('level+seasonal');
+    expect(withDlm.get<HTMLInputElement>('.name input').element.value).toBe('DLM trend + seasonal');
+
+    // Setting harmonics=0 resets seasonal output back to level.
+    await withDlm.get('[data-dlm-harmonics]').setValue('0');
+    expect(withDlm.get<HTMLSelectElement>('[data-dlm-component]').element.value).toBe('level');
+    expect(withDlm.find('[data-dlm-period]').exists()).toBe(false);
+
+    await withDlm.get('[data-dlm-harmonics]').setValue('1');
+    await withDlm.get('[data-dlm-ar]').setValue('0');
+    await withDlm.get('[data-dlm-period]').setValue('-5');
+    expect(withDlm.get('[role="alert"]').text()).toContain('positive seasonal period');
+    expect(withDlm.get('.add-button').attributes('disabled')).toBeDefined();
+
+    await withDlm.get('[data-dlm-period]').setValue('365.25');
+    await withDlm.get('[data-dlm-forecast]').setValue('365');
+    await withDlm.get('[data-dlm-component]').setValue('slope');
+    expect(withDlm.find('[role="alert"]').exists()).toBe(false);
+    await withDlm.get('form').trigger('submit');
+    expect(withDlm.emitted('add')![2]).toEqual([{
+      name: 'DLM trend slope',
+      compute: {
+        kind: 'dlm-trend',
+        input: 't',
+        component: 'slope',
+        harmonics: 1,
+        arOrder: 0,
+        periodDays: 365.25,
+        forecastDays: 365,
+      },
     }]);
   } finally { withDlm.unmount(); }
 });

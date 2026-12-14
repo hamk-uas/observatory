@@ -27,6 +27,63 @@ export interface TimeIntegrationOffsets {
 }
 /** An explicit point observation, or offsets describing an integration interval. Omission means unknown. */
 export type TimeIntegration = 'instantaneous' | TimeIntegrationOffsets;
+/** Standard CF Conventions (§4.4.1) calendar identifiers. */
+export type CFCalendar =
+    | 'standard'
+    | 'gregorian'
+    | 'proleptic_gregorian'
+    | 'julian'
+    | 'noleap'
+    | '365_day'
+    | 'all_leap'
+    | '366_day'
+    | '360_day'
+    | 'none';
+/** Mean Gregorian calendar year in days (`365 + 97 / 400`). */
+export const GREGORIAN_YEAR_DAYS = 365.2425;
+/** Julian calendar year in days (`365.25`). */
+export const JULIAN_YEAR_DAYS = 365.25;
+
+const CF_CALENDARS = new Set<CFCalendar>([
+    'standard', 'gregorian', 'proleptic_gregorian', 'julian',
+    'noleap', '365_day', 'all_leap', '366_day', '360_day', 'none',
+]);
+
+/** Normalizes a CF `calendar` attribute value (case-insensitive per CF §4.4.1). */
+export function normalizeCFCalendar(value: unknown): CFCalendar | undefined {
+    if (value === undefined || value === null || value === '') return undefined;
+    if (typeof value !== 'string') throw new Error(`Invalid CF calendar: ${String(value)}`);
+    const normalized = value.trim().toLowerCase() as CFCalendar;
+    if (!CF_CALENDARS.has(normalized)) throw new Error(`Unsupported CF calendar: ${value}`);
+    return normalized;
+}
+
+/**
+ * Mean solar/calendar year length in days for a CF `calendar` (`365.2425` for Gregorian calendars, `365.25` for
+ * `julian`, `365` for `noleap`/`365_day`, `366` for `all_leap`/`366_day`, `360` for `360_day`, or `undefined` for `none`).
+ */
+export function cfCalendarYearDays(calendar?: string): number | undefined {
+    const normalized = normalizeCFCalendar(calendar) ?? 'standard';
+    switch (normalized) {
+        case 'standard':
+        case 'gregorian':
+        case 'proleptic_gregorian':
+            return GREGORIAN_YEAR_DAYS;
+        case 'julian':
+            return JULIAN_YEAR_DAYS;
+        case 'noleap':
+        case '365_day':
+            return 365;
+        case 'all_leap':
+        case '366_day':
+            return 366;
+        case '360_day':
+            return 360;
+        case 'none':
+            return undefined;
+    }
+}
+
 export interface TimeBounds { readonly start: Float64Array; readonly end: Float64Array }
 export interface TimeAxis {
     /** Exact sample timestamps; nominal coordinates never replace observations. */
@@ -37,6 +94,8 @@ export interface TimeAxis {
     readonly cellBounds?: TimeBounds;
     /** Positive declaration of no temporal integration; absence alone does not establish this. */
     readonly integration?: 'instantaneous';
+    /** Declared CF `calendar` of the source time coordinate when present. */
+    readonly calendar?: CFCalendar;
     /** Calendar context only; values and bounds remain UTC-normalized Unix milliseconds. */
     readonly timezoneOffsetMinutes?: number;
     /** Derived values must be accompanied by their sufficient statistics when reaggregated. */
@@ -198,6 +257,7 @@ export interface TimeAxisOptions {
     bounds?: TimeBounds;
     cellBounds?: TimeBounds;
     cellMethod?: string;
+    calendar?: string;
     timezoneOffsetMinutes?: number;
 }
 
@@ -212,6 +272,7 @@ export function timeAxisCoverage(axis: TimeAxis): readonly [number, number] | un
 }
 
 export function createTimeAxis(values: ArrayLike<number>, options: TimeAxisOptions = {}): TimeAxis {
+    const calendar = normalizeCFCalendar(options.calendar);
     const integration = options.integration ?? (options.cellMethod === 'point' ? 'instantaneous' : undefined);
     if (options.cellMethod === 'point' && integration !== 'instantaneous') throw new Error('CF point measurements conflict with declared integration intervals');
     if (integration === 'instantaneous' && options.cellMethod && options.cellMethod !== 'point') throw new Error('Instantaneous measurements conflict with a temporal aggregation method');
@@ -256,6 +317,7 @@ export function createTimeAxis(values: ArrayLike<number>, options: TimeAxisOptio
     if (bounds) validateTimeBounds(bounds, exact.length);
     return { values: exact, ...(nominal ? { nominalValues: nominal } : {}), ...(bounds ? { bounds } : {}),
         ...(options.cellBounds ? { cellBounds: options.cellBounds } : {}),
+        ...(calendar !== undefined ? { calendar } : {}),
         ...(timezoneOffsetMinutes !== undefined ? { timezoneOffsetMinutes } : {}),
         ...(integration === 'instantaneous' ? { integration: 'instantaneous' as const } : {}) };
 }

@@ -1,7 +1,8 @@
 import {
-  isComputeLayer, isDataLayer, isGeometryLayer, isLinearTrendOperation, isSpatialReduction, isSpatialReductionOperation,
-  isTrendObsNoiseMode, isUncertaintyBindingRole, validateLayerGraph, validateLinearTrendOperation,
-  type ComputeOperation, type CorrelationAssumption, type LayerUncertaintyBinding, type LinearTrendOperation, type ViewerLayer,
+  isComputeLayer, isDataLayer, isDlmTrendComponent, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation,
+  isSpatialReduction, isSpatialReductionOperation, isTrendObsNoiseMode, isUncertaintyBindingRole,
+  validateDlmTrendOperation, validateLayerGraph, validateLinearTrendOperation,
+  type ComputeOperation, type CorrelationAssumption, type DlmTrendOperation, type LayerUncertaintyBinding, type LinearTrendOperation, type ViewerLayer,
 } from '@observatory/map-viewer/viewer/layers';
 import { isCorrelationAssumption } from '@observatory/data/uncertainty';
 import { parseGeometryDefinition } from '@observatory/map-viewer/viewer/geometry';
@@ -25,10 +26,70 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const layers: LayerReference[] = [];
   for (const [id, value] of entries) {
     if (typeof value !== 'string' || !value) throw new Error(`Invalid viewer entry: ${id}`);
-    const computation = /^(mask|multiply|sum|mean|weighted-sum|weighted-mean|area|convert|linear-trend)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
+    const computation = /^(mask|multiply|sum|mean|weighted-sum|weighted-mean|area|convert|linear-trend|dlm-trend)\(([^()]*)\)(?:\.(.+))?$/.exec(value);
     if (computation) {
       const [, kind, arguments_, name] = computation;
       const inputs = arguments_!.split(',');
+      if (kind === 'dlm-trend') {
+        if (inputs.length < 1 || !aliasPattern.test(inputs[0]!)) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        const seenKeys = new Set<string>();
+        const compute: DlmTrendOperation = { kind: 'dlm-trend', input: inputs[0]! };
+        for (let idx = 1; idx < inputs.length; idx++) {
+          const token = inputs[idx]!;
+          const eq = token.indexOf('=');
+          if (eq < 1 || eq === token.length - 1) {
+            throw new Error(`Invalid dlm-trend parameter in viewer entry: ${id}`);
+          }
+          const paramKey = token.slice(0, eq);
+          const paramVal = decodeURIComponent(token.slice(eq + 1));
+          if (seenKeys.has(paramKey)) {
+            throw new Error(`Duplicate dlm-trend parameter "${paramKey}" in viewer entry: ${id}`);
+          }
+          seenKeys.add(paramKey);
+          if (paramKey === 'out') {
+            if (!isDlmTrendComponent(paramVal) || paramVal === 'level') {
+              throw new Error(`Invalid dlm-trend output component in viewer entry: ${id}`);
+            }
+            compute.component = paramVal;
+          } else if (paramKey === 'harmonics') {
+            if (paramVal !== '0' && paramVal !== '1') {
+              throw new Error(`Invalid dlm-trend harmonics in viewer entry: ${id}`);
+            }
+            compute.harmonics = Number(paramVal) as 0 | 1;
+          } else if (paramKey === 'ar') {
+            if (paramVal !== '0') {
+              throw new Error(`Invalid dlm-trend ar in viewer entry: ${id}`);
+            }
+            compute.arOrder = 0;
+          } else if (paramKey === 'noise') {
+            if (!isTrendObsNoiseMode(paramVal) || paramVal === 'auto') {
+              throw new Error(`Invalid dlm-trend noise in viewer entry: ${id}`);
+            }
+            compute.obsNoise = paramVal;
+          } else if (paramKey === 'period') {
+            if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(paramVal)) {
+              throw new Error(`Invalid dlm-trend period in viewer entry: ${id}`);
+            }
+            compute.periodDays = Number(paramVal);
+          } else if (paramKey === 'forecast') {
+            if (!/^[1-9]\d*$/.test(paramVal)) {
+              throw new Error(`Invalid dlm-trend forecast in viewer entry: ${id}`);
+            }
+            compute.forecastDays = Number(paramVal);
+          } else if (paramKey === 'start') {
+            compute.startDate = paramVal;
+          } else if (paramKey === 'end') {
+            compute.endDate = paramVal;
+          } else {
+            throw new Error(`Unknown dlm-trend parameter "${paramKey}" in viewer entry: ${id}`);
+          }
+        }
+        validateDlmTrendOperation(compute);
+        layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+        continue;
+      }
       if (kind === 'linear-trend') {
         if (inputs.length < 1 || inputs.length > 4 || !aliasPattern.test(inputs[0]!)) {
           throw new Error(`Invalid computation in viewer entry: ${id}`);
@@ -169,7 +230,18 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
     if (isComputeLayer(layer)) {
       const op = layer.compute;
       let inputs: string[];
-      if (isLinearTrendOperation(op)) {
+      if (isDlmTrendOperation(op)) {
+        validateDlmTrendOperation(op);
+        inputs = [op.input];
+        if (op.component && op.component !== 'level') inputs.push(`out=${encodePart(op.component)}`);
+        if (op.harmonics !== undefined && op.harmonics !== 2) inputs.push(`harmonics=${op.harmonics}`);
+        if (op.arOrder !== undefined && op.arOrder !== 1) inputs.push(`ar=${op.arOrder}`);
+        if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(`noise=${encodePart(op.obsNoise)}`);
+        if (op.periodDays !== undefined) inputs.push(`period=${encodePart(String(op.periodDays))}`);
+        if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}`);
+        if (op.startDate) inputs.push(`start=${encodePart(op.startDate)}`);
+        if (op.endDate) inputs.push(`end=${encodePart(op.endDate)}`);
+      } else if (isLinearTrendOperation(op)) {
         inputs = [op.input];
         const noise = op.obsNoise && op.obsNoise !== 'auto' ? encodePart(op.obsNoise) : '';
         const end = op.endDate ? encodePart(op.endDate) : '';

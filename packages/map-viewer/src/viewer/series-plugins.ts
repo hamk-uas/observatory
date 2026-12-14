@@ -9,12 +9,30 @@ export function isTrendObsNoiseMode(value: unknown): value is TrendObsNoiseMode 
   return value === 'auto' || value === 'input' || value === 'residuals';
 }
 
-export type PluggableSeriesOperationKind = 'linear-trend';
+export type DlmTrendComponent = 'level' | 'slope' | 'level+seasonal' | 'seasonal';
+
+export function isDlmTrendComponent(value: unknown): value is DlmTrendComponent {
+  return value === 'level' || value === 'slope' || value === 'level+seasonal' || value === 'seasonal';
+}
+
+export type PluggableSeriesOperationKind = 'linear-trend' | 'dlm-trend';
 
 export interface LinearTrendPluginRequest {
   readonly series: TemporalSeries;
   readonly range?: TimeRange;
   readonly obsNoise?: TrendObsNoiseMode;
+  readonly signal: AbortSignal;
+}
+
+export interface DlmTrendPluginRequest {
+  readonly series: TemporalSeries;
+  readonly range?: TimeRange;
+  readonly component?: DlmTrendComponent;
+  readonly harmonics?: 0 | 1 | 2;
+  readonly arOrder?: 0 | 1;
+  readonly obsNoise?: TrendObsNoiseMode;
+  readonly periodDays?: number;
+  readonly forecastDays?: number;
   readonly signal: AbortSignal;
 }
 
@@ -27,6 +45,7 @@ export interface TimeSeriesComputationPlugin {
   readonly name: string;
   readonly operations: readonly PluggableSeriesOperationKind[];
   runLinearTrend?(request: LinearTrendPluginRequest): Promise<TemporalSeries>;
+  runDlmTrend?(request: DlmTrendPluginRequest): Promise<TemporalSeries>;
 }
 
 export function validateTimeSeriesPlugins(plugins: readonly TimeSeriesComputationPlugin[]): void {
@@ -43,11 +62,14 @@ export function validateTimeSeriesPlugins(plugins: readonly TimeSeriesComputatio
       throw new Error(`Time-series computation plugin "${plugin.name}" must declare at least one operation.`);
     }
     for (const op of plugin.operations) {
-      if (op !== 'linear-trend') {
+      if (op !== 'linear-trend' && op !== 'dlm-trend') {
         throw new Error(`Unsupported time-series plugin operation "${String(op)}" in "${plugin.name}".`);
       }
       if (op === 'linear-trend' && typeof plugin.runLinearTrend !== 'function') {
         throw new Error(`Time-series plugin "${plugin.name}" declares "linear-trend" without implementing runLinearTrend.`);
+      }
+      if (op === 'dlm-trend' && typeof plugin.runDlmTrend !== 'function') {
+        throw new Error(`Time-series plugin "${plugin.name}" declares "dlm-trend" without implementing runDlmTrend.`);
       }
     }
   }

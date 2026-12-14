@@ -7,7 +7,7 @@ import './map-controls.css';
 import type { AddLayerLabels } from '../labels';
 import type { BuiltinLayerOption } from '../viewer/geometry';
 import type { CustomPolygonMode } from '../viewer/custom-polygon';
-import { isLinearTrendOperation, validateLinearTrendOperation, validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
+import { isDlmTrendOperation, isLinearTrendOperation, validateDlmTrendOperation, validateLinearTrendOperation, validComputeSelection, type ComputeInputOption, type ComputeLayer, type ComputeOperation, type GeometryLayer } from '../viewer/layers';
 import ComputeInputs from './ComputeInputs.vue';
 import { validateUnitConversion } from '../viewer/unit-conversion';
 
@@ -25,7 +25,22 @@ const selection = ref('');
 watch(builtin, option => { selection.value = option?.selector?.options[0]?.value ?? ''; }, { immediate: true });
 const selectedOption = computed(() => builtin.value?.selector?.options.find(option => option.value === selection.value));
 const computation = ref<ComputeOperation>({ kind: 'mask', input: '', geometry: '' });
-const preset = computed(() => selectedOption.value?.title ?? builtin.value?.title ?? (choice.value === 'compute' && computation.value.kind === 'linear-trend' ? props.labels.linearTrend : props.labels.computeName));
+const dlmPresetName = computed(() => {
+  if (!isDlmTrendOperation(computation.value)) return props.labels.dlmTrend;
+  switch (computation.value.component) {
+    case 'slope': return props.labels.dlmTrendSlopeName;
+    case 'level+seasonal': return props.labels.dlmTrendSeasonalName;
+    case 'seasonal': return props.labels.dlmSeasonalName;
+    default: return props.labels.dlmTrend;
+  }
+});
+const preset = computed(() => selectedOption.value?.title ?? builtin.value?.title ?? (
+  choice.value === 'compute' && computation.value.kind === 'linear-trend'
+    ? props.labels.linearTrend
+    : choice.value === 'compute' && computation.value.kind === 'dlm-trend'
+      ? dlmPresetName.value
+      : props.labels.computeName
+));
 const name = ref(preset.value);
 const nameEdited = ref(false);
 const conversionError = computed(() => {
@@ -36,6 +51,10 @@ const conversionError = computed(() => {
   if (isLinearTrendOperation(computation.value)) {
     try { validateLinearTrendOperation(computation.value); return ''; }
     catch { return props.labels.invalidTrendRange; }
+  }
+  if (isDlmTrendOperation(computation.value)) {
+    try { validateDlmTrendOperation(computation.value); return ''; }
+    catch { return props.labels.invalidDlmOptions; }
   }
   return '';
 });

@@ -40,9 +40,14 @@ describe('viewer texts', () => {
     for (const [path, text] of texts) expect(text, path).not.toMatch(/\p{L}\?\p{L}|\uFFFD|Ã./u);
   });
 
-  it('translates all DLM linear-trend labels across en, fi, and sv', () => {
+  it('translates all DLM linear-trend and dlm-trend labels across en, fi, and sv', () => {
     const trendKeys = [
-      'linearTrend', 'seriesInput', 'trendStartDate', 'trendEndDate',
+      'linearTrend', 'dlmTrend', 'dlmComponent', 'dlmComponentLevel', 'dlmComponentSlope',
+      'dlmComponentLevelSeasonal', 'dlmComponentSeasonal', 'dlmTrendSlopeName', 'dlmTrendSeasonalName',
+      'dlmSeasonalName', 'dlmHarmonics', 'dlmHarmonics2', 'dlmHarmonics1', 'dlmHarmonics0',
+      'dlmArOrder', 'dlmAr1', 'dlmAr0', 'dlmPeriodDays', 'dlmPeriodAutoPlaceholder',
+      'dlmForecastDays', 'dlmTrendHint', 'dlmForecastNotice', 'invalidDlmOptions',
+      'seriesInput', 'trendStartDate', 'trendEndDate',
       'trendObsNoise', 'trendObsNoiseAuto', 'trendObsNoiseInput', 'trendObsNoiseResiduals',
       'linearTrendHint', 'invalidTrendRange',
     ] as const;
