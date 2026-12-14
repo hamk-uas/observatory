@@ -28,3 +28,14 @@ workspaces share one WASM runtime without git-building `jax-js-nonconsuming` on 
 Once `dlm-js` is published to npm (and `jax-js-nonconsuming` installs cleanly on Windows), replace
 `"file:vendor/dlm-js-0.1.0.tgz"` in `packages/data/package.json` with the published semver range.
 
+# Vendored lpcodec-wasm
+
+`lpcodec-wasm-0.4.1.tgz` is the unmodified `v0.4.1` release tarball from
+https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.4.1
+(`sha256: 2b682fff6e17b8b526e5c9dc5724f2cc85e7a50083a24ecc1d857d83934755e1`), vendored because
+`lpcodec-wasm` is not yet published on the npm registry.
+
+Once `lpcodec-wasm` is published to npm, replace `"file:vendor/lpcodec-wasm-0.4.1.tgz"` in
+`packages/data/package.json` with the published semver range.
+
+

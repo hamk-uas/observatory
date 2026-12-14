@@ -216,4 +216,55 @@ describe('Zarr raster adapter', () => {
     expect(signals.length).toBeGreaterThan(0);
     expect(signals.every(signal => signal.aborted)).toBe(true);
   });
+
+  it('decodes sharded lpcodec float32 rasters with exact NaN masks as Float32Array', async () => {
+    // Lossless LPCodec1 bitstream of Float32Array [1850.25, 1851.5, NaN, 1852.75, 1853.0, 1854.25, 1855.5, NaN, 1856.75, 1857.0, 1858.25, 1859.5] shaped [2, 2, 3].
+    const lpcodecChunk = Uint8Array.of(
+      76, 80, 67, 111, 100, 101, 99, 49, 56, 10, 0, 0, 0, 8, 0, 0, 0, 12, 0, 0, 0, 8, 0, 0, 0, 8, 0,
+      0, 0, 12, 0, 0, 0, 72, 192, 68, 4, 231, 219, 89, 137, 139, 168, 51, 0, 17, 147, 115, 206, 9, 36, 101, 40, 85,
+    );
+    const index = new DataView(new ArrayBuffer(20));
+    index.setBigUint64(0, 20n, true);
+    index.setBigUint64(8, BigInt(lpcodecChunk.byteLength), true);
+    const shard = new Uint8Array(20 + lpcodecChunk.byteLength);
+    shard.set(new Uint8Array(index.buffer));
+    shard.set(lpcodecChunk, 20);
+    const root = {
+      zarr_format: 3, node_type: 'group',
+      attributes: { 'proj:code': 'EPSG:4326', 'spatial:dimensions': ['latitude', 'longitude'], 'spatial:registration': 'pixel',
+        'spatial:shape': [2, 3], 'spatial:transform': [0.05, 0, 24, 0, 0.05, 60] },
+      consolidated_metadata: { kind: 'inline', must_understand: false, metadata: {
+        ch4: { zarr_format: 3, node_type: 'array', shape: [2, 2, 3], data_type: 'float32', fill_value: 'NaN',
+          dimension_names: ['time', 'latitude', 'longitude'], attributes: { units: 'ppbv' },
+          chunk_grid: { name: 'regular', configuration: { chunk_shape: [2, 2, 3] } },
+          chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
+          codecs: [{ name: 'sharding_indexed', configuration: { chunk_shape: [2, 2, 3], index_location: 'start',
+            codecs: [{ name: 'lpcodec', configuration: { effort: 'default', tolerance: { mode: 'lossless' }, nodata_mode: 'fill_value' } }],
+            index_codecs: [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'crc32c' }] } }] },
+        time: { zarr_format: 3, node_type: 'array', shape: [2], data_type: 'int32', fill_value: 0,
+          dimension_names: ['time'], attributes: { standard_name: 'time', units: 'days since 2024-07-01 00:00:00' },
+          chunk_grid: { name: 'regular', configuration: { chunk_shape: [2] } },
+          chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
+          codecs: [{ name: 'bytes', configuration: { endian: 'little' } }] },
+      } },
+    };
+    const timeBytes = new Uint8Array(new Int32Array([0, 1]).buffer);
+    vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
+      const path = new URL(request.url).pathname.replace('/store/', '');
+      if (path === 'zarr.json') return new Response(JSON.stringify(root));
+      if (path === 'time/c/0') return new Response(timeBytes.slice().buffer);
+      if (path === 'ch4/c/0/0/0') {
+        const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range') ?? '')!.slice(1).map(Number);
+        return new Response(shard.slice(start, end + 1).buffer, { status: 206 });
+      }
+      return new Response('', { status: 404 });
+    }));
+    const file = await openZarrRaster('https://example.org/store');
+    expect(file.info.variables[0]?.dtype).toBe('float32');
+    const part = await file.readChunk('ch4', [0, 0, 0]);
+    expect(part.values).toBeInstanceOf(Float32Array);
+    expect(part.shape).toEqual([2, 2, 3]);
+    expect(Array.from(part.values)).toEqual([1850.25, 1851.5, NaN, 1852.75, 1853, 1854.25, 1855.5, NaN, 1856.75, 1857, 1858.25, 1859.5]);
+    file.dispose();
+  });
 });

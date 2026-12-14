@@ -4,7 +4,8 @@ import { zstdCompressSync } from 'node:zlib';
 
 import { get, open, registry, root } from 'zarrita';
 import jpeg from 'jpeg-js';
-import { openZarrStore, readZarrMultiscales } from '../dist/zarr.js';
+import { encode as encodeLpcodec } from 'lpcodec-wasm';
+import { openZarrStore, readZarrMultiscales, readZarrRegion } from '../dist/zarr.js';
 
 // Must precede the first openZarrStore, which wraps the registered zstd codec as its fallback.
 const numcodecsZstdLoads = [];
@@ -504,5 +505,72 @@ test('without browser decoding or a custom decoder, jpeg chunks fail with an act
     await assert.rejects(array.getChunk([0, 0, 0]), failedBecause(/openZarrStore\(url, \{ jpegDecoder \}\)/));
   } finally {
     if (saved) globalThis.createImageBitmap = saved;
+  }
+});
+
+test('lpcodec float32 chunks in shards with the index first preserve NaNs and accuracy bounds', async () => {
+  const chunkShape = [2, 4, 4];
+  const samples = Float32Array.from({ length: 32 }, (_, index) => index % 7 === 0 ? Number.NaN : 1840 + index * 1.25);
+  const encoded = await encodeLpcodec(samples, 'float32', chunkShape, {
+    nodata: 'nan',
+    tolerance: { mode: 'noise_sigma', noise_sigma: 0.8, step_over_sigma: 1.0 },
+    dither: { mode: 'seeded', key: 20260401n },
+  });
+  const index = new DataView(new ArrayBuffer(16 + 4));
+  index.setBigUint64(0, 20n, true);
+  index.setBigUint64(8, BigInt(encoded.byteLength), true);
+  const shardBytes = new Uint8Array(20 + encoded.byteLength);
+  shardBytes.set(new Uint8Array(index.buffer));
+  shardBytes.set(encoded, 20);
+  const arrayMeta = (codecName, sharded) => ({
+    zarr_format: 3, node_type: 'array', shape: chunkShape, data_type: 'float32', fill_value: 'NaN',
+    chunk_grid: { name: 'regular', configuration: { chunk_shape: chunkShape } },
+    chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
+    codecs: sharded
+      ? [{ name: 'sharding_indexed', configuration: { chunk_shape: chunkShape, index_location: 'start',
+        codecs: [{ name: codecName, configuration: { effort: 'default', tolerance: { mode: 'lossless' }, nodata_mode: 'fill_value' } }],
+        index_codecs: [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'crc32c' }] } }]
+      : [{ name: codecName, configuration: {} }],
+  });
+  const rootMetadata = {
+    zarr_format: 3, node_type: 'group', attributes: {},
+    consolidated_metadata: { kind: 'inline', must_understand: false, metadata: {
+      ch4: arrayMeta('lpcodec', true),
+      uri: arrayMeta('https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1', false),
+      compat: arrayMeta('numcodecs.lpcodec', false),
+    } },
+  };
+  const requests = [];
+  stubFetch(async input => {
+    const request = new Request(input);
+    const path = request.url.slice(storeUrl.length);
+    const range = request.headers.get('range');
+    requests.push(range ? `${path} ${range}` : path);
+    if (path === '/zarr.json') return new Response(JSON.stringify(rootMetadata));
+    if (path === '/ch4/c/0/0/0') {
+      const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range).slice(1).map(Number);
+      return new Response(shardBytes.slice(start, end + 1), { status: 206 });
+    }
+    if (path === '/uri/c/0/0/0' || path === '/compat/c/0/0/0') return new Response(encoded);
+    return new Response('', { status: 404 });
+  });
+  const store = await openZarrStore(storeUrl);
+  const ch4 = await store.array('ch4');
+  const chunk = await ch4.getChunk([0, 0, 0]);
+  assert.deepEqual(chunk.shape, chunkShape);
+  for (let i = 0; i < samples.length; i++) {
+    if (Number.isNaN(samples[i])) assert.ok(Number.isNaN(chunk.data[i]), `element ${i} expected NaN`);
+    else assert.ok(Math.abs(chunk.data[i] - samples[i]) <= 0.4, `element ${i}: ${chunk.data[i]} vs ${samples[i]}`);
+  }
+  const sliceRegion = await readZarrRegion(ch4, [1, [0, 2], [1, 4]]);
+  assert.deepEqual(sliceRegion.shape, [2, 3]);
+  assert.ok(Number.isNaN(sliceRegion.data[3]));
+  assert.equal(requests[1], '/ch4/c/0/0/0 bytes=0-19');
+  assert.equal(requests[2], `/ch4/c/0/0/0 bytes=20-${19 + encoded.byteLength}`);
+  for (const alias of ['uri', 'compat']) {
+    const decoded = await (await store.array(alias)).getChunk([0, 0, 0]);
+    assert.deepEqual(decoded.shape, chunkShape);
+    assert.ok(Number.isNaN(decoded.data[0]));
+    assert.ok(Math.abs(decoded.data[1] - samples[1]) <= 0.4);
   }
 });

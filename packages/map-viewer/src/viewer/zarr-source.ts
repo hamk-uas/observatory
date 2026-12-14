@@ -63,6 +63,18 @@ function attributes(values: Record<string, unknown>): NdAttributes {
   }));
 }
 
+function isContiguousNumericView(data: unknown, shape: readonly number[], strides: readonly number[], length: number): data is ArrayLike<number> {
+  if (!(ArrayBuffer.isView(data) && !(data instanceof DataView) && !(data instanceof BigInt64Array) && !(data instanceof BigUint64Array))) return false;
+  const view = data as unknown as ArrayLike<number>;
+  if (view.length !== length) return false;
+  let expected = 1;
+  for (let axis = shape.length - 1; axis >= 0; axis--) {
+    if (shape[axis]! > 1 && strides[axis] !== expected) return false;
+    expected *= shape[axis]!;
+  }
+  return true;
+}
+
 /** One channel of a variable: the position along a split dimension. */
 interface Channel { axis: number; index: number }
 
@@ -87,16 +99,20 @@ async function chunk(array: ZarrArray, indices: readonly number[], channel?: Cha
   const strides = decoded.stride;
   const length = shape.reduce((size, length) => size * length, 1);
   const values = cfValueType(decoded.data as ArrayLike<number>, attrs) === 'float32' ? new Float32Array(length) : new Float64Array(length);
-  for (let element = 0; element < length; element++) {
-    let offset = 0;
-    for (let axis = shape.length - 1, index = element; axis >= 0; axis--) {
-      offset += index % shape[axis]! * strides[axis]!;
-      index = Math.floor(index / shape[axis]!);
+  if (isContiguousNumericView(decoded.data, shape, strides, length)) {
+    values.set(decoded.data);
+  } else {
+    for (let element = 0; element < length; element++) {
+      let offset = 0;
+      for (let axis = shape.length - 1, index = element; axis >= 0; axis--) {
+        offset += index % shape[axis]! * strides[axis]!;
+        index = Math.floor(index / shape[axis]!);
+      }
+      const value = decoded.data[offset];
+      if (typeof value !== 'number' && typeof value !== 'bigint' && typeof value !== 'boolean') throw new Error('Only numeric Zarr rasters are supported');
+      if (typeof value === 'bigint' && (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER))) throw new Error('Zarr integer exceeds exact numeric precision');
+      values[element] = Number(value);
     }
-    const value = decoded.data[offset];
-    if (typeof value !== 'number' && typeof value !== 'bigint' && typeof value !== 'boolean') throw new Error('Only numeric Zarr rasters are supported');
-    if (typeof value === 'bigint' && (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER))) throw new Error('Zarr integer exceeds exact numeric precision');
-    values[element] = Number(value);
   }
   applyCFPacking(values, attrs);
   return { values, origin, shape };

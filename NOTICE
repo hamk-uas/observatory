@@ -24,7 +24,8 @@ Third-party software, schemas, and data notices:
 
 - The vendored tarballs under packages/data/vendor/ package
   hamk-uas/jax-js-nonconsuming (fork of ekzhang/jax-js) and hamk-uas/dlm-js,
-  both licensed under the MIT License.
+  both licensed under the MIT License, and OlliNiemitalo/LPCodec (lpcodec-wasm),
+  licensed under CC0 1.0 Universal.
 
 - Workspace patches under patches/ apply targeted fixes to OpenLayers
   (BSD-2-Clause License) and zarrita (MIT License).

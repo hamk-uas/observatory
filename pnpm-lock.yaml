@@ -139,6 +139,9 @@ importers:
       jsonpointer:
         specifier: ^5.0.1
         version: 5.0.1
+      lpcodec-wasm:
+        specifier: file:vendor/lpcodec-wasm-0.4.1.tgz
+        version: file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz(zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105))
       netcdfjs:
         specifier: ^4.0.0
         version: 4.0.0
@@ -1777,6 +1780,15 @@ packages:
   local-pkg@1.2.1:
     resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
     engines: {node: '>=14'}
+
+  lpcodec-wasm@file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz:
+    resolution: {integrity: sha512-LjXaY23bs8rEZs5cpPlnSgxTHo1QPewIK2bKO06BcDW2uVaADj9mti8zM7eIettkry3tfbr1EC8kJ+I7aFkeog==, tarball: file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz}
+    version: 0.4.1
+    peerDependencies:
+      zarrita: '>=0.5.0'
+    peerDependenciesMeta:
+      zarrita:
+        optional: true
 
   lru-cache@11.5.2:
     resolution: {integrity: sha512-4pfM1Ff0x50o0tQwb5ucw/RzNyD0/YJME6IVcStalZuMWxdt3sR3huStTtxz4PUmvZfRguvDejasvQ2kifR11g==}
@@ -3779,6 +3791,10 @@ snapshots:
       mlly: 1.8.2
       pkg-types: 2.3.1
       quansync: 0.2.11
+
+  lpcodec-wasm@file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz(zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)):
+    optionalDependencies:
+      zarrita: 0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)
 
   lru-cache@11.5.2: {}
 

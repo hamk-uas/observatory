@@ -172,6 +172,29 @@ function registerJpegCodec() {
   registry.set('jpeg', (async () => jpegCodec) as unknown as NonNullable<ReturnType<typeof registry.get>>);
 }
 
+const lpcodecNames = ['lpcodec', 'https://github.com/OlliNiemitalo/LPCodec#lpcodec-v1', 'numcodecs.lpcodec'] as const;
+let lpcodecRegistered = false;
+
+/**
+ * Registers the `LPCodec1` (`lpcodec`) array-to-bytes codec and its URI/`numcodecs` aliases in zarrita's codec
+ * registry. `lpcodec-wasm` and its WebAssembly module are loaded only when an array with that codec is decoded.
+ */
+function registerLpcodecCodec() {
+  if (lpcodecRegistered) return;
+  lpcodecRegistered = true;
+  let loaded: Promise<unknown> | undefined;
+  const load = () => loaded ??= (async () => {
+    const { registerLpcodec } = await import('lpcodec-wasm/zarrita');
+    const codecs = registerLpcodec(new Map<string, () => unknown>());
+    return codecs.get('lpcodec')!();
+  })().catch(error => {
+    loaded = undefined;
+    throw error;
+  });
+  const entry = load as unknown as NonNullable<ReturnType<typeof registry.get>>;
+  for (const name of lpcodecNames) registry.set(name, entry);
+}
+
 /** Bounds of the per-store byte cache. */
 export interface ZarrByteCacheOptions {
   /** Maximum cached responses (whole objects and byte ranges). Default 96. */
@@ -382,11 +405,13 @@ const absolute = (path: string): AbsolutePath => `/${path.replace(/^\/+|\/+$/g, 
 /**
  * Opens a Zarr v3 store. Consolidated metadata in the root `zarr.json` is used when present, so opening groups and
  * arrays then needs no further requests; Zarr v2 metadata is not probed. The first call also registers the zstddec
- * based zstd decoder and the jpeg codec in zarrita's codec registry (see above).
+ * based zstd decoder, the lpcodec decoder (loaded on demand from `lpcodec-wasm`) and the jpeg codec in zarrita's codec
+ * registry (see above).
  */
 export async function openZarrStore(url: string, options: ZarrStoreOptions = {}): Promise<ZarrStore> {
   registerZstdDecoder();
   registerJpegCodec();
+  registerLpcodecCodec();
   const { signal } = options;
   signal?.throwIfAborted();
   const base = url.replace(/\/+$/, '');
