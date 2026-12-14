@@ -236,7 +236,7 @@ describe('ViewerLayers download button', () => {
     { id: 'computed-series', name: 'Mean flux', compute: { kind: 'mean', input: 'computed-raster' } },
   ];
 
-  it('renders a download button only for computed raster rows, in both editable and read-only modes', async () => {
+  it('renders download buttons for computed raster rows and univariate time-series rows (excluding raw rasters and builtin geometries) in both editable and read-only modes', async () => {
     const wrapper = mount(ViewerLayers, {
       props: {
         editable: true,
@@ -247,30 +247,39 @@ describe('ViewerLayers download button', () => {
         label: 'Layers',
         removeLabel: 'Remove',
         downloadLabel: 'Download GeoTIFF',
-        downloadable: ['computed-raster'],
+        downloadable: ['computed-raster', 'raw-series', 'computed-series'],
         addLabels: defaultViewerLabels.addLayer,
       },
     });
     try {
       await wrapper.get('.selector-toggle').trigger('click');
       const buttons = wrapper.findAll('.download-layer');
-      expect(buttons).toHaveLength(1);
-      expect(buttons[0]!.element.closest('[data-layer-id]')?.getAttribute('data-layer-id')).toBe('computed-raster');
-      expect(buttons[0]!.attributes('aria-label')).toBe('Download GeoTIFF: Scaled flux');
-      expect((buttons[0]!.element as HTMLButtonElement).disabled).toBe(false);
+      expect(buttons.map(btn => btn.element.closest('[data-layer-id]')?.getAttribute('data-layer-id'))).toEqual([
+        'raw-series',
+        'computed-raster',
+        'computed-series',
+      ]);
+      const rasterBtn = wrapper.get('[data-layer-id="computed-raster"] .download-layer');
+      expect(rasterBtn.attributes('aria-label')).toBe('Download GeoTIFF: Scaled flux');
+      expect((rasterBtn.element as HTMLButtonElement).disabled).toBe(false);
 
-      await buttons[0]!.trigger('click');
+      await rasterBtn.trigger('click');
       expect(wrapper.emitted('download')).toEqual([['computed-raster']]);
 
+      await wrapper.get('[data-layer-id="computed-series"] .download-series-layer').trigger('click');
+      expect(wrapper.find('.series-download-menu').exists()).toBe(true);
+      await wrapper.get('.series-download-option[data-download-scope="full"]').trigger('click');
+      expect(wrapper.emitted('download-series')).toEqual([['computed-series', 'full']]);
+
       await wrapper.setProps({ editable: false });
-      expect(wrapper.findAll('.download-layer')).toHaveLength(1);
+      expect(wrapper.findAll('.download-layer')).toHaveLength(3);
 
       await wrapper.setProps({ downloading: ['computed-raster'] });
-      expect((wrapper.get('.download-layer').element as HTMLButtonElement).disabled).toBe(true);
-      expect(wrapper.get('.download-layer').attributes('aria-busy')).toBe('true');
+      expect((wrapper.get('[data-layer-id="computed-raster"] .download-layer').element as HTMLButtonElement).disabled).toBe(true);
+      expect(wrapper.get('[data-layer-id="computed-raster"] .download-layer').attributes('aria-busy')).toBe('true');
 
       await wrapper.setProps({ downloading: [], downloadable: [] });
-      expect((wrapper.get('.download-layer').element as HTMLButtonElement).disabled).toBe(true);
+      expect(wrapper.findAll('.download-layer').every(btn => (btn.element as HTMLButtonElement).disabled)).toBe(true);
     } finally {
       wrapper.unmount();
     }

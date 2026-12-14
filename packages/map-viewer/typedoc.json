@@ -6,6 +6,7 @@
     "./src/viewer/catalog-navigation.ts",
     "./src/viewer/spatial-computation.ts",
     "./src/viewer/source-adapters.ts",
+    "./src/viewer/variable-semantics.ts",
     "./src/viewer/series-plugins.ts",
     "./src/viewer/dlm-plugin.ts"
   ],

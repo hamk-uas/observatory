@@ -3,6 +3,11 @@ import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assertCorrelationAssumption, isCorrelationAssumption, type CorrelationAssumption } from '@observatory/data/uncertainty';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
 import { isDlmTrendComponent, isTrendObsNoiseMode, type DlmTrendComponent, type TrendObsNoiseMode } from './series-plugins';
+import {
+  defaultVariableSemanticsResolvers, resolveVariableSemantics,
+  type SemanticVariableIdentity, type VariableSemanticsResolver,
+} from './variable-semantics';
+import { sameSeriesUnit } from '../units';
 import type { MarkdownSource } from '../markdown';
 
 export { isDlmTrendComponent, isTrendObsNoiseMode, type DlmTrendComponent, type TrendObsNoiseMode };
@@ -350,28 +355,227 @@ export function isDataLayer(layer: ViewerLayer): layer is DataLayer {
 }
 export interface ChartLayer extends DataLayer {
   descriptions?: readonly MarkdownSource[];
+  /** Base URL for resolving relative Markdown links in `definition.metadata.description`. */
+  baseHref?: string;
+  /** Resolved semantic variable identity (from variable metadata or propagated through the computation graph). */
+  semantic?: SemanticVariableIdentity;
+  /** True when this series comes from a `ComputeLayer` (whose `sourceTitle` and `variable` are the layer's display name). */
+  computed?: boolean;
   definition: ChunkVariable;
   sourceTitle: string;
   /** Series engine source holding this feature's data. */
   source: string;
   order: number;
 }
-export interface LayerChart { id: string; title: string; layers: ChartLayer[] }
+export interface LayerChart {
+  id: string;
+  title: string;
+  layers: ChartLayer[];
+  /** Shared chart-level descriptions (for example from a semantic variable definition). */
+  descriptions?: readonly MarkdownSource[];
+}
 
-export function groupLayerCharts(layers: readonly ChartLayer[]): LayerChart[] {
-  const groups = new Map<string, LayerChart>();
-  for (const layer of layers) {
-    const standardName = layer.definition.metadata?.['cf:standard_name'];
-    const definition = typeof standardName === 'string' ? standardName.trim() : '';
-    const id = definition ? `cf:${definition}` : `layer:${layer.id}`;
-    let group = groups.get(id);
-    if (!group) {
-      group = { id, title: definition || layer.variable, layers: [] };
-      groups.set(id, group);
+export interface GroupLayerChartsOptions {
+  /** User-arranged chart groups (each an ordered list of layer IDs), overriding automatic semantic grouping for those layers. */
+  readonly chartGroups?: readonly (readonly string[])[];
+  readonly resolvers?: readonly VariableSemanticsResolver[];
+}
+
+export function chartLayerRawUnit(layer: Pick<ChartLayer, 'definition'>): string {
+  return String(layer.definition.metadata?.unit ?? layer.definition.metadata?.units ?? '').trim();
+}
+
+/** True when `movingLayer` can be combined into `targetChart` by unit compatibility (or reordered within its own chart). */
+export function isChartUnitCompatible(movingLayer: ChartLayer, targetChart: Pick<LayerChart, 'layers'>): boolean {
+  if (!targetChart.layers.length) return false;
+  if (targetChart.layers.some(layer => layer.id === movingLayer.id)) return targetChart.layers.length > 1;
+  const movingUnit = chartLayerRawUnit(movingLayer);
+  if (!movingUnit) return false;
+  return targetChart.layers.every(layer => sameSeriesUnit(movingUnit, chartLayerRawUnit(layer)));
+}
+
+export function groupLayerCharts(layers: readonly ChartLayer[], options?: GroupLayerChartsOptions): LayerChart[] {
+  const resolvers = options?.resolvers ?? defaultVariableSemanticsResolvers;
+  const semanticOf = (layer: ChartLayer): SemanticVariableIdentity | undefined =>
+    layer.semantic ?? resolveVariableSemantics(layer.definition.metadata, resolvers);
+
+  const byId = new Map(layers.map(layer => [layer.id, layer]));
+  const pinnedGroups: ChartLayer[][] = [];
+  const pinnedLayerToGroup = new Map<string, number>();
+  for (const rawGroup of options?.chartGroups ?? []) {
+    const members: ChartLayer[] = [];
+    for (const id of rawGroup) {
+      const layer = byId.get(id);
+      if (layer && !pinnedLayerToGroup.has(id)) {
+        pinnedLayerToGroup.set(id, pinnedGroups.length);
+        members.push(layer);
+      }
     }
-    group.layers.push(layer);
+    if (members.length) pinnedGroups.push(members);
   }
-  return [...groups.values()];
+
+  type Slot =
+    | { readonly kind: 'pinned'; readonly index: number }
+    | { readonly kind: 'semantic'; readonly key: string }
+    | { readonly kind: 'singleton'; readonly layer: ChartLayer };
+
+  const slots: Slot[] = [];
+  const emittedPinned = new Set<number>();
+  const semanticGroups = new Map<string, ChartLayer[]>();
+  const usedIds = new Set<string>();
+
+  for (const layer of layers) {
+    const pIdx = pinnedLayerToGroup.get(layer.id);
+    if (pIdx !== undefined) {
+      if (!emittedPinned.has(pIdx)) {
+        emittedPinned.add(pIdx);
+        slots.push({ kind: 'pinned', index: pIdx });
+      }
+      continue;
+    }
+    const sem = semanticOf(layer);
+    if (sem) {
+      let group = semanticGroups.get(sem.key);
+      if (!group) {
+        group = [];
+        semanticGroups.set(sem.key, group);
+        slots.push({ kind: 'semantic', key: sem.key });
+      }
+      group.push(layer);
+    } else {
+      slots.push({ kind: 'singleton', layer });
+    }
+  }
+
+  const buildChart = (preferredId: string, members: ChartLayer[]): LayerChart => {
+    const firstSem = semanticOf(members[0]!);
+    const sharedSem = firstSem && members.every(m => semanticOf(m)?.key === firstSem.key) ? firstSem : undefined;
+    const title = sharedSem
+      ? sharedSem.title
+      : [...new Set(members.map(m => m.variable || m.definition.name))].join(', ');
+    let id = preferredId;
+    if (usedIds.has(id)) id = `chart:${members[0]!.id}`;
+    usedIds.add(id);
+    const sharedDescriptions: MarkdownSource[] = [];
+    for (const m of members) {
+      const sem = semanticOf(m);
+      if (sem?.description && sharedSem && sem.key === sharedSem.key) {
+        sharedDescriptions.push({ ...sem.description, scope: 'all', label: sem.description.label ?? sem.title });
+        break;
+      }
+    }
+    return {
+      id,
+      title,
+      layers: members,
+      ...(sharedDescriptions.length ? { descriptions: sharedDescriptions } : {}),
+    };
+  };
+
+  for (const key of semanticGroups.keys()) usedIds.add(key);
+
+  return slots.map(slot => {
+    if (slot.kind === 'semantic') {
+      usedIds.delete(slot.key);
+      return buildChart(slot.key, semanticGroups.get(slot.key)!);
+    }
+    if (slot.kind === 'singleton') {
+      return buildChart(`layer:${slot.layer.id}`, [slot.layer]);
+    }
+    const members = pinnedGroups[slot.index]!;
+    const firstSem = semanticOf(members[0]!);
+    const sharedSem = firstSem && members.every(m => semanticOf(m)?.key === firstSem.key) ? firstSem : undefined;
+    const preferredId = sharedSem && !usedIds.has(sharedSem.key) ? sharedSem.key : `chart:${members[0]!.id}`;
+    return buildChart(preferredId, members);
+  });
+}
+
+/**
+ * Reduces a chart partition to only the groups that differ from automatic semantic grouping,
+ * returning `[]` when the partition matches automatic grouping (so URLs stay clean).
+ */
+export function canonicalizeChartGroups(
+  partition: readonly (readonly string[])[],
+  allLayers: readonly ChartLayer[],
+  resolvers: readonly VariableSemanticsResolver[] = defaultVariableSemanticsResolvers,
+): string[][] {
+  const validIds = new Set(allLayers.map(l => l.id));
+  const seen = new Set<string>();
+  const cleaned: string[][] = [];
+  for (const group of partition) {
+    const members = group.filter(id => {
+      if (!validIds.has(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (members.length) cleaned.push(members);
+  }
+  const autoGroups = groupLayerCharts(allLayers, { resolvers }).map(chart => chart.layers.map(l => l.id));
+  const autoSignatures = new Set(autoGroups.map(ids => ids.join('\0')));
+  return cleaned.filter(group => !autoSignatures.has(group.join('\0')));
+}
+
+export type ChartLegendMoveTarget =
+  | { readonly kind: 'chart'; readonly chartId: string; readonly beforeLayerId?: string }
+  | { readonly kind: 'new'; readonly afterChartId?: string };
+
+/**
+ * Computes the canonical `chartGroups` override after dragging `movingLayerId` to another same-unit chart,
+ * reordering within its current chart, or splitting it out into a new separate chart.
+ * Returns `undefined` when the move is invalid or leaves the chart layout unchanged.
+ */
+export function moveChartLayer(
+  allLayers: readonly ChartLayer[],
+  currentChartGroups: readonly (readonly string[])[] | undefined,
+  movingLayerId: string,
+  target: ChartLegendMoveTarget,
+  resolvers: readonly VariableSemanticsResolver[] = defaultVariableSemanticsResolvers,
+): string[][] | undefined {
+  const movingLayer = allLayers.find(l => l.id === movingLayerId);
+  if (!movingLayer) return undefined;
+  const currentCharts = groupLayerCharts(allLayers, { chartGroups: currentChartGroups, resolvers });
+  const sourceIndex = currentCharts.findIndex(c => c.layers.some(l => l.id === movingLayerId));
+  if (sourceIndex < 0) return undefined;
+  const sourceChart = currentCharts[sourceIndex]!;
+
+  const partition = currentCharts.map(c => c.layers.map(l => l.id));
+  const beforeSignature = partition.map(g => g.join('\0')).join('\n');
+
+  if (target.kind === 'new') {
+    if (sourceChart.layers.length <= 1) return undefined;
+    partition[sourceIndex] = partition[sourceIndex]!.filter(id => id !== movingLayerId);
+    const afterIdx = target.afterChartId
+      ? currentCharts.findIndex(c => c.id === target.afterChartId)
+      : sourceIndex;
+    partition.splice((afterIdx >= 0 ? afterIdx : sourceIndex) + 1, 0, [movingLayerId]);
+  } else {
+    const targetIndex = currentCharts.findIndex(c => c.id === target.chartId);
+    if (targetIndex < 0) return undefined;
+    const targetChart = currentCharts[targetIndex]!;
+    if (!isChartUnitCompatible(movingLayer, targetChart)) return undefined;
+    if (targetIndex === sourceIndex) {
+      if (!target.beforeLayerId || target.beforeLayerId === movingLayerId) return undefined;
+      const group = partition[sourceIndex]!.filter(id => id !== movingLayerId);
+      const insertAt = group.indexOf(target.beforeLayerId);
+      if (insertAt < 0) group.push(movingLayerId);
+      else group.splice(insertAt, 0, movingLayerId);
+      partition[sourceIndex] = group;
+    } else {
+      partition[sourceIndex] = partition[sourceIndex]!.filter(id => id !== movingLayerId);
+      const group = partition[targetIndex]!;
+      if (target.beforeLayerId) {
+        const insertAt = group.indexOf(target.beforeLayerId);
+        if (insertAt >= 0) group.splice(insertAt, 0, movingLayerId);
+        else group.push(movingLayerId);
+      } else {
+        group.push(movingLayerId);
+      }
+    }
+  }
+
+  const nonEmpty = partition.filter(g => g.length > 0);
+  if (nonEmpty.map(g => g.join('\0')).join('\n') === beforeSignature) return undefined;
+  return canonicalizeChartGroups(nonEmpty, allLayers, resolvers);
 }
 
 /** A Layers row: one raster layer, one geometry layer, or all tabular layers of one feature. Geometry rows have no `featureId`. */

@@ -30,6 +30,7 @@
     "./viewer/geotiff-export": "./src/viewer/geotiff-export.ts",
     "./viewer/unit-conversion": "./src/viewer/unit-conversion.ts",
     "./viewer/display-presets": "./src/viewer/display-presets.ts",
+    "./viewer/variable-semantics": "./src/viewer/variable-semantics.ts",
     "./viewer/geometry": "./src/viewer/geometry.ts",
     "./viewer/custom-polygon": "./src/viewer/custom-polygon.ts",
     "./viewer/spatial-computation": "./src/viewer/spatial-computation.ts",

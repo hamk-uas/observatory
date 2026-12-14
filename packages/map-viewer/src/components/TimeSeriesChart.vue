@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Info, Map as MapIcon } from '@lucide/vue';
+import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, GripVertical, Info, Map as MapIcon } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
-import type { ChartLayer } from '../viewer/layers';
+import type { ChartLayer, ChartLegendMoveTarget } from '../viewer/layers';
 import { chartContentKey, type SeriesClient } from '../viewer/series-client';
 import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ColumnColors, ProbeResult } from '../viewer/series-protocol';
 import type { CorrelationAssumption } from '@observatory/data/uncertainty';
@@ -13,7 +13,7 @@ import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
 import { createNumberFormatter, formatNumber, formatUncertainty, formatValueWithUncertainty } from '../number-format';
-import { markdownText, uniqueDescriptions } from '../markdown';
+import { buildChartDescriptionGroups, markdownText, type MarkdownSource } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
 import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, formatLabel, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels } from '../labels';
 import { useBoundaryFeedback } from '../boundary-feedback';
@@ -21,8 +21,8 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
-const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number] }>();
+const props = withDefaults(defineProps<{ chartId?: string; chartTitle?: string; chartDescriptions?: readonly MarkdownSource[]; draggableSeries?: readonly string[]; dropState?: 'compatible' | 'active' | 'incompatible'; client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
+const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number]; 'legend-drag-start': [layerId: string]; 'legend-drag-hover': [target: ChartLegendMoveTarget | undefined]; 'legend-drag-end': [target: ChartLegendMoveTarget | undefined] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const drawingMode = defineModel<ChartDrawingMode>('drawingMode', { default: 'stepped-line' });
@@ -65,12 +65,52 @@ const scaleKey = (track: ChartLayer, level?: ChartAggregationLevel) => rawUnit(t
 const unitEntries = (level?: ChartAggregationLevel) => [...new Map(tracks.value.map(track => [scaleKey(track, level), formatUnit(rawUnit(track, level))])).entries()];
 const units = computed(() => unitEntries(displayedLevel.value));
 const unit = computed(() => units.value.map(([, label]) => label || props.labels.noUnit).join(' · '));
-const heading = computed(() => tracks.value.length > 1 ? String(props.variable.metadata?.['cf:standard_name'] ?? tracks.value.map(track => track.variable).join(', ')) : props.variable.name);
-const descriptions = computed(() => uniqueDescriptions([
-  { text: typeof props.variable.metadata?.description === 'string' ? props.variable.metadata.description : '', baseHref: props.baseHref },
-  ...tracks.value.flatMap(track => track.descriptions ?? []),
-]));
-const title = computed(() => markdownText(descriptions.value.map(source => source.text).join('\n\n') || heading.value));
+const trackBaseName = (track: ChartLayer): string => track.sourceTitle || track.featureId || track.variable || track.id;
+const trackDisplayLabel = (track: ChartLayer): string => {
+  const base = trackBaseName(track);
+  if (tracks.value.length <= 1 || track.computed || base === track.variable) return base;
+  return `${base}: ${track.variable}`;
+};
+const heading = computed(() => {
+  if (tracks.value.length <= 1) return props.variable.name;
+  if (props.chartTitle) return props.chartTitle;
+  const standardName = props.variable.metadata?.['cf:standard_name'] ?? props.variable.metadata?.standard_name;
+  return typeof standardName === 'string' && standardName.trim()
+    ? standardName.trim()
+    : [...new Set(tracks.value.map(track => track.variable))].join(', ');
+});
+const descriptionResolution = computed(() => {
+  const allLabel = props.labels.allSeries ?? defaultChartLabels.allSeries ?? 'All series';
+  const shared: MarkdownSource[] = [...(props.chartDescriptions ?? [])];
+  const chartVarDesc = typeof props.variable.metadata?.description === 'string' ? props.variable.metadata.description.trim() : '';
+  const isStandaloneSharedVar = chartVarDesc !== ''
+    && tracks.value[0]?.definition !== props.variable
+    && tracks.value.every(t => !t.definition.metadata?.description);
+  if (isStandaloneSharedVar) {
+    shared.push({ text: chartVarDesc, baseHref: props.baseHref, scope: 'all' });
+  }
+  const items = tracks.value.map(track => {
+    const fallbackHref = track.baseHref ?? props.baseHref;
+    const varDesc = !isStandaloneSharedVar && typeof track.definition.metadata?.description === 'string'
+      ? track.definition.metadata.description.trim()
+      : '';
+    const itemSources: MarkdownSource[] = [
+      ...(varDesc ? [{ text: varDesc, baseHref: fallbackHref }] : []),
+      ...(track.descriptions ?? []).map(source => source.baseHref || !fallbackHref ? source : { ...source, baseHref: fallbackHref }),
+    ];
+    return {
+      id: track.id,
+      label: trackDisplayLabel(track),
+      color: trackColor(track),
+      sources: itemSources,
+    };
+  });
+  return buildChartDescriptionGroups(items, shared, allLabel);
+});
+const allPlainDescriptionTexts = computed(() => descriptionResolution.value.labeled
+  ? descriptionResolution.value.groups.flatMap(g => g.sources.map(s => s.text))
+  : descriptionResolution.value.flatSources.map(s => s.text));
+const title = computed(() => markdownText(allPlainDescriptionTexts.value.join('\n\n') || heading.value));
 const number = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 6 }));
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
@@ -216,7 +256,7 @@ const columnTargets = computed(() => {
     const right = bounded ? Math.max(...columns.map(column => column.x + column.width)) : Math.min(plot.left + plot.width, xOf((next.getTime() + time) / 2));
     const label = columns.map(column => {
       const track = tracks.value.find(track => track.id === column.layer)!;
-      return `${tracks.value.length > 1 ? `${track.sourceTitle}: ` : ''}${number.value.format(column.value)} ${trackUnit(track)}`;
+      return `${tracks.value.length > 1 ? `${trackDisplayLabel(track)}: ` : ''}${number.value.format(column.value)} ${trackUnit(track)}`;
     }).join(', ');
     const disabled = props.rasterYears !== undefined && !props.rasterYears.includes(year);
     const stamp = bounded && props.rasterYears === undefined ? new Date(time).toISOString() : year;
@@ -279,14 +319,17 @@ function resetZoom() {
 // Zooming in stops at two of the finest displayed sample intervals seen (1/1000 of the full range before data arrives),
 // so the range cannot collapse towards zero, from which zooming back out takes many gestures.
 // Hosts receive it (minimumSpan event) so other range controls, such as the Time control's handles, stop there too.
-// The ⓘ button opens the host's information panel (info slot) about the chart's layers. It floats freely above the page
-// (not clipped by the chart or its lane), anchored right-aligned below the button, or above it when there is more room.
-const infoOpen = ref(false);
-const infoButton = ref<HTMLButtonElement>();
+// Each legend item has its own ⓘ button opening the host's information panel (info slot) for that specific series.
+// It floats freely above the page (teleported), anchored below or above the clicked legend item's ⓘ button.
+const inspectedTrackId = ref<string>();
+const inspectedTrack = computed(() => tracks.value.find(track => track.id === inspectedTrackId.value));
+watch(inspectedTrack, track => { if (!track) inspectedTrackId.value = undefined; });
+const infoOpen = computed(() => inspectedTrackId.value !== undefined && !!inspectedTrack.value);
+let activeInfoButton: HTMLButtonElement | undefined;
 const infoPosition = shallowRef<{ up: boolean; style: Record<string, string> }>({ up: false, style: {} });
 let infoFrame = 0;
 function placeInfo() {
-  const button = infoButton.value?.getBoundingClientRect();
+  const button = activeInfoButton?.getBoundingClientRect();
   if (!button) return;
   const margin = 8;
   const panelWidth = Math.min(27 * 16, window.innerWidth - 2 * margin);
@@ -304,7 +347,81 @@ watch(infoOpen, open => {
   else { window.removeEventListener('scroll', scheduleInfo, true); window.removeEventListener('resize', scheduleInfo); }
 });
 onBeforeUnmount(() => { cancelAnimationFrame(infoFrame); window.removeEventListener('scroll', scheduleInfo, true); window.removeEventListener('resize', scheduleInfo); });
-function closeInfo() { infoOpen.value = false; infoButton.value?.focus(); }
+function toggleTrackInfo(trackId: string, event: MouseEvent) {
+  if (inspectedTrackId.value === trackId) {
+    inspectedTrackId.value = undefined;
+    return;
+  }
+  activeInfoButton = event.currentTarget as HTMLButtonElement;
+  inspectedTrackId.value = trackId;
+  placeInfo();
+}
+function closeInfo() { inspectedTrackId.value = undefined; activeInfoButton?.focus(); }
+const trackInfoLabel = (track: ChartLayer) => {
+  const base = props.infoLabel ?? 'Layer information';
+  return tracks.value.length > 1 ? `${base}: ${trackDisplayLabel(track)}` : base;
+};
+
+// Legend item pointer drag-and-drop between charts of the same unit (and out to a separate chart).
+const draggingLegendId = ref<string>();
+const legendHoverTarget = shallowRef<ChartLegendMoveTarget>();
+let legendDragOrigin: { pointerId: number; x: number; y: number; layerId: string; element: HTMLElement; started: boolean } | undefined;
+const isSeriesDraggable = (layerId: string) => props.draggableSeries?.includes(layerId) ?? false;
+function resolveLegendDropTarget(clientX: number, clientY: number): ChartLegendMoveTarget | undefined {
+  const hit = document.elementFromPoint?.(clientX, clientY);
+  if (!hit) return undefined;
+  const splitEl = hit.closest<HTMLElement>('[data-chart-drop-new]');
+  if (splitEl) {
+    return { kind: 'new', afterChartId: splitEl.dataset.chartDropNew || props.chartId };
+  }
+  const chartEl = hit.closest<HTMLElement>('[data-chart-id]');
+  if (!chartEl?.dataset.chartId) return undefined;
+  const legendEl = hit.closest<HTMLElement>('[data-legend-layer-id]');
+  return {
+    kind: 'chart',
+    chartId: chartEl.dataset.chartId,
+    ...(legendEl?.dataset.legendLayerId ? { beforeLayerId: legendEl.dataset.legendLayerId } : {}),
+  };
+}
+function startLegendDrag(track: ChartLayer, event: PointerEvent) {
+  if (!isSeriesDraggable(track.id) || event.button !== 0 || (event.target as Element).closest('button, a')) return;
+  const element = event.currentTarget as HTMLElement;
+  legendDragOrigin = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, layerId: track.id, element, started: false };
+  element.setPointerCapture?.(event.pointerId);
+}
+function moveLegendDrag(event: PointerEvent) {
+  if (!legendDragOrigin || event.pointerId !== legendDragOrigin.pointerId) return;
+  if (!legendDragOrigin.started) {
+    if (Math.hypot(event.clientX - legendDragOrigin.x, event.clientY - legendDragOrigin.y) < 4) return;
+    legendDragOrigin.started = true;
+    draggingLegendId.value = legendDragOrigin.layerId;
+    emit('legend-drag-start', legendDragOrigin.layerId);
+  }
+  const nextTarget = resolveLegendDropTarget(event.clientX, event.clientY);
+  legendHoverTarget.value = nextTarget;
+  emit('legend-drag-hover', nextTarget);
+}
+function finishLegendDrag(event: PointerEvent, cancel = false) {
+  if (!legendDragOrigin || event.pointerId !== legendDragOrigin.pointerId) return;
+  const { element, pointerId, started } = legendDragOrigin;
+  if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+  const finalTarget = !cancel && started ? resolveLegendDropTarget(event.clientX, event.clientY) ?? legendHoverTarget.value : undefined;
+  legendDragOrigin = undefined;
+  draggingLegendId.value = undefined;
+  legendHoverTarget.value = undefined;
+  if (started) emit('legend-drag-end', finalTarget);
+}
+function keyLegendItem(event: KeyboardEvent) {
+  if (event.key === 'Escape' && legendDragOrigin?.started) {
+    event.stopPropagation();
+    const { element, pointerId } = legendDragOrigin;
+    if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+    legendDragOrigin = undefined;
+    draggingLegendId.value = undefined;
+    legendHoverTarget.value = undefined;
+    emit('legend-drag-end', undefined);
+  }
+}
 const finestSpacing = ref(Infinity);
 function noteSampleSpacing(value: ChartFrame) {
   if (value.samples >= 2) finestSpacing.value = Math.min(finestSpacing.value, (value.range[1] - value.range[0]) / value.samples);
@@ -515,7 +632,7 @@ async function download() {
 </script>
 
 <template>
-  <section class="series-chart" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
+  <section class="series-chart" :class="{ 'is-drop-compatible': dropState === 'compatible', 'is-drop-active': dropState === 'active', 'is-drop-incompatible': dropState === 'incompatible' }" :data-chart-id="chartId" :data-drop-state="dropState" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
     <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading" data-overlay-title>{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions">
         <button class="drawing-mode" type="button" :title="drawingLabel" :aria-label="drawingLabel" :data-drawing-mode="drawingMode" @click="drawingMode = drawingMode === 'columns' ? 'stepped-line' : 'columns'">
@@ -582,7 +699,6 @@ async function download() {
           <option value="independent">{{ aggregationLabels.correlationIndependent ?? defaultChartAggregationLabels.correlationIndependent }}</option>
           <option value="correlated">{{ aggregationLabels.correlationCorrelated ?? defaultChartAggregationLabels.correlationCorrelated }}</option>
         </select>
-        <button v-if="$slots.info" ref="infoButton" type="button" class="chart-info-button" aria-haspopup="dialog" :aria-expanded="infoOpen" :title="infoLabel" :aria-label="infoLabel" @click="infoOpen = !infoOpen"><Info :size="18" aria-hidden="true" /></button>
         <button type="button" :title="labels.resetZoom" :aria-label="labels.resetZoom" @click="resetZoom">
           <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="10" cy="10" r="7" />
@@ -593,7 +709,7 @@ async function download() {
       </div>
     </header>
     <Teleport to="body">
-      <div v-if="infoOpen" class="chart-info" :class="{ 'opens-up': infoPosition.up }" :style="infoPosition.style"><slot name="info" :close="closeInfo" /></div>
+      <div v-if="infoOpen" class="chart-info" :class="{ 'opens-up': infoPosition.up }" :style="infoPosition.style"><slot name="info" :layer="inspectedTrack" :close="closeInfo" /></div>
     </Teleport>
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
@@ -639,19 +755,36 @@ async function download() {
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
-    <ul class="series-legend" data-overlay-fit-end><li v-for="track in tracks" :key="track.id"><template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template><span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" /><span>{{ track.sourceTitle || track.featureId || track.variable }}<template v-if="tracks.length > 1">: {{ track.variable }} ({{ trackUnit(track) || labels.noUnit }})</template></span></li></ul>
-    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` }}</template>{{ formatSeriesReadout(series.value, series.uncertainty) }}<template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
+    <ul class="series-legend" data-overlay-fit-end>
+      <li v-for="track in tracks" :key="track.id"
+        :data-legend-layer-id="track.id"
+        data-overlay-drag-ignore
+        :class="{ 'is-draggable': isSeriesDraggable(track.id), 'is-dragging': draggingLegendId === track.id }"
+        :title="isSeriesDraggable(track.id) ? (labels.dragSeriesHint ?? defaultChartLabels.dragSeriesHint) : undefined"
+        @pointerdown.stop="startLegendDrag(track, $event)"
+        @pointermove.stop="moveLegendDrag"
+        @pointerup.stop="finishLegendDrag($event)"
+        @pointercancel.stop="finishLegendDrag($event, true)"
+        @keydown="keyLegendItem">
+        <GripVertical v-if="isSeriesDraggable(track.id)" class="legend-grip" :size="12" aria-hidden="true" />
+        <template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template>
+        <span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" />
+        <span class="legend-label">{{ trackDisplayLabel(track) }}<template v-if="tracks.length > 1"> ({{ trackUnit(track) || labels.noUnit }})</template></span>
+        <button v-if="$slots.info" type="button" class="chart-info-button legend-info-button" aria-haspopup="dialog" :aria-expanded="inspectedTrackId === track.id" :title="trackInfoLabel(track)" :aria-label="trackInfoLabel(track)" @click.stop="toggleTrackInfo(track.id, $event)"><Info :size="14" aria-hidden="true" /></button>
+      </li>
+    </ul>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesReadout(series.value, series.uncertainty) }}<template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
     <Teleport to="body">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
         <template v-for="(series, index) in active.series" :key="series.id">
-          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${tracks[index]!.sourceTitle}: ${tracks[index]!.variable} ` : '' }}<strong>{{ formatSeriesReadout(series.value, series.uncertainty) }}</strong><template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></span>
+          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${trackDisplayLabel(tracks[index]!)} ` : '' }}<strong>{{ formatSeriesReadout(series.value, series.uncertainty) }}</strong><template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></span>
           <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span>
           <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span>
         </template>
       </div>
     </Teleport>
-    <DescriptionText :sources="descriptions" :more="more" :less="less" :full="fullDescription" />
+    <DescriptionText :sources="descriptionResolution.flatSources" :groups="descriptionResolution.groups" :more="more" :less="less" :full="fullDescription" />
     </div>
   </section>
 </template>
@@ -668,9 +801,18 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 .aggregation-control.active { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .aggregation-control:focus-within { outline: 2px solid var(--text); outline-offset: 2px; }
 .aggregation-select, .uncertainty-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
-.series-legend li { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; max-width: 100%; }
-.series-legend li > span:last-child { min-width: 0; }
+.series-chart.is-drop-compatible { border-style: dashed; border-color: color-mix(in srgb, var(--accent, var(--text)) 65%, var(--border)); }
+.series-chart.is-drop-active { border-style: solid; border-color: var(--accent, var(--text)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--text)) 35%, transparent), 0 2px 6px rgb(0 0 0 / 25%); }
+.series-chart.is-drop-incompatible { opacity: 0.55; }
+.series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 0.85rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
+.series-legend li { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; padding: 0.1rem 0.25rem; border-radius: 4px; }
+.series-legend li.is-draggable { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.series-legend li.is-draggable:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.series-legend li.is-dragging { opacity: 0.5; cursor: grabbing; }
+.legend-grip { flex: none; color: var(--text-muted); opacity: 0.7; }
+.legend-label { min-width: 0; }
+.series-legend .legend-info-button { width: 1.45rem; height: 1.45rem; border: 0; border-radius: 4px; color: var(--text-muted); flex: none; }
+.series-legend .legend-info-button:hover, .series-legend .legend-info-button[aria-expanded="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .series-swatch { display: inline-block; flex: none; width: 0.75rem; height: 0.2rem; }
 button, .aggregation-control { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }

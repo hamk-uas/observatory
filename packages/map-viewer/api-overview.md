@@ -84,8 +84,9 @@ A {@link index.ViewerLayer} is a {@link index.DataLayer} (a STAC Item/Collection
 ## Subpath modules
 
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
-	<dt style="margin:0;">{@link viewer/dlm-plugin.dlmTimeSeriesPlugin}</dt><dd style="margin:0;">Opt-in <code>dlm-js</code> 1D time-series plugin for <code>createViewerContext({ seriesPlugins })</code>; evaluates linear trends in a lazy dedicated worker.</dd>
+	<dt style="margin:0;">{@link viewer/dlm-plugin.dlmTimeSeriesPlugin}</dt><dd style="margin:0;">Opt-in <code>dlm-js</code> 1D time-series plugin for <code>createViewerContext({ seriesPlugins })</code>; evaluates linear and state-space DLM trends in a lazy dedicated worker.</dd>
 	<dt style="margin:0;">{@link viewer/series-plugins.TimeSeriesComputationPlugin}</dt><dd style="margin:0;">Plugin contract for registering univariate 1D time-series operations on a {@link index.ViewerContext}.</dd>
+	<dt style="margin:0;">{@link viewer/variable-semantics.VariableSemanticsResolver}</dt><dd style="margin:0;">Extensible semantic variable matching (CF <code>cf:standard_name</code> / <code>standard_name</code>, STAC <code>sem:concepts</code>, and custom resolvers) for automatic 1D chart grouping and DAG semantic propagation.</dd>
 	<dt style="margin:0;">{@link viewer/spatial-computation.SpatialComputation}</dt><dd style="margin:0;">Lazy chunked DAG evaluator for raster masks, ellipsoidal cell areas, products and spatial reductions with uncertainty propagation.</dd>
 	<dt style="margin:0;">{@link viewer/source-adapters.RasterSourceAdapter}</dt><dd style="margin:0;">Deployment-scoped hooks for session-only raster metadata repairs, grouping and display defaults.</dd>
 	<dt style="margin:0;">{@link viewer/layer-details.buildLayerDetails}</dt><dd style="margin:0;">Collects STAC Item, Collection and geometry provenance/rights across layer dependency graphs.</dd>

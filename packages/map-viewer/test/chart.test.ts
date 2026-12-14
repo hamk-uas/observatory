@@ -909,3 +909,86 @@ it('shows a collapsed icon-only uncertainty display control and formats probe re
     expect(readout).toContain('u_sys: ±0.073');
   } finally { wrapper.unmount(); }
 });
+
+it('labels differing, subset-combined, and all-series descriptions under the legend while keeping per-legend-item info buttons', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client } = fakeClient();
+  const sharedSource = { text: 'ICOS atmospheric methane network.', baseHref: 'https://example.org/icos.json' };
+  const sodankylaDesc = { text: 'Sodankylä tall tower at [100 m](./tower).' };
+  const pallasDesc = { text: 'Pallas Sammaltunturi fell station.' };
+
+  const s1: ChartLayer = {
+    ...layer('s1', 'ppbv'),
+    sourceTitle: 'Sodankylä',
+    variable: 'ch4',
+    baseHref: 'https://example.org/sodankyla/item.json',
+    descriptions: [sharedSource, sodankylaDesc],
+  };
+  const s1Trend: ChartLayer = {
+    ...layer('t1', 'ppbv'),
+    computed: true,
+    sourceTitle: 'DLM trend level',
+    variable: 'DLM trend level',
+    baseHref: 'https://example.org/sodankyla/item.json',
+    descriptions: [sharedSource, sodankylaDesc],
+  };
+  const s2: ChartLayer = {
+    ...layer('s2', 'ppbv'),
+    sourceTitle: 'Pallas',
+    variable: 'ch4',
+    baseHref: 'https://example.org/pallas/item.json',
+    descriptions: [sharedSource, pallasDesc],
+  };
+
+  const wrapper = mount(TimeSeriesChart, {
+    attachTo: document.body,
+    props: {
+      client,
+      variable: s1.definition,
+      series: [s1, s1Trend, s2],
+      chartTitle: 'dry_atmosphere_mole_fraction_of_methane',
+      chartDescriptions: [{ text: 'Custom Observatory service note.', scope: 'all' }],
+      bounds: [0, 100],
+      range: [0, 100],
+      infoLabel: 'Layer information',
+    },
+    slots: {
+      info: '<template #info="{ layer, close }"><section class="host-panel" :data-inspected="layer?.id"><button class="host-close" @click="close">x</button></section></template>',
+    },
+  });
+
+  try {
+    await flushPromises();
+    const groups = wrapper.findAll('.description-group');
+    // 3 groups: All series (custom service note + shared ICOS description), combined [Sodankylä: ch4, DLM trend level], and [Pallas: ch4]
+    expect(groups).toHaveLength(3);
+    expect(groups[0]!.get('.description-group-label').text()).toBe('All series');
+    expect(groups[0]!.get('.description-group-body').text()).toContain('Custom Observatory service note.');
+    expect(groups[0]!.get('.description-group-body').text()).toContain('ICOS atmospheric methane network.');
+
+    expect(groups[1]!.get('.description-group-label').text()).toBe('Sodankylä: ch4, DLM trend level');
+    expect(groups[1]!.get('.description-group-body').text()).toContain('Sodankylä tall tower at 100 m.');
+    expect(groups[1]!.get('a').attributes('href')).toBe('https://example.org/sodankyla/tower');
+
+    expect(groups[2]!.get('.description-group-label').text()).toBe('Pallas: ch4');
+    expect(groups[2]!.get('.description-group-body').text()).toContain('Pallas Sammaltunturi fell station.');
+
+    // Per-legend-item (i) buttons pass the clicked item's layer to #info and restore focus to that item's button.
+    expect(wrapper.find('header .chart-info-button').exists()).toBe(false);
+    const infoButtons = wrapper.findAll('.series-legend .legend-info-button');
+    expect(infoButtons).toHaveLength(3);
+    expect(infoButtons.map(b => b.attributes('aria-label'))).toEqual([
+      'Layer information: Sodankylä: ch4',
+      'Layer information: DLM trend level',
+      'Layer information: Pallas: ch4',
+    ]);
+    await infoButtons[1]!.trigger('click');
+    expect(document.body.querySelector('.chart-info .host-panel')?.getAttribute('data-inspected')).toBe('t1');
+    (document.body.querySelector('.host-close') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(document.activeElement).toBe(infoButtons[1]!.element);
+  } finally {
+    wrapper.unmount();
+  }
+});
+

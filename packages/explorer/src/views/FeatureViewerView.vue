@@ -12,7 +12,7 @@ import { chartAggregationLevels } from '../site';
 import { formatLocale, locale } from '../i18n';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { viewerTimeLabels } from '../viewer/time-labels';
-import { addLayerLabels, layerInfoLabels, metadataFixLabels, rasterLegendLabels, samplingLabels, viewerNoticeLabels } from '../viewer/viewer-labels';
+import { addLayerLabels, layerInfoLabels, metadataFixLabels, rasterLegendLabels, samplingLabels, seriesDownloadLabels, viewerNoticeLabels } from '../viewer/viewer-labels';
 import { useCatalogLink } from '../viewer/catalog-link';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
 
@@ -84,7 +84,7 @@ const localized = {
     addLayer: addLayerLabels.sv },
 };
 const labels = { ...localized[locale], layerInfo: layerInfoLabels[locale], legend: rasterLegendLabels[locale], metadataFix: metadataFixLabels[locale],
-  notices: viewerNoticeLabels[locale], sampling: samplingLabels[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
+  notices: viewerNoticeLabels[locale], sampling: samplingLabels[locale], seriesDownload: seriesDownloadLabels[locale], time: messages.timelineLabel, readMore: messages.browser.showMore, readLess: messages.browser.showLess,
   retry: messages.browser.retry, loading: messages.browser.loadingNode, hints: messages.browser.hints, back: messages.browser.title,
   resize: messages.resizeMap, attribution: messages.overlay.attribution, overlay: messages.overlay };
 const resolveHref = explorer.resolveHref;
@@ -104,11 +104,14 @@ function choose(layers: ViewerLayer[]) {
     return { ...layer, id, compute: op.kind === 'multiply' ? { ...op, left: input(op.left), right: input(op.right) }
       : op.kind === 'mask' ? { ...op, input: input(op.input), geometry: input(op.geometry) } : { ...op, input: input(op.input) } };
   });
-  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'colorMin', 'colorMax', 'columns'].includes(key)));
+  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'colorMin', 'colorMax', 'columns', 'charts'].includes(key)));
   const referenced = new Set(next.filter(isDataLayer).map(layer => layer.featureId));
   const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
   const columnLayers = parsed.value.columnLayers?.filter(id => next.some(layer => layer.id === id));
-  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers }) } }); }
+  const chartGroups = parsed.value.chartGroups
+    ?.map(group => group.map(id => aliases.get(id) ?? id).filter(id => next.some(layer => layer.id === id)))
+    .filter(group => group.length > 0);
+  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers, chartGroups }) } }); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function chooseColumns(ids: string[]) {
@@ -118,6 +121,16 @@ function chooseColumns(ids: string[]) {
   try {
     const columns = serializeLayerQuery({ ...parsed.value, columnLayers: ids }).columns;
     if (columns) next.columns = columns;
+    void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+  } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
+}
+function chooseCharts(groups: string[][]) {
+  if (!active.value) return;
+  const next = { ...query.value };
+  delete next.charts;
+  try {
+    const charts = serializeLayerQuery({ ...parsed.value, chartGroups: groups }).charts;
+    if (charts) next.charts = charts;
     void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
   } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
@@ -149,7 +162,7 @@ provide(catalogNavigationKey, path => {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :chart-groups="parsed.chartGroups ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @update:chart-groups="chooseCharts" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

@@ -12,7 +12,7 @@ import { parseUnit } from '@observatory/data/units';
 export interface FeatureReference { id: string; path: string[] }
 /** A feature variable (`<feature alias>.<variable>`) or a standalone geometry such as `builtin(finland_administrative)`, optionally followed by `.<layer name>`. */
 export type LayerReference = ViewerLayer;
-export interface ViewerQuery { features: FeatureReference[]; layers: LayerReference[]; columnLayers?: string[] }
+export interface ViewerQuery { features: FeatureReference[]; layers: LayerReference[]; columnLayers?: string[]; chartGroups?: string[][] }
 
 const aliasPattern = /^[a-z]{1,2}$/;
 // Catalog IDs escape parentheses, so an unescaped call form is always a geometry definition.
@@ -211,11 +211,35 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
     }
   }
   validateLayerGraph(layers);
-  if (query.columns === undefined) return { features, layers };
-  if (typeof query.columns !== 'string' || !query.columns) throw new Error('Invalid columns layer list.');
-  const columnLayers = [...new Set(query.columns.split(','))];
-  for (const id of columnLayers) if (!layers.some(layer => layer.id === id)) throw new Error(`Unknown columns layer: ${id}`);
-  return { features, layers, columnLayers };
+  let columnLayers: string[] | undefined;
+  if (query.columns !== undefined) {
+    if (typeof query.columns !== 'string' || !query.columns) throw new Error('Invalid columns layer list.');
+    columnLayers = [...new Set(query.columns.split(','))];
+    for (const id of columnLayers) if (!layers.some(layer => layer.id === id)) throw new Error(`Unknown columns layer: ${id}`);
+  }
+  let chartGroups: string[][] | undefined;
+  if (query.charts !== undefined) {
+    if (typeof query.charts !== 'string' || !query.charts) throw new Error('Invalid charts group list.');
+    const seen = new Set<string>();
+    chartGroups = query.charts.split(',').map(rawGroup => {
+      if (!rawGroup) throw new Error('Invalid empty chart group.');
+      const members = rawGroup.split('-');
+      for (const id of members) {
+        if (!aliasPattern.test(id)) throw new Error(`Invalid chart layer alias: ${id}`);
+        const layer = layers.find(candidate => candidate.id === id);
+        if (!layer || isGeometryLayer(layer)) throw new Error(`Unknown chart layer: ${id}`);
+        if (seen.has(id)) throw new Error(`Duplicate chart layer: ${id}`);
+        seen.add(id);
+      }
+      return members;
+    });
+  }
+  return {
+    features,
+    layers,
+    ...(columnLayers ? { columnLayers } : {}),
+    ...(chartGroups ? { chartGroups } : {}),
+  };
 }
 
 export function serializeLayerQuery(value: ViewerQuery): Record<string, string> {
@@ -271,6 +295,10 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   const unc = Object.fromEntries(value.layers.filter(isDataLayer).filter(layer => layer.uncertainty !== undefined).map(layer => [layer.id, layer.uncertainty]));
   if (Object.keys(unc).length) query.unc = JSON.stringify(unc);
   if (value.columnLayers?.length) query.columns = [...new Set(value.columnLayers)].join(',');
+  if (value.chartGroups?.length) {
+    const groups = value.chartGroups.filter(group => group.length > 0);
+    if (groups.length) query.charts = groups.map(group => group.join('-')).join(',');
+  }
   parseLayerQuery(query);
   return query;
 }

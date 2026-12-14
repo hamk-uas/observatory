@@ -121,8 +121,11 @@ invented or discarded:
   - The smoothed trend level (`smoothed.series(0)`) and its combined 1-sigma standard uncertainty (`smoothedStd.series(0)`
     plus any systematic slots) are returned together on `TemporalSeries` and rendered with `TimeSeriesChart`'s shaded
     band (`±1σ`), error bars, hover readout (`value ± uncertainty`) and `_uncertainty` CSV export.
-  - Trend outputs currently omit `cf:standard_name` so they render in a separate synchronized chart rather than merging
-    into the raw observations' calendar-aggregation control; see step D7 below.
+  - `linear-trend` and `dlm-trend` (`level` and `level+seasonal`) preserve their input series' semantic variable
+    identity (`cf:standard_name` / `standard_name` / `sem:concepts` or source layer identity) so smoothed trends overlay
+    automatically onto the same chart as their input observations, while `dlm-trend` `slope` (`<unit> / year`) and
+    `seasonal` use derived semantic keys (`dlm-slope:…`, `dlm-seasonal:…`). Users can drag legend items between charts
+    sharing a unit or split combined series into separate charts (`charts=…` in URL query parameters).
 
 ## Plan
 
@@ -151,8 +154,10 @@ Status legend: `[ ]` not started, `[~]` in progress, `[x]` done.
 - [ ] **D6 Priors and transferable parameters (`dlmPrior`):** optional Inverse-Gamma / Normal MAP priors (`dlmPrior`)
   and preset/transferable process-noise parameters (D-3 Fig. 9) to stabilize sparse ROIs and skip multi-second MLE when
   configured.
-- [ ] **D7 Multi-series chart overlay & sigma multiplier:** allow overlaying a fitted trend (and optional centered
-  seasonal cycle, D-3 Fig. 4) onto the same chart as its compatible `cf:standard_name` observation series without
-  subjecting the smooth model curve to calendar bin re-aggregation, plus optional `±1σ` / `±2σ` band display choice.
+- [x] **D7 Multi-series semantic chart overlay & legend arrangement:** automatically overlay `linear-trend` and
+  `dlm-trend` (`level` and `level+seasonal`) onto the same chart as compatible semantic observation series (CF
+  `cf:standard_name` / `standard_name`, STAC `sem:concepts`, and extensible `VariableSemanticsResolver`s), with
+  per-legend-item `ⓘ` panels, labeled/combined descriptions under the legend, and drag-and-drop legend arrangement
+  persisted in `charts=…` URL parameters (`±2σ` coverage-factor display remains optional future work).
 - [ ] **D8 Enable in `cards-viz`:** advance `cards-viz`'s `observatory` submodule and pass
   `seriesPlugins: [dlmTimeSeriesPlugin()]` in `cards-viz/src/main.ts`.

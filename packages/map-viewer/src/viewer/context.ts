@@ -12,6 +12,9 @@ import { validateRasterSourceAdapters, type RasterSourceAdapter } from './source
 import { validateVariableDisplayPreset, variableDisplayPresetAdapter, type VariableDisplayPreset } from './display-presets';
 import { validateUnitConversionPreset, type UnitConversionPreset } from './unit-conversion';
 import { validateTimeSeriesPlugins, type TimeSeriesComputationPlugin } from './series-plugins';
+import {
+  defaultVariableSemanticsResolvers, validateVariableSemanticsResolvers, type VariableSemanticsResolver,
+} from './variable-semantics';
 
 /** What {@link createViewerContext} configures. */
 export interface ViewerContextOptions {
@@ -27,6 +30,11 @@ export interface ViewerContextOptions {
   unitConversions?: readonly UnitConversionPreset[];
   /** Optional 1D time-series computation plugins (for example `dlmTimeSeriesPlugin()`). */
   seriesPlugins?: readonly TimeSeriesComputationPlugin[];
+  /**
+   * Semantic variable resolvers used to combine 1D time-series charts by meaning; defaults to
+   * {@link defaultVariableSemanticsResolvers} (`cf:standard_name` / `standard_name`, then STAC `sem:concepts`).
+   */
+  variableSemantics?: readonly VariableSemanticsResolver[];
 }
 
 /** An immutable map-viewer configuration; see {@link createViewerContext}. */
@@ -38,6 +46,7 @@ export interface ViewerContext {
   readonly displayPresets: readonly VariableDisplayPreset[];
   readonly unitConversions: readonly UnitConversionPreset[];
   readonly seriesPlugins: readonly TimeSeriesComputationPlugin[];
+  readonly variableSemantics: readonly VariableSemanticsResolver[];
 }
 
 /** A viewer context for `MapDataViewer`, `createFeatureSource` and the viewer composables. Its lists cannot change. */
@@ -60,6 +69,10 @@ export function createViewerContext(options: ViewerContextOptions = {}): ViewerC
   }
   const seriesPlugins = Object.freeze([...options.seriesPlugins ?? []]);
   validateTimeSeriesPlugins(seriesPlugins);
+  const variableSemantics = options.variableSemantics
+    ? Object.freeze([...options.variableSemantics])
+    : defaultVariableSemanticsResolvers;
+  validateVariableSemanticsResolvers(variableSemantics);
   return Object.freeze({
     data: options.data ?? defaultDataContext,
     geometries: new GeometryLibrary(options.geometries),
@@ -67,6 +80,7 @@ export function createViewerContext(options: ViewerContextOptions = {}): ViewerC
     displayPresets,
     unitConversions: Object.freeze((options.unitConversions ?? []).map(preset => Object.freeze({ ...preset }))),
     seriesPlugins,
+    variableSemantics,
   });
 }
 

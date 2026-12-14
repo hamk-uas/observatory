@@ -92,9 +92,15 @@ the views. README, Best practices and API pages are English.
   `observatory-stac-extension` (which is temporary and slated for retirement). See the
   [uncertainty plan](docs/uncertainty-propagation-plan.md) and [DLM trend plan](docs/dlm-trend-plan.md).
   See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
-- Viewer URLs encode catalog registrations, escaped catalog IDs, layers and
-  computations. Use the existing query/site helpers; do not concatenate an
+- Viewer URLs encode catalog registrations, escaped catalog IDs, layers,
+  computations and presentation overrides (`columns=`, `charts=`, `colorMin`/`colorMax`).
+  Use the existing query/site helpers; do not concatenate an
   alternative grammar or leak local workspace IDs into share links.
+  1D time-series charts group automatically by semantic variable identity
+  (`VariableSemanticsResolver` on `ViewerContext`: CF `cf:standard_name` / `standard_name`
+  first, then exact variable-level STAC `sem:concepts`), propagated through spatial
+  means, unit conversions and trend smoothing, with user legend drag-and-drop
+  persisted canonically via `charts=`.
 - Source and built package imports can coexist. Preserve the shared
   `Symbol.for` injection keys and test both consuming paths when changing exports.
   Zarr JPEG decoding is selected per store, not through a public global setter.

@@ -167,6 +167,20 @@ export interface DlmTrendResult {
     readonly summary: DlmTrendFitSummary;
 }
 
+function copySemanticVariableAttrs(source: Readonly<Record<string, unknown>>, target: Record<string, unknown>): void {
+    const cfStandardName = source['cf:standard_name'];
+    if (typeof cfStandardName === 'string' && cfStandardName.trim()) {
+        target['cf:standard_name'] = cfStandardName.trim();
+    }
+    const standardName = source.standard_name;
+    if (typeof standardName === 'string' && standardName.trim()) {
+        target.standard_name = standardName.trim();
+    }
+    if (Array.isArray(source['sem:concepts']) && source['sem:concepts'].length > 0) {
+        target['sem:concepts'] = source['sem:concepts'];
+    }
+}
+
 function sliceAxis(axis: TimeAxis, indices: readonly number[]): TimeAxis {
     const pick = (arr: Float64Array) => Float64Array.from(indices, index => arr[index]!);
     const sliced: TimeAxis = {
@@ -823,14 +837,14 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
         fittedSpan: [firstObsMs, lastObsMs],
     };
 
-    // Preserve physical units and spatial footprint (when derived from an ROI spatial reduction), while omitting
-    // `cf:standard_name` / `standard_name` so the trend plots with its ±1σ band in its own synchronized chart for now.
+    // Preserve physical units, semantic variable identity, and spatial footprint (when derived from an ROI spatial reduction).
     const attrs: Record<string, unknown> = {};
     const rawUnit = series.attrs.units ?? series.attrs.unit;
     if (typeof rawUnit === 'string' && rawUnit.trim()) {
         attrs.units = rawUnit.trim();
         attrs.unit = rawUnit.trim();
     }
+    copySemanticVariableAttrs(series.attrs, attrs);
     if (Array.isArray(series.attrs.bbox) && series.attrs.bbox.length === 4) {
         attrs.bbox = series.attrs.bbox;
     }
@@ -1694,6 +1708,7 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         baseAttrs.units = rawUnit.trim();
         baseAttrs.unit = rawUnit.trim();
     }
+    copySemanticVariableAttrs(series.attrs, baseAttrs);
     if (Array.isArray(series.attrs.bbox) && series.attrs.bbox.length === 4) {
         baseAttrs.bbox = series.attrs.bbox;
     }
@@ -1959,6 +1974,11 @@ export async function extractDlmComponent(modelFit: DlmModelFit, options: DlmExt
     }
 
     const attrs: Record<string, unknown> = { ...modelFit.baseAttrs };
+    if (component === 'slope' || component === 'seasonal') {
+        delete attrs['cf:standard_name'];
+        delete attrs.standard_name;
+        delete attrs['sem:concepts'];
+    }
     if (component === 'slope') {
         const slopeUnit = deriveSlopeUnit(attrs.units ?? attrs.unit);
         if (slopeUnit) {

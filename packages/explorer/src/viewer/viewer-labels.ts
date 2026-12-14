@@ -272,3 +272,20 @@ export const samplingLabels = {
     failed: 'Misslyckade resurser: {count}', stop: 'Avbryt inläsningen',
     status: { idle: 'Väntar', preparing: 'Förbereder', loading: 'Läser in', ready: 'Klar', paused: 'Pausad', error: 'Fel' } },
 } satisfies Record<Locale, typeof defaultViewerLabels.sampling>;
+
+export const seriesDownloadLabels = {
+  en: defaultViewerLabels.seriesDownload,
+  fi: {
+    open: 'Lataa aikasarja (CSV)',
+    currentRange: 'Nykyinen aikaväli (CSV)',
+    fullRange: 'Koko aineiston aikaväli (CSV)',
+    close: 'Sulje latausvalikko',
+  },
+  sv: {
+    open: 'Ladda ner tidsserie (CSV)',
+    currentRange: 'Aktuellt tidsintervall (CSV)',
+    fullRange: 'Hela datamängdens tidsintervall (CSV)',
+    close: 'Stäng nedladdningsmenyn',
+  },
+} satisfies Record<Locale, typeof defaultViewerLabels.seriesDownload>;
+

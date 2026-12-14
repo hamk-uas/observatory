@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { groupLayerCharts, groupLayerRows, reorderLayerRows, reorderLayers, type ChartLayer } from '../src/viewer/layers';
+import { canonicalizeChartGroups, groupLayerCharts, groupLayerRows, moveChartLayer, reorderLayerRows, reorderLayers, type ChartLayer, type ViewerLayer } from '../src/viewer/layers';
+import { createViewerContext } from '../src/viewer/context';
+import { resolveLayerSemantics, type VariableSemanticsResolver } from '../src/viewer/variable-semantics';
 import { flushPromises, mount } from '@vue/test-utils';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
@@ -489,3 +491,96 @@ it('lists the layers visible after history navigation in view mode, while view-m
     expect(listed()).toEqual(['b']);
   } finally { wrapper.unmount(); }
 });
+
+it('combines charts across CF standard_name, STAC sem:concepts, and custom context resolvers, and propagates semantics through computations', () => {
+  const cfLayer: ChartLayer = layer('b', 's1', 'dry_atmosphere_mole_fraction_of_methane', 'ppbv');
+  const nercConceptLayer: ChartLayer = {
+    id: 'c', featureId: 's2', variable: 'xch4', sourceTitle: 's2', source: 's2', order: 1,
+    definition: {
+      name: 'xch4',
+      metadata: {
+        unit: 'ppbv',
+        'sem:concepts': [
+          { uri: 'http://vocab.nerc.ac.uk/standard_name/dry_atmosphere_mole_fraction_of_methane/', role: 'variable' },
+        ],
+      },
+    },
+  };
+  const qudtLayerA: ChartLayer = {
+    id: 'd', featureId: 's1', variable: 'refl_1', sourceTitle: 's1', source: 's1', order: 2,
+    definition: {
+      name: 'refl_1',
+      metadata: {
+        unit: '1',
+        'sem:concepts': [
+          { uri: 'http://purl.obolibrary.org/obo/ENVO_00002005', role: 'matrix' }, // ignored (not variable)
+          { uri: 'http://qudt.org/vocab/quantitykind/Reflectance', role: 'variable', match: 'broad' }, // ignored (broad)
+          { uri: 'https://example.org/vocab/ndvi', role: 'variable', title: 'NDVI', description: 'Normalized difference vegetation index.' },
+        ],
+      },
+    },
+  };
+  const qudtLayerB: ChartLayer = {
+    ...qudtLayerA,
+    id: 'e', featureId: 's2', variable: 'refl_2', order: 3,
+  };
+
+  const grouped = groupLayerCharts([cfLayer, nercConceptLayer, qudtLayerA, qudtLayerB]);
+  expect(grouped.map(c => [c.id, c.layers.map(l => l.id)])).toEqual([
+    ['cf:dry_atmosphere_mole_fraction_of_methane', ['b', 'c']],
+    ['sem:https://example.org/vocab/ndvi', ['d', 'e']],
+  ]);
+  expect(grouped[1]!.title).toBe('NDVI');
+  expect(grouped[1]!.descriptions).toEqual([{ text: 'Normalized difference vegetation index.', scope: 'all', label: 'NDVI' }]);
+
+  // Custom VariableSemanticsResolver configured on ViewerContext
+  const customResolver: VariableSemanticsResolver = {
+    name: 'test:icos-code',
+    resolve: meta => typeof meta['icos:code'] === 'string' ? { key: `icos:${meta['icos:code']}`, title: `ICOS ${meta['icos:code']}` } : undefined,
+  };
+  const ctx = createViewerContext({ variableSemantics: [customResolver] });
+  const icosA: ChartLayer = { id: 'x', featureId: 's1', variable: 'v1', sourceTitle: 's1', source: 's1', order: 0, definition: { name: 'v1', metadata: { 'icos:code': 'CH4_100M', unit: 'ppbv' } } };
+  const icosB: ChartLayer = { id: 'y', featureId: 's2', variable: 'v2', sourceTitle: 's2', source: 's2', order: 1, definition: { name: 'v2', metadata: { 'icos:code': 'CH4_100M', unit: 'ppbv' } } };
+  expect(groupLayerCharts([icosA, icosB], { resolvers: ctx.variableSemantics }).map(c => c.id)).toEqual(['icos:CH4_100M']);
+
+  // DAG semantic propagation: level & level+seasonal share input key; slope and seasonal get derived keys; weighted-sum gets area-sum key.
+  const dag: ViewerLayer[] = [
+    { id: 'r', featureId: 'a', variable: 'data::ch4' },
+    { id: 'g', geometry: 'builtin(roi)' },
+    { id: 'm', compute: { kind: 'mask', input: 'r', geometry: 'g' } },
+    { id: 'wm', compute: { kind: 'weighted-mean', input: 'm' } },
+    { id: 'ws', compute: { kind: 'weighted-sum', input: 'm' } },
+    { id: 'lt', compute: { kind: 'linear-trend', input: 'wm' } },
+    { id: 'dlmL', compute: { kind: 'dlm-trend', input: 'wm', component: 'level' } },
+    { id: 'dlmLS', compute: { kind: 'dlm-trend', input: 'wm', component: 'level+seasonal' } },
+    { id: 'dlmSl', compute: { kind: 'dlm-trend', input: 'wm', component: 'slope' } },
+    { id: 'dlmSe', compute: { kind: 'dlm-trend', input: 'wm', component: 'seasonal' } },
+  ];
+  const resolveVar = () => ({ definition: { name: 'data::ch4', metadata: { 'cf:standard_name': 'dry_atmosphere_mole_fraction_of_methane', unit: 'ppbv' } } });
+  expect(resolveLayerSemantics('wm', dag, resolveVar).semantic?.key).toBe('cf:dry_atmosphere_mole_fraction_of_methane');
+  expect(resolveLayerSemantics('lt', dag, resolveVar).semantic?.key).toBe('cf:dry_atmosphere_mole_fraction_of_methane');
+  expect(resolveLayerSemantics('dlmL', dag, resolveVar).semantic?.key).toBe('cf:dry_atmosphere_mole_fraction_of_methane');
+  expect(resolveLayerSemantics('dlmLS', dag, resolveVar).semantic?.key).toBe('cf:dry_atmosphere_mole_fraction_of_methane');
+  expect(resolveLayerSemantics('dlmSl', dag, resolveVar)).toMatchObject({ semantic: { key: 'dlm-slope:cf:dry_atmosphere_mole_fraction_of_methane' }, unit: 'ppbv year^-1' });
+  expect(resolveLayerSemantics('dlmSe', dag, resolveVar)).toMatchObject({ semantic: { key: 'dlm-seasonal:cf:dry_atmosphere_mole_fraction_of_methane' }, unit: 'ppbv' });
+  expect(resolveLayerSemantics('ws', dag, resolveVar).semantic?.key).toBe('area-sum:cf:dry_atmosphere_mole_fraction_of_methane');
+
+  // moveChartLayer & canonicalizeChartGroups
+  const seriesList: ChartLayer[] = [
+    layer('b', 's1', 'air_temperature', 'K'),
+    layer('c', 's2', 'air_temperature', 'K'),
+    layer('d', 's3', undefined, 'K'),
+    layer('e', 's3', undefined, 'ppbv'),
+  ];
+  // Split auto-grouped [b, c] -> [['b'], ['c']]
+  const split = moveChartLayer(seriesList, undefined, 'c', { kind: 'new', afterChartId: 'cf:air_temperature' });
+  expect(split).toEqual([['b'], ['c']]);
+  expect(groupLayerCharts(seriesList, { chartGroups: split }).map(c => c.layers.map(l => l.id))).toEqual([['b'], ['c'], ['d'], ['e']]);
+  // Reject moving 'e' (ppbv) onto 'b' (K)
+  expect(moveChartLayer(seriesList, split, 'e', { kind: 'chart', chartId: 'cf:air_temperature' })).toBeUndefined();
+  // Re-combine 'c' onto 'b' returns canonical [] (matching auto-grouping!)
+  const recombined = moveChartLayer(seriesList, split, 'c', { kind: 'chart', chartId: 'cf:air_temperature' });
+  expect(recombined).toEqual([]);
+  expect(canonicalizeChartGroups([['b', 'c'], ['d'], ['e']], seriesList)).toEqual([]);
+});
+

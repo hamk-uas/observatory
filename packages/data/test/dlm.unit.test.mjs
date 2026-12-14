@@ -51,9 +51,9 @@ describe('fitLinearTrend (@observatory/data/dlm)', () => {
         assert.ok(combined[0] > combined[20]);
         assert.ok(combined[n - 1] > combined[20]);
 
-        // Preserves physical unit while omitting cf:standard_name so trend plots in its own chart for now.
+        // Preserves physical unit and semantic variable identity of the input series.
         assert.equal(result.series.attrs.units, 'ppbv');
-        assert.equal(result.series.attrs['cf:standard_name'], undefined);
+        assert.equal(result.series.attrs['cf:standard_name'], 'dry_atmosphere_mole_fraction_of_methane');
     });
 
     it('uses declared per-timestep input uncertainty in auto mode and records undeclared temporal assumption', async () => {

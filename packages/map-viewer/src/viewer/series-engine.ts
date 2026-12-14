@@ -132,6 +132,13 @@ export class SeriesEngine {
       case 'drop-chart': this.#charts.get(message.chart)?.controller?.abort(); this.#charts.delete(message.chart); this.#dirty.delete(message.chart); this.#stale.delete(message.chart); break;
       case 'probe': this.#post({ type: 'probe', id: message.id, result: this.#probe(message.chart, message.time) }); break;
       case 'export': this.#post({ type: 'export', id: message.id, csv: this.#export(message.chart) }); break;
+      case 'export-series': {
+        void this.#exportSeries(message.source, message.variable, message.range).then(
+          csv => this.#post({ type: 'export', id: message.id, csv }),
+          error => this.#post({ type: 'export-error', id: message.id, message: messageOf(error) }),
+        );
+        break;
+      }
       case 'read-series': {
         const snapshot = this.#graphVariable({ source: message.source, variable: message.variable });
         this.#post({ type: 'series-data', id: message.id, ...(snapshot ? { series: snapshot.series } : {}) });
@@ -668,4 +675,76 @@ export class SeriesEngine {
       return values;
     })].join(','))].join('\r\n');
   }
+
+  async #exportSeries(source: string, variable: string, range: TimeRange): Promise<string> {
+    const state = this.#sources.get(source);
+    if (!state) return '';
+    if (state.cube) {
+      const cube = await state.cube;
+      const controller = new AbortController();
+      for await (const event of cube.stream({ variables: [variable], start: range[0], end: range[1], signal: controller.signal })) {
+        if (state.closed) throw new Error('Source closed during export.');
+        if (event.status === 'error') throw new Error(messageOf(event.error));
+        const changed = await this.#store(state, event.chunk);
+        if (changed.size && !state.closed) this.#invalidate(source, changed);
+      }
+    }
+    const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
+    const cell = (value: number | undefined) => value !== undefined && Number.isFinite(value) ? String(value) : '';
+    const samples = new Map<number, [StoredChunk, number]>();
+    const names = new Set<string>();
+    let hasUnc = false;
+    for (const chunk of this.#chunks({ source, variable })) {
+      const axis = chunk.axes.get(variable)!;
+      for (let index = 0; index < axis.values.length; index++) {
+        if (axis.bounds ? axis.bounds.start[index]! < range[1] && axis.bounds.end[index]! > range[0]
+          : axis.values[index]! >= range[0] && axis.values[index]! < range[1]) samples.set(axis.values[index]!, [chunk, index]);
+      }
+      for (const name of chunk.related.get(variable) ?? []) names.add(name);
+      if ((chunk.uncertainties.get(variable)?.slots.length ?? 0) > 0) hasUnc = true;
+    }
+    const relatedNames = [...names];
+    const times = [...samples.keys()].sort((left, right) => left - right);
+    const header = [
+      'time',
+      variable,
+      ...(hasUnc ? [`${variable}_uncertainty`] : []),
+      ...relatedNames,
+    ].map(quote).join(',');
+    return [header, ...times.map(instant => {
+      const [chunk, index] = samples.get(instant)!;
+      const row = [new Date(instant).toISOString(), cell(chunk.values.get(variable)?.[index])];
+      if (hasUnc) {
+        const uncState = chunk.uncertainties.get(variable);
+        const rawVals = chunk.values.get(variable);
+        const combined = uncState && rawVals ? combinedStandardUncertainty(uncState, rawVals.length, rawVals) : undefined;
+        row.push(cell(combined?.[index]));
+      }
+      row.push(...relatedNames.map(name => cell(chunk.values.get(name)?.[index])));
+      return row.join(',');
+    })].join('\r\n');
+  }
 }
+
+/** Formats a single univariate `TemporalSeries` over optional `range` as RFC 4180 CSV (`time`, `<name>`, optional `<name>_uncertainty`). */
+export function formatTemporalSeriesCSV(series: TemporalSeries, variableName: string, range?: TimeRange): string {
+  const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
+  const cell = (value: number | undefined) => value !== undefined && Number.isFinite(value) ? String(value) : '';
+  const { axis, values, uncertainty } = series;
+  const hasUnc = (uncertainty?.slots.length ?? 0) > 0;
+  const combined = hasUnc ? combinedStandardUncertainty(uncertainty, values.length, values) : undefined;
+  const indices: number[] = [];
+  for (let i = 0; i < axis.values.length; i++) {
+    if (!range || (axis.bounds ? axis.bounds.start[i]! < range[1] && axis.bounds.end[i]! > range[0]
+      : axis.values[i]! >= range[0] && axis.values[i]! < range[1])) {
+      indices.push(i);
+    }
+  }
+  const header = ['time', variableName, ...(hasUnc ? [`${variableName}_uncertainty`] : [])].map(quote).join(',');
+  return [header, ...indices.map(i => {
+    const row = [new Date(axis.values[i]!).toISOString(), cell(values[i])];
+    if (hasUnc) row.push(cell(combined?.[i]));
+    return row.join(',');
+  })].join('\r\n');
+}
+

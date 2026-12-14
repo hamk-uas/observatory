@@ -419,3 +419,25 @@ it('reads standalone geometry layers in query order and keeps parenthesized cata
   expect(parseLayerQuery(named).layers).toEqual([{ id: 'g', geometry: 'builtin(finland_administrative)', name: 'Region. (50%)' }]);
   expect(() => parseLayerQuery({ g: 'builtin(finland_administrative).' })).toThrow('Invalid geometry definition');
 });
+
+it('round-trips custom chart groups in charts= query parameter and rejects invalid or duplicate aliases', () => {
+  const query = {
+    a: 'observations.station-one',
+    c: 'observations.station-two',
+    b: 'a.ch4',
+    d: 'c.ch4',
+    e: 'linear-trend(b)',
+    g: 'builtin(finland_administrative)',
+    charts: 'b-e,d',
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.chartGroups).toEqual([['b', 'e'], ['d']]);
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+
+  // Empty chartGroups omits charts from URL.
+  expect(serializeLayerQuery({ ...parsed, chartGroups: [] }).charts).toBeUndefined();
+
+  for (const badCharts of ['', 'b,,d', 'b-b', 'b-d,b', 'b-z', 'b-g', '123']) {
+    expect(() => parseLayerQuery({ ...query, charts: badCharts })).toThrow();
+  }
+});

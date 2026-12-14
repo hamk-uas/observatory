@@ -1,6 +1,126 @@
 import MarkdownIt from 'markdown-it';
 
-export interface MarkdownSource { text: string; baseHref?: string }
+export interface MarkdownSource {
+  text: string;
+  baseHref?: string;
+  /** When `'all'`, marks this description as applying to every series in a chart (e.g. shared semantic or service-level context). */
+  scope?: 'all';
+  /** Optional explicit heading for a chart-wide description (e.g. a CF standard name or semantic concept label). */
+  label?: string;
+}
+
+export interface DescriptionItemTag {
+  readonly id: string;
+  readonly label: string;
+  readonly color?: string;
+}
+
+export interface DescriptionItemInput extends DescriptionItemTag {
+  readonly sources: readonly MarkdownSource[];
+}
+
+export interface LabeledDescriptionGroup {
+  /** Subset of chart items this description applies to (1 item or a combined multi-item subset). */
+  readonly items?: readonly DescriptionItemTag[];
+  /** Heading when this description concerns all items in the chart (e.g. "All series"). */
+  readonly heading?: string;
+  readonly sources: readonly MarkdownSource[];
+}
+
+/**
+ * Combines and deduplicates descriptions across chart items.
+ *
+ * - When the chart has a single item, or every item shares the exact same descriptions, returns unlabeled `flatSources`.
+ * - When descriptions differ between chart items, deduplicates shared descriptions and labels each block with the
+ *   specific item(s) it applies to, or with `allSeriesLabel` (plus optional qualifier) when it concerns all items.
+ */
+export function buildChartDescriptionGroups(
+  items: readonly DescriptionItemInput[],
+  sharedSources: readonly MarkdownSource[],
+  allSeriesLabel: string,
+): { readonly labeled: boolean; readonly flatSources: readonly MarkdownSource[]; readonly groups: readonly LabeledDescriptionGroup[] } {
+  const entries = new Map<string, {
+    source: MarkdownSource;
+    itemIds: Set<string>;
+    explicitAll: boolean;
+    explicitLabel?: string;
+  }>();
+
+  const recordSource = (raw: MarkdownSource, itemId?: string) => {
+    const text = raw.text.trim();
+    if (!text) return;
+    const key = renderMarkdown(text, raw.baseHref);
+    let entry = entries.get(key);
+    if (!entry) {
+      entry = {
+        source: { text, ...(raw.baseHref ? { baseHref: raw.baseHref } : {}) },
+        itemIds: new Set(),
+        explicitAll: false,
+      };
+      entries.set(key, entry);
+    }
+    if (itemId === undefined || raw.scope === 'all') {
+      entry.explicitAll = true;
+      if (raw.label?.trim() && !entry.explicitLabel) entry.explicitLabel = raw.label.trim();
+    } else {
+      entry.itemIds.add(itemId);
+    }
+  };
+
+  for (const raw of sharedSources) recordSource(raw);
+  for (const item of items) {
+    for (const raw of item.sources) recordSource(raw, item.id);
+  }
+
+  if (!entries.size) return { labeled: false, flatSources: [], groups: [] };
+
+  const resolved = [...entries.values()].map(entry => ({
+    ...entry,
+    appliesToAll: entry.explicitAll || (items.length > 0 && entry.itemIds.size === items.length),
+  }));
+
+  const hasItemDifferences = items.length > 1 && resolved.some(entry => !entry.appliesToAll);
+  if (!hasItemDifferences) {
+    return {
+      labeled: false,
+      flatSources: resolved.map(entry => entry.source),
+      groups: [],
+    };
+  }
+
+  const grouped = new Map<string, { items?: DescriptionItemTag[]; heading?: string; sources: MarkdownSource[] }>();
+  for (const entry of resolved) {
+    if (entry.appliesToAll) {
+      const targetKey = entry.explicitLabel ? `all:${entry.explicitLabel}` : 'all';
+      let bucket = grouped.get(targetKey);
+      if (!bucket) {
+        const heading = entry.explicitLabel ? `${allSeriesLabel} (${entry.explicitLabel})` : allSeriesLabel;
+        bucket = { heading, sources: [] };
+        grouped.set(targetKey, bucket);
+      }
+      bucket.sources.push(entry.source);
+    } else {
+      const matchingItems = items.filter(item => entry.itemIds.has(item.id)).map(({ id, label, color }) => ({
+        id,
+        label,
+        ...(color ? { color } : {}),
+      }));
+      const targetKey = `items:${matchingItems.map(item => item.id).join(',')}`;
+      let bucket = grouped.get(targetKey);
+      if (!bucket) {
+        bucket = { items: matchingItems, sources: [] };
+        grouped.set(targetKey, bucket);
+      }
+      bucket.sources.push(entry.source);
+    }
+  }
+
+  return {
+    labeled: true,
+    flatSources: [],
+    groups: [...grouped.values()],
+  };
+}
 
 export function uniqueDescriptions(sources: readonly MarkdownSource[]): MarkdownSource[] {
   const seen = new Set<string>();

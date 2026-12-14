@@ -80,6 +80,7 @@ export type SeriesRequest =
   | { type: 'drop-chart'; chart: string }
   | { type: 'probe'; id: number; chart: string; time: number }
   | { type: 'export'; id: number; chart: string }
+  | { type: 'export-series'; id: number; source: string; variable: string; range: TimeRange }
   | { type: 'read-series'; id: number; source: string; variable: string };
 
 export type SourceEvent =
@@ -94,4 +95,5 @@ export type SeriesResponse = SourceEvent
   | { type: 'frame'; chart: string; revision: number; frame: ChartFrame }
   | { type: 'probe'; id: number; result: ProbeResult }
   | { type: 'export'; id: number; csv: string }
+  | { type: 'export-error'; id: number; message: string }
   | { type: 'series-data'; id: number; series?: TemporalSeries };

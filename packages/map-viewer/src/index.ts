@@ -10,6 +10,7 @@ export * from './viewer/useFeatureViewer';
 export * from './viewer/layers';
 export * from './viewer/unit-conversion';
 export * from './viewer/display-presets';
+export * from './viewer/variable-semantics';
 export * from './viewer/geometry';
 export * from './viewer/custom-polygon';
 export * from './viewer/useLayerViewer';

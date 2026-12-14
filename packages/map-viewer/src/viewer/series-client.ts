@@ -21,6 +21,7 @@ export interface SeriesClient {
   cancel(source: string): void;
   listen(source: string, listener: (event: SourceEvent) => void): () => void;
   readSeries(source: string, variable: string): Promise<TemporalSeries | undefined>;
+  exportSeries?(source: string, variable: string, range: TimeRange): Promise<string>;
   chart(): ChartHandle;
   dispose(): void;
 }
@@ -79,6 +80,7 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
     else if (message.type === 'working') working.get(message.chart)?.(message.revision);
     else if (message.type === 'probe') { pending.get(message.id)?.resolve(message.result as never); pending.delete(message.id); }
     else if (message.type === 'export') { pending.get(message.id)?.resolve(message.csv as never); pending.delete(message.id); }
+    else if (message.type === 'export-error') { pending.get(message.id)?.reject(new Error(message.message)); pending.delete(message.id); }
     else if (message.type === 'series-data') { pending.get(message.id)?.resolve(message.series as never); pending.delete(message.id); }
     else listeners.get(message.source)?.forEach(listener => listener(message));
   };
@@ -109,6 +111,7 @@ export function createSeriesClient(options: { worker?: boolean } = {}): SeriesCl
       return () => { set.delete(listener); if (!set.size) listeners.delete(source); };
     },
     readSeries: (source, variable) => request<TemporalSeries | undefined>(undefined, id => ({ type: 'read-series', id, source, variable })),
+    exportSeries: (source, variable, range) => request<string>(undefined, id => ({ type: 'export-series', id, source, variable, range: [range[0], range[1]] })),
     chart() {
       const chart = `${prefix}-chart-${++charts}`;
       let revision = 0;

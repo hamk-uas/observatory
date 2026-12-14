@@ -9,13 +9,13 @@ import type { LayerDetails, LayerTechnicalDetails } from '../viewer/layer-info';
 import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, isSeriesLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { layerColor } from '../viewer/series-data';
 import { formatNumber } from '../number-format';
-import { defaultLayerInfoLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels } from '../labels';
+import { defaultLayerInfoLabels, defaultSeriesDownloadLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels, type SeriesDownloadLabels } from '../labels';
 import { parseGeometryDefinition, type BuiltinLayerOption } from '../viewer/geometry';
 import type { CustomPolygonMode, CustomPolygonPreview, LonLat, MapHoverTarget } from '../viewer/custom-polygon';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; uncertainty?: Readonly<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>; label: string; removeLabel: string; downloadLabel?: string; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
-  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; movedPoint?: { index: number; point: LonLat; seq: number }; clickedEdge?: { edgeIndex: number; seq: number }; hoverPoint?: LonLat; mapHoverTarget?: MapHoverTarget }>(), { editable: true, canEdit: false, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), technical: () => ({}), computedMetadata: () => ({}), locale: 'en', infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, showLabel: 'Show', hideLabel: 'Hide' });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; 'request-edit': []; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; uncertainty?: Readonly<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>; label: string; removeLabel: string; downloadLabel?: string; seriesDownloadLabels?: SeriesDownloadLabels; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
+  /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; movedPoint?: { index: number; point: LonLat; seq: number }; clickedEdge?: { edgeIndex: number; seq: number }; hoverPoint?: LonLat; mapHoverTarget?: MapHoverTarget }>(), { editable: true, canEdit: false, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), technical: () => ({}), computedMetadata: () => ({}), locale: 'en', infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, seriesDownloadLabels: () => defaultSeriesDownloadLabels, showLabel: 'Show', hideLabel: 'Hide' });
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; 'request-edit': []; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'download-series': [id: string, scope: 'current' | 'full']; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 // Hosts let an expanded Layers control shrink (its list then scrolls) instead of growing the map.
@@ -27,10 +27,64 @@ const editingGeometry = ref<GeometryLayer>();
 const addButton = ref<HTMLButtonElement>();
 const inspecting = ref<string>();
 let infoButton: HTMLButtonElement | undefined;
+const downloadMenuRowId = ref<string>();
+const downloadMenuTop = ref('3.25rem');
+const downloadMenuRef = ref<HTMLElement>();
+let downloadMenuButton: HTMLButtonElement | undefined;
+function closeDownloadMenu(restoreFocus = false) {
+  downloadMenuRowId.value = undefined;
+  if (restoreFocus) downloadMenuButton?.focus();
+}
+function toggleDownloadMenu(row: LayerRow, event: MouseEvent) {
+  adding.value = false;
+  clearPolygonDraft();
+  inspecting.value = undefined;
+  if (downloadMenuRowId.value === row.id) {
+    closeDownloadMenu();
+    return;
+  }
+  const btn = event.currentTarget as HTMLButtonElement;
+  downloadMenuButton = btn;
+  const hostEl = btn.closest('.viewer-layers');
+  if (hostEl) {
+    const btnRect = btn.getBoundingClientRect();
+    const hostRect = hostEl.getBoundingClientRect();
+    downloadMenuTop.value = `${Math.max(48, Math.round(btnRect.bottom - hostRect.top + 4))}px`;
+  } else {
+    downloadMenuTop.value = '3.25rem';
+  }
+  downloadMenuRowId.value = row.id;
+}
+function chooseSeriesDownload(layerId: string, scope: 'current' | 'full') {
+  closeDownloadMenu(true);
+  emit('download-series', layerId, scope);
+}
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!downloadMenuRowId.value) return;
+  const targetNode = event.target as Node | null;
+  if (targetNode && (downloadMenuRef.value?.contains(targetNode) || downloadMenuButton?.contains(targetNode))) return;
+  closeDownloadMenu();
+}
+function onDocumentKeyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && downloadMenuRowId.value) {
+    event.stopPropagation();
+    closeDownloadMenu(true);
+  }
+}
+watch(downloadMenuRowId, openId => {
+  if (openId) {
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    document.addEventListener('keydown', onDocumentKeyDown, true);
+  } else {
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+    document.removeEventListener('keydown', onDocumentKeyDown, true);
+  }
+});
 function closeInfo() { inspecting.value = undefined; infoButton?.focus(); }
 function showInfo(row: LayerRow, event: MouseEvent) {
   adding.value = false;
   clearPolygonDraft();
+  closeDownloadMenu();
   infoButton = event.currentTarget as HTMLButtonElement;
   inspecting.value = inspecting.value === row.id ? undefined : row.id;
 }
@@ -84,7 +138,7 @@ function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
 }
 function onExpanded(value: boolean) {
   finish(true);
-  if (!value) { adding.value = false; clearPolygonDraft(); inspecting.value = undefined; hovered.value = undefined; }
+  if (!value) { adding.value = false; clearPolygonDraft(); inspecting.value = undefined; closeDownloadMenu(); hovered.value = undefined; }
 }
 function openCatalog(event: MouseEvent) {
   emit('open-catalog', event);
@@ -119,6 +173,8 @@ defineExpose({ inspectLayer });
 watch(() => props.layers, () => { if (!props.editable) excluded.value = new Set(props.hidden); });
 const infoRow = computed(() => rows.value.find(row => row.id === inspecting.value));
 watch(infoRow, row => { if (!row) inspecting.value = undefined; });
+const downloadMenuRow = computed(() => rows.value.find(row => row.id === downloadMenuRowId.value));
+watch(downloadMenuRow, row => { if (!row) downloadMenuRowId.value = undefined; });
 const targetAfter = computed(() => moving.value !== undefined && target.value !== undefined
   && rows.value.findIndex(row => row.id === moving.value) < rows.value.findIndex(row => row.id === target.value));
 const sourceTitle = (row: LayerRow) => row.geometry
@@ -153,7 +209,7 @@ watch(list, (element, previous) => {
   if (element) listResize?.observe(element);
 });
 function observeRow(element: unknown) { if (element instanceof Element) listResize?.observe(element); }
-onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); emit('highlight', []); emit('polygon-draft', undefined); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
+onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); document.removeEventListener('pointerdown', onDocumentPointerDown, true); document.removeEventListener('keydown', onDocumentKeyDown, true); emit('highlight', []); emit('polygon-draft', undefined); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
 const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
@@ -162,12 +218,16 @@ const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, comp
   hasUncertainty: props.uncertainty?.[layer.id]?.hasUncertainty,
   needsSpatialCorrelation: props.uncertainty?.[layer.id]?.needsSpatialCorrelation })));
 const isComputedRaster = (row: LayerRow) => row.raster && row.layers.some(isComputeLayer);
+const isSeriesRow = (row: LayerRow) => !row.raster && !row.geometry && row.layers.every(layer => !props.pending.includes(layer.id));
 const isCustomGeometryRow = (row: LayerRow) => row.geometry && row.layers.some(layer => {
   if (!isGeometryLayer(layer)) return false;
   const parsed = parseGeometryDefinition(layer.geometry);
   return !!parsed && parsed.type !== 'builtin';
 });
 const isDownloadDisabled = (row: LayerRow) => props.downloading.includes(row.id) || (props.downloadable !== undefined && !props.downloadable.includes(row.id));
+const isSeriesLayerDisabled = (layerId: string) => props.downloading.includes(layerId) || (props.downloadable !== undefined && !props.downloadable.includes(layerId));
+const isSeriesRowDownloadDisabled = (row: LayerRow) => row.layers.every(layer => isSeriesLayerDisabled(layer.id));
+const isSeriesRowDownloading = (row: LayerRow) => row.layers.some(layer => props.downloading.includes(layer.id));
 const hasDependents = (row: LayerRow) => props.layers.some(layer => isComputeLayer(layer) && computeInputs(layer.compute).some(id => row.layers.some(input => input.id === id)));
 const names = (row: LayerRow) => row.geometry ? sourceTitle(row) : row.layers.map(variable).join(', ');
 const rowLabel = (row: LayerRow) => row.geometry ? names(row) : `${sourceTitle(row)}: ${names(row)}`;
@@ -214,9 +274,9 @@ function remove(row: LayerRow) {
 </script>
 
 <template>
-  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!creatingPolygon || !!infoRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
+  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!creatingPolygon || !!infoRow || !!downloadMenuRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
     <template v-if="editable && addLabels && expanded" #actions>
-      <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding || !!creatingPolygon" :title="addLabels.open" @click="inspecting = undefined; expanded = true; (adding || creatingPolygon) ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
+      <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding || !!creatingPolygon" :title="addLabels.open" @click="inspecting = undefined; closeDownloadMenu(); expanded = true; (adding || creatingPolygon) ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
     </template>
     <ol v-if="rows.length" ref="list">
       <li v-for="row in rows" :key="row.id" :ref="observeRow" :data-layer-id="row.id" data-overlay-drag-ignore :tabindex="editable ? 0 : undefined" :aria-label="rowLabel(row)"
@@ -235,7 +295,8 @@ function remove(row: LayerRow) {
           </span>
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
-        <button v-if="isComputedRaster(row) || isCustomGeometryRow(row)" class="control-button download-layer" type="button" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${downloadLabel}: ${names(row)}`" :aria-label="`${downloadLabel}: ${names(row)}`" @click="emit('download', row.id)"><Download :size="16" aria-hidden="true" /></button>
+        <button v-if="isSeriesRow(row)" class="control-button download-layer download-series-layer" type="button" aria-haspopup="menu" :aria-expanded="downloadMenuRowId === row.id" :disabled="isSeriesRowDownloadDisabled(row)" :aria-busy="isSeriesRowDownloading(row) || undefined" :title="`${seriesDownloadLabels.open}: ${names(row)}`" :aria-label="`${seriesDownloadLabels.open}: ${names(row)}`" @click.stop="toggleDownloadMenu(row, $event)"><Download :size="16" aria-hidden="true" /></button>
+        <button v-else-if="isComputedRaster(row) || isCustomGeometryRow(row)" class="control-button download-layer" type="button" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${downloadLabel}: ${names(row)}`" :aria-label="`${downloadLabel}: ${names(row)}`" @click="emit('download', row.id)"><Download :size="16" aria-hidden="true" /></button>
         <button class="control-button layer-info" type="button" aria-haspopup="dialog" :aria-expanded="inspecting === row.id" :title="`${infoLabels.open}: ${names(row)}`" :aria-label="`${infoLabels.open}: ${names(row)}`" @click="showInfo(row, $event)"><Info :size="16" aria-hidden="true" /></button>
         <button v-if="editable" class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
       </li>
@@ -245,6 +306,17 @@ function remove(row: LayerRow) {
       <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
     <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="canEdit" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
+    <div v-if="downloadMenuRow" ref="downloadMenuRef" class="map-floating-panel map-control-surface series-download-menu" role="menu" :aria-label="`${seriesDownloadLabels.open}: ${names(downloadMenuRow)}`" :style="{ top: downloadMenuTop }" data-selector-escape data-overlay-drag-ignore>
+      <div class="series-download-header">
+        <strong>{{ names(downloadMenuRow) }}</strong>
+        <button class="close-button" type="button" :title="seriesDownloadLabels.close" :aria-label="seriesDownloadLabels.close" @click="closeDownloadMenu(true)"><X :size="16" aria-hidden="true" /></button>
+      </div>
+      <template v-for="seriesLayer in downloadMenuRow.layers" :key="seriesLayer.id">
+        <span v-if="downloadMenuRow.layers.length > 1" class="series-download-var">{{ layerVariableName(seriesLayer, layers) }}</span>
+        <button class="series-download-option" type="button" role="menuitem" :disabled="isSeriesLayerDisabled(seriesLayer.id)" data-download-scope="current" :data-download-layer="seriesLayer.id" @click="chooseSeriesDownload(seriesLayer.id, 'current')">{{ seriesDownloadLabels.currentRange }}</button>
+        <button class="series-download-option" type="button" role="menuitem" :disabled="isSeriesLayerDisabled(seriesLayer.id)" data-download-scope="full" :data-download-layer="seriesLayer.id" @click="chooseSeriesDownload(seriesLayer.id, 'full')">{{ seriesDownloadLabels.fullRange }}</button>
+      </template>
+    </div>
   </MapSelector>
 </template>
 <style scoped>
@@ -282,4 +354,11 @@ span.layer-icon { width: 16px; height: 16px; }
 strong { font-size: 0.8125rem; }
 small { font-size: 0.75rem; }
 .download-layer, .remove-layer { flex: none; width: 2rem; height: 2rem; }
+.series-download-menu { right: 0; left: auto; bottom: auto; min-width: 14rem; max-width: min(20rem, calc(100vw - 1.5rem)); padding: 0.45rem; display: grid; gap: 0.25rem; z-index: 12; }
+.series-download-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0.25rem 0.25rem; border-bottom: 1px solid var(--border); font-size: 0.75rem; }
+.series-download-header .close-button { width: 1.5rem; height: 1.5rem; }
+.series-download-var { padding: 0.25rem 0.35rem 0.05rem; font-size: 0.75rem; font-weight: 600; color: var(--text-muted); }
+.series-download-option { display: flex; align-items: center; width: 100%; min-height: 2rem; padding: 0.35rem 0.5rem; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text); font: inherit; font-size: 0.8125rem; text-align: left; cursor: pointer; }
+.series-download-option:hover:not(:disabled), .series-download-option:focus-visible { background: color-mix(in srgb, var(--text) 10%, transparent); border-color: var(--border); }
+.series-download-option:disabled { opacity: 0.5; cursor: default; }
 </style>

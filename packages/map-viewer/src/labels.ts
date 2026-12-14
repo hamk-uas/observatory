@@ -204,6 +204,10 @@ export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Sho
 export interface ChartLabels {
   resetZoom: string; download: string; summary: string; today: string; mapTime: string; outsideRange: string;
   noUnit: string; unknownUnit: string;
+  allSeries?: string;
+  dragSeriesHint?: string;
+  dropSeriesHere?: string;
+  moveToNewChart?: string;
   uncertaintyDisplay?: string;
   uncertaintyAuto?: string;
   uncertaintyBand?: string;
@@ -220,6 +224,10 @@ export const defaultChartLabels: ChartLabels = {
   resetZoom: 'Reset zoom', download: 'Download loaded samples', summary: '{heading}, {samples} samples, UTC',
   today: 'Today: {date}', mapTime: 'Map time: {date} UTC', outsideRange: '(outside chart range)',
   noUnit: 'Unit not specified', unknownUnit: 'Unknown unit',
+  allSeries: 'All series',
+  dragSeriesHint: 'Drag to combine with a chart of the same unit or move to a separate chart',
+  dropSeriesHere: 'Drop series here',
+  moveToNewChart: 'Move to separate chart',
   uncertaintyDisplay: 'Uncertainty display',
   uncertaintyAuto: 'Auto (band or error bars)',
   uncertaintyBand: 'Shaded area (±1σ)',
@@ -301,6 +309,20 @@ export const defaultSamplingLabels: SamplingLabels = {
   status: { idle: 'Idle', preparing: 'Preparing', loading: 'Loading', ready: 'Ready', paused: 'Paused', error: 'Error' },
 };
 
+/** Dropdown labels for downloading a univariate 1D time-series layer in the Layers control. */
+export interface SeriesDownloadLabels {
+  open: string;
+  currentRange: string;
+  fullRange: string;
+  close: string;
+}
+export const defaultSeriesDownloadLabels: SeriesDownloadLabels = {
+  open: 'Download time series (CSV)',
+  currentRange: 'Current time range (CSV)',
+  fullRange: 'Full data time range (CSV)',
+  close: 'Close download menu',
+};
+
 export interface ViewerLabels {
   editLayers: string;
   customView: { title: string; info: string; disclaimer: string; close?: string };
@@ -312,6 +334,7 @@ export interface ViewerLabels {
   metadataFix: MetadataFixLabels;
   notices: ViewerNoticeLabels;
   sampling: SamplingLabels;
+  seriesDownload: SeriesDownloadLabels;
   time: string;
   source: string;
   variables: string;
@@ -350,6 +373,7 @@ export const defaultViewerLabels: ViewerLabels = {
   metadataFix: defaultMetadataFixLabels,
   notices: defaultViewerNoticeLabels,
   sampling: defaultSamplingLabels,
+  seriesDownload: defaultSeriesDownloadLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
   layers: 'Layers', removeLayer: 'Remove layer', downloadLayer: 'Download current time as GeoTIFF', showLayer: 'Show', hideLayer: 'Hide',
   addLayer: {

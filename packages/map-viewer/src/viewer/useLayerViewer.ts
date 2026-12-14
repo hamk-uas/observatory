@@ -2,7 +2,9 @@ import { computed, effectScope, markRaw, onScopeDispose, reactive, ref, shallowR
 import { createFeatureSource, type FeatureSource, type HrefResolver } from './feature-source';
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
+import { formatTemporalSeriesCSV } from './series-engine';
 import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isPluginSeriesLayer, isSeriesLayer, isTrendOperation, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
+import { resolveLayerSemantics, resolveVariableSemantics, type ResolvedDataLayerVariable } from './variable-semantics';
 import { attachDataFrameUncertainty, SpatialComputation } from './spatial-computation';
 import { findSeriesPlugin, mergeTemporalSeriesParts } from './series-plugins';
 import { computedUnit } from './computed-unit';
@@ -60,7 +62,9 @@ export function aggregationPeriodRange(range: TimeRange, step: string | undefine
 export function useLayerViewer(features: () => readonly ViewerFeature[], layers: () => readonly ViewerLayer[], resolveHref: HrefResolver, source: FeatureSource = createFeatureSource(), hidden: () => readonly string[] = () => [],
   seriesTransforms: () => Readonly<Record<string, ComputedSeriesTransform | undefined>> = () => ({}),
   /** Chart aggregation step per computed layer id; requests then extend to whole aggregation periods. */
-  aggregationSteps: () => Readonly<Record<string, string | undefined>> = () => ({})) {
+  aggregationSteps: () => Readonly<Record<string, string | undefined>> = () => ({}),
+  /** Explicit user-arranged chart groups (`charts` URL parameter), overriding automatic semantic grouping for those layers. */
+  chartGroups: () => readonly (readonly string[])[] | undefined = () => undefined) {
   const series = createSeriesClient();
   const visibleLayers = computed(() => layers().filter(layer => !hidden().includes(layer.id)));
   const dataLayers = computed(() => layers().filter(isDataLayer));
@@ -292,22 +296,75 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       const inherited = !Object.hasOwn(feature.ownProperties, 'description');
       return [{ text, baseHref: inherited && collectionHref ? new URL(collectionHref, feature.href).href : feature.href }];
     });
-  const allChartLayers = computed<ChartLayer[]>(() => layers().flatMap((layer, order) => {
+  const resolveDataVariable = (dataLayer: Extract<ViewerLayer, { featureId: string }>): ResolvedDataLayerVariable | undefined => {
+    const entry = features().find(f => f.id === dataLayer.featureId);
+    const state = sessions.value.find(s => s.href === entry?.href)?.state;
+    if (!state) return undefined;
+    const varName = state.raster?.resolveSelection(dataLayer.variable) ?? dataLayer.variable;
+    const definition = state.variables.find(v => v.name === varName);
+    return {
+      ...(definition ? { definition } : {}),
+      ...(entry?.href ? { baseHref: entry.href } : {}),
+    };
+  };
+  const allChartLayers = computed<ChartLayer[]>(() => layers().flatMap<ChartLayer>((layer, order) => {
     if (isComputeLayer(layer)) {
       if (!isSeriesLayer(layer, layers()) || !seriesDependenciesReady(layer.id)) return [];
       const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
-      return [{ id: layer.id, featureId: layer.id, variable: name, definition: { name, metadata: computedMetadata.value[layer.id] },
-        sourceTitle: name, source: `compute:${layer.id}`, descriptions: sourceDescriptions(layer.id), order }];
+      const resolved = resolveLayerSemantics(layer.id, layers(), resolveDataVariable, source.context.variableSemantics);
+      const rawComputedMeta = computedMetadata.value[layer.id];
+      const metadata: Record<string, unknown> = {
+        ...(resolved.unit ? { unit: resolved.unit, units: resolved.unit } : {}),
+        ...(rawComputedMeta ?? {}),
+      };
+      if (metadata.description === name) delete metadata.description;
+      if (metadata.description === undefined && resolved.variableDescription) {
+        metadata.description = resolved.variableDescription.text;
+      }
+      const semantic = resolved.semantic ?? resolveVariableSemantics(rawComputedMeta, source.context.variableSemantics);
+      return [{
+        id: layer.id,
+        featureId: layer.id,
+        variable: name,
+        computed: true,
+        ...(semantic ? { semantic } : {}),
+        ...(resolved.variableDescription?.baseHref ? { baseHref: resolved.variableDescription.baseHref } : {}),
+        definition: { name, metadata },
+        sourceTitle: name,
+        source: `compute:${layer.id}`,
+        descriptions: sourceDescriptions(layer.id),
+        order,
+      }];
     }
     if (!isDataLayer(layer)) return [];
     const entry = features().find(feature => feature.id === layer.featureId);
     const state = sessions.value.find(session => session.href === entry?.href)?.state;
     const definition = state?.variables.find(variable => variable.name === layer.variable);
-    return state && definition && !state.raster ? [{ ...layer, definition, sourceTitle: state.title, source: state.sourceId, descriptions: sourceDescriptions(layer.id), order }] : [];
+    if (!state || !definition || state.raster) return [];
+    const semantic = resolveVariableSemantics(definition.metadata, source.context.variableSemantics) ?? {
+      key: `layer:${layer.id}`,
+      title: definition.name,
+    };
+    return [{
+      ...layer,
+      ...(entry?.href ? { baseHref: entry.href } : {}),
+      ...(semantic ? { semantic } : {}),
+      definition,
+      sourceTitle: state.title,
+      source: state.sourceId,
+      descriptions: sourceDescriptions(layer.id),
+      order,
+    }];
   }));
   const chartLayers = computed(() => allChartLayers.value.filter(layer => !hidden().includes(layer.id)));
-  const allCharts = computed(() => groupLayerCharts(allChartLayers.value));
-  const charts = computed(() => groupLayerCharts(chartLayers.value));
+  const allCharts = computed(() => groupLayerCharts(allChartLayers.value, {
+    chartGroups: chartGroups(),
+    resolvers: source.context.variableSemantics,
+  }));
+  const charts = computed(() => groupLayerCharts(chartLayers.value, {
+    chartGroups: chartGroups(),
+    resolvers: source.context.variableSemantics,
+  }));
   const rasterLayers = computed(() => visibleLayers.value.flatMap(layer => {
     if (isDataLayer(layer)) return allRasterLayers.value.filter(candidate => candidate.id === layer.id);
     const runtime = computation.value;
@@ -603,15 +660,12 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
         return JSON.stringify([dl.id, state.status, state.error, state.timeBounds, state.uncertainty[dl.variable] ?? null]);
       }).join('\n');
   });
-  watch([computation, pluginSeriesLayers, tabularPluginStatusKey, seriesTransforms], ([runtime, selected, _tabStatus, transforms], _previous, onCleanup) => {
-    const ids = selected.map(layer => `compute:${layer.id}`);
-    const controller = new AbortController();
-    const { signal } = controller;
-    onCleanup(() => { controller.abort(); ids.forEach(id => series.close(id)); });
-    pluginSeriesLoading.value = [];
-    if (!selected.length) return;
-
-    const memo = new Map<string, Promise<TemporalSeries | 'waiting'>>();
+  const evaluateSeriesNodeWith = (
+    signal: AbortSignal,
+    memo = new Map<string, Promise<TemporalSeries | 'waiting'>>(),
+  ) => {
+    const runtime = computation.value;
+    const transforms = seriesTransforms();
     const evaluateSeriesNode = (layerId: string, requiredRange?: TimeRange): Promise<TemporalSeries | 'waiting'> => {
       const cacheKey = JSON.stringify([layerId, requiredRange ?? null]);
       const existing = memo.get(cacheKey);
@@ -769,6 +823,17 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       memo.set(cacheKey, promise);
       return promise;
     };
+    return evaluateSeriesNode;
+  };
+  watch([computation, pluginSeriesLayers, tabularPluginStatusKey, seriesTransforms], ([_runtime, selected, _tabStatus, _transforms], _previous, onCleanup) => {
+    const ids = selected.map(layer => `compute:${layer.id}`);
+    const controller = new AbortController();
+    const { signal } = controller;
+    onCleanup(() => { controller.abort(); ids.forEach(id => series.close(id)); });
+    pluginSeriesLoading.value = [];
+    if (!selected.length) return;
+
+    const evaluateSeriesNode = evaluateSeriesNodeWith(signal);
 
     const settle = (id: string) => { pluginSeriesLoading.value = pluginSeriesLoading.value.filter(item => item !== id); };
     for (const layer of selected) {
@@ -847,6 +912,78 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const rasterFrame = (id: string) => computation.value?.dependenciesReady(id)
     ? computation.value.frame(id, mapTime.value ?? 0)
     : Promise.resolve(undefined);
+  const canReadSeries = (id: string) => {
+    if (computationErrors.value[id]) return false;
+    const layer = layers().find(candidate => candidate.id === id);
+    if (!layer || isGeometryLayer(layer)) return false;
+    if (isDataLayer(layer)) {
+      const entry = features().find(f => f.id === layer.featureId);
+      const state = sessions.value.find(s => s.href === entry?.href)?.state;
+      return !!state && !state.raster && !state.error && state.timeBounds[1] > 1 && state.variables.some(v => v.name === layer.variable);
+    }
+    return isSeriesLayer(layer, layers()) && seriesDependenciesReady(id) && seriesLayerBounds(id).length > 0;
+  };
+  const exportSeriesCSV = async (id: string, scope: 'current' | 'full', signal: AbortSignal): Promise<{ csv: string; filename: string }> => {
+    const layer = layers().find(candidate => candidate.id === id);
+    if (!layer || isGeometryLayer(layer)) throw new Error('Layer is not a 1D time series.');
+    const boundsList = seriesLayerBounds(id);
+    if (!boundsList.length) throw new Error('No time-series coverage available to download.');
+    const fullRange: TimeRange = [Math.min(...boundsList.map(b => b[0])), Math.max(...boundsList.map(b => b[1]))];
+    const range: TimeRange = scope === 'current' && timeRange.value[1] > 1
+      ? [Math.max(fullRange[0], timeRange.value[0]), Math.min(fullRange[1], timeRange.value[1])]
+      : fullRange;
+    if (!(range[1] > range[0])) throw new Error('No observations in the current time range.');
+    const dateSlug = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const suffix = scope === 'current' ? `_${dateSlug(range[0])}_${dateSlug(Math.max(range[0], range[1] - 1))}` : '';
+
+    if (isDataLayer(layer)) {
+      const entry = features().find(f => f.id === layer.featureId);
+      const state = sessions.value.find(s => s.href === entry?.href)?.state;
+      if (!state || state.raster) throw new Error('Layer is not a tabular 1D time series.');
+      if (state.status === 'idle' || state.status === 'paused') await state.load();
+      signal.throwIfAborted();
+      const csv = series.exportSeries
+        ? await series.exportSeries(state.sourceId, layer.variable, range)
+        : formatTemporalSeriesCSV((await series.readSeries(state.sourceId, layer.variable)) ?? { axis: { values: new Float64Array(0) }, values: new Float64Array(0), width: 1, attrs: {} }, layer.variable, range);
+      signal.throwIfAborted();
+      const slug = `${state.title}_${layer.variable}`.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || layer.variable;
+      return { csv, filename: `${slug}${suffix}.csv` };
+    }
+
+    if (!isSeriesLayer(layer, layers())) throw new Error('Layer is not a 1D time series.');
+    const name = layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})`;
+    const slug = name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || layer.id;
+
+    if (isPluginSeriesLayer(layer, layers())) {
+      let computed = await series.readSeries(`compute:${layer.id}`, name);
+      if (!computed) {
+        const evaluated = await evaluateSeriesNodeWith(signal)(layer.id);
+        if (evaluated === 'waiting') throw new Error('Time series dependencies are still loading.');
+        computed = evaluated;
+      }
+      signal.throwIfAborted();
+      return {
+        csv: formatTemporalSeriesCSV(computed, name, scope === 'current' ? range : undefined),
+        filename: `${slug}${suffix}.csv`,
+      };
+    }
+
+    const runtime = computation.value;
+    if (!runtime || !runtime.dependenciesReady(layer.id)) throw new Error('Time series dependencies are not ready.');
+    const parts: TemporalSeries[] = [];
+    const transforms = seriesTransforms();
+    const read = (span: TimeRange) => runtime.series(layer.id, span, signal);
+    for await (const part of transforms[layer.id]?.(range, read) ?? read(range)) {
+      signal.throwIfAborted();
+      parts.push(part);
+    }
+    const merged = mergeTemporalSeriesParts(parts);
+    if (!merged) throw new Error('No observations available in the selected time range.');
+    return {
+      csv: formatTemporalSeriesCSV(merged, name, range),
+      filename: `${slug}${suffix}.csv`,
+    };
+  };
   onScopeDispose(() => { rasterGeneration++; computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, allCharts, chartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, allRasters: rasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, canReadRaster, rasterFrame };
+  return { series, sessions, charts, allCharts, chartLayers, allChartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, allRasters: rasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, canReadRaster, rasterFrame, canReadSeries, exportSeriesCSV };
 }
