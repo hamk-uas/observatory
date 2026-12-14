@@ -194,12 +194,60 @@ it('serves EPSG:3067 maps from the native pyramid without reprojection', async (
   expect(source.getAttributions()?.({} as never)).toEqual([pyramid.attributions]);
 });
 
-it('takes the EPSG:4326 pyramid for other view projections', async () => {
+it('takes the EPSG:4326 pyramid for other view projections and reprojects on CPU when WebGL is unavailable', async () => {
   vi.stubGlobal('fetch', fixture());
-  const { createBlueMarbleSource } = await import('../src/components/blue-marble');
+  const painted = new WeakMap<HTMLCanvasElement, Uint8ClampedArray>();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, contextId: string) {
+    if (contextId === 'webgl') return null;
+    if (contextId !== '2d') return null;
+    return {
+      canvas: this,
+      imageSmoothingEnabled: true,
+      createImageData: (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: (imageData: { data: Uint8ClampedArray }) => { painted.set(this, new Uint8ClampedArray(imageData.data)); },
+    } as unknown as RenderingContext;
+  });
+  const [{ createBlueMarbleSource }, { get, transform }, { default: TileState }, { default: TileGrid }] = await Promise.all([
+    import('../src/components/blue-marble'),
+    import('ol/proj'),
+    import('ol/TileState'),
+    import('ol/tilegrid/TileGrid'),
+  ]);
   const source = createBlueMarbleSource('EPSG:3857', collectionUrl);
   await vi.waitFor(() => expect(source.getState()).toBe('ready'));
   expect(source.getProjection()?.getCode()).toBe('EPSG:4326');
+
+  const mercator = get('EPSG:3857')!;
+  const world = mercator.getExtent()!;
+  // Use a coarse 6×6 Web Mercator target grid (60°/px) so reprojection reads level 0 (`1/rgb/c/0/0/0`) of the fixture.
+  const grid = new TileGrid({
+    extent: world,
+    origin: [world[0]!, world[3]!],
+    resolutions: [(world[2]! - world[0]!) / 6],
+    tileSize: 6,
+  });
+  source.setTileGridForProjection(mercator, grid);
+  const tc: [number, number, number] = [0, 0, 0];
+  const tile = source.getTile(tc[0], tc[1], tc[2], 1, mercator)!;
+  tile.load();
+  await vi.waitFor(() => expect(tile.getState()).toBe(TileState.LOADED));
+  const canvas = tile.getData() as HTMLCanvasElement;
+  const rgba = painted.get(canvas)!;
+  const extent = grid.getTileCoordExtent(tc);
+  const pixelAt = (lon: number, lat: number) => {
+    const [x, y] = transform([lon, lat], 'EPSG:4326', 'EPSG:3857');
+    const col = Math.floor((x! - extent[0]!) / (extent[2]! - extent[0]!) * canvas.width);
+    const row = Math.floor((extent[3]! - y!) / (extent[3]! - extent[1]!) * canvas.height);
+    const idx = (row * canvas.width + col) * 4;
+    return Array.from(rgba.slice(idx, idx + 4));
+  };
+  // Premultiplied-alpha bilinear interpolation keeps RGB at [10, 20, 30] even adjacent to transparent fill pixels.
+  const sampled = pixelAt(90, 45);
+  expect(sampled.slice(0, 3)).toEqual([10, 20, 30]);
+  expect(sampled[3]).toBeGreaterThan(0);
+  // Missing chunk (0, 0, 0) covering lon [-180..60] stays transparent.
+  expect(pixelAt(-90, 45)).toEqual([0, 0, 0, 0]);
+  source.dispose();
 });
 
 it('marks the source as failed when the metadata cannot be read', async () => {

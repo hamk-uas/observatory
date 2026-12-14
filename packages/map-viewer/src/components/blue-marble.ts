@@ -1,8 +1,9 @@
 import { openZarrStore, readZarrMultiscales, type JpegDecoder, type ZarrArray, type ZarrStore } from '@observatory/data/zarr';
 import { get as getProjection } from 'ol/proj';
-import DataTileSource from 'ol/source/DataTile';
+import type DataTileSource from 'ol/source/DataTile';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { escapeMarkup as escapeHtml } from '../markup';
+import { CpuFallbackDataTileSource, paintTileCanvas } from '../viewer/cpu-reproj';
 
 export const finlandTileGrid = new TileGrid({
   origin: [-548576, 8388608],
@@ -236,20 +237,14 @@ export async function blueMarbleTilePixels(pyramid: BlueMarblePyramid, zoom: num
 async function tileCanvas(pyramid: BlueMarblePyramid, zoom: number, column: number, row: number) {
   const pixels = await blueMarbleTilePixels(pyramid, zoom, column, row);
   const { tileWidth, tileHeight } = pyramid.levels[zoom]!;
-  const canvas = document.createElement('canvas');
-  canvas.width = tileWidth;
-  canvas.height = tileHeight;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Canvas rendering is unavailable');
-  context.putImageData(new ImageData(pixels, tileWidth, tileHeight), 0, 0);
-  return canvas;
+  return paintTileCanvas(pixels, tileWidth, tileHeight);
 }
 
 /**
  * The projection, tile grid and attribution come from the chosen pyramid's metadata, so the source stays `loading`
  * until it is read.
  */
-class BlueMarbleSource extends DataTileSource {
+class BlueMarbleSource extends CpuFallbackDataTileSource {
   constructor(projection: string, collectionUrl: string) {
     const pyramid = findBlueMarbleItem(projection, collectionUrl).then(loadBlueMarble);
     super({

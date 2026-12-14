@@ -74,6 +74,9 @@ the views. README, Best practices and API pages are English.
   requests and small neighbours share one, which needs their reads to start
   together (see `readGroup` in the [map-viewer guide](packages/map-viewer/README.md)).
   NetCDF/wasm datasets need disposal.
+  Reprojected OpenLayers `DataTile` sources must extend `CpuFallbackDataTileSource`
+  (`packages/map-viewer/src/viewer/cpu-reproj.ts`) rather than bare `ol/source/DataTile`,
+  whose `ol/reproj/DataTile` requires WebGL and fails when GPU/WebGL is disabled.
   The vendored `jax-js-nonconsuming` fork has its own ownership model; do not
   substitute assumptions from upstream jax-js.
 - Computation is an explicit graph: spatial sums do not implicitly apply area

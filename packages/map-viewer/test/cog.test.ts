@@ -1,14 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { DataFeature, STACFeature } from '@observatory/data';
 import { fromUrl } from 'geotiff';
+import { asImageLike } from 'ol/DataTile';
+import TileState from 'ol/TileState';
 import { openCOGRaster } from '../src/viewer/cog-source';
+import { CpuFallbackDataTileSource, hasWebGLReprojection, setWebGLReprojectionForTest } from '../src/viewer/cpu-reproj';
 import { inspectNetCDFFeature, rasterAssets, rasterAxes } from '../src/viewer/netcdf-source';
-import { createRasterProbe, createRasterTileSource, rasterOverviewFrame } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterTileSource, rasterColors, rasterOverviewFrame } from '../src/viewer/raster-tiles';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
 import '../src/catalog/spatial';
 
 vi.mock('geotiff', () => ({ fromUrl: vi.fn() }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  setWebGLReprojectionForTest(undefined);
+  vi.restoreAllMocks();
+});
 
 function image(size: number, overview = false) {
   return {
@@ -190,3 +196,167 @@ it('reprojects geographic rasters onto 512 px ETRS-TM35FIN target tiles at every
   expect(tiles.getTileGridForProjection(get('EPSG:4326')!)).toBe(tiles.getTileGrid());
   tiles.dispose();
 });
+
+function stubSoftwareCanvas2D() {
+  const painted = new WeakMap<HTMLCanvasElement, Uint8ClampedArray>();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, contextId: string) {
+    if (contextId === 'webgl') return null;
+    if (contextId !== '2d') return null;
+    return {
+      canvas: this,
+      imageSmoothingEnabled: true,
+      createImageData: (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: (imageData: { data: Uint8ClampedArray }) => { painted.set(this, new Uint8ClampedArray(imageData.data)); },
+      drawImage: () => {},
+    } as unknown as RenderingContext;
+  });
+  return painted;
+}
+
+it('falls back to CPU reprojection when WebGL is unavailable, preserving cell colours, transparency and seam-free coverage', async () => {
+  const painted = stubSoftwareCanvas2D();
+  expect(hasWebGLReprojection()).toBe(false);
+  const { get, transform } = await import('ol/proj');
+  const coord = (name: string, values: number[]) => ({ name, dim: name, values: Float64Array.from(values), attrs: {} });
+  // 4×4 grid over [20..28, 60..68] split into four 2×2 chunks; NE quadrant is NaN (transparent), others clip/centre.
+  const gridValues = [
+    [-2, -2, NaN, NaN],
+    [-2, -2, NaN, NaN],
+    [0, 0, 2, 2],
+    [0, 0, 2, 2],
+  ];
+  const chunk = vi.fn(async (_href: string, _name: string, [rowChunk, colChunk]: readonly number[]) => {
+    const r0 = rowChunk! * 2, c0 = colChunk! * 2;
+    return {
+      origin: [r0, c0],
+      shape: [2, 2],
+      values: Float32Array.from([
+        gridValues[r0]![c0]!, gridValues[r0]![c0 + 1]!,
+        gridValues[r0 + 1]![c0]!, gridValues[r0 + 1]![c0 + 1]!,
+      ]),
+    };
+  });
+  const frame = {
+    info: { coords: [coord('lat', [61, 63, 65, 67]), coord('lon', [21, 23, 25, 27])], variables: [] },
+    variable: { name: 'flux', dims: ['lat', 'lon'], shape: [4, 4], chunks: [2, 2], attrs: {} },
+    axes: { x: 1, y: 0, time: -1 },
+    timeIndex: 0, times: [], asset: { href: 'flux.nc' }, client: { chunk },
+  } as unknown as Parameters<typeof createRasterTileSource>[0]['frame'];
+
+  const onError = vi.fn();
+  const tiles = createRasterTileSource({ id: 'flux', frame, maximum: 1 }, onError);
+  const proj3067 = get('EPSG:3067')!;
+  const targetGrid = tiles.getTileGridForProjection(proj3067);
+  const z = 3;
+  const center3067 = transform([24, 64], 'EPSG:4326', 'EPSG:3067');
+  const tileCoord = targetGrid.getTileCoordForCoordAndZ(center3067, z);
+  const tile = tiles.getTile(tileCoord[0], tileCoord[1], tileCoord[2], 1, proj3067)!;
+  tile.load();
+  await vi.waitFor(() => expect(tile.getState()).toBe(TileState.LOADED));
+  expect(onError).not.toHaveBeenCalled();
+
+  const canvas = asImageLike(tile.getData()) as HTMLCanvasElement;
+  expect(canvas).toBeInstanceOf(HTMLCanvasElement);
+  expect(canvas.width).toBe(512);
+  expect(canvas.height).toBe(512);
+  const rgba = painted.get(canvas)!;
+  const extent = targetGrid.getTileCoordExtent(tileCoord);
+  const pixelAtLonLat = (lon: number, lat: number) => {
+    const [x, y] = transform([lon, lat], 'EPSG:4326', 'EPSG:3067');
+    const col = Math.floor((x! - extent[0]!) / (extent[2]! - extent[0]!) * 512);
+    const row = Math.floor((extent[3]! - y!) / (extent[3]! - extent[1]!) * 512);
+    const offset = (row * 512 + col) * 4;
+    return Array.from(rgba.slice(offset, offset + 4));
+  };
+
+  expect(pixelAtLonLat(22, 62)).toEqual([...rasterColors.clipBelow, 255]);
+  expect(pixelAtLonLat(22, 66)).toEqual([...rasterColors.centre, 255]);
+  expect(pixelAtLonLat(26, 66)).toEqual([...rasterColors.clipAbove, 255]);
+  expect(pixelAtLonLat(26, 62)).toEqual([0, 0, 0, 0]);
+  expect(pixelAtLonLat(18, 64)).toEqual([0, 0, 0, 0]);
+
+  // Every target pixel inside a solid finite quadrant must be opaque (no hairline gaps across triangle edges).
+  for (let lat = 64.2; lat <= 67.8; lat += 0.3) {
+    for (let lon = 20.2; lon <= 27.8; lon += 0.3) {
+      expect(pixelAtLonLat(lon, lat)[3]).toBe(255);
+    }
+  }
+
+  tile.release();
+  expect(tile.getState()).toBe(TileState.EMPTY);
+  expect(canvas.width).toBe(1);
+  tiles.dispose();
+});
+
+it('uses WebGL reprojection when a complete WebGL framebuffer is available and CPU reprojection across the antimeridian otherwise', async () => {
+  const { get, transform } = await import('ol/proj');
+  const { registerProj4Definitions } = await import('../src/catalog/spatial');
+  registerProj4Definitions({ 'EPSG:3832': '+proj=merc +lon_0=150 +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs +type=crs' });
+
+  // Probe sees a functional WebGL framebuffer -> delegates to OpenLayers' native ReprojDataTile.
+  setWebGLReprojectionForTest(undefined);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, id: string) {
+    if (id !== 'webgl') return null;
+    return {
+      RGBA: 0x1908, UNSIGNED_BYTE: 0x1401, TEXTURE_2D: 0x0de1, FRAMEBUFFER: 0x8d40,
+      COLOR_ATTACHMENT0: 0x8ce0, FRAMEBUFFER_COMPLETE: 0x8cd5, MAX_TEXTURE_SIZE: 0x0d33, NO_ERROR: 0,
+      isContextLost: () => false,
+      getParameter: () => 4096,
+      createTexture: () => ({}),
+      createFramebuffer: () => ({}),
+      bindTexture: () => {},
+      texImage2D: () => {},
+      bindFramebuffer: () => {},
+      framebufferTexture2D: () => {},
+      checkFramebufferStatus: () => 0x8cd5,
+      getError: () => 0,
+      deleteFramebuffer: () => {},
+      deleteTexture: () => {},
+      getExtension: () => ({ loseContext: () => {} }),
+    } as unknown as RenderingContext;
+  });
+  expect(hasWebGLReprojection()).toBe(true);
+  const glSource = new CpuFallbackDataTileSource({
+    projection: 'EPSG:4326',
+    wrapX: true,
+    loader: async () => new Uint8ClampedArray([10, 20, 30, 255]),
+  });
+  const glTile = glSource.getTile(1, 0, 0, 1, get('EPSG:3857')!)!;
+  expect(glTile.constructor.name).toBe('ReprojDataTile');
+  glSource.dispose();
+
+  // Disable WebGL and reproject an antimeridian-wrapping EPSG:4326 source into Pacific-centred EPSG:3832.
+  setWebGLReprojectionForTest(false);
+  const TileGrid = (await import('ol/tilegrid/TileGrid')).default;
+  const cpuSource = new CpuFallbackDataTileSource({
+    projection: 'EPSG:4326',
+    wrapX: true,
+    tileSize: [2, 1],
+    tileGrid: new TileGrid({ extent: [-180, -60, 180, 60], origin: [-180, 60], resolutions: [180], tileSize: [2, 1] }),
+    loader: async () => new Uint8ClampedArray([
+      200, 10, 20, 255, // [-180, 0] western hemisphere
+      20, 180, 40, 255, // [0, 180] eastern hemisphere
+    ]),
+  });
+  const proj3832 = get('EPSG:3832')!;
+  proj3832.setExtent([-20037508.342789244, -20037508.342789244, 20037508.342789244, 20037508.342789244]);
+  const targetGrid = cpuSource.getTileGridForProjection(proj3832);
+  const tc: [number, number, number] = [0, 0, 0];
+  const cpuTile = cpuSource.getTile(tc[0], tc[1], tc[2], 1, proj3832)!;
+  cpuTile.load();
+  await vi.waitFor(() => expect(cpuTile.getState()).toBe(TileState.LOADED));
+  const out = cpuTile.getData() as Uint8ClampedArray;
+  const outSize = cpuTile.getSize();
+  const extent = targetGrid.getTileCoordExtent(tc);
+  const sampleAt = (lon: number, lat: number) => {
+    const [x, y] = transform([lon, lat], 'EPSG:4326', 'EPSG:3832');
+    const col = Math.floor((x! - extent[0]!) / (extent[2]! - extent[0]!) * outSize[0]);
+    const row = Math.floor((extent[3]! - y!) / (extent[3]! - extent[1]!) * outSize[1]);
+    const idx = (row * outSize[0] + col) * 4;
+    return Array.from(out.slice(idx, idx + 4));
+  };
+  expect(sampleAt(175, 0)).toEqual([20, 180, 40, 255]);
+  expect(sampleAt(-175, 0)).toEqual([200, 10, 20, 255]);
+  cpuSource.dispose();
+});
+

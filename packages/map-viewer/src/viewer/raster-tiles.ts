@@ -1,4 +1,4 @@
-import DataTileSource from 'ol/source/DataTile';
+import type DataTileSource from 'ol/source/DataTile';
 import type TileLayer from 'ol/layer/Tile';
 import type { FrameState } from 'ol/Map';
 import TileQueue, { getTilePriority } from 'ol/TileQueue';
@@ -10,6 +10,7 @@ import TileGrid from 'ol/tilegrid/TileGrid';
 import { createForProjection, extentFromProjection } from 'ol/tilegrid';
 import { regularAxisStep } from '@observatory/data/utils';
 import type { UncertaintyState } from '@observatory/data/uncertainty';
+import { CpuFallbackDataTileSource, paintTileCanvas, rememberTilePixels } from './cpu-reproj';
 import type { NetCDFFrame } from './netcdf-source';
 
 export const rasterColors = { below: [0, 0, 200], centre: [220, 220, 220], above: [200, 0, 0], clipBelow: [0, 224, 224], clipAbove: [255, 214, 0] } as const;
@@ -75,7 +76,7 @@ const reprojectedTileSize = 512;
  */
 export const rasterReadBudget = 512 * 2 ** 20;
 
-class RasterTileSource extends DataTileSource {
+class RasterTileSource extends CpuFallbackDataTileSource {
   readonly #targetGrids = new Map<string, TileGrid>();
   #readBytes: number[] = [];
   configureTileSizes(sizes: [number, number][]) { this.setTileSizes(sizes); }
@@ -326,7 +327,7 @@ export function createRasterTileSource(display: RasterDisplay, onError: (message
   }).reverse();
   const layout = rasterLayout(display.frame);
   const projection = display.frame.info.projection ?? 'EPSG:4326';
-  const source = new RasterTileSource({ projection, interpolate: false, transition: 0, wrapX: false,
+  const source = new RasterTileSource({ projection, interpolate: false, transition: 0, wrapX: false, onError,
     tileSize: levels[0]!.tileSize,
     tileGrid: new TileGrid({ extent: layout.extent,
       origins: levels.map(({ layout }) => [layout.extent[0]! - layout.padLeft * Math.abs(layout.dx), layout.extent[3]! + layout.padTop * Math.abs(layout.dy)]),
@@ -335,17 +336,14 @@ export function createRasterTileSource(display: RasterDisplay, onError: (message
       try {
         const { frame, layout, tileSize } = levels[zoom]!;
         const pixels = await rasterTilePixels(frame, tileX, tileY, display.maximum, display.minimum);
-        const canvas = document.createElement('canvas'); canvas.width = layout.tileWidth; canvas.height = layout.tileHeight;
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Canvas rendering is unavailable');
-        context.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
+        const canvas = paintTileCanvas(pixels, layout.tileWidth, layout.tileHeight);
         if (tileSize[0] === canvas.width && tileSize[1] === canvas.height) return canvas;
         const scaled = document.createElement('canvas'); scaled.width = tileSize[0]; scaled.height = tileSize[1];
         const target = scaled.getContext('2d');
         if (!target) throw new Error('Canvas rendering is unavailable');
         target.imageSmoothingEnabled = false;
         target.drawImage(canvas, 0, 0, scaled.width, scaled.height);
-        return scaled;
+        return rememberTilePixels(scaled, pixels, layout.tileWidth, layout.tileHeight);
       } catch (error) { onError(error instanceof Error ? error.message : String(error)); throw error; }
     },
   });
