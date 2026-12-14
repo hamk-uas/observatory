@@ -419,7 +419,11 @@ stride }`; chunks missing from a shard come back filled with the array's `fill_v
 Each store has a bounded byte cache (default 48 responses, 12 MiB; `cache: false` disables it) that shares concurrent
 downloads of the same object or range and does not keep failures. Shared downloads ignore the callers' abort signals.
 `options.fetch` replaces the fetch implementation, e.g. for signed URLs. `options.signal` aborts every request of the
-store, including the metadata reads while opening, so a session can cancel its store when it is closed.
+store, including the metadata reads while opening, so a session can cancel its store when it is closed. If decoding a
+chunk or shard index fails (or a cached shard index causes a truncated/HTTP 416 range read), the store evicts that
+object from its byte and shard-index caches, refreshes the browser's HTTP cache entry for it (`cache: 'reload'`, then
+`cache: 'no-store'`), and retries the chunk once; `200 OK` responses to `Range` requests refresh stale `If-Range`
+entries or slice servers that ignore `Range`.
 
 Byte-range reads (inner chunks of shards) are scheduled per store, so that both a few large and many small chunks load
 well (`options.ranges`). At most `maxRequests` (6) range requests are in flight. Further ranges wait, and when a

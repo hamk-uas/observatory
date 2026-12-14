@@ -574,3 +574,131 @@ test('lpcodec float32 chunks in shards with the index first preserve NaNs and ac
     assert.ok(Math.abs(decoded.data[1] - samples[1]) <= 0.4);
   }
 });
+
+/** Builds a sharded float32 LPCodec store with two inner chunks `[1, 2, 2]` in one `[2, 2, 2]` shard. */
+async function buildTwoChunkLpcodecShard(firstSamples, secondSamples, padPrefixBytes = 0) {
+  const innerShape = [1, 2, 2];
+  const first = await encodeLpcodec(Float32Array.from(firstSamples), 'float32', innerShape, { nodata: 'nan', tolerance: { mode: 'lossless' } });
+  const second = await encodeLpcodec(Float32Array.from(secondSamples), 'float32', innerShape, { nodata: 'nan', tolerance: { mode: 'lossless' } });
+  const indexBytes = 32 + 4;
+  const firstOffset = indexBytes + padPrefixBytes;
+  const secondOffset = firstOffset + first.byteLength;
+  const shardBytes = new Uint8Array(secondOffset + second.byteLength);
+  const index = new DataView(shardBytes.buffer, 0, indexBytes);
+  index.setBigUint64(0, BigInt(firstOffset), true);
+  index.setBigUint64(8, BigInt(first.byteLength), true);
+  index.setBigUint64(16, BigInt(secondOffset), true);
+  index.setBigUint64(24, BigInt(second.byteLength), true);
+  shardBytes.set(first, firstOffset);
+  shardBytes.set(second, secondOffset);
+  const metadata = {
+    zarr_format: 3, node_type: 'array', shape: [2, 2, 2], data_type: 'float32', fill_value: 'NaN',
+    chunk_grid: { name: 'regular', configuration: { chunk_shape: [2, 2, 2] } },
+    chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
+    codecs: [{ name: 'sharding_indexed', configuration: {
+      chunk_shape: innerShape, index_location: 'start',
+      codecs: [{ name: 'lpcodec', configuration: { effort: 'default', tolerance: { mode: 'lossless' }, nodata_mode: 'fill_value' } }],
+      index_codecs: [{ name: 'bytes', configuration: { endian: 'little' } }, { name: 'crc32c' }],
+    } }],
+  };
+  const rootMetadata = { zarr_format: 3, node_type: 'group', attributes: {}, consolidated_metadata: { kind: 'inline', must_understand: false, metadata: { ch4: metadata } } };
+  return { shardBytes, rootMetadata, indexBytes };
+}
+
+test('lpcodec decode failures from stale or stitched browser cache entries refresh cache and retry cleanly', async () => {
+  const current = await buildTwoChunkLpcodecShard([1850, Number.NaN, 1852, 1853], [1860, 1861, 1862, Number.NaN]);
+  // Simulate an older shard build still partially cached in the browser's sparse HTTP cache with shifted chunk offsets.
+  const stale = await buildTwoChunkLpcodecShard([1700, 1701, 1702, 1703], [1710, 1711, 1712, 1713], 13);
+  let browserCache = stale.shardBytes;
+  const seen = [];
+  stubFetch(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = request.url.slice(storeUrl.length);
+    const range = request.headers.get('range');
+    seen.push({ path, range, cache: request.cache });
+    if (path === '/zarr.json') return new Response(JSON.stringify(current.rootMetadata));
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(range).slice(1).map(Number);
+    if (request.cache === 'reload') browserCache = current.shardBytes;
+    const source = request.cache === 'reload' || request.cache === 'no-store' ? current.shardBytes : browserCache;
+    // Simulate a sparse-cache stitch: stale index in cache (0..35), fresh payload bytes from origin (36+).
+    const slice = source === stale.shardBytes && start >= current.indexBytes
+      ? current.shardBytes.slice(start, end + 1)
+      : source.slice(start, end + 1);
+    return new Response(slice, { status: 206 });
+  });
+
+  const store = await openZarrStore(storeUrl);
+  const ch4 = await store.array('ch4');
+  const region = await readZarrRegion(ch4, [[0, 2], [0, 2], [0, 2]]);
+  assert.deepEqual(region.shape, [2, 2, 2]);
+  assert.equal(region.data[0], 1850);
+  assert.ok(Number.isNaN(region.data[1]));
+  assert.equal(region.data[4], 1860);
+  assert.ok(Number.isNaN(region.data[7]));
+  const shardRequests = seen.filter(entry => entry.path === '/ch4/c/0/0/0');
+  assert.ok(shardRequests.some(entry => entry.cache === 'reload'), 'dooms and refreshes the browser cache entry with reload');
+  assert.ok(shardRequests.some(entry => entry.cache === 'no-store'), 'subsequent range reads bypass browser cache');
+});
+
+test('stale shard indexes pointing past the updated shard size (HTTP 416 or short read) refresh cache and retry', async () => {
+  const current = await buildTwoChunkLpcodecShard([10, 20, 30, 40], [50, 60, 70, 80]);
+  const oversizedOld = await buildTwoChunkLpcodecShard([1, 2, 3, 4], [5, 6, 7, 8], 512);
+  const caches = [];
+  stubFetch(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = request.url.slice(storeUrl.length);
+    if (path === '/zarr.json') return new Response(JSON.stringify(current.rootMetadata));
+    caches.push(request.cache);
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range')).slice(1).map(Number);
+    const fresh = request.cache === 'reload' || request.cache === 'no-store';
+    // Stale cached index points at byte >500 while the live shard is much smaller -> HTTP 416.
+    if (!fresh && start < current.indexBytes) return new Response(oversizedOld.shardBytes.slice(start, end + 1), { status: 206 });
+    if (start >= current.shardBytes.byteLength) return new Response('', { status: 416, statusText: 'Range Not Satisfiable' });
+    return new Response(current.shardBytes.slice(start, end + 1), { status: 206 });
+  });
+
+  const ch4 = await (await openZarrStore(storeUrl)).array('ch4');
+  const chunk = await ch4.getChunk([1, 0, 0]);
+  assert.deepEqual(Array.from(chunk.data), [50, 60, 70, 80]);
+  assert.ok(caches.includes('reload'));
+});
+
+test('range requests receiving 200 OK refresh stale If-Range cache entries and slice servers ignoring Range', async () => {
+  const current = await buildTwoChunkLpcodecShard([1, 2, 3, 4], [5, 6, 7, 8]);
+  for (const serverSupportsRange of [true, false]) {
+    const caches = [];
+    stubFetch(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const path = request.url.slice(storeUrl.length);
+      if (path === '/zarr.json') return new Response(JSON.stringify(current.rootMetadata));
+      caches.push(request.cache);
+      const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range')).slice(1).map(Number);
+      if (!serverSupportsRange || (request.cache !== 'reload' && request.cache !== 'no-store')) {
+        return new Response(current.shardBytes, { status: 200 });
+      }
+      return new Response(current.shardBytes.slice(start, end + 1), { status: 206 });
+    });
+    const ch4 = await (await openZarrStore(storeUrl)).array('ch4');
+    const chunk = await ch4.getChunk([1, 0, 0]);
+    assert.deepEqual(Array.from(chunk.data), [5, 6, 7, 8]);
+    assert.ok(caches.includes('reload'));
+  }
+});
+
+test('genuinely corrupt server chunks still reject with CodecPipelineError after one cache-refresh retry', async () => {
+  const current = await buildTwoChunkLpcodecShard([1, 2, 3, 4], [5, 6, 7, 8]);
+  const corrupted = current.shardBytes.slice();
+  corrupted.fill(0xff, current.indexBytes);
+  let payloadFetches = 0;
+  stubFetch(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = request.url.slice(storeUrl.length);
+    if (path === '/zarr.json') return new Response(JSON.stringify(current.rootMetadata));
+    const [start, end] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get('range')).slice(1).map(Number);
+    if (start >= current.indexBytes) payloadFetches++;
+    return new Response(corrupted.slice(start, end + 1), { status: 206 });
+  });
+  const ch4 = await (await openZarrStore(storeUrl)).array('ch4');
+  await assert.rejects(ch4.getChunk([0, 0, 0]), /Failed to decode chunk via codec "lpcodec"/);
+  assert.equal(payloadFetches, 2);
+});

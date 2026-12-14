@@ -72,7 +72,11 @@ the views. README, Best practices and API pages are English.
   downloads merely to simplify a UI operation. Zarr range requests are scheduled
   by bytes, never by chunk count or as whole shards: large chunks keep parallel
   requests and small neighbours share one, which needs their reads to start
-  together (see `readGroup` in the [map-viewer guide](packages/map-viewer/README.md)).
+  together (see `readGroup` in the [map-viewer guide](packages/map-viewer/README.md));
+  chunk/shard decode or range mismatches evict the object's byte and shard-index
+  caches and retry with browser-cache refresh (`reload` then `no-store`) because
+  sparse HTTP caches without `Cache-Control` (and Azure `2009-09-19` ignoring
+  `If-Range`) can mix bytes across in-place shard updates.
   NetCDF/wasm datasets need disposal.
   Reprojected OpenLayers `DataTile` sources must extend `CpuFallbackDataTileSource`
   (`packages/map-viewer/src/viewer/cpu-reproj.ts`) rather than bare `ol/source/DataTile`,

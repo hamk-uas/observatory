@@ -8,7 +8,7 @@
  */
 import { unreachableError } from './utils.js';
 import { extractProjJsonCRS, extractWktEpsgCode } from './crs.js';
-import { FetchStore, get, open, registry, root, slice, withMaybeConsolidatedMetadata, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
+import { FetchStore, get, isZarritaError, open, registry, root, slice, withMaybeConsolidatedMetadata, type AbsolutePath, type Array as ZarrArray, type AsyncReadable, type DataType, type Group, type RangeQuery, type Readable } from 'zarrita';
 
 export type { ZarrArray };
 
@@ -223,7 +223,9 @@ export interface ZarrStoreOptions {
   ranges?: ZarrRangeOptions;
   /**
    * Fetch implementation, e.g. for signed URLs. Receives a `Request` with any `Range` header already set. Network
-   * failures (rejections with a `TypeError`) are retried up to twice, with `cache: 'no-store'` on the retries.
+   * failures (rejections with a `TypeError`) are retried up to twice, with `cache: 'no-store'` on the retries; chunk
+   * or shard-index decode failures refresh the object's browser cache entry (`cache: 'reload'`, then `'no-store'`) and
+   * retry the chunk once.
    */
   fetch?: (request: Request) => Promise<Response>;
   /** Aborts every request of the store, including metadata reads while opening; later reads reject. */
@@ -260,8 +262,10 @@ export interface ZarrStore {
 const defaultCache = { maxEntries: 48, maxBytes: 12 * 1024 * 1024 } satisfies Required<ZarrByteCacheOptions>;
 const defaultRanges = { maxRequests: 6, maxGap: 32 * 1024, maxBytes: 2 * 1024 * 1024 } satisfies Required<ZarrRangeOptions>;
 
+class RangeReadError extends Error {}
+
 interface WaitingRange {
-  key: AbsolutePath; offset: number; length: number; signal?: AbortSignal;
+  key: AbsolutePath; epoch: number; offset: number; length: number; signal?: AbortSignal;
   resolve(bytes: Uint8Array | undefined): void; reject(error: unknown): void;
 }
 
@@ -274,7 +278,11 @@ interface WaitingRange {
  * neighbours: requests start in the microtask after they are made, so ranges requested together are merged from the start.
  * Suffix ranges (file size unknown) and whole objects pass through.
  */
-function withRangeBatching(store: Required<AsyncReadable>, bounds: Required<ZarrRangeOptions>): Required<AsyncReadable> {
+function withRangeBatching(
+  store: Required<AsyncReadable>,
+  bounds: Required<ZarrRangeOptions>,
+  epochOf?: (key: AbsolutePath) => number,
+): Required<AsyncReadable> {
   const waiting = new Set<WaitingRange>();
   let active = 0, scheduled = false;
   const fetchGroup = async (group: readonly WaitingRange[], offset: number, length: number) => {
@@ -286,7 +294,8 @@ function withRangeBatching(store: Required<AsyncReadable>, bounds: Required<Zarr
     group.forEach((range, index) => range.signal?.addEventListener('abort', listeners[index]!, { once: true }));
     try {
       const bytes = await store.getRange(group[0]!.key, { offset, length }, { signal: controller.signal });
-      if (bytes && bytes.length < length) throw new Error(`Short read of ${group[0]!.key}: expected ${length} bytes, received ${bytes.length}`);
+      if (bytes && bytes.length < length) throw new RangeReadError(`Short read of ${group[0]!.key}: expected ${length} bytes, received ${bytes.length}`);
+      if (bytes && bytes.length > length) throw new RangeReadError(`Unexpected range length for ${group[0]!.key}: expected ${length} bytes, received ${bytes.length}`);
       for (const range of group) range.resolve(bytes && (group.length === 1 ? bytes : bytes.slice(range.offset - offset, range.offset - offset + range.length)));
     } catch (error) {
       for (const range of group) range.reject(error);
@@ -301,7 +310,11 @@ function withRangeBatching(store: Required<AsyncReadable>, bounds: Required<Zarr
       waiting.delete(oldest);
       if (oldest.signal?.aborted) { oldest.reject(oldest.signal.reason); continue; }
       const before: WaitingRange[] = [], after: WaitingRange[] = [];
-      for (const range of waiting) if (range.key === oldest.key && !range.signal?.aborted) (range.offset < oldest.offset ? before : after).push(range);
+      for (const range of waiting) {
+        if (range.key === oldest.key && range.epoch === oldest.epoch && !range.signal?.aborted) {
+          (range.offset < oldest.offset ? before : after).push(range);
+        }
+      }
       after.sort((first, second) => first.offset - second.offset);
       before.sort((first, second) => second.offset + second.length - first.offset - first.length);
       const group = [oldest];
@@ -327,7 +340,7 @@ function withRangeBatching(store: Required<AsyncReadable>, bounds: Required<Zarr
     getRange(key, range, options) {
       if ('suffixLength' in range) return store.getRange(key, range, options);
       return new Promise((resolve, reject) => {
-        waiting.add({ key, offset: range.offset, length: range.length, signal: options?.signal, resolve, reject });
+        waiting.add({ key, epoch: epochOf?.(key) ?? 0, offset: range.offset, length: range.length, signal: options?.signal, resolve, reject });
         if (!scheduled) { scheduled = true; queueMicrotask(drain); }
       });
     },
@@ -336,8 +349,12 @@ function withRangeBatching(store: Required<AsyncReadable>, bounds: Required<Zarr
 
 const rangeKey = (range: RangeQuery) => 'suffixLength' in range ? `-${range.suffixLength}` : `${range.offset}+${range.length}`;
 
+interface ByteCachedStore extends Required<AsyncReadable> {
+  evict(key: AbsolutePath): void;
+}
+
 /** LRU byte cache that also shares in-flight requests. Request options (abort signals) are not forwarded to shared downloads. */
-function withByteCache(store: Required<AsyncReadable>, bounds: Required<ZarrByteCacheOptions>): Required<AsyncReadable> {
+function withByteCache(store: Required<AsyncReadable>, bounds: Required<ZarrByteCacheOptions>): ByteCachedStore {
   const entries = new Map<string, Promise<Uint8Array | undefined>>();
   const sizes = new Map<string, number>();
   let bytes = 0;
@@ -375,22 +392,55 @@ function withByteCache(store: Required<AsyncReadable>, bounds: Required<ZarrByte
   return {
     get: key => cached(key, () => store.get(key)),
     getRange: (key, range) => cached(`${key}#${rangeKey(range)}`, () => store.getRange(key, range)),
+    evict(prefix) {
+      for (const key of [...entries.keys()]) {
+        if (key === prefix || key.startsWith(`${prefix}#`)) {
+          entries.delete(key);
+          bytes -= sizes.get(key) ?? 0;
+          sizes.delete(key);
+        }
+      }
+    },
   };
 }
 
 const fetchRetries = 2;
+type ObjectCacheMode = 'reload' | 'no-store';
+
+function resolveStoreUrl(base: string, key: AbsolutePath): string {
+  const rootUrl = new URL(base);
+  if (!rootUrl.pathname.endsWith('/')) rootUrl.pathname += '/';
+  const resolved = new URL(key.slice(1), rootUrl);
+  resolved.search = rootUrl.search;
+  return resolved.href;
+}
+
+function sliceRangeResponse(bytes: Uint8Array<ArrayBuffer>, start: number, end: number): Response {
+  const sliced = start < bytes.byteLength ? bytes.slice(start, Math.min(end + 1, bytes.byteLength)) : new Uint8Array(0);
+  return new Response(sliced, { status: 206 });
+}
 
 /**
- * Retries requests that fail before any response arrives. Chrome intermittently fails concurrent range requests to one
- * object with `net::ERR_CACHE_OPERATION_NOT_SUPPORTED` when its HTTP cache holds a partial (sparse) entry for it, which
- * is the usual state of shard files served without `Cache-Control`. Retries skip the HTTP cache. HTTP error statuses
- * are returned as they are; a request still failing names its URL and the likely causes (unreachable host or no CORS).
+ * Retries requests that fail before any response arrives, and refreshes per-object browser cache state when asked.
+ * Chrome intermittently fails concurrent range requests to one object with `net::ERR_CACHE_OPERATION_NOT_SUPPORTED`
+ * when its HTTP cache holds a partial (sparse) entry for it, which is the usual state of shard files served without
+ * `Cache-Control`, and can also serve stale or stitched byte ranges after a shard is updated in place (for example when
+ * Azure Blob Storage's default `2009-09-19` version ignores `If-Range`, or when a cached shard index outlives an
+ * uncached inner chunk). Network-failure retries skip the HTTP cache (`no-store`); objects marked in `cacheMode` after
+ * a decode failure doom and refresh their browser cache entry (`reload`) on the next `GET`, then use `no-store`.
+ * When a `Range` request receives `200 OK` (mismatched `If-Range` validator or a server ignoring `Range`), it cancels
+ * any cached-validator stream to re-request the range with `reload`, and slices full-object `200 OK` responses to the
+ * requested byte range instead of handing byte 0 to the caller.
  */
-function withRetry(fetchImpl: (request: Request) => Promise<Response>): (request: Request) => Promise<Response> {
-  return async request => {
+function withRetry(
+  fetchImpl: (request: Request) => Promise<Response>,
+  cacheMode?: Map<string, ObjectCacheMode>,
+): (request: Request) => Promise<Response> {
+  const send = async (request: Request, initialCache?: ObjectCacheMode): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
+      const mode = attempt === 0 ? initialCache : 'no-store';
       try {
-        return await fetchImpl(attempt === 0 ? request : new Request(request, { cache: 'no-store' }));
+        return await fetchImpl(mode ? new Request(request, { cache: mode }) : request);
       } catch (error) {
         if (request.signal.aborted || !(error instanceof TypeError)) throw error;
         if (attempt >= fetchRetries) throw unreachableError(request.url, error);
@@ -398,9 +448,40 @@ function withRetry(fetchImpl: (request: Request) => Promise<Response>): (request
       }
     }
   };
+  return async request => {
+    const current = cacheMode?.get(request.url);
+    const initialCache: ObjectCacheMode | undefined = current === 'reload'
+      ? (request.method === 'GET' ? (cacheMode!.set(request.url, 'no-store'), 'reload') : 'no-store')
+      : current;
+    const rangeHeader = request.headers.get('Range');
+    const rangeMatch = rangeHeader ? /^bytes=(\d+)-(\d+)$/.exec(rangeHeader) : null;
+    let response = await send(request, initialCache);
+    if (rangeMatch && response.status === 200 && !initialCache) {
+      await response.body?.cancel().catch(() => undefined);
+      cacheMode?.set(request.url, 'no-store');
+      response = await send(request, 'reload');
+    }
+    if (rangeMatch && response.status === 200) {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return sliceRangeResponse(bytes, Number(rangeMatch[1]), Number(rangeMatch[2]));
+    }
+    if (rangeMatch && response.status === 416) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new RangeReadError(`Unexpected response status ${response.status} ${response.statusText}`);
+    }
+    return response;
+  };
 }
 
+const isRecoverableChunkError = (error: unknown) =>
+  isZarritaError(error, 'CodecPipelineError') || error instanceof RangeReadError;
+
 const absolute = (path: string): AbsolutePath => `/${path.replace(/^\/+|\/+$/g, '')}` as AbsolutePath;
+
+interface ArrayLayout {
+  shardShape: number[] | undefined;
+  objectKey(chunkCoords: readonly number[]): AbsolutePath;
+}
 
 /**
  * Opens a Zarr v3 store. Consolidated metadata in the root `zarr.json` is used when present, so opening groups and
@@ -415,15 +496,27 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
   const { signal } = options;
   signal?.throwIfAborted();
   const base = url.replace(/\/+$/, '');
-  const retrying = withRetry(options.fetch ?? (request => fetch(request)));
+  const cacheMode = new Map<string, ObjectCacheMode>();
+  const refreshEpoch = new Map<AbsolutePath, number>();
+  const retrying = withRetry(options.fetch ?? (request => fetch(request)), cacheMode);
   const fetchImpl = signal
     ? (request: Request) => retrying(new Request(request, { signal: AbortSignal.any([request.signal, signal]) }))
     : retrying;
   // Range reads (inner chunks of shards) are scheduled per store: large ones in parallel, small neighbours together.
-  const fetchStore: Required<AsyncReadable> = withRangeBatching(new FetchStore(base, { fetch: fetchImpl }) as Required<AsyncReadable>, { ...defaultRanges, ...options.ranges });
-  const cached = options.cache === false ? fetchStore : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
+  const fetchStore: Required<AsyncReadable> = withRangeBatching(
+    new FetchStore(base, { fetch: fetchImpl }) as Required<AsyncReadable>,
+    { ...defaultRanges, ...options.ranges },
+    key => refreshEpoch.get(key) ?? 0,
+  );
+  const byteCache = options.cache === false ? undefined : withByteCache(fetchStore, { ...defaultCache, ...options.cache });
+  const cached: Required<AsyncReadable> = byteCache ?? fetchStore;
   const reader = options.jpegDecoder ? withJpegDecoder(cached, options.jpegDecoder) : cached;
   const store = await withMaybeConsolidatedMetadata(reader, { format: 'v3' });
+  const invalidateObject = (key: AbsolutePath) => {
+    refreshEpoch.set(key, (refreshEpoch.get(key) ?? 0) + 1);
+    byteCache?.evict(key);
+    cacheMode.set(resolveStoreUrl(base, key), 'reload');
+  };
   const nodes = 'contents' in store
     ? store.contents().map(({ path, kind }) => ({ path: path.replace(/^\//, ''), kind })).filter(node => node.path !== '')
     : undefined;
@@ -440,14 +533,74 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
     return pending;
   };
   const group = (path = '') => memo(groups, absolute(path), () => open.v3(location.resolve(absolute(path)), { kind: 'group' }));
-  const shards = new Map<string, Promise<number[] | undefined>>();
-  const shardShape = async (path: string) => {
-    const bytes = await store.get(`${absolute(path)}/zarr.json` as AbsolutePath);
-    if (!bytes) return undefined;
-    const metadata = JSON.parse(new TextDecoder().decode(bytes)) as { codecs?: { name?: unknown }[]; chunk_grid?: { configuration?: { chunk_shape?: unknown } } };
-    const shape = metadata.chunk_grid?.configuration?.chunk_shape;
-    return Array.isArray(metadata.codecs) && metadata.codecs.some(codec => codec?.name === 'sharding_indexed')
-      && Array.isArray(shape) && shape.every(size => Number.isSafeInteger(size) && size > 0) ? shape as number[] : undefined;
+  const layouts = new Map<string, Promise<ArrayLayout>>();
+  const arrayLayout = (key: AbsolutePath) => memo(layouts, key, async (): Promise<ArrayLayout> => {
+    const metaPath = (key === '/' ? '/zarr.json' : `${key}/zarr.json`) as AbsolutePath;
+    const bytes = await store.get(metaPath);
+    const metadata = bytes ? JSON.parse(new TextDecoder().decode(bytes)) as {
+      codecs?: { name?: unknown; configuration?: { chunk_shape?: unknown } }[];
+      chunk_grid?: { configuration?: { chunk_shape?: unknown } };
+      chunk_key_encoding?: { name?: unknown; configuration?: { separator?: unknown } };
+    } : undefined;
+    const outerShape = metadata?.chunk_grid?.configuration?.chunk_shape;
+    const shardingCodec = Array.isArray(metadata?.codecs) ? metadata.codecs.find(codec => codec?.name === 'sharding_indexed') : undefined;
+    const innerShape = shardingCodec?.configuration?.chunk_shape;
+    const isPositiveInts = (value: unknown): value is number[] =>
+      Array.isArray(value) && value.every(size => Number.isSafeInteger(size) && size > 0);
+    const sharded = Boolean(shardingCodec) && isPositiveInts(outerShape) && isPositiveInts(innerShape) && outerShape.length === innerShape.length;
+    const encodingName = metadata?.chunk_key_encoding?.name === 'v2' ? 'v2' : 'default';
+    const rawSeparator = metadata?.chunk_key_encoding?.configuration?.separator;
+    const separator = typeof rawSeparator === 'string' ? rawSeparator : (encodingName === 'v2' ? '.' : '/');
+    return {
+      shardShape: sharded && outerShape.length > 0 ? outerShape : undefined,
+      objectKey(chunkCoords) {
+        const coords = sharded
+          ? chunkCoords.map((coord, axis) => Math.floor(coord / (outerShape[axis]! / innerShape[axis]!)))
+          : chunkCoords;
+        const rel = encodingName === 'v2' ? (coords.join(separator) || '0') : ['c', ...coords].join(separator);
+        return (key === '/' ? `/${rel}` : `${key}/${rel}`) as AbsolutePath;
+      },
+    };
+  });
+  const openArray = async (key: AbsolutePath) => {
+    const [array, layout] = await Promise.all([
+      open.v3(location.resolve(key), { kind: 'array' }),
+      arrayLayout(key),
+    ]);
+    let rawGetChunk = array.getChunk.bind(array);
+    let reopenPromise: Promise<typeof rawGetChunk> | undefined;
+    array.getChunk = async (chunkCoords, getOptions, chunkOpts) => {
+      const objectKey = layout.objectKey(chunkCoords);
+      const startEpoch = refreshEpoch.get(objectKey) ?? 0;
+      try {
+        const getter = reopenPromise ? await reopenPromise : rawGetChunk;
+        return await getter(chunkCoords, getOptions, chunkOpts);
+      } catch (error) {
+        if (signal?.aborted || getOptions?.signal?.aborted || !isRecoverableChunkError(error) || startEpoch > 0) {
+          throw error;
+        }
+        if ((refreshEpoch.get(objectKey) ?? 0) === 0) {
+          invalidateObject(objectKey);
+          if (layout.shardShape) {
+            const next = open.v3(location.resolve(key), { kind: 'array' }).then(fresh => {
+              const bound = fresh.getChunk.bind(fresh);
+              if (reopenPromise === next) {
+                rawGetChunk = bound;
+                reopenPromise = undefined;
+              }
+              return bound;
+            }, reopenError => {
+              if (reopenPromise === next) reopenPromise = undefined;
+              throw reopenError;
+            });
+            reopenPromise = next;
+          }
+        }
+        const retryGetter = reopenPromise ? await reopenPromise : rawGetChunk;
+        return await retryGetter(chunkCoords, getOptions, chunkOpts);
+      }
+    };
+    return array;
   };
   const rootGroup = await group();
   return {
@@ -455,8 +608,8 @@ export async function openZarrStore(url: string, options: ZarrStoreOptions = {})
     attributes: rootGroup.attrs as Record<string, unknown>,
     nodes,
     group,
-    array: path => memo(arrays, absolute(path), () => open.v3(location.resolve(absolute(path)), { kind: 'array' })),
-    shards: path => memo(shards, absolute(path), () => shardShape(path)),
+    array: path => memo(arrays, absolute(path), () => openArray(absolute(path))),
+    shards: path => arrayLayout(absolute(path)).then(layout => layout.shardShape),
   };
 }
 
