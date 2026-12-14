@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { checkLeaks, clearCaches, defaultDevice, getCacheSizes } from '@hamk-uas/jax-js-nonconsuming';
 
 import {
     extractDlmComponent, fitDlmModel, fitDlmTrend, fitLinearTrend,
@@ -403,3 +404,103 @@ describe('fitDlmTrend & CF calendar periods (@observatory/data/dlm)', () => {
         );
     });
 });
+
+describe('polymorphic WASM JIT execution (@observatory/data/dlm)', () => {
+    function makeMonthlySynthetic(months) {
+        const axis = regularTimeAxis({ origin: Date.UTC(2016, 0, 1), step: 'P1M' }, months);
+        const values = Float64Array.from({ length: months }, (_, k) => {
+            if (k === Math.floor(months / 3)) return NaN;
+            return 1850 + 0.6 * k + 7.5 * Math.sin((2 * Math.PI * k) / 12) + (k % 2 ? 0.35 : -0.35);
+        });
+        const randStd = new Float64Array(months).fill(0.5);
+        const sysDrift = Float64Array.from({ length: months }, (_, k) => 2.5 + 0.01 * k);
+        return {
+            axis,
+            values,
+            width: 1,
+            attrs: { units: 'ppbv', 'cf:standard_name': 'dry_atmosphere_mole_fraction_of_methane' },
+            uncertainty: {
+                characterisation: 'characterised',
+                slots: [
+                    {
+                        effectId: 'poly:rand',
+                        name: 'rand',
+                        role: 'random',
+                        values: randStd,
+                        signedValues: randStd,
+                        correlation: { time: 'independent' },
+                        provenance: 'declared',
+                    },
+                    {
+                        effectId: 'poly:sys',
+                        name: 'sys',
+                        role: 'systematic',
+                        values: Float64Array.from(sysDrift, Math.abs),
+                        signedValues: sysDrift,
+                        correlation: { time: 'correlated' },
+                        provenance: 'declared',
+                    },
+                ],
+            },
+        };
+    }
+
+    it('runs on WASM with zero JIT recompilation, zero retraces, and zero array leaks across non-monotone series and forecast lengths', async () => {
+        // Ensure WASM backend is initialized and start leak tracking from a clean cache state.
+        await fitLinearTrend(makeMonthlySynthetic(24), { obsNoise: 'residuals' });
+        assert.equal(defaultDevice(), 'wasm');
+        clearCaches();
+        checkLeaks.start();
+        try {
+            // Warm up the polymorphic kernels once on N=60, forecastDays=120.
+            const warmSeries = makeMonthlySynthetic(60);
+            await fitLinearTrend(warmSeries, { obsNoise: 'residuals' });
+            await fitLinearTrend(warmSeries, { obsNoise: 'input' });
+            const warmModel = await fitDlmModel(warmSeries, { obsNoise: 'input' });
+            for (const component of ['level', 'slope', 'level+seasonal', 'seasonal']) {
+                await extractDlmComponent(warmModel, { component, forecastDays: 120 });
+            }
+
+            const baselineCaches = getCacheSizes();
+            assert.ok(baselineCaches.jitCompile > 0, 'expected compiled WASM kernels after warmup');
+
+            // Exercise non-monotone lengths (longer -> shorter -> medium -> shorter) and distinct forecast horizons.
+            const cases = [
+                { months: 96, forecastDays: 365 },
+                { months: 36, forecastDays: 60 },
+                { months: 72, forecastDays: 240 },
+                { months: 42, forecastDays: 90 },
+            ];
+            for (const { months, forecastDays } of cases) {
+                const s = makeMonthlySynthetic(months);
+                const linRes = await fitLinearTrend(s, { obsNoise: 'residuals' });
+                const linInp = await fitLinearTrend(s, { obsNoise: 'input' });
+                assert.equal(linRes.series.values.length, months);
+                assert.equal(linInp.series.values.length, months);
+                assert.ok(
+                    Math.abs(linRes.summary.slopePerYear - linInp.summary.slopePerYear) < 0.05,
+                    `N=${months}: residual vs input slope mismatch (${linRes.summary.slopePerYear} vs ${linInp.summary.slopePerYear})`,
+                );
+                assert.ok(Math.abs(linInp.summary.slopePerYear - 7.2) < 2.0, `N=${months}: unexpected linear slope ${linInp.summary.slopePerYear}`);
+
+                const dlmModel = await fitDlmModel(s, { obsNoise: 'input' });
+                for (const component of ['level', 'slope', 'level+seasonal', 'seasonal']) {
+                    const ext = await extractDlmComponent(dlmModel, { component, forecastDays });
+                    assert.equal(ext.series.values.length, months + ext.summary.forecastSteps);
+                    assert.ok(ext.summary.forecastSteps > 0);
+                    for (const v of ext.series.values) assert.ok(Number.isFinite(v));
+                }
+
+                assert.deepEqual(
+                    getCacheSizes(),
+                    baselineCaches,
+                    `cache sizes grew at months=${months}, forecastDays=${forecastDays}`,
+                );
+            }
+        } finally {
+            const leakReport = checkLeaks.stop();
+            assert.equal(leakReport.leaked, 0, leakReport.summary);
+        }
+    });
+});
+

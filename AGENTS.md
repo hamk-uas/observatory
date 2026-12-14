@@ -78,7 +78,13 @@ the views. README, Best practices and API pages are English.
   (`packages/map-viewer/src/viewer/cpu-reproj.ts`) rather than bare `ol/source/DataTile`,
   whose `ol/reproj/DataTile` requires WebGL and fails when GPU/WebGL is disabled.
   The vendored `jax-js-nonconsuming` fork has its own ownership model; do not
-  substitute assumptions from upstream jax-js.
+  substitute assumptions from upstream jax-js. When using polymorphic `jit`
+  (`dynamic_axes: { 0: 'T' }` on WASM, as in `dlm-js` and `@observatory/data/dlm`),
+  keep dynamic axis `0` contiguous (`lax.scan` with `{ reverse: true }` rather than
+  `np.flip`/`np.moveaxis` on symbolic dimensions, which freeze the first trace's size
+  in `ShapeTracker`) and pass non-time state/parameter constants as 0-D scalar PyTrees;
+  note also that `jax-js` WASM lowers `reciprocal`/`log`/`exp`/trig with `float32`-grade
+  approximations even on `float64` arrays.
 - Computation is an explicit graph: spatial sums do not implicitly apply area
   weights, masks do not imply regridding, and conversions require compatible
   declared units. Keep CRS, dimensions/shape, runtime/storage `dtype`, temporal

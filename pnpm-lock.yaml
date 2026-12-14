@@ -1513,7 +1513,7 @@ packages:
     resolution: {integrity: sha512-c68LpLbO+7kP/b1Hr1qs8/BJ09F5khZGTxqxZuhzxpmwJKOgRFHJWIb9/KmqnqHhLdO55aOxFH/EGBvUQbL/RQ==}
 
   dlm-js@file:packages/data/vendor/dlm-js-0.1.0.tgz:
-    resolution: {integrity: sha512-OTLkFimHWInvCtv5xBFpH+baRu57UDA686wBP6iRy98TLTIebPMpY2GYerQncL5nrL2sYQx8/Kb+5FX80IaKpQ==, tarball: file:packages/data/vendor/dlm-js-0.1.0.tgz}
+    resolution: {integrity: sha512-R4z5DUb9wbDfz3iHu3UswZi/96yp7FP3tiEKC+JbzxLsP0TkOoaD4xjwClQFjUCwNECG8ReVceduWEOmu868pA==, tarball: file:packages/data/vendor/dlm-js-0.1.0.tgz}
     version: 0.1.0
     peerDependencies:
       '@hamk-uas/jax-js-nonconsuming': '>=0.11.0'

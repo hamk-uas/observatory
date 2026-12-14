@@ -7,7 +7,10 @@
  * @module
  */
 import {
-    dlmFit, dlmForecast, dlmGenSys, dlmMLE,
+    DType, jit, lax, numpy as np, tree,
+} from '@hamk-uas/jax-js-nonconsuming';
+import {
+    dlmFit, dlmForecast, dlmGenSys, dlmGenSysTV, dlmMLE,
     type DlmFitResult, type DlmModelSpec,
 } from 'dlm-js';
 import type { ComputationRange, TemporalSeries } from './computation.js';
@@ -383,104 +386,285 @@ function fillTrendQueryGaps(
     };
 }
 
-/** Ordinary least-squares fit on finite `(tau, y)` pairs, returning intercept at `tau = 0`, slope, and REML std `sqrt(RSS / (nobs - 2))`. */
-function olsEstimate(tau: readonly number[], y: Float64Array): { intercept: number; slope: number; rss: number; remlStd: number; nobs: number } {
-    let nobs = 0;
-    let sumT = 0;
-    let sumY = 0;
-    for (let i = 0; i < y.length; i++) {
-        const yi = y[i]!;
-        if (!Number.isFinite(yi)) continue;
-        nobs++;
-        sumT += tau[i]!;
-        sumY += yi;
+/**
+ * Full 53-bit IEEE-754 `float64` elementwise division inside WASM `jit`.
+ *
+ * `jax-js` lowers `np.divide(a, b)` on WASM using a float32-precision initial reciprocal (`~3e-8` relative error);
+ * one Newton-Raphson step `r1 = r0 * (2 - b * r0)` squares that relative error to `~1e-15`, restoring full `float64`
+ * precision using only exact `multiply` and `subtract` primitives.
+ */
+function exactDivF64(num: np.Array, den: np.Array, two: np.Array): np.Array {
+    const r0 = np.reciprocal(den);
+    const br0 = np.multiply(den, r0);
+    const corr = np.subtract(two, br0);
+    br0.dispose();
+    const r1 = np.multiply(r0, corr);
+    r0.dispose();
+    corr.dispose();
+    const out = np.multiply(num, r1);
+    r1.dispose();
+    return out;
+}
+
+type OlsKernelResult = {
+    intercept: np.Array;
+    slope: np.Array;
+    rss: np.Array;
+    stt: np.Array;
+    nobs: np.Array;
+};
+
+let _olsPolyKernel: ReturnType<typeof jit<(
+    tau: np.Array,
+    y: np.Array,
+    zero: np.Array,
+    one: np.Array,
+    two: np.Array,
+) => OlsKernelResult>> | undefined;
+
+function getOlsPolyKernel() {
+    _olsPolyKernel ??= jit((tau: np.Array, y: np.Array, zero: np.Array, one: np.Array, two: np.Array): OlsKernelResult => {
+        const isNan = np.isnan(y);
+        const mask = np.where(isNan, zero, one);
+        const ySafe = np.where(isNan, zero, y);
+        isNan.dispose();
+
+        const nobs = np.sum(mask);
+        const tauMasked = np.multiply(mask, tau);
+        const sumT = np.sum(tauMasked);
+        tauMasked.dispose();
+        const sumY = np.sum(ySafe);
+        const meanT = exactDivF64(sumT, nobs, two);
+        const meanY = exactDivF64(sumY, nobs, two);
+        sumT.dispose();
+        sumY.dispose();
+
+        const dtRaw = np.subtract(tau, meanT);
+        const dt = np.multiply(mask, dtRaw);
+        dtRaw.dispose();
+        const dyRaw = np.subtract(ySafe, meanY);
+        const dy = np.multiply(mask, dyRaw);
+        dyRaw.dispose();
+
+        const dt2 = np.multiply(dt, dt);
+        const stt = np.sum(dt2);
+        dt2.dispose();
+        const dtdy = np.multiply(dt, dy);
+        dt.dispose();
+        dy.dispose();
+        const sty = np.sum(dtdy);
+        dtdy.dispose();
+
+        const slope = exactDivF64(sty, stt, two);
+        sty.dispose();
+        const slopeMeanT = np.multiply(slope, meanT);
+        meanT.dispose();
+        const intercept = np.subtract(meanY, slopeMeanT);
+        meanY.dispose();
+        slopeMeanT.dispose();
+
+        const slopeTau = np.multiply(slope, tau);
+        const yhat = np.add(intercept, slopeTau);
+        slopeTau.dispose();
+        const residRaw = np.subtract(ySafe, yhat);
+        ySafe.dispose();
+        yhat.dispose();
+        const resid = np.multiply(mask, residRaw);
+        mask.dispose();
+        residRaw.dispose();
+        const resid2 = np.multiply(resid, resid);
+        resid.dispose();
+        const rss = np.sum(resid2);
+        resid2.dispose();
+
+        return { intercept, slope, rss, stt, nobs };
+    }, { dynamic_axes: { 0: 'T' } });
+    return _olsPolyKernel;
+}
+
+/** Ordinary least-squares fit on finite `(tau, y)` pairs on the WASM backend (`float64`), returning intercept at `tau = 0`, slope, and REML std `sqrt(RSS / (nobs - 2))`. */
+async function olsEstimate(tau: readonly number[], y: Float64Array): Promise<{ intercept: number; slope: number; rss: number; remlStd: number; nobs: number }> {
+    const tauArr = np.array(Float64Array.from(tau), { dtype: DType.Float64 });
+    const yArr = np.array(Float64Array.from(y), { dtype: DType.Float64 });
+    const zero = np.array(0, { dtype: DType.Float64 });
+    const one = np.array(1, { dtype: DType.Float64 });
+    const two = np.array(2, { dtype: DType.Float64 });
+    let res: OlsKernelResult | undefined;
+    try {
+        const out = getOlsPolyKernel()(tauArr, yArr, zero, one, two);
+        res = out;
+        const [interceptData, slopeData, rssData, sttData, nobsData] = await Promise.all([
+            out.intercept.data(),
+            out.slope.data(),
+            out.rss.data(),
+            out.stt.data(),
+            out.nobs.data(),
+        ]);
+        const stt = sttData[0]!;
+        if (!(stt > 0)) throw new Error('Linear trend requires observations at two or more distinct timestamps.');
+        const intercept = interceptData[0]!;
+        const slope = slopeData[0]!;
+        const rss = rssData[0]!;
+        const nobs = Math.round(nobsData[0]!);
+        const remlStd = nobs > 2 ? Math.sqrt(Math.max(0, rss / (nobs - 2))) : 0;
+        return { intercept, slope, rss, remlStd, nobs };
+    } finally {
+        if (res) tree.dispose(res);
+        tauArr.dispose();
+        yArr.dispose();
+        zero.dispose();
+        one.dispose();
+        two.dispose();
     }
-    const meanT = sumT / nobs;
-    const meanY = sumY / nobs;
-    let stt = 0;
-    let sty = 0;
-    for (let i = 0; i < y.length; i++) {
-        const yi = y[i]!;
-        if (!Number.isFinite(yi)) continue;
-        const dt = tau[i]! - meanT;
-        stt += dt * dt;
-        sty += dt * (yi - meanY);
-    }
-    if (!(stt > 0)) throw new Error('Linear trend requires observations at two or more distinct timestamps.');
-    const slope = sty / stt;
-    const intercept = meanY - slope * meanT;
-    let rss = 0;
-    for (let i = 0; i < y.length; i++) {
-        const yi = y[i]!;
-        if (!Number.isFinite(yi)) continue;
-        const resid = yi - (intercept + slope * tau[i]!);
-        rss += resid * resid;
-    }
-    const remlStd = nobs > 2 ? Math.sqrt(Math.max(0, rss / (nobs - 2))) : 0;
-    return { intercept, slope, rss, remlStd, nobs };
+}
+
+type WlsSysKernelResult = {
+    values: np.Array;
+    signedValues: np.Array;
+    deltaSlope: np.Array;
+};
+
+let _wlsSysPolyKernel: ReturnType<typeof jit<(
+    tau: np.Array,
+    yFit: np.Array,
+    obsStd: np.Array,
+    uSigned: np.Array,
+    zero: np.Array,
+    one: np.Array,
+    two: np.Array,
+) => WlsSysKernelResult>> | undefined;
+
+function getWlsSysPolyKernel() {
+    _wlsSysPolyKernel ??= jit((
+        tau: np.Array,
+        yFit: np.Array,
+        obsStd: np.Array,
+        uSigned: np.Array,
+        zero: np.Array,
+        one: np.Array,
+        two: np.Array,
+    ): WlsSysKernelResult => {
+        const yNan = np.isnan(yFit);
+        const wMask = np.where(yNan, zero, one);
+        yNan.dispose();
+
+        const obsNan = np.isnan(obsStd);
+        const sSafe = np.where(obsNan, one, obsStd);
+        obsNan.dispose();
+        const s2 = np.multiply(sSafe, sSafe);
+        sSafe.dispose();
+        const invS2 = exactDivF64(one, s2, two);
+        s2.dispose();
+        const w = np.multiply(wMask, invS2);
+        wMask.dispose();
+        invS2.dispose();
+
+        const sumW = np.sum(w);
+        const wTau = np.multiply(w, tau);
+        const sumWTau = np.sum(wTau);
+        wTau.dispose();
+        const meanTau = exactDivF64(sumWTau, sumW, two);
+        sumWTau.dispose();
+
+        const dt = np.subtract(tau, meanTau);
+        const dt2 = np.multiply(dt, dt);
+        const wDt2 = np.multiply(w, dt2);
+        dt2.dispose();
+        const stt = np.sum(wDt2);
+        wDt2.dispose();
+
+        const uNan = np.isnan(uSigned);
+        const uSafe = np.where(uNan, zero, uSigned);
+        uNan.dispose();
+        const wU = np.multiply(w, uSafe);
+        w.dispose();
+        uSafe.dispose();
+        const sumWU = np.sum(wU);
+        const deltaMean = exactDivF64(sumWU, sumW, two);
+        sumWU.dispose();
+        sumW.dispose();
+
+        const wDtU = np.multiply(wU, dt);
+        wU.dispose();
+        const sumWDtU = np.sum(wDtU);
+        wDtU.dispose();
+        const hasStt = np.greater(stt, zero);
+        const sttSafe = np.where(hasStt, stt, one);
+        stt.dispose();
+        const rawDeltaSlope = exactDivF64(sumWDtU, sttSafe, two);
+        sumWDtU.dispose();
+        sttSafe.dispose();
+        const deltaSlope = np.where(hasStt, rawDeltaSlope, zero);
+        hasStt.dispose();
+        rawDeltaSlope.dispose();
+
+        const slopeTerm = np.multiply(dt, deltaSlope);
+        dt.dispose();
+        meanTau.dispose();
+        const signedValues = np.add(deltaMean, slopeTerm);
+        deltaMean.dispose();
+        slopeTerm.dispose();
+        const values = np.abs(signedValues);
+
+        return { values, signedValues, deltaSlope };
+    }, { dynamic_axes: { 0: 'T' } });
+    return _wlsSysPolyKernel;
 }
 
 /**
  * Propagates a 100%-correlated-in-time (`systematic`) uncertainty slot analytically through weighted linear regression
- * `y_k = mu_0 + beta * tau_k`, preserving sign inversions and exact constant-offset invariance (`sum_j d(mu_t)/d(y_j) = 1`).
+ * `y_k = mu_0 + beta * tau_k` on the WASM backend (`float64`), preserving sign inversions and exact constant-offset
+ * invariance (`sum_j d(mu_t)/d(y_j) = 1`).
  */
-function propagateSystematicSlotLinear(
+async function propagateSystematicSlotLinear(
     slot: UncertaintySlot,
     tau: readonly number[],
     yFit: Float64Array,
     obsStd: Float64Array,
-): { slot: UncertaintySlot; slopeTauSignedStd: number } {
-    let sumW = 0;
-    let sumWTau = 0;
-    for (let i = 0; i < yFit.length; i++) {
-        if (!Number.isFinite(yFit[i]!)) continue;
-        const s = obsStd[i]!;
-        const w = 1 / (s * s);
-        sumW += w;
-        sumWTau += w * tau[i]!;
-    }
-    const meanTau = sumWTau / sumW;
-    let stt = 0;
-    for (let i = 0; i < yFit.length; i++) {
-        if (!Number.isFinite(yFit[i]!)) continue;
-        const s = obsStd[i]!;
-        const w = 1 / (s * s);
-        const dt = tau[i]! - meanTau;
-        stt += w * dt * dt;
-    }
+): Promise<{ slot: UncertaintySlot; slopeTauSignedStd: number }> {
     const srcSigned = slot.signedValues ?? slot.values;
-    let deltaMean = 0;
-    let deltaSlope = 0;
-    for (let i = 0; i < yFit.length; i++) {
-        if (!Number.isFinite(yFit[i]!)) continue;
-        const uSigned = srcSigned[i]!;
-        if (!Number.isFinite(uSigned)) continue;
-        const s = obsStd[i]!;
-        const w = 1 / (s * s);
-        deltaMean += (w * uSigned) / sumW;
-        if (stt > 0) deltaSlope += (w * (tau[i]! - meanTau) * uSigned) / stt;
+    const tauArr = np.array(Float64Array.from(tau), { dtype: DType.Float64 });
+    const yFitArr = np.array(Float64Array.from(yFit), { dtype: DType.Float64 });
+    const obsStdArr = np.array(Float64Array.from(obsStd), { dtype: DType.Float64 });
+    const uArr = np.array(Float64Array.from(srcSigned), { dtype: DType.Float64 });
+    const zero = np.array(0, { dtype: DType.Float64 });
+    const one = np.array(1, { dtype: DType.Float64 });
+    const two = np.array(2, { dtype: DType.Float64 });
+    let res: WlsSysKernelResult | undefined;
+    try {
+        const out = getWlsSysPolyKernel()(tauArr, yFitArr, obsStdArr, uArr, zero, one, two);
+        res = out;
+        const [valBuf, signedBuf, slopeBuf] = await Promise.all([
+            out.values.data(),
+            out.signedValues.data(),
+            out.deltaSlope.data(),
+        ]);
+        const values = Float64Array.from(valBuf);
+        const signedValues = Float64Array.from(signedBuf);
+        const deltaSlope = slopeBuf[0]!;
+        return {
+            slot: {
+                effectId: slot.effectId,
+                name: slot.name,
+                role: 'systematic',
+                values,
+                signedValues,
+                correlation: { time: 'correlated' },
+                provenance: slot.provenance,
+                ...(slot.assumptions ? { assumptions: { ...slot.assumptions } } : {}),
+            },
+            slopeTauSignedStd: deltaSlope,
+        };
+    } finally {
+        if (res) tree.dispose(res);
+        tauArr.dispose();
+        yFitArr.dispose();
+        obsStdArr.dispose();
+        uArr.dispose();
+        zero.dispose();
+        one.dispose();
+        two.dispose();
     }
-    const n = tau.length;
-    const values = new Float64Array(n);
-    const signedValues = new Float64Array(n);
-    for (let t = 0; t < n; t++) {
-        const signed = deltaMean + (tau[t]! - meanTau) * deltaSlope;
-        signedValues[t] = signed;
-        values[t] = Math.abs(signed);
-    }
-    return {
-        slot: {
-            effectId: slot.effectId,
-            name: slot.name,
-            role: 'systematic',
-            values,
-            signedValues,
-            correlation: { time: 'correlated' },
-            provenance: slot.provenance,
-            ...(slot.assumptions ? { assumptions: { ...slot.assumptions } } : {}),
-        },
-        slopeTauSignedStd: deltaSlope,
-    };
 }
 
 /**
@@ -577,7 +761,8 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
     let lastObsMs = axis.values[n - 1]!;
 
     if (resolvedMode === 'residuals') {
-        const ols = olsEstimate(tau, ySlice);
+        const ols = await olsEstimate(tau, ySlice);
+        options.signal?.throwIfAborted();
         let maxAbsY = 1;
         for (let i = 0; i < n; i++) if (Number.isFinite(ySlice[i]!)) maxAbsY = Math.max(maxAbsY, Math.abs(ySlice[i]!));
         const noiselessFloor = 1e-12 * maxAbsY;
@@ -772,7 +957,8 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
         }
 
         for (const sysSlot of systematicTimeSlots) {
-            const propagated = propagateSystematicSlotLinear(sysSlot, tau, yForFit, obsStdForFit);
+            const propagated = await propagateSystematicSlotLinear(sysSlot, tau, yForFit, obsStdForFit);
+            options.signal?.throwIfAborted();
             outSlots.push(propagated.slot);
             slopeVarTau += propagated.slopeTauSignedStd * propagated.slopeTauSignedStd;
         }
@@ -1045,203 +1231,275 @@ function tryExpandCalendarGrid(
     };
 }
 
+function scalarsFrom1D(vals: ArrayLike<number>): np.Array[] {
+    return Array.from({ length: vals.length }, (_, i) => np.array(Number(vals[i]), { dtype: DType.Float64 }));
+}
+
+function scalarsFrom2D(mat: readonly (readonly number[])[]): np.Array[] {
+    const out: np.Array[] = [];
+    for (const row of mat) {
+        for (const v of row) out.push(np.array(Number(v), { dtype: DType.Float64 }));
+    }
+    return out;
+}
+
+function disposeScalars(arrs: readonly np.Array[]): void {
+    for (const a of arrs) a.dispose();
+}
+
+function stackToShape(scalars: readonly np.Array[], shape: number[]): np.Array {
+    const flat = np.stack(scalars as np.Array[]);
+    const out = np.reshape(flat, shape);
+    flat.dispose();
+    return out;
+}
+
+type DlmSysScalarArgs = {
+    F_sc: np.Array[];
+    x0Pass1_sc: np.Array[];
+    C0Pass1_sc: np.Array[];
+    C0Pass2_sc: np.Array[];
+    zero: np.Array;
+    one: np.Array;
+    two: np.Array;
+    half: np.Array;
+    eye_sc: np.Array[];
+    zerosM_sc: np.Array[];
+};
+
+type DlmSysTwoPassFn = ReturnType<typeof jit<(
+    u_arr: np.Array,
+    V2_arr: np.Array,
+    G_scan: np.Array,
+    W_scan: np.Array,
+    sc: DlmSysScalarArgs,
+) => np.Array>>;
+
+const _dlmSysTwoPassCache = new Map<number, DlmSysTwoPassFn>();
+
+function getDlmSysTwoPassKernel(m: number): DlmSysTwoPassFn {
+    let fn = _dlmSysTwoPassCache.get(m);
+    if (!fn) {
+        type FwdCarry = { x: np.Array; C: np.Array };
+        type FwdOut1 = { K: np.Array; v: np.Array; Cp: np.Array; Gt: np.Array; mask: np.Array };
+        type FwdOut2 = { x_pred: np.Array; C_pred: np.Array; K: np.Array; v: np.Array; Cp: np.Array; Gt: np.Array; mask: np.Array };
+
+        fn = jit((
+            u_arr: np.Array,
+            V2_arr: np.Array,
+            G_scan: np.Array,
+            W_scan: np.Array,
+            sc: DlmSysScalarArgs,
+        ): np.Array => {
+            const F_row = stackToShape(sc.F_sc, [1, m]);
+            const F_col = np.transpose(F_row);
+            const x0Pass1 = stackToShape(sc.x0Pass1_sc, [m, 1]);
+            const C0Pass1 = stackToShape(sc.C0Pass1_sc, [m, m]);
+            const C0Pass2 = stackToShape(sc.C0Pass2_sc, [m, m]);
+            const r0 = stackToShape(sc.zerosM_sc, [m, 1]);
+            const I_eye = stackToShape(sc.eye_sc, [m, m]);
+            const zero_11 = np.reshape(sc.zero, [1, 1]);
+            const one_11 = np.reshape(sc.one, [1, 1]);
+            const two_11 = np.reshape(sc.two, [1, 1]);
+            const half = sc.half;
+
+            const stepForward = (
+                carry: FwdCarry,
+                inp: { y: np.Array; V2: np.Array; Gt: np.Array; Wt: np.Array },
+            ): { next: FwdCarry; K: np.Array; v: np.Array; Cp: np.Array } => {
+                const { x: xi, C: Ci } = carry;
+                const { y: yi, V2: V2i, Gt, Wt } = inp;
+                const isNan = np.isnan(yi);
+                const mask_t = np.where(isNan, zero_11, one_11);
+                const ySafe = np.where(isNan, zero_11, yi);
+                isNan.dispose();
+
+                const Fx = np.matmul(F_row, xi);
+                const vRaw = np.subtract(ySafe, Fx);
+                ySafe.dispose();
+                Fx.dispose();
+                const v = np.multiply(mask_t, vRaw);
+                vRaw.dispose();
+
+                const CFt = np.matmul(Ci, F_col);
+                const FCFt = np.matmul(F_row, CFt);
+                const Cp = np.add(FCFt, V2i);
+                FCFt.dispose();
+
+                const KfRaw = exactDivF64(CFt, Cp, two_11);
+                CFt.dispose();
+                const Kf = np.multiply(mask_t, KfRaw);
+                KfRaw.dispose();
+                mask_t.dispose();
+
+                const KfV = np.matmul(Kf, v);
+                const xFilt = np.add(xi, KfV);
+                KfV.dispose();
+
+                const K = np.matmul(Gt, Kf);
+                const KfF = np.matmul(Kf, F_row);
+                const IminusKF = np.subtract(I_eye, KfF);
+                KfF.dispose();
+                const IminusKFC = np.einsum('ij,jk,lk->il', IminusKF, Ci, IminusKF);
+                IminusKF.dispose();
+                const KfT = np.transpose(Kf);
+                const KfKfT = np.matmul(Kf, KfT);
+                Kf.dispose();
+                KfT.dispose();
+                const KV2Kt = np.multiply(V2i, KfKfT);
+                KfKfT.dispose();
+                const CFilt = np.add(IminusKFC, KV2Kt);
+                IminusKFC.dispose();
+                KV2Kt.dispose();
+
+                const xNext = np.matmul(Gt, xFilt);
+                xFilt.dispose();
+                const GCFiltGt = np.einsum('ij,jk,lk->il', Gt, CFilt, Gt);
+                CFilt.dispose();
+                const CNextRaw = np.add(GCFiltGt, Wt);
+                GCFiltGt.dispose();
+                const CNextT = np.transpose(CNextRaw);
+                const CNextSum = np.add(CNextRaw, CNextT);
+                CNextRaw.dispose();
+                CNextT.dispose();
+                const CNext = np.multiply(half, CNextSum);
+                CNextSum.dispose();
+
+                return { next: { x: xNext, C: CNext }, K, v, Cp };
+            };
+
+            // ── Pass 1: diffuse prior -> smoothed initial state x0Pass2 ──
+            const [fwdCarry1, fwd1] = lax.scan(
+                (carry: FwdCarry, inp: { y: np.Array; V2: np.Array; Gt: np.Array; Wt: np.Array }): [FwdCarry, FwdOut1] => {
+                    const s = stepForward(carry, inp);
+                    const isNan = np.isnan(inp.y);
+                    const mask_t = np.where(isNan, zero_11, one_11);
+                    isNan.dispose();
+                    return [s.next, { K: s.K, v: s.v, Cp: s.Cp, Gt: inp.Gt, mask: mask_t }];
+                },
+                { x: x0Pass1, C: C0Pass1 },
+                { y: u_arr, V2: V2_arr, Gt: G_scan, Wt: W_scan },
+            );
+            tree.dispose(fwdCarry1);
+
+            const [rCarry1] = lax.scan(
+                (r: np.Array, inp: FwdOut1): [np.Array, null] => {
+                    const KF = np.matmul(inp.K, F_row);
+                    const L = np.subtract(inp.Gt, KF);
+                    KF.dispose();
+                    const Lt = np.transpose(L);
+                    L.dispose();
+                    const LtR = np.matmul(Lt, r);
+                    Lt.dispose();
+                    const FtCpInv = exactDivF64(F_col, inp.Cp, two_11);
+                    const FtCpInvV = np.matmul(FtCpInv, inp.v);
+                    FtCpInv.dispose();
+                    const maskedTerm = np.multiply(inp.mask, FtCpInvV);
+                    FtCpInvV.dispose();
+                    const rPrev = np.add(maskedTerm, LtR);
+                    maskedTerm.dispose();
+                    LtR.dispose();
+                    return [rPrev, null];
+                },
+                r0,
+                fwd1,
+                { reverse: true },
+            );
+            tree.dispose(fwd1);
+
+            const c0r0 = np.matmul(C0Pass1, rCarry1);
+            rCarry1.dispose();
+            const x0Pass2 = np.add(x0Pass1, c0r0);
+            c0r0.dispose();
+            x0Pass1.dispose();
+            C0Pass1.dispose();
+
+            // ── Pass 2: refined initial state + primary fit.initialCov -> full smoothed trajectory ──
+            const [fwdCarry2, fwd2] = lax.scan(
+                (carry: FwdCarry, inp: { y: np.Array; V2: np.Array; Gt: np.Array; Wt: np.Array }): [FwdCarry, FwdOut2] => {
+                    const s = stepForward(carry, inp);
+                    const isNan = np.isnan(inp.y);
+                    const mask_t = np.where(isNan, zero_11, one_11);
+                    isNan.dispose();
+                    return [
+                        s.next,
+                        { x_pred: carry.x, C_pred: carry.C, K: s.K, v: s.v, Cp: s.Cp, Gt: inp.Gt, mask: mask_t },
+                    ];
+                },
+                { x: x0Pass2, C: C0Pass2 },
+                { y: u_arr, V2: V2_arr, Gt: G_scan, Wt: W_scan },
+            );
+            x0Pass2.dispose();
+            C0Pass2.dispose();
+            tree.dispose(fwdCarry2);
+
+            const [rCarry2, xSmooth] = lax.scan(
+                (r: np.Array, inp: FwdOut2): [np.Array, np.Array] => {
+                    const KF = np.matmul(inp.K, F_row);
+                    const L = np.subtract(inp.Gt, KF);
+                    KF.dispose();
+                    const Lt = np.transpose(L);
+                    L.dispose();
+                    const LtR = np.matmul(Lt, r);
+                    Lt.dispose();
+                    const FtCpInv = exactDivF64(F_col, inp.Cp, two_11);
+                    const FtCpInvV = np.matmul(FtCpInv, inp.v);
+                    FtCpInv.dispose();
+                    const maskedTerm = np.multiply(inp.mask, FtCpInvV);
+                    FtCpInvV.dispose();
+                    const rPrev = np.add(maskedTerm, LtR);
+                    maskedTerm.dispose();
+                    LtR.dispose();
+                    const Cr = np.matmul(inp.C_pred, rPrev);
+                    const xSmoothStep = np.add(inp.x_pred, Cr);
+                    Cr.dispose();
+                    return [rPrev, xSmoothStep];
+                },
+                r0,
+                fwd2,
+                { reverse: true },
+            );
+            rCarry2.dispose();
+            tree.dispose(fwd2);
+            r0.dispose();
+            I_eye.dispose();
+            F_row.dispose();
+            F_col.dispose();
+            zero_11.dispose();
+            one_11.dispose();
+            two_11.dispose();
+
+            return xSmooth as np.Array;
+        }, { dynamic_axes: { 0: 'T' } });
+        _dlmSysTwoPassCache.set(m, fn);
+    }
+    return fn;
+}
+
 /**
- * Exact two-pass scalar-observation Bryson-Frazier RTS smoother for propagating a 100%-correlated-in-time (`systematic`)
- * signed error trajectory `uSigned` through the linear DLM smoother map defined by `fit`.
+ * Exact two-pass scalar-observation Bryson-Frazier RTS smoother on the WASM backend (`float64`, polymorphic in `T`)
+ * for propagating a 100%-correlated-in-time (`systematic`) signed error trajectory `uSigned` through the linear DLM
+ * smoother map defined by `fit`.
  *
  * Preserves exact constant-offset invariance (`u_t = c` gives `[c, 0, ..., 0]` at every timestep: `c` on level, `0` on
  * slope and seasonal harmonics) while accurately propagating time-varying systematic drifts into all state components.
  */
-function propagateSystematicSlotDlm(
+async function propagateSystematicSlotDlm(
     fit: DlmFitResult,
     yForFit: Float64Array,
     slot: UncertaintySlot,
     initWindowSteps: number,
-): Float64Array {
+): Promise<Float64Array> {
     const { n, m } = fit;
     const F = fit.F as number[];
     const srcSigned = slot.signedValues ?? slot.values;
     const uObs = Float64Array.from({ length: n }, (_, t) =>
         Number.isFinite(yForFit[t]!) && Number.isFinite(srcSigned[t]!) ? srcSigned[t]! : NaN,
     );
-
-    const runSmootherPass = (x0Init: readonly number[], C0Init: readonly (readonly number[])[]): { xSmooth: Float64Array; C0Smooth: number[][] } => {
-        const xPred = new Float64Array(n * m);
-        const CPred = new Float64Array(n * m * m);
-        const vStore = new Float64Array(n);
-        const CpStore = new Float64Array(n);
-        const KPredStore = new Float64Array(n * m);
-        const obsMask = new Uint8Array(n);
-
-        let x: Float64Array = Float64Array.from(x0Init);
-        let C: Float64Array[] = C0Init.map(row => Float64Array.from(row));
-
-        for (let t = 0; t < n; t++) {
-            xPred.set(x, t * m);
-            for (let i = 0; i < m; i++) CPred.set(C[i]!, t * m * m + i * m);
-
-            const Gt = fit.transitionMatrices?.[t] ?? fit.G;
-            const Wt = fit.transitionCovariances?.[t] ?? fit.W;
-            const yt = uObs[t]!;
-
-            let xFilt: Float64Array;
-            let CFilt: Float64Array[];
-
-            if (Number.isFinite(yt)) {
-                obsMask[t] = 1;
-                let fx = 0;
-                const CFt = new Float64Array(m);
-                for (let i = 0; i < m; i++) {
-                    fx += F[i]! * x[i]!;
-                    let sum = 0;
-                    for (let j = 0; j < m; j++) sum += C[i]![j]! * F[j]!;
-                    CFt[i] = sum;
-                }
-                const vt = yt - fx;
-                const vtStd = fit.obsNoise[t]!;
-                let fCFt = 0;
-                for (let i = 0; i < m; i++) fCFt += F[i]! * CFt[i]!;
-                const Cp = fCFt + vtStd * vtStd;
-                vStore[t] = vt;
-                CpStore[t] = Cp;
-
-                const Kf = new Float64Array(m);
-                xFilt = new Float64Array(m);
-                for (let i = 0; i < m; i++) {
-                    Kf[i] = CFt[i]! / Cp;
-                    xFilt[i] = x[i]! + Kf[i]! * vt;
-                }
-                for (let i = 0; i < m; i++) {
-                    let gk = 0;
-                    for (let j = 0; j < m; j++) gk += Gt[i]![j]! * Kf[j]!;
-                    KPredStore[t * m + i] = gk;
-                }
-                // Joseph-form covariance update
-                const IminusKF: Float64Array[] = Array.from({ length: m }, (_, i) =>
-                    Float64Array.from({ length: m }, (_, j) => (i === j ? 1 : 0) - Kf[i]! * F[j]!),
-                );
-                const temp: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
-                for (let i = 0; i < m; i++) {
-                    for (let j = 0; j < m; j++) {
-                        let sum = 0;
-                        for (let l = 0; l < m; l++) sum += IminusKF[i]![l]! * C[l]![j]!;
-                        temp[i]![j] = sum;
-                    }
-                }
-                CFilt = Array.from({ length: m }, (_, i) => {
-                    const row = new Float64Array(m);
-                    for (let j = 0; j < m; j++) {
-                        let sum = 0;
-                        for (let l = 0; l < m; l++) sum += temp[i]![l]! * IminusKF[j]![l]!;
-                        row[j] = sum + Kf[i]! * (vtStd * vtStd) * Kf[j]!;
-                    }
-                    return row;
-                });
-            } else {
-                xFilt = x;
-                CFilt = C;
-            }
-
-            // Predict next step
-            const xNext = new Float64Array(m);
-            for (let i = 0; i < m; i++) {
-                let sum = 0;
-                for (let j = 0; j < m; j++) sum += Gt[i]![j]! * xFilt[j]!;
-                xNext[i] = sum;
-            }
-            const GC: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
-            for (let i = 0; i < m; i++) {
-                for (let j = 0; j < m; j++) {
-                    let sum = 0;
-                    for (let l = 0; l < m; l++) sum += Gt[i]![l]! * CFilt[l]![j]!;
-                    GC[i]![j] = sum;
-                }
-            }
-            const CNext: Float64Array[] = Array.from({ length: m }, (_, i) => {
-                const row = new Float64Array(m);
-                for (let j = 0; j < m; j++) {
-                    let sum = 0;
-                    for (let l = 0; l < m; l++) sum += GC[i]![l]! * Gt[j]![l]!;
-                    row[j] = sum + Wt[i]![j]!;
-                }
-                return row;
-            });
-            for (let i = 0; i < m; i++) {
-                for (let j = i + 1; j < m; j++) {
-                    const avg = 0.5 * (CNext[i]![j]! + CNext[j]![i]!);
-                    CNext[i]![j] = avg;
-                    CNext[j]![i] = avg;
-                }
-            }
-            x = xNext;
-            C = CNext;
-        }
-
-        // Backward Bryson-Frazier recursion
-        const xSmooth = new Float64Array(n * m);
-        let r: Float64Array = new Float64Array(m);
-        let N: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
-        let C0Smooth: number[][] = Array.from({ length: m }, () => new Array<number>(m).fill(0));
-
-        for (let t = n - 1; t >= 0; t--) {
-            const Gt = fit.transitionMatrices?.[t] ?? fit.G;
-            // L_t = G_t - K_pred,t * F
-            const Lt: Float64Array[] = Array.from({ length: m }, (_, i) =>
-                Float64Array.from({ length: m }, (_, j) =>
-                    Gt[i]![j]! - (obsMask[t] ? KPredStore[t * m + i]! * F[j]! : 0),
-                ),
-            );
-            const rPrev = new Float64Array(m);
-            for (let i = 0; i < m; i++) {
-                let ltR = 0;
-                for (let j = 0; j < m; j++) ltR += Lt[j]![i]! * r[j]!;
-                rPrev[i] = (obsMask[t] ? (F[i]! * vStore[t]!) / CpStore[t]! : 0) + ltR;
-            }
-            for (let i = 0; i < m; i++) {
-                let cr = 0;
-                for (let j = 0; j < m; j++) cr += CPred[t * m * m + i * m + j]! * rPrev[j]!;
-                xSmooth[t * m + i] = xPred[t * m + i]! + cr;
-            }
-            if (t === 0) {
-                const LtN: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
-                for (let i = 0; i < m; i++) {
-                    for (let j = 0; j < m; j++) {
-                        let sum = 0;
-                        for (let l = 0; l < m; l++) sum += Lt[l]![i]! * N[l]![j]!;
-                        LtN[i]![j] = sum;
-                    }
-                }
-                const NPrev: Float64Array[] = Array.from({ length: m }, (_, i) => {
-                    const row = new Float64Array(m);
-                    for (let j = 0; j < m; j++) {
-                        let sum = 0;
-                        for (let l = 0; l < m; l++) sum += LtN[i]![l]! * Lt[l]![j]!;
-                        row[j] = (obsMask[t] ? (F[i]! * F[j]!) / CpStore[t]! : 0) + sum;
-                    }
-                    return row;
-                });
-                N = NPrev;
-                // Compute C0Smooth = C0 - C0 * N0 * C0
-                const C0N: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
-                for (let i = 0; i < m; i++) {
-                    for (let j = 0; j < m; j++) {
-                        let sum = 0;
-                        for (let l = 0; l < m; l++) sum += CPred[i * m + l]! * N[l]![j]!;
-                        C0N[i]![j] = sum;
-                    }
-                }
-                C0Smooth = Array.from({ length: m }, (_, i) =>
-                    Array.from({ length: m }, (_, j) => {
-                        let sum = 0;
-                        for (let l = 0; l < m; l++) sum += C0N[i]![l]! * CPred[l * m + j]!;
-                        return CPred[i * m + j]! - sum;
-                    }),
-                );
-            }
-            r = rPrev;
-        }
-        return { xSmooth, C0Smooth };
-    };
+    const v2Data = Float64Array.from({ length: n }, (_, t) => {
+        const s = fit.obsNoise[t]!;
+        return s * s;
+    });
 
     // Pass 1 diffuse initialization matching dlmFit
     let initSum = 0;
@@ -1261,13 +1519,73 @@ function propagateSystematicSlotDlm(
     const meanY = initYCount > 0 ? initYSum / initYCount : 0;
     const c0Val = (Math.abs(meanY) * 0.5) ** 2;
     const c0 = c0Val === 0 ? 1e7 : c0Val;
-    const x0Pass1 = Array.from({ length: m }, (_, i) => (i === 0 ? meanU : 0));
-    const C0Pass1 = Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? c0 : 0)));
 
-    const pass1 = runSmootherPass(x0Pass1, C0Pass1);
-    const x0Pass2 = Array.from({ length: m }, (_, i) => pass1.xSmooth[i]!);
-    const pass2 = runSmootherPass(x0Pass2, fit.initialCov);
-    return pass2.xSmooth;
+    const uFlat = np.array(uObs, { dtype: DType.Float64 });
+    const u3d = np.reshape(uFlat, [n, 1, 1]);
+    uFlat.dispose();
+
+    const v2Flat = np.array(v2Data, { dtype: DType.Float64 });
+    const v23d = np.reshape(v2Flat, [n, 1, 1]);
+    v2Flat.dispose();
+
+    let G3d: np.Array;
+    if (fit.transitionMatrices) {
+        G3d = np.array(fit.transitionMatrices, { dtype: DType.Float64 });
+    } else {
+        const GMat = np.array(fit.G, { dtype: DType.Float64 });
+        const G1 = np.reshape(GMat, [1, m, m]);
+        GMat.dispose();
+        G3d = np.tile(G1, [n, 1, 1]);
+        G1.dispose();
+    }
+
+    let W3d: np.Array;
+    if (fit.transitionCovariances) {
+        W3d = np.array(fit.transitionCovariances, { dtype: DType.Float64 });
+    } else {
+        const WMat = np.array(fit.W, { dtype: DType.Float64 });
+        const W1 = np.reshape(WMat, [1, m, m]);
+        WMat.dispose();
+        W3d = np.tile(W1, [n, 1, 1]);
+        W1.dispose();
+    }
+
+    const F_sc = scalarsFrom1D(F);
+    const x0Pass1_sc = Array.from({ length: m }, (_, i) => np.array(i === 0 ? meanU : 0, { dtype: DType.Float64 }));
+    const C0Pass1_sc = scalarsFrom2D(Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? c0 : 0))));
+    const C0Pass2_sc = scalarsFrom2D(fit.initialCov);
+    const eye_sc = scalarsFrom2D(Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? 1 : 0))));
+    const zerosM_sc = Array.from({ length: m }, () => np.array(0, { dtype: DType.Float64 }));
+    const zero = np.array(0, { dtype: DType.Float64 });
+    const one = np.array(1, { dtype: DType.Float64 });
+    const two = np.array(2, { dtype: DType.Float64 });
+    const half = np.array(0.5, { dtype: DType.Float64 });
+
+    let xSmoothArr: np.Array | undefined;
+    try {
+        xSmoothArr = getDlmSysTwoPassKernel(m)(
+            u3d, v23d, G3d, W3d,
+            { F_sc, x0Pass1_sc, C0Pass1_sc, C0Pass2_sc, zero, one, two, half, eye_sc, zerosM_sc },
+        );
+        const buf = await xSmoothArr.data();
+        return Float64Array.from(buf);
+    } finally {
+        xSmoothArr?.dispose();
+        u3d.dispose();
+        v23d.dispose();
+        G3d.dispose();
+        W3d.dispose();
+        disposeScalars(F_sc);
+        disposeScalars(x0Pass1_sc);
+        disposeScalars(C0Pass1_sc);
+        disposeScalars(C0Pass2_sc);
+        disposeScalars(eye_sc);
+        disposeScalars(zerosM_sc);
+        zero.dispose();
+        one.dispose();
+        two.dispose();
+        half.dispose();
+    }
 }
 
 /**
@@ -1674,10 +1992,12 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         }
 
         const initWindowSteps = Number.isFinite(seasonLength) ? seasonLength : 12;
-        systematicSlots = systematicTimeSlots.map(slot => ({
-            template: slot,
-            stateSigned: propagateSystematicSlotDlm(fit, yForFit, slot, initWindowSteps),
-        }));
+        systematicSlots = [];
+        for (const slot of systematicTimeSlots) {
+            const stateSigned = await propagateSystematicSlotDlm(fit, yForFit, slot, initWindowSteps);
+            options.signal?.throwIfAborted();
+            systematicSlots.push({ template: slot, stateSigned });
+        }
         characterisation = unc.characterisation === 'partially_characterised' ? 'partially_characterised' : 'characterised';
         neglected = unc.neglected;
         uncharacterised = unc.uncharacterised;
@@ -1748,6 +2068,147 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         ...(neglected?.length ? { neglected } : {}),
         ...(uncharacterised?.length ? { uncharacterised } : {}),
     };
+}
+
+type ProjectStateCovOut = {
+    mean: np.Array;
+    std: np.Array;
+};
+
+const _projectStateCovCache = new Map<number, ReturnType<typeof jit<(
+    xScan: np.Array,
+    CScan: np.Array,
+    w_sc: np.Array[],
+    zero: np.Array,
+) => ProjectStateCovOut>>>();
+
+function getProjectStateCovKernel(m: number) {
+    let fn = _projectStateCovCache.get(m);
+    if (!fn) {
+        fn = jit((
+            xScan: np.Array,
+            CScan: np.Array,
+            w_sc: np.Array[],
+            zero: np.Array,
+        ): ProjectStateCovOut => {
+            const wRow = stackToShape(w_sc, [1, m]);
+            const zero_11 = np.reshape(zero, [1, 1]);
+            const [fc, out] = lax.scan(
+                (carry: np.Array, inp: { x: np.Array; C: np.Array }): [np.Array, ProjectStateCovOut] => {
+                    const mean = np.matmul(wRow, inp.x);
+                    const varRaw = np.einsum('ij,jk,lk->il', wRow, inp.C, wRow);
+                    const varClamped = np.maximum(zero_11, varRaw);
+                    varRaw.dispose();
+                    const std = np.sqrt(varClamped);
+                    varClamped.dispose();
+                    return [carry, { mean, std }];
+                },
+                zero,
+                { x: xScan, C: CScan },
+            );
+            fc.dispose();
+            wRow.dispose();
+            zero_11.dispose();
+            return out as ProjectStateCovOut;
+        }, { dynamic_axes: { 0: 'T' } });
+        _projectStateCovCache.set(m, fn);
+    }
+    return fn;
+}
+
+type ProjectSignedOut = {
+    signed: np.Array;
+    abs: np.Array;
+};
+
+const _projectStateMeanCache = new Map<number, ReturnType<typeof jit<(
+    xScan: np.Array,
+    w_sc: np.Array[],
+    zero: np.Array,
+) => ProjectSignedOut>>>();
+
+function getProjectStateMeanKernel(m: number) {
+    let fn = _projectStateMeanCache.get(m);
+    if (!fn) {
+        fn = jit((xScan: np.Array, w_sc: np.Array[], zero: np.Array): ProjectSignedOut => {
+            const wRow = stackToShape(w_sc, [1, m]);
+            const [fc, out] = lax.scan(
+                (carry: np.Array, inp: np.Array): [np.Array, ProjectSignedOut] => {
+                    const signed = np.matmul(wRow, inp);
+                    const abs = np.abs(signed);
+                    return [carry, { signed, abs }];
+                },
+                zero,
+                xScan,
+            );
+            fc.dispose();
+            wRow.dispose();
+            return out as ProjectSignedOut;
+        }, { dynamic_axes: { 0: 'T' } });
+        _projectStateMeanCache.set(m, fn);
+    }
+    return fn;
+}
+
+const _forecastSysStateCache = new Map<number, ReturnType<typeof jit<(
+    GScan: np.Array,
+    xLast_sc: np.Array[],
+    w_sc: np.Array[],
+) => ProjectSignedOut>>>();
+
+function getForecastSysStateKernel(m: number) {
+    let fn = _forecastSysStateCache.get(m);
+    if (!fn) {
+        fn = jit((GScan: np.Array, xLast_sc: np.Array[], w_sc: np.Array[]): ProjectSignedOut => {
+            const xLast = stackToShape(xLast_sc, [m, 1]);
+            const wRow = stackToShape(w_sc, [1, m]);
+            const [fc, out] = lax.scan(
+                (xPrev: np.Array, Gt: np.Array): [np.Array, ProjectSignedOut] => {
+                    const xNext = np.matmul(Gt, xPrev);
+                    const signed = np.matmul(wRow, xNext);
+                    const abs = np.abs(signed);
+                    return [xNext, { signed, abs }];
+                },
+                xLast,
+                GScan,
+            );
+            fc.dispose();
+            xLast.dispose();
+            wRow.dispose();
+            return out as ProjectSignedOut;
+        }, { dynamic_axes: { 0: 'H' } });
+        _forecastSysStateCache.set(m, fn);
+    }
+    return fn;
+}
+
+async function projectStateAndCovWasm(
+    stateData: ArrayLike<number>,
+    covData: ArrayLike<number>,
+    len: number,
+    m: number,
+    w_sc: np.Array[],
+    zero: np.Array,
+): Promise<{ mean: Float64Array; std: Float64Array }> {
+    const xFlat = np.array(Float64Array.from(stateData), { dtype: DType.Float64 });
+    const x3d = np.reshape(xFlat, [len, m, 1]);
+    xFlat.dispose();
+
+    const cFlat = np.array(Float64Array.from(covData), { dtype: DType.Float64 });
+    const c3d = np.reshape(cFlat, [len, m, m]);
+    cFlat.dispose();
+
+    let out: ProjectStateCovOut | undefined;
+    try {
+        const res = getProjectStateCovKernel(m)(x3d, c3d, w_sc, zero);
+        out = res;
+        const [meanBuf, stdBuf] = await Promise.all([res.mean.data(), res.std.data()]);
+        return { mean: Float64Array.from(meanBuf), std: Float64Array.from(stdBuf) };
+    } finally {
+        if (out) tree.dispose(out);
+        x3d.dispose();
+        c3d.dispose();
+    }
 }
 
 /**
@@ -1886,150 +2347,173 @@ export async function extractDlmComponent(modelFit: DlmModelFit, options: DlmExt
     const outValues = new Float64Array(totalLen);
     const stateStd = new Float64Array(totalLen);
 
-    for (let t = 0; t < n; t++) {
-        let mean = 0;
-        let variance = 0;
-        for (let i = 0; i < m; i++) {
-            const wi = weights[i]!;
-            if (wi === 0) continue;
-            mean += wi * fit.smoothed.get(t, i);
-            for (let j = 0; j < m; j++) {
-                const wj = weights[j]!;
-                if (wj === 0) continue;
-                variance += wi * wj * fit.smoothedCov.get(t, i, j);
+    const w_sc = scalarsFrom1D(weights);
+    const zero = np.array(0, { dtype: DType.Float64 });
+    let G3dForecast: np.Array | undefined;
+    try {
+        const fittedProj = await projectStateAndCovWasm(
+            fit.smoothed.data,
+            fit.smoothedCov.data,
+            n,
+            m,
+            w_sc,
+            zero,
+        );
+        options.signal?.throwIfAborted();
+        outValues.set(fittedProj.mean, 0);
+        stateStd.set(fittedProj.std, 0);
+
+        if (forecast) {
+            const fcProj = await projectStateAndCovWasm(
+                forecast.predicted.data,
+                forecast.predictedCov.data,
+                forecastSteps,
+                m,
+                w_sc,
+                zero,
+            );
+            options.signal?.throwIfAborted();
+            outValues.set(fcProj.mean, n);
+            stateStd.set(fcProj.std, n);
+        }
+
+        const outSlots: UncertaintySlot[] = [];
+        if (modelFit.hasStateUncertainty) {
+            outSlots.push({
+                effectId: `dlm:trend:${component}:state`,
+                name: `dlm_${component}_std`,
+                role: 'standard_error',
+                values: stateStd,
+                signedValues: stateStd,
+                correlation: {},
+                provenance: modelFit.stateUncertaintyProvenance,
+                ...(modelFit.stateAssumptions ? { assumptions: { ...modelFit.stateAssumptions } } : {}),
+            });
+        }
+
+        if (modelFit.systematicSlots.length > 0 && forecastSteps > 0) {
+            if (forecastTimestampsTau) {
+                const baseTimeline = Array.from(fit.timestamps as ArrayLike<number>, Number);
+                const tv = dlmGenSysTV(fit.modelSpec, [baseTimeline[n - 1]!, ...forecastTimestampsTau], fit.processStd);
+                G3dForecast = np.array(tv.G.slice(0, forecastSteps), { dtype: DType.Float64 });
+            } else {
+                const GMat = np.array(fit.G, { dtype: DType.Float64 });
+                const G1 = np.reshape(GMat, [1, m, m]);
+                GMat.dispose();
+                G3dForecast = np.tile(G1, [forecastSteps, 1, 1]);
+                G1.dispose();
             }
         }
-        outValues[t] = mean;
-        stateStd[t] = Math.sqrt(Math.max(0, variance));
-    }
 
-    if (forecast) {
-        for (let k = 0; k < forecastSteps; k++) {
-            let mean = 0;
-            let variance = 0;
-            for (let i = 0; i < m; i++) {
-                const wi = weights[i]!;
-                if (wi === 0) continue;
-                mean += wi * forecast.predicted.get(k, i);
-                for (let j = 0; j < m; j++) {
-                    const wj = weights[j]!;
-                    if (wj === 0) continue;
-                    variance += wi * wj * forecast.predictedCov.get(k, i, j);
+        for (const sys of modelFit.systematicSlots) {
+            const signedValues = new Float64Array(totalLen);
+            const absValues = new Float64Array(totalLen);
+
+            const xFlat = np.array(Float64Array.from(sys.stateSigned), { dtype: DType.Float64 });
+            const x3d = np.reshape(xFlat, [n, m, 1]);
+            xFlat.dispose();
+            let meanOut: ProjectSignedOut | undefined;
+            try {
+                const res = getProjectStateMeanKernel(m)(x3d, w_sc, zero);
+                meanOut = res;
+                const [sBuf, aBuf] = await Promise.all([res.signed.data(), res.abs.data()]);
+                signedValues.set(sBuf, 0);
+                absValues.set(aBuf, 0);
+            } finally {
+                if (meanOut) tree.dispose(meanOut);
+                x3d.dispose();
+            }
+
+            if (forecastSteps > 0 && G3dForecast) {
+                const xLast_sc = Array.from({ length: m }, (_, i) => np.array(sys.stateSigned[(n - 1) * m + i]!, { dtype: DType.Float64 }));
+                let fcSysOut: ProjectSignedOut | undefined;
+                try {
+                    const res = getForecastSysStateKernel(m)(G3dForecast, xLast_sc, w_sc);
+                    fcSysOut = res;
+                    const [sFcBuf, aFcBuf] = await Promise.all([res.signed.data(), res.abs.data()]);
+                    signedValues.set(sFcBuf, n);
+                    absValues.set(aFcBuf, n);
+                } finally {
+                    if (fcSysOut) tree.dispose(fcSysOut);
+                    disposeScalars(xLast_sc);
                 }
             }
-            outValues[n + k] = mean;
-            stateStd[n + k] = Math.sqrt(Math.max(0, variance));
-        }
-    }
+            options.signal?.throwIfAborted();
 
-    const outSlots: UncertaintySlot[] = [];
-    if (modelFit.hasStateUncertainty) {
-        outSlots.push({
-            effectId: `dlm:trend:${component}:state`,
-            name: `dlm_${component}_std`,
-            role: 'standard_error',
-            values: stateStd,
-            signedValues: stateStd,
-            correlation: {},
-            provenance: modelFit.stateUncertaintyProvenance,
-            ...(modelFit.stateAssumptions ? { assumptions: { ...modelFit.stateAssumptions } } : {}),
-        });
-    }
-
-    for (const sys of modelFit.systematicSlots) {
-        const signedValues = new Float64Array(totalLen);
-        const absValues = new Float64Array(totalLen);
-        for (let t = 0; t < n; t++) {
-            let sVal = 0;
-            for (let i = 0; i < m; i++) sVal += weights[i]! * sys.stateSigned[t * m + i]!;
-            signedValues[t] = sVal;
-            absValues[t] = Math.abs(sVal);
+            outSlots.push({
+                effectId: sys.template.effectId,
+                name: sys.template.name,
+                role: 'systematic',
+                values: absValues,
+                signedValues,
+                correlation: { time: 'correlated' },
+                provenance: sys.template.provenance,
+                ...(sys.template.assumptions ? { assumptions: { ...sys.template.assumptions } } : {}),
+            });
         }
-        if (forecastSteps > 0) {
-            let xPred = Float64Array.from({ length: m }, (_, i) => sys.stateSigned[(n - 1) * m + i]!);
-            for (let k = 0; k < forecastSteps; k++) {
-                const xNext = new Float64Array(m);
-                for (let i = 0; i < m; i++) {
-                    let sum = 0;
-                    for (let j = 0; j < m; j++) sum += fit.G[i]![j]! * xPred[j]!;
-                    xNext[i] = sum;
-                }
-                xPred = xNext;
-                let sVal = 0;
-                for (let i = 0; i < m; i++) sVal += weights[i]! * xPred[i]!;
-                signedValues[n + k] = sVal;
-                absValues[n + k] = Math.abs(sVal);
+
+        const attrs: Record<string, unknown> = { ...modelFit.baseAttrs };
+        if (component === 'slope' || component === 'seasonal') {
+            delete attrs['cf:standard_name'];
+            delete attrs.standard_name;
+            delete attrs['sem:concepts'];
+        }
+        if (component === 'slope') {
+            const slopeUnit = deriveSlopeUnit(attrs.units ?? attrs.unit);
+            if (slopeUnit) {
+                attrs.units = slopeUnit;
+                attrs.unit = slopeUnit;
+            } else {
+                delete attrs.units;
+                delete attrs.unit;
             }
         }
-        outSlots.push({
-            effectId: sys.template.effectId,
-            name: sys.template.name,
-            role: 'systematic',
-            values: absValues,
-            signedValues,
-            correlation: { time: 'correlated' },
-            provenance: sys.template.provenance,
-            ...(sys.template.assumptions ? { assumptions: { ...sys.template.assumptions } } : {}),
-        });
-    }
 
-    const attrs: Record<string, unknown> = { ...modelFit.baseAttrs };
-    if (component === 'slope' || component === 'seasonal') {
-        delete attrs['cf:standard_name'];
-        delete attrs.standard_name;
-        delete attrs['sem:concepts'];
-    }
-    if (component === 'slope') {
-        const slopeUnit = deriveSlopeUnit(attrs.units ?? attrs.unit);
-        if (slopeUnit) {
-            attrs.units = slopeUnit;
-            attrs.unit = slopeUnit;
-        } else {
-            delete attrs.units;
-            delete attrs.unit;
-        }
-    }
+        const summary: DlmTrendFitSummary = {
+            kind: 'dlm-trend',
+            component,
+            nobs: modelFit.fit.nobs,
+            stateDim: m,
+            harmonics: modelFit.harmonics,
+            arOrder: modelFit.arOrder,
+            calendar: modelFit.calendar,
+            periodDays: modelFit.periodDays,
+            seasonLength: modelFit.seasonLength,
+            obsNoiseMode: modelFit.obsNoiseMode,
+            estimatedObsStd: modelFit.estimatedObsStd,
+            trendProcessStd: modelFit.trendProcessStd,
+            seasonalProcessStd: modelFit.seasonalProcessStd,
+            arProcessStd: modelFit.arProcessStd,
+            arCoefficient: modelFit.arCoefficient,
+            iterations: modelFit.iterations,
+            deviance: modelFit.deviance,
+            rmse: modelFit.rmse,
+            forecastSteps,
+            fittedSpan: modelFit.fittedSpan,
+        };
+        attrs['dlm:summary'] = summary;
+        if (forecastSteps > 0) attrs['dlm:forecastSteps'] = forecastSteps;
 
-    const summary: DlmTrendFitSummary = {
-        kind: 'dlm-trend',
-        component,
-        nobs: modelFit.fit.nobs,
-        stateDim: m,
-        harmonics: modelFit.harmonics,
-        arOrder: modelFit.arOrder,
-        calendar: modelFit.calendar,
-        periodDays: modelFit.periodDays,
-        seasonLength: modelFit.seasonLength,
-        obsNoiseMode: modelFit.obsNoiseMode,
-        estimatedObsStd: modelFit.estimatedObsStd,
-        trendProcessStd: modelFit.trendProcessStd,
-        seasonalProcessStd: modelFit.seasonalProcessStd,
-        arProcessStd: modelFit.arProcessStd,
-        arCoefficient: modelFit.arCoefficient,
-        iterations: modelFit.iterations,
-        deviance: modelFit.deviance,
-        rmse: modelFit.rmse,
-        forecastSteps,
-        fittedSpan: modelFit.fittedSpan,
-    };
-    attrs['dlm:summary'] = summary;
-    if (forecastSteps > 0) attrs['dlm:forecastSteps'] = forecastSteps;
-
-    return {
-        series: {
-            axis: outAxis,
-            values: outValues,
-            width: 1,
-            attrs,
-            uncertainty: {
-                characterisation: modelFit.characterisation,
-                slots: outSlots,
-                ...(modelFit.neglected?.length ? { neglected: [...modelFit.neglected] } : {}),
-                ...(modelFit.uncharacterised?.length ? { uncharacterised: [...modelFit.uncharacterised] } : {}),
+        return {
+            series: {
+                axis: outAxis,
+                values: outValues,
+                width: 1,
+                attrs,
+                uncertainty: {
+                    characterisation: modelFit.characterisation,
+                    slots: outSlots,
+                    ...(modelFit.neglected?.length ? { neglected: [...modelFit.neglected] } : {}),
+                    ...(modelFit.uncharacterised?.length ? { uncharacterised: [...modelFit.uncharacterised] } : {}),
+                },
             },
-        },
-        summary,
-    };
+            summary,
+        };
+    } finally {
+        G3dForecast?.dispose();
+        disposeScalars(w_sc);
+        zero.dispose();
+    }
 }
 
 /**

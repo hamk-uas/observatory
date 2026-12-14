@@ -563,7 +563,9 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 
 The opt-in {@link dlm | @observatory/data/dlm} subpath wraps `dlm-js` on the shared `jax-js-nonconsuming` WASM backend
 to fit univariate 1D state-space trend models on a {@link computation.TemporalSeries} without pulling `dlm-js` into
-applications that do not import it.
+applications that do not import it. Kernels run in `float64` on WASM using cached polymorphic-length `jit`
+(`dynamic_axes: { 0: 'T' }` / `{ 0: 'H' }`), so distinct series lengths and forecast horizons share one compiled WASM
+program per state dimension `m` without retracing.
 
 ```ts
 import { extractDlmComponent, fitDlmModel, fitLinearTrend } from '@observatory/data/dlm';

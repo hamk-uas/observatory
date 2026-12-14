@@ -18,6 +18,14 @@ To satisfy both requirements without forking UI or bundling unused numerical cod
 1. **Isolated numerical subpath (`@observatory/data/dlm`):**
    - `packages/data/src/dlm.ts` wraps `dlm-js` (`packages/data/vendor/dlm-js-0.1.0.tgz`) and shares `@observatory/data`'s
      vendored `@hamk-uas/jax-js-nonconsuming` WASM backend (`ensureArrayBackend()`).
+   - Both vendored `dlm-js` (`dlmSmo`, `dlmMLE`, `dlmForecast`) and `@observatory/data/dlm` (OLS/WLS estimation,
+     systematic-slot Bryson-Frazier smoothing, and component state/covariance contractions) compile module-level
+     polymorphic WASM `jit` kernels (`dynamic_axes: { 0: 'T' }` / `{ 0: 'H' }`, `lax.scan` with `{ reverse: true }` on
+     backward passes, and 0-D scalar PyTrees for state/parameter constants so `ShapeTracker` never bakes a fixed length
+     `T` on cache miss). Varying series lengths and forecast horizons reuse a single compiled WASM program per state
+     dimension `m` without retracing or recompiling. Internal trend estimation runs in `float64` (applying a 1-step
+     Newton-Raphson reciprocal refinement where `jax-js` WASM lowers division via a `float32` initial reciprocal;
+     transcendental ops such as `log`/`exp` retain `jax-js`'s `float32`-grade polynomial approximations).
    - Main `@observatory/data` and `@observatory/map-viewer` entry points never import `@observatory/data/dlm`.
 2. **Explicit `ViewerContext` plugin (`seriesPlugins`):**
    - `createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin()] })` (`@observatory/map-viewer/viewer/dlm-plugin`)
