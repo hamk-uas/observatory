@@ -480,6 +480,46 @@ it('omits hidden outlines from rendering and hit detection, retaining their exte
   } finally { wrapper.unmount(); }
 });
 
+it('excludes skipFit records from map fitting and automatic projection while keeping outlines, labels and selection', async () => {
+  mapSize = [800, 600];
+  const fit = vi.spyOn(View.prototype, 'fit');
+  const wide = { type: 'Feature', geometry: null, bbox: [-180, 45, 180, 85], properties: {} };
+  const target = { type: 'Feature', geometry: null, bbox: [15, 78, 17, 79], properties: {} };
+  const wrapper = mount(CatalogMap, { props: { label: 'Map', projection: 'EPSG:4326', interactive: true, onSelect: () => {},
+    records: [
+      { key: 'wide', record: wide, raster: true, label: 'Arctic raster', skipFit: true },
+      { key: 'roi', record: target, label: 'Svalbard ROI' },
+    ] } });
+  try {
+    intersect(true);
+    resizeElement();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fit.mock.calls.at(-1)![0]).toEqual([15, 78, 17, 79]);
+    // Both outlines and labels remain rendered and selectable even when wide skips fitting.
+    const features = mapLayers.filter(layer => layer.getClassName() === 'catalog-footprints')
+      .flatMap(layer => (layer as VectorLayer<VectorSource>).getSource()!.getFeatures());
+    expect(features.map(feature => feature.get('nodeKey'))).toEqual(expect.arrayContaining(['wide', 'roi']));
+    expect(labels().map(feature => feature.get('labelText'))).toEqual(expect.arrayContaining(['Arctic raster', 'Svalbard ROI']));
+    hitFeatures = features.filter(feature => feature.get('nodeKey') === 'wide');
+    mapHandlers.singleclick!({ pixel: [10, 10] });
+    expect(wrapper.emitted('select')?.at(-1)).toEqual([['wide']]);
+  } finally { wrapper.unmount(); }
+
+  fit.mockClear();
+  hitFeatures = [];
+  mapLayers = [];
+  // When every record sets skipFit (and projection is omitted), spatialFrame falls back to the Finland frame.
+  const allSkipped = mount(CatalogMap, { props: { label: 'Map', interactive: true,
+    records: [{ key: 'wide', record: wide, raster: true, skipFit: true }] } });
+  try {
+    intersect(true);
+    resizeElement();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fit.mock.contexts.at(-1)!.getProjection().getCode()).toBe('EPSG:3067');
+    expect(fit.mock.calls.at(-1)![0]).toEqual(transformExtent(finlandExtent, 'EPSG:4326', 'EPSG:3067', 16));
+  } finally { allSkipped.unmount(); }
+});
+
 it('starts an interactive map fitted to Finland before the data is ready, instead of the placeholder view', async () => {
   mapSize = [1440, 800];
   const fit = vi.spyOn(View.prototype, 'fit');

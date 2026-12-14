@@ -9,11 +9,11 @@ const explorer = createExplorer();
 
 it('preserves saved visibility and listing preferences when catalog variables are added', () => {
   const workspace = createDataWorkspace(explorer);
-  workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b', noLabels: 'b', columns: 'b' };
+  workspace.viewer.value = { a: 'observations.first', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b', noLabels: 'b', noFit: 'b', columns: 'b' };
   workspace.add(['observations', 'first'], ['CO2']);
-  expect(workspace.viewer.value).toEqual({ a: 'observations.first', c: 'a.CO2', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b', noLabels: 'b', columns: 'b' });
+  expect(workspace.viewer.value).toEqual({ a: 'observations.first', c: 'a.CO2', b: 'a.NEE', hidden: 'b', listed: 'b', noOutline: 'b', noLabels: 'b', noFit: 'b', columns: 'b' });
   expect(workspace.selection.value.columnLayers).toEqual(['b']);
-  expect(workspace.selection.value.layers.find(layer => layer.id === 'b')).toMatchObject({ hidden: true, keepListed: true });
+  expect(workspace.selection.value.layers.find(layer => layer.id === 'b')).toMatchObject({ hidden: true, keepListed: true, skipFit: true });
 });
 
 it('adds multiple features with stable aliases and deduplicates repeated additions', () => {

@@ -38,10 +38,12 @@ const unit = ref('');
 const keepListed = ref<Record<string, boolean>>({});
 const hideFootprint = ref<Record<string, boolean>>({});
 const hideLabel = ref<Record<string, boolean>>({});
+const skipFit = ref<Record<string, boolean>>({});
 watch(() => props.row.layers, values => {
   keepListed.value = Object.fromEntries(values.map(value => [value.id, !!value.keepListed]));
   hideFootprint.value = Object.fromEntries(values.map(value => [value.id, !!value.hideFootprint]));
   hideLabel.value = Object.fromEntries(values.map(value => [value.id, !!value.hideLabel]));
+  skipFit.value = Object.fromEntries(values.map(value => [value.id, !!value.skipFit]));
 }, { immediate: true });
 watch(layer, value => { if (value) { computation.value = { ...value.compute }; name.value = value.name ?? ''; unit.value = value.unit ?? ''; } }, { immediate: true });
 watch(geometryLayer, value => { geometryName.value = value?.name ?? ''; }, { immediate: true });
@@ -55,8 +57,14 @@ const candidate = computed(() => props.editable ? props.layers.map(value => {
         ...(isCustomGeometry.value ? { name: geometryName.value.trim() || undefined } : {}),
       } : value;
   if (keepListed.value[value.id] === undefined) return next;
-  const { keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, ...rest } = next;
-  return { ...rest, ...(keepListed.value[value.id] ? { keepListed: true } : {}), ...(hideFootprint.value[value.id] ? { hideFootprint: true } : {}), ...(hideLabel.value[value.id] ? { hideLabel: true } : {}) };
+  const { keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, skipFit: _skipFit, ...rest } = next;
+  return {
+    ...rest,
+    ...(keepListed.value[value.id] ? { keepListed: true } : {}),
+    ...(hideFootprint.value[value.id] ? { hideFootprint: true } : {}),
+    ...(hideLabel.value[value.id] ? { hideLabel: true } : {}),
+    ...(skipFit.value[value.id] ? { skipFit: true } : {}),
+  };
 }) : props.layers);
 const error = computed(() => {
   if (geometryBuiltin.value?.selector && !geometryBuiltin.value.selector.options.some(option => option.value === geometrySelection.value)) return props.labels.invalid;
@@ -255,6 +263,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <p v-for="value in row.layers.filter(value => value.keepListed)" :key="value.id" class="keep-listed">{{ labels.keepListed }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
       <p v-for="value in row.layers.filter(value => value.hideFootprint)" :key="value.id" class="hide-footprint">{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
       <p v-for="value in row.layers.filter(value => value.hideLabel)" :key="value.id" class="hide-label">{{ labels.hideLabel }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
+      <p v-for="value in row.layers.filter(value => value.skipFit)" :key="value.id" class="skip-fit">{{ labels.skipFit ?? defaultLayerInfoLabels.skipFit }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
     </template>
     <form v-if="editable" @submit.prevent="save">
       <label v-if="geometryBuiltin?.selector" class="name builtin-selection">{{ geometryBuiltin.selector.label }}
@@ -287,6 +296,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <label v-for="value in row.layers" :key="value.id" class="keep-listed"><input v-model="keepListed[value.id]" type="checkbox" :data-listed-layer="value.id" /><span>{{ labels.keepListed }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
       <label v-for="value in row.layers" :key="value.id" class="hide-footprint"><input v-model="hideFootprint[value.id]" type="checkbox" :data-footprint-layer="value.id" /><span>{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
       <label v-for="value in row.layers" :key="value.id" class="hide-label"><input v-model="hideLabel[value.id]" type="checkbox" :data-label-layer="value.id" /><span>{{ labels.hideLabel }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
+      <label v-for="value in row.layers" :key="value.id" class="skip-fit"><input v-model="skipFit[value.id]" type="checkbox" :data-skip-fit-layer="value.id" /><span>{{ labels.skipFit ?? defaultLayerInfoLabels.skipFit }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
       <p v-if="error" role="alert">{{ error }}</p>
       <button class="save-computation" type="submit" :disabled="!!error">{{ labels.save }}</button>
     </form>
@@ -317,8 +327,8 @@ p { margin: 0.4rem 0; }
 .geometry-action { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2rem; padding: 0.25rem 0.65rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
 .geometry-action:hover { border-color: var(--accent); color: var(--accent); }
 form { display: grid; gap: 0.5rem; }
-.keep-listed, .hide-footprint, .hide-label { display: flex; align-items: start; gap: 0.4rem; margin: 0.5rem 0; }
-.keep-listed input, .hide-footprint input, .hide-label input { flex: none; accent-color: var(--accent); }
+.keep-listed, .hide-footprint, .hide-label, .skip-fit { display: flex; align-items: start; gap: 0.4rem; margin: 0.5rem 0; }
+.keep-listed input, .hide-footprint input, .hide-label input, .skip-fit input { flex: none; accent-color: var(--accent); }
 .expression { white-space: pre-wrap; overflow-wrap: anywhere; }
 .technical-section { margin: 0.5rem 0; }
 .technical-entry + .technical-entry { margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px solid var(--border); }

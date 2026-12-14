@@ -103,7 +103,8 @@ the views. README, Best practices and API pages are English.
   [uncertainty plan](docs/uncertainty-propagation-plan.md) and [DLM trend plan](docs/dlm-trend-plan.md).
   See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
 - Viewer URLs encode catalog registrations, escaped catalog IDs, layers,
-  computations and presentation overrides (`columns=`, `charts=`, `colorMin`/`colorMax`).
+  computations and presentation overrides (`noOutline=`, `noLabels=`, `noFit=`,
+  `columns=`, `charts=`, `colorMin`/`colorMax`).
   Use the existing query/site helpers; do not concatenate an
   alternative grammar or leak local workspace IDs into share links.
   1D time-series charts group automatically by semantic variable identity

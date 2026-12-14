@@ -1010,8 +1010,8 @@ it('wires hidden inputs to visible computed rasters and reduced charts, with ind
     expect(viewer.rasters.value.map(raster => raster.frame.asset.href)).toEqual(rendered);
     expect(viewer.charts.value).toHaveLength(1);
     const dispose = vi.spyOn(ContextComputation.prototype, 'dispose');
-    definitions.value = layers.map(layer => ({ ...layer, hideFootprint: true, hideLabel: true }));
-    await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideLabel)).toBe(true));
+    definitions.value = layers.map(layer => ({ ...layer, hideFootprint: true, hideLabel: true, skipFit: true }));
+    await vi.waitFor(() => expect(viewer.mapRecords.value.every(record => record.hideLabel && record.skipFit)).toBe(true));
     expect(dispose).not.toHaveBeenCalled();
     expect(viewer.rasters.value.map(raster => raster.frame.asset.href)).toEqual(rendered);
     dispose.mockRestore();

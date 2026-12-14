@@ -198,11 +198,15 @@ it('keeps aliases stable through ordering, additions, reload-style navigation an
 it('prunes unused one- and two-letter aliases on removal while retaining shared sources and URL settings', async () => {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
   const extra = { workspace: 'cleanup-test', debug: 'true' };
-  await router.push({ path: '/viewer/', query: { ...extra, a: 'observations.first', b: 'a.NEE', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2', z: 'observations.unused' } });
+  await router.push({ path: '/viewer/', query: { ...extra, a: 'observations.first', b: 'a.NEE', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2', z: 'observations.unused', noFit: 'b,c' } });
   const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
   try {
     await flushPromises();
     const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    // Clearing skipFit on `c` updates `noFit` cleanly without leaving stale query parameters.
+    viewer.vm.$emit('update:layers', viewer.props('layers').map((layer: { id: string; skipFit?: boolean }) => layer.id === 'c' ? { ...layer, skipFit: undefined } : layer));
+    await flushPromises();
+    expect(router.currentRoute.value.query.noFit).toBe('b');
     for (const [removed, expected] of [
       ['b', { a: 'observations.first', c: 'a.CO2', aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2' }],
       ['c', { aa: 'observations.second', ab: 'aa.NEE', ac: 'aa.CO2' }],

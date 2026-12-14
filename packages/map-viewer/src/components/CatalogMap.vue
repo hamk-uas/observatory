@@ -33,7 +33,7 @@ import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { createNumberFormatter, formatUncertainty, formatValueWithUncertainty } from '../number-format';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
 /** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]]; 'draw-rectangle': [bounds: [number, number, number, number]]; 'draw-point': [point: [number, number]]; 'draw-move-point': [payload: { index: number; point: [number, number] }]; 'draw-hover': [point: [number, number] | undefined]; 'draw-hover-target': [target: MapHoverTarget | undefined]; 'draw-edge-click': [edgeIndex: number] }>();
 // The pointer cursor promises a click action, so it is shown only when the host handles selection.
@@ -69,8 +69,8 @@ function recordGeometries(entry: NonNullable<typeof props.records>[number]): { g
   return rasterGeometries(entry) ?? spatialGeometries(entry.record).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326' }));
 }
 const shapes = computed(() => [
-  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326', key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, selectable: true })),
-  ...(props.records ?? []).flatMap(entry => recordGeometries(entry).map(({ geometry, sourceProjection }) => ({ geometry, sourceProjection, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, selectable: entry.selectable !== false }))),
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326', key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, skipFit: false, selectable: true })),
+  ...(props.records ?? []).flatMap(entry => recordGeometries(entry).map(({ geometry, sourceProjection }) => ({ geometry, sourceProjection, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, skipFit: entry.skipFit, selectable: entry.selectable !== false }))),
 ].map(shape => ({ ...shape, geometryKey: shape.sourceProjection === 'EPSG:4326' ? mapGeometryKey(shape.geometry) : `${shape.sourceProjection}|${mapGeometryKey(shape.geometry)}` })));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
@@ -829,7 +829,7 @@ function update() {
   let frame: ReturnType<typeof spatialFrame>;
   try {
     frame = spatialFrame(
-      shapes.value.map(shape => shape.sourceProjection === 'EPSG:4326' ? shape.geometry : fromExtent(transformExtent(shape.geometry.getExtent(), shape.sourceProjection, 'EPSG:4326', 16))),
+      shapes.value.filter(shape => !shape.skipFit).map(shape => shape.sourceProjection === 'EPSG:4326' ? shape.geometry : fromExtent(transformExtent(shape.geometry.getExtent(), shape.sourceProjection, 'EPSG:4326', 16))),
       props.projection ?? (props.interactive ? map?.getView().getProjection().getCode() : undefined),
     );
   }

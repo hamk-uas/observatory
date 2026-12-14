@@ -142,7 +142,7 @@ export interface LayerInfoLabels {
   providers?: string; providerRoles?: Readonly<Record<string, string>>; collection?: string;
   open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
   catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
-  unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string;
+  unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string; skipFit?: string;
   editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; geojsonEvenOddNotice?: string;
   technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
   fitDiagnostics?: string; fitObservations?: string; fitCalendarPeriod?: string; fitCalendarDays?: string;
@@ -160,6 +160,7 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   keepListed: 'Keep listed in viewing mode even when hidden',
   hideFootprint: 'Hide bounding box / geometry',
   hideLabel: 'Hide map label',
+  skipFit: 'Exclude from map view fitting',
   editGeometry: 'Edit geometry',
   editComputation: 'Edit computation',
   editLayer: 'Edit layer',

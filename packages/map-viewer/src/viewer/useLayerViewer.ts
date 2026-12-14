@@ -113,7 +113,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   const computedMetadata = shallowRef<Record<string, Readonly<Record<string, unknown>>>>({});
   const computeLayers = computed(() => layers().filter(isComputeLayer));
   watch([() => layers(), allRasterLayers], (_value, previous) => {
-    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, colorMinimum: _colorMinimum, colorMaximum: _colorMaximum, ...layer }) => layer));
+    const definition = (values: readonly ViewerLayer[]) => JSON.stringify(values.map(({ hidden: _hidden, keepListed: _keepListed, hideFootprint: _hideFootprint, hideLabel: _hideLabel, skipFit: _skipFit, colorMinimum: _colorMinimum, colorMaximum: _colorMaximum, ...layer }) => layer));
     if (previous?.[0] && layers() !== previous[0] && definition(layers()) === definition(previous[0])
       && allRasterLayers.value.length === previous[1]?.length
       && allRasterLayers.value.every((layer, index) => {
@@ -866,14 +866,14 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   }).map(entry => entry.id));
   // Tabular layers of one feature share a single map location, ordered and colored like their Layers row.
   const mapRecords = computed(() => {
-    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string; label: string; labelOrder: number; hideFootprint?: boolean; hideLabel?: boolean }[] = [];
+    const records: { key: string; record: unknown; order: number; raster: boolean; colorKey: string; label: string; labelOrder: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean }[] = [];
     const tabular = new Map<string, number>();
     layers().forEach((layer, order) => {
       if (isDataLayer(layer) && !tabular.has(layer.featureId) && !rasterLayers.value.some(candidate => candidate.id === layer.id)) tabular.set(layer.featureId, order);
     });
     layers().forEach((layer, order) => {
       if (hidden().includes(layer.id)) return;
-      const appearance = { hideFootprint: layer.hideFootprint, hideLabel: layer.hideLabel, labelOrder: order };
+      const appearance = { hideFootprint: layer.hideFootprint, hideLabel: layer.hideLabel, skipFit: layer.skipFit, labelOrder: order };
       if (isGeometryLayer(layer)) {
         const label = layer.name ?? source.context.geometries.title(layer.geometry);
         for (const feature of geometries.value[layer.geometry]?.features ?? []) records.push({ key: layer.id, record: feature, order, raster: false, colorKey: layer.id, label, ...appearance });
@@ -902,6 +902,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
           shared.hideFootprint = shared.hideFootprint && layer.hideFootprint;
           if (shared.hideLabel && !layer.hideLabel) shared.labelOrder = order;
           shared.hideLabel = shared.hideLabel && layer.hideLabel;
+          shared.skipFit = shared.skipFit && layer.skipFit;
         }
         else records.push({ key: layer.id, record: feature.stac.raw, order: tabular.get(layer.featureId) ?? order, raster, colorKey: layer.featureId, label, ...appearance });
       }

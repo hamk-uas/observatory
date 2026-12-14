@@ -37,8 +37,9 @@ export function sourceCatalogHref(source: ViewerFeature | undefined, catalogLink
 /**
  * View state of a layer. `colorMinimum`/`colorMaximum` override the default raster color scale of the layer whose
  * scale they set (see `rasterScaleId`); they are saved only when changed from the default in edit mode.
+ * `skipFit` excludes the layer's spatial extent from automatic map view fitting.
  */
-export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean; colorMinimum?: number; colorMaximum?: number }
+export interface LayerState { id: string; hidden?: boolean; keepListed?: boolean; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; colorMinimum?: number; colorMaximum?: number }
 export interface DataLayer extends LayerState {
   featureId: string;
   variable: string;
