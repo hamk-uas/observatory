@@ -17,7 +17,20 @@ export interface SeriesSegment {
   integration?: 'instantaneous';
   timezoneOffsetMinutes?: number;
 }
-export interface RenderLayer { id: string; color: string; scale: string; segments: readonly SeriesSegment[]; annual?: boolean }
+export interface PreparedRenderLayerMeta {
+  readonly cadence: number;
+  readonly partition: boolean;
+  readonly monotonicBounds: readonly boolean[];
+}
+export interface RenderLayer {
+  id: string;
+  color: string;
+  scale: string;
+  segments: readonly SeriesSegment[];
+  annual?: boolean;
+  /** Pre-validated, annual-normalized metadata reused across view-only frames. */
+  readonly prepared?: PreparedRenderLayerMeta;
+}
 export interface ScaleDomain { key: string; min: number; max: number; step: number }
 
 const AXIS_WIDTH = 56;
@@ -108,7 +121,59 @@ export function timeTicks(range: TimeRange, width: number, spacing = 100): { tic
   return { ticks, unit: 'year' };
 }
 
+function boundedSlice(bounds: TimeBounds, range: TimeRange, monotonic: boolean): [number, number] {
+  const length = bounds.start.length;
+  if (!monotonic) return [0, length];
+  let from = lowerBound(bounds.end, range[0]);
+  while (from < length && bounds.end[from]! <= range[0]) from++;
+  const to = lowerBound(bounds.start, range[1]);
+  return [from, Math.max(from, to)];
+}
+
+/** Validates bounds, applies legacy annual bounds, and precomputes cadence/partition metadata once per data revision. */
+export function prepareRenderLayer(layer: RenderLayer): RenderLayer {
+  if (layer.prepared) return layer;
+  for (const segment of layer.segments) {
+    if (segment.integration === 'instantaneous' && segment.bounds) throw new Error('Instantaneous samples cannot have integration bounds');
+    if (segment.bounds) validateTimeBounds(segment.bounds, segment.time.length);
+  }
+  const normalizeAnnual = Boolean(layer.annual && !layer.segments.some(segment => segment.integration === 'instantaneous'));
+  const segments = normalizeAnnual ? layer.segments.map(segment => segment.bounds ? segment : {
+    ...segment, bounds: { start: segment.time.slice(), end: segment.time.map(origin => sampleTime({ origin, step: 'P1Y', timezoneOffsetMinutes: segment.timezoneOffsetMinutes }, 1)) },
+  }) : layer.segments;
+  let cadence = Infinity, before = NaN;
+  let partition = true, previousEnd = -Infinity;
+  const monotonicBounds: boolean[] = new Array(segments.length);
+  for (let s = 0; s < segments.length; s++) {
+    const segment = segments[s]!;
+    const { time, bounds } = segment;
+    for (let i = 0; i < time.length; i++) {
+      const instant = time[i]!;
+      const spacing = instant - before;
+      if (spacing > 0 && spacing < cadence) cadence = spacing;
+      before = instant;
+    }
+    if (!bounds) {
+      partition = false;
+      monotonicBounds[s] = true;
+      continue;
+    }
+    let monotonic = true;
+    for (let i = 0; i < bounds.start.length; i++) {
+      const start = bounds.start[i]!, end = bounds.end[i]!;
+      if (i > 0 && (start < bounds.start[i - 1]! || end < bounds.end[i - 1]!)) monotonic = false;
+      if (partition) {
+        if (start < previousEnd) partition = false;
+        else previousEnd = end;
+      }
+    }
+    monotonicBounds[s] = monotonic;
+  }
+  return { ...layer, segments, prepared: { cadence, partition, monotonicBounds } };
+}
+
 function layerCadence(layer: RenderLayer): number {
+  if (layer.prepared) return layer.prepared.cadence;
   let cadence = Infinity, before = NaN;
   for (const { time } of layer.segments) for (const instant of time) {
     const spacing = instant - before;
@@ -122,10 +187,12 @@ function layerCadence(layer: RenderLayer): number {
 function* stepPoints(layer: RenderLayer, range: TimeRange) {
   const cadence = layerCadence(layer);
   let previous = NaN, previousValue = NaN, previousEnd = NaN;
-  for (const { time, values, bounds } of layer.segments) {
+  for (let s = 0; s < layer.segments.length; s++) {
+    const { time, values, bounds } = layer.segments[s]!;
     if (bounds) {
       previous = NaN;
-      for (let index = 0; index < time.length; index++) {
+      const [from, to] = boundedSlice(bounds, range, layer.prepared?.monotonicBounds[s] ?? false);
+      for (let index = from; index < to; index++) {
         const start = Math.max(range[0], bounds.start[index]!);
         const end = Math.min(range[1], bounds.end[index]!);
         if (end <= start) continue;
@@ -165,9 +232,11 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, in
   let minimum = Infinity;
   let maximum = -Infinity;
   let count = 0;
-  for (const { time, values, uncertainty, bounds } of layer.segments) {
-    const to = bounds ? time.length : lowerBound(time, range[1]);
-    const from = bounds ? 0 : lowerBound(time, range[0]);
+  for (let s = 0; s < layer.segments.length; s++) {
+    const { time, values, uncertainty, bounds } = layer.segments[s]!;
+    const [from, to] = bounds
+      ? boundedSlice(bounds, range, layer.prepared?.monotonicBounds[s] ?? false)
+      : [lowerBound(time, range[0]), lowerBound(time, range[1])];
     for (let index = from; index < to; index++) {
       if (bounds && (bounds.start[index]! >= range[1] || bounds.end[index]! <= range[0])) continue;
       count++;
@@ -191,10 +260,12 @@ function collectUncertaintySpans(layer: RenderLayer, range: TimeRange) {
   const cadence = layerCadence(layer);
   const spans: { start: number; end: number; mid: number; low: number; high: number; connected: boolean }[] = [];
   let prevEnd = NaN;
-  for (const { time, values, uncertainty, bounds } of layer.segments) {
+  for (let s = 0; s < layer.segments.length; s++) {
+    const { time, values, uncertainty, bounds } = layer.segments[s]!;
     if (!uncertainty) continue;
     if (bounds) {
-      for (let i = 0; i < time.length; i++) {
+      const [from, to] = boundedSlice(bounds, range, layer.prepared?.monotonicBounds[s] ?? false);
+      for (let i = from; i < to; i++) {
         const start = Math.max(range[0], bounds.start[i]!);
         const end = Math.min(range[1], bounds.end[i]!);
         if (end <= start) continue;
@@ -409,15 +480,21 @@ function denseColumns(layer: RenderLayer, spec: ChartSpec, area: PlotArea, scale
   const low = new Float64Array(Math.ceil(area.width)).fill(Infinity);
   const high = new Float64Array(low.length).fill(-Infinity);
   const kx = area.width / (spec.range[1] - spec.range[0]);
-  for (const { time, values, bounds } of layer.segments) for (let index = 0; index < time.length; index++) {
-    const start = bounds?.start[index] ?? time[index]!, end = bounds?.end[index] ?? start;
-    if (bounds ? start >= spec.range[1] || end <= spec.range[0] : start < spec.range[0] || start >= spec.range[1]) continue;
-    const value = values[index]!;
-    if (!Number.isFinite(value)) continue;
-    const first = Math.max(0, Math.floor((start - spec.range[0]) * kx));
-    const last = Math.min(low.length, Math.max(first + 1, Math.ceil((end - spec.range[0]) * kx)));
-    for (let pixel = first; pixel < last; pixel++) {
-      low[pixel] = Math.min(low[pixel]!, value); high[pixel] = Math.max(high[pixel]!, value);
+  for (let s = 0; s < layer.segments.length; s++) {
+    const { time, values, bounds } = layer.segments[s]!;
+    const [from, to] = bounds
+      ? boundedSlice(bounds, spec.range, layer.prepared?.monotonicBounds[s] ?? false)
+      : [lowerBound(time, spec.range[0]), lowerBound(time, spec.range[1])];
+    for (let index = from; index < to; index++) {
+      const start = bounds?.start[index] ?? time[index]!, end = bounds?.end[index] ?? start;
+      if (bounds ? start >= spec.range[1] || end <= spec.range[0] : start < spec.range[0] || start >= spec.range[1]) continue;
+      const value = values[index]!;
+      if (!Number.isFinite(value)) continue;
+      const first = Math.max(0, Math.floor((start - spec.range[0]) * kx));
+      const last = Math.min(low.length, Math.max(first + 1, Math.ceil((end - spec.range[0]) * kx)));
+      for (let pixel = first; pixel < last; pixel++) {
+        low[pixel] = Math.min(low[pixel]!, value); high[pixel] = Math.max(high[pixel]!, value);
+      }
     }
   }
   const ky = area.height / (scale.max - scale.min), zero = area.top + area.height + scale.min * ky;
@@ -436,13 +513,7 @@ function denseColumns(layer: RenderLayer, spec: ChartSpec, area: PlotArea, scale
 /** Renders a complete chart as SVG markup; all text is escaped and numbers are formatted here. */
 export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): ChartFrame {
   // The legacy annual flag supplies whole-year support; newer callers provide bounds.
-  for (const layer of layers) for (const segment of layer.segments) {
-    if (segment.integration === 'instantaneous' && segment.bounds) throw new Error('Instantaneous samples cannot have integration bounds');
-    if (segment.bounds) validateTimeBounds(segment.bounds, segment.time.length);
-  }
-  layers = layers.map(layer => layer.annual && !layer.segments.some(segment => segment.integration === 'instantaneous') ? { ...layer, segments: layer.segments.map(segment => segment.bounds ? segment : {
-    ...segment, bounds: { start: segment.time.slice(), end: segment.time.map(origin => sampleTime({ origin, step: 'P1Y', timezoneOffsetMinutes: segment.timezoneOffsetMinutes }, 1)) },
-  }) } : layer);
+  layers = layers.map(prepareRenderLayer);
   const area = plotArea(spec);
   const drawingMode = spec.drawingMode ?? 'stepped-line';
   const uncertaintyMode: 'band' | 'bars' | 'hidden' = spec.uncertaintyMode === 'hidden' ? 'hidden'
@@ -457,8 +528,11 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const right = area.left + area.width;
   const extents = new Map(spec.scales.map(scale => [scale.key, [Infinity, -Infinity]]));
   let samples = 0;
-  for (const layer of layers) {
+  const visibleCounts: number[] = new Array(layers.length);
+  for (let i = 0; i < layers.length; i++) {
+    const layer = layers[i]!;
     const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line', showUncertainty);
+    visibleCounts[i] = count;
     const extent = extents.get(layer.scale);
     const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
     const bars = drawingMode === 'columns' && Number.isFinite(minimum);
@@ -499,7 +573,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const columns: ChartColumn[] = [];
   const uncertaintyUnderlay: string[] = [];
   const uncertaintyOverlay: string[] = [];
-  const lines = layers.map(layer => {
+  const lines = layers.map((layer, layerIndex) => {
     const scale = scales.find(candidate => candidate.key === layer.scale);
     if (scale && showUncertainty) {
       if (uncertaintyMode === 'band') {
@@ -511,26 +585,17 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
         if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
       }
     }
-    let previousEnd = -Infinity;
-    const partition = layer.segments.every(segment => {
-      if (!segment.bounds) return false;
-      validateTimeBounds(segment.bounds, segment.time.length);
-      return segment.bounds.start.every((start, index) => {
-        const valid = start >= previousEnd;
-        previousEnd = segment.bounds!.end[index]!;
-        return valid;
-      });
-    });
-      const opacity = 1 / Math.max(1, layers.length);
-    if (scale && partition && visibleExtent(layer, range)[2] <= area.width) {
+    const partition = layer.prepared!.partition;
+    const opacity = 1 / Math.max(1, layers.length);
+    if (scale && partition && visibleCounts[layerIndex]! <= area.width) {
       const ky = area.height / (scale.max - scale.min);
       const zero = bottom + scale.min * ky;
-      return layer.segments.map(segment => {
+      return layer.segments.map((segment, segmentIndex) => {
         const { time, values, bounds } = segment;
         if (!bounds) throw new Error('A bar series must provide integration bounds for every segment');
-        validateTimeBounds(bounds, time.length);
+        const [from, to] = boundedSlice(bounds, range, layer.prepared!.monotonicBounds[segmentIndex]!);
         const bars: string[] = [];
-        for (let index = 0; index < time.length; index++) {
+        for (let index = from; index < to; index++) {
           if (bounds.start[index]! >= range[1] || bounds.end[index]! <= range[0]) continue;
           const value = values[index]!;
           if (!Number.isFinite(value)) continue;

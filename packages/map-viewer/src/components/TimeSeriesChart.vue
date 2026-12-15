@@ -5,7 +5,7 @@ import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, Ch
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer, ChartLegendMoveTarget } from '../viewer/layers';
-import { chartContentKey, type SeriesClient } from '../viewer/series-client';
+import type { SeriesClient } from '../viewer/series-client';
 import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ColumnColors, ProbeResult } from '../viewer/series-protocol';
 import type { CorrelationAssumption } from '@observatory/data/uncertainty';
 import { columnColor, layerColor } from '../viewer/series-data';
@@ -205,7 +205,7 @@ watch(aggregationLevels, levels => {
 });
 // Hosts extend computed requests to whole periods of the selected aggregation.
 watch(aggregationStep, step => emit('aggregationStep', step));
-const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), height: HEIGHT, range: [range.value[0], range.value[1]], locale: props.locale,
+const contentSpec = computed<Omit<ChartSpec, 'width' | 'height' | 'range'>>(() => ({ locale: props.locale,
   columnColors: props.columnColors,
   drawingMode: drawingMode.value,
   ...(uncertaintyMode.value !== 'auto' ? { uncertaintyMode: uncertaintyMode.value } : {}),
@@ -214,16 +214,18 @@ const spec = computed<ChartSpec>(() => ({ width: Math.max(240, width.value), hei
   ...(aggregationStep.value && temporalCorrelation.value ? { temporalCorrelation: temporalCorrelation.value } : {}),
   layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
   scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || props.labels.unknownUnit })) }));
+const contentKey = computed(() => JSON.stringify(contentSpec.value));
+const plotWidth = computed(() => Math.max(240, width.value));
 // Unchanged charts are not re-rendered when sibling layers change. Only content changes show the loading dots; zooming
 // and panning keep showing the latest frame until the next one arrives.
 let lastContent = '';
-watch(() => JSON.stringify(spec.value), () => {
-  const content = chartContentKey(spec.value);
+watch([contentKey, plotWidth, () => range.value[0], () => range.value[1]], ([content, currentWidth, start, end]) => {
   if (content !== lastContent) { lastContent = content; renderPending.value = true; }
-  probeRevision++; probe.value = undefined; chart.update(spec.value);
+  probeRevision++; probe.value = undefined;
+  chart.update({ width: currentWidth, height: HEIGHT, range: [start, end], ...contentSpec.value });
 }, { immediate: true });
 // The zoom limit follows the displayed samples, so it is re-estimated when the series or aggregation change.
-watch(() => JSON.stringify([spec.value.layers.map(layer => [layer.source, layer.variable]), spec.value.aggregationStep]), () => { finestSpacing.value = Infinity; });
+watch(() => JSON.stringify([contentSpec.value.layers.map(layer => [layer.source, layer.variable]), contentSpec.value.aggregationStep]), () => { finestSpacing.value = Infinity; });
 
 const active = computed(() => {
   const result = probe.value;
@@ -244,21 +246,28 @@ function columnSelected(column: ChartColumn): boolean {
     candidate.interval && candidate.interval[0] <= time && time < candidate.interval[1]);
 }
 const columnTargets = computed(() => {
-  if (!frame.value) return [];
+  if (!frame.value?.columns?.length) return [];
   const { plot } = frame.value;
-  return [...new Set(frame.value.columns?.map(column => column.time) ?? [])].sort((left, right) => left - right).map(time => {
+  const byTime = new Map<number, ChartColumn[]>();
+  for (const column of frame.value.columns) {
+    let group = byTime.get(column.time);
+    if (!group) { group = []; byTime.set(column.time, group); }
+    group.push(column);
+  }
+  const trackById = new Map(tracks.value.map(track => [track.id, track]));
+  const rasterYears = props.rasterYears ? new Set(props.rasterYears) : undefined;
+  return [...byTime.entries()].sort((left, right) => left[0] - right[0]).map(([time, columns]) => {
     const year = new Date(time).getUTCFullYear();
     const previous = new Date(time); previous.setUTCFullYear(year - 1);
     const next = new Date(time); next.setUTCFullYear(year + 1);
-    const columns = frame.value!.columns!.filter(column => column.time === time);
     const bounded = columns.some(column => column.interval);
     const left = bounded ? Math.min(...columns.map(column => column.x)) : Math.max(plot.left, xOf((previous.getTime() + time) / 2));
     const right = bounded ? Math.max(...columns.map(column => column.x + column.width)) : Math.min(plot.left + plot.width, xOf((next.getTime() + time) / 2));
     const label = columns.map(column => {
-      const track = tracks.value.find(track => track.id === column.layer)!;
+      const track = trackById.get(column.layer)!;
       return `${tracks.value.length > 1 ? `${trackDisplayLabel(track)}: ` : ''}${number.value.format(column.value)} ${trackUnit(track)}`;
     }).join(', ');
-    const disabled = props.rasterYears !== undefined && !props.rasterYears.includes(year);
+    const disabled = rasterYears !== undefined && !rasterYears.has(year);
     const stamp = bounded && props.rasterYears === undefined ? new Date(time).toISOString() : year;
     return { time, year, selected: columns.some(columnSelected),
       x: left, width: Math.max(0, right - left), disabled, label: `${stamp}: ${label}${disabled ? ' (no raster coverage)' : ''}` };

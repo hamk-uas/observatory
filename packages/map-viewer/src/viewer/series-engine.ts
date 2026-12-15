@@ -8,7 +8,7 @@ import {
 import { uncoveredRanges, type TimeRange } from '../time-range';
 import { ndarray } from './ndarray';
 import { chartAggregationSampling, mergeAggregationSeries } from './chart-aggregation';
-import { renderChart, type RenderLayer } from './series-render';
+import { prepareRenderLayer, renderChart, type RenderLayer } from './series-render';
 import type { ChartFrame, ChartLayerSpec, ChartSpec, ChartUncertaintyMetadata, ProbeResult, SeriesRequest, SeriesResponse, SeriesSourceSpec } from './series-protocol';
 import { lowerBound } from '@observatory/data/utils';
 
@@ -47,6 +47,8 @@ interface PreparedChart {
   hasUncertainty: boolean;
   needsTemporalCorrelation: boolean;
   aggregationError?: string;
+  renderLayers?: RenderLayer[];
+  uncertaintyMetadata?: ChartUncertaintyMetadata;
 }
 interface ChartState { spec: ChartSpec; revision: number; frame?: ChartFrame; prepared?: PreparedChart; controller?: AbortController }
 
@@ -105,6 +107,7 @@ export class SeriesEngine {
           state.sorted = undefined;
         }
         this.#invalidate(message.source, undefined, !message.pending);
+        if (!message.pending) this.#coalesceComputed(message.source, message.variable);
         break;
       }
       case 'open': this.#open(message.source, message.spec); break;
@@ -390,11 +393,78 @@ export class SeriesEngine {
       controller.abort();
     }
     if ((!failed && controller.signal.aborted) || this.#charts.get(id) !== chart) return;
+    let layers: RenderLayer[];
+    let uncertaintyMetadata: ChartUncertaintyMetadata | undefined;
+    if (!chart.spec.aggregationStep) {
+      if (!prepared.renderLayers) {
+        const built = this.#buildRenderLayers(chart.spec, chart);
+        prepared.renderLayers = built.layers;
+        prepared.uncertaintyMetadata = built.uncertaintyMetadata;
+      }
+      layers = prepared.renderLayers.map((layer, index) => {
+        const specLayer = chart.spec.layers[index]!;
+        return layer.color === specLayer.color && layer.scale === specLayer.scale
+          ? layer
+          : { ...layer, color: specLayer.color, scale: specLayer.scale };
+      });
+      uncertaintyMetadata = prepared.uncertaintyMetadata;
+    } else {
+      const built = this.#buildRenderLayers(chart.spec, chart);
+      layers = built.layers;
+      uncertaintyMetadata = built.uncertaintyMetadata;
+    }
+    chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
+      aggregationStep: chart.spec.aggregationStep, aggregationMethod: chart.spec.aggregationStep ? chart.spec.aggregationMethod ?? 'mean' : undefined,
+      hasUncertainty: prepared.hasUncertainty,
+      needsTemporalCorrelation: prepared.needsTemporalCorrelation,
+      ...(needsTemporalCorrelationPrompt ? { needsTemporalCorrelationPrompt: true } : {}),
+      ...(uncertaintyMetadata ? { uncertaintyMetadata } : {}),
+      aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
+    this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
+  }
+
+  #coalesceComputed(source: string, variable: string): void {
+    const state = this.#sources.get(source);
+    if (!state || state.chunks.size <= 1) return;
+    for (const chunk of state.chunks.values()) {
+      if (chunk.values.size !== 1 || !chunk.values.has(variable) || chunk.arrays.size || chunk.related.size) return;
+    }
+    try {
+      const snapshot = this.#graphVariable({ source, variable });
+      if (!snapshot) return;
+      const { axis, values, uncertainty, attrs } = snapshot.series;
+      if (!axis.values.length) return;
+      for (let i = 1; i < axis.values.length; i++) {
+        if (axis.values[i]! <= axis.values[i - 1]!) return;
+      }
+      const uncertainties = new Map<string, UncertaintyState>();
+      if (uncertainty) uncertainties.set(variable, uncertainty);
+      state.chunks.clear();
+      state.chunks.set('coalesced', {
+        start: axis.values[0]!,
+        time: axis.values,
+        attrs,
+        axes: new Map([[variable, axis]]),
+        values: new Map([[variable, values]]),
+        uncertainties,
+        arrays: new Map(),
+        related: new Map(),
+      });
+      state.sorted = undefined;
+    } catch {
+      // Incompatible chunk integration/timezone metadata: keep separate chunks.
+    }
+  }
+
+  #buildRenderLayers(spec: ChartSpec, chart: ChartState): { layers: RenderLayer[]; uncertaintyMetadata?: ChartUncertaintyMetadata } {
     const spaceAssumptions = new Set<CorrelationAssumption>();
     const timeAssumptions = new Set<CorrelationAssumption>();
     const uncharacterised = new Set<string>();
-    const layers: RenderLayer[] = chart.spec.layers.map(layer => ({ id: layer.id, color: layer.color, scale: layer.scale,
-      annual: !chart.spec.aggregationStep && this.#sources.get(layer.source)?.annual,
+    const layers: RenderLayer[] = spec.layers.map(layer => prepareRenderLayer({
+      id: layer.id,
+      color: layer.color,
+      scale: layer.scale,
+      annual: !spec.aggregationStep && this.#sources.get(layer.source)?.annual,
       segments: this.#chunks(layer, chart).map(chunk => {
         const values = chunk.values.get(layer.variable)!;
         const uncState = chunk.uncertainties.get(layer.variable);
@@ -412,21 +482,15 @@ export class SeriesEngine {
           values,
           ...(combined ? { uncertainty: combined } : {}),
         };
-      }) }));
+      }),
+    }));
     const uncertaintyMetadata: ChartUncertaintyMetadata | undefined = (spaceAssumptions.size || timeAssumptions.size || uncharacterised.size)
       ? {
         ...(spaceAssumptions.size ? { spaceAssumptions: [...spaceAssumptions] } : {}),
         ...(timeAssumptions.size ? { timeAssumptions: [...timeAssumptions] } : {}),
         ...(uncharacterised.size ? { uncharacterised: [...uncharacterised] } : {}),
       } : undefined;
-    chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
-      aggregationStep: chart.spec.aggregationStep, aggregationMethod: chart.spec.aggregationStep ? chart.spec.aggregationMethod ?? 'mean' : undefined,
-      hasUncertainty: prepared.hasUncertainty,
-      needsTemporalCorrelation: prepared.needsTemporalCorrelation,
-      ...(needsTemporalCorrelationPrompt ? { needsTemporalCorrelationPrompt: true } : {}),
-      ...(uncertaintyMetadata ? { uncertaintyMetadata } : {}),
-      aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
-    this.#post({ type: 'frame', chart: id, revision: chart.revision, frame: chart.frame });
+    return { layers, uncertaintyMetadata };
   }
 
   #graphVariable(layer: Pick<ChartLayerSpec, 'source' | 'variable'>): GraphVariable | undefined {

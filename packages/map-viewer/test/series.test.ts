@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { linePath, renderChart, scaleDomain, timeTicks, type RenderLayer } from '../src/viewer/series-render';
+import { linePath, prepareRenderLayer, renderChart, scaleDomain, timeTicks, type RenderLayer } from '../src/viewer/series-render';
+import * as seriesRender from '../src/viewer/series-render';
 import { SeriesEngine } from '../src/viewer/series-engine';
 import { createSeriesClient } from '../src/viewer/series-client';
 import * as chartAggregation from '../src/viewer/chart-aggregation';
@@ -805,4 +806,97 @@ it('draws the first data at once, further progress about every half second and c
     expect((await frameWith(3, false)).at - loaded.c!).toBeLessThan(300);
     expect(frames.filter(frame => frame.pending === false)).toHaveLength(1);
   } finally { gates.b.resolve(); gates.c.resolve(); engine.dispose(); }
+});
+
+it('coalesces settled computed chunks and reuses prepared render layers across zoom and color changes', async () => {
+  const day = 86_400_000;
+  const start = Date.UTC(2024, 0, 1);
+  const prepareSpy = vi.spyOn(seriesRender, 'prepareRenderLayer');
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const waitFrame = async (revision: number) => {
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === revision)).toBe(true));
+    const message = messages.findLast(m => m.type === 'frame' && m.revision === revision);
+    if (message?.type !== 'frame') throw new Error('Missing frame');
+    return message.frame;
+  };
+  try {
+    for (let i = 0; i < 5; i++) {
+      const axis = regularTimeAxis({ origin: start + i * day, step: 'P1D' }, 1);
+      engine.handle({
+        type: 'computed', source: 'compute:r', variable: 'ch4', pending: i !== 4,
+        series: {
+          width: 1, axis, values: Float64Array.of(1800 + i * 10), attrs: { units: 'ppbv' },
+          uncertainty: { characterisation: 'characterised', slots: [{
+            effectId: 's', name: 'se', role: 'standard_error', correlation: { time: 'independent' }, provenance: 'declared',
+            values: Float64Array.of(5),
+          }] },
+        },
+      });
+    }
+    const baseSpec: ChartSpec = {
+      width: 500, height: 260, range: [start, start + 5 * day], locale: 'en',
+      layers: [{ id: 'l1', source: 'compute:r', variable: 'ch4', color: '#112233', scale: 'ppbv', title: 'CH4' }],
+      scales: [{ key: 'ppbv', label: 'ppbv' }],
+    };
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: baseSpec });
+    const first = await waitFrame(1);
+    expect(first.samples).toBe(5);
+    expect(first.svg).toContain('#112233');
+    // Coalesced 5 1-day chunks into a single segment before preparing the layer once.
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+    expect(prepareSpy.mock.calls[0]![0].segments).toHaveLength(1);
+    expect(prepareSpy.mock.calls[0]![0].segments[0]!.time).toHaveLength(5);
+
+    // Zooming in and changing theme color reuse the prepared layer without rebuilding segments.
+    engine.handle({ type: 'chart', chart: 'c', revision: 2, spec: { ...baseSpec, range: [start + day, start + 4 * day] } });
+    const zoomed = await waitFrame(2);
+    expect(zoomed.samples).toBe(3);
+    expect(zoomed.columns?.map(column => column.value)).toEqual([1810, 1820, 1830]);
+    engine.handle({ type: 'chart', chart: 'c', revision: 3, spec: {
+      ...baseSpec, range: [start + day, start + 4 * day],
+      layers: [{ ...baseSpec.layers[0]!, color: '#aabbcc' }],
+    } });
+    const recolored = await waitFrame(3);
+    expect(recolored.svg).toContain('#aabbcc');
+    expect(prepareSpy).toHaveBeenCalledTimes(1);
+  } finally { engine.dispose(); prepareSpy.mockRestore(); }
+});
+
+it('slices monotonic bounded intervals at exact range edges and falls back for non-monotonic bounds', () => {
+  const day = 86_400_000;
+  const bounds = {
+    start: new Float64Array([0, day, 2 * day, 3 * day]),
+    end: new Float64Array([day, 2 * day, 3 * day, 4 * day]),
+  };
+  const prepared = prepareRenderLayer({
+    id: 'a', color: '#123456', scale: 'ppbv',
+    segments: [{ time: bounds.start, bounds, values: [10, 20, 30, 40], uncertainty: [1, 2, 3, 4] }],
+  });
+  expect(prepared.prepared?.monotonicBounds).toEqual([true]);
+  const spec: ChartSpec = { width: 400, height: 260, range: [day, 3 * day], locale: 'en', scales: [{ key: 'ppbv', label: 'ppbv' }], layers: [] };
+  // [day, 3*day) excludes [0, day) (end === range[0]) and [3*day, 4*day) (start === range[1]).
+  const exact = renderChart(spec, [prepared]);
+  expect(exact.samples).toBe(2);
+  expect(exact.columns?.map(column => column.value)).toEqual([20, 30]);
+  // Straddling both edges includes [0, day) and [2*day, 3*day).
+  const straddling = renderChart({ ...spec, range: [day / 2, 2.5 * day] }, [prepared]);
+  expect(straddling.samples).toBe(3);
+  expect(straddling.columns?.map(column => column.value)).toEqual([10, 20, 30]);
+
+  // Non-monotonic bounds fall back to linear scan without dropping visible intervals.
+  const unordered = prepareRenderLayer({
+    id: 'b', color: '#123456', scale: 'ppbv',
+    segments: [{
+      time: new Float64Array([2 * day, 0]),
+      bounds: { start: new Float64Array([2 * day, 0]), end: new Float64Array([3 * day, day]) },
+      values: [30, 10],
+    }],
+  });
+  expect(unordered.prepared?.monotonicBounds).toEqual([false]);
+  expect(unordered.prepared?.partition).toBe(false);
+  const unorderedFrame = renderChart({ ...spec, range: [0, day] }, [unordered]);
+  expect(unorderedFrame.samples).toBe(1);
+  expect(unorderedFrame.scales[0]!.min).toBeLessThanOrEqual(10);
+  expect(unorderedFrame.scales[0]!.max).toBeGreaterThanOrEqual(10);
 });
