@@ -30,12 +30,12 @@ Once `dlm-js` is published to npm (and `jax-js-nonconsuming` installs cleanly on
 
 # Vendored lpcodec-wasm
 
-`lpcodec-wasm-0.4.1.tgz` is the unmodified `v0.4.1` release tarball from
-https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.4.1
-(`sha256: 2b682fff6e17b8b526e5c9dc5724f2cc85e7a50083a24ecc1d857d83934755e1`), vendored because
+`lpcodec-wasm-0.5.0.tgz` is the unmodified `v0.5.0` release tarball from
+https://github.com/OlliNiemitalo/LPCodec/releases/tag/v0.5.0
+(`sha256: 70136795693bcf7ceda678f0ec95653ad786051d1751c15a7b36bb9d8bc589c1`), vendored because
 `lpcodec-wasm` is not yet published on the npm registry.
 
-Once `lpcodec-wasm` is published to npm, replace `"file:vendor/lpcodec-wasm-0.4.1.tgz"` in
+Once `lpcodec-wasm` is published to npm, replace `"file:vendor/lpcodec-wasm-0.5.0.tgz"` in
 `packages/data/package.json` with the published semver range.
 
 

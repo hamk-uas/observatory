@@ -792,7 +792,7 @@ export function multiplyUncertaintyStates(
  * Never invents a default: when metadata lacks a correlation declaration on any reduced axis, `assumption` is mandatory.
  */
 export function resolveAxisCorrelation(
-    slot: UncertaintySlot,
+    slot: Pick<UncertaintySlot, 'name' | 'correlation'>,
     dims: readonly string[],
     assumption: CorrelationAssumption | undefined,
     operationLabel: string,

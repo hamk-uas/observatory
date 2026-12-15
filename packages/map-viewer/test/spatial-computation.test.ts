@@ -1633,3 +1633,139 @@ it('renders no computed raster, rather than an error, when an input has no frame
     await expect(graph.frame('b', 20)).rejects.toThrow('mosaics are not supported');
   } finally { graph.dispose(); }
 });
+
+it('batches companion uncertainty chunk reads in the same microtask as data reads and skips unselected tiles on polar-night frames', async () => {
+  clearSharedComputationCaches();
+  const count = 8;
+  const times = Array.from({ length: count }, (_, i) => (i + 1) * 10);
+  const timeAxis = createTimeAxis(times);
+  // Two spatial tiles along lon: tile 0 ([0..1], lon 10..11, outside ROI) has sunlit values; tile 1 ([2..3], lon 24..25, inside ROI) is NaN on polar-night frames 0..3.
+  const ch4 = {
+    name: 'ch4',
+    dims: ['time', 'lat', 'lon'],
+    shape: [count, 2, 4],
+    chunks: [1, 2, 2],
+    shards: [4, 2, 2],
+    readGroup: [4, 1, 1],
+    nativeChunks: true,
+    attrs: { units: 'ppbv', standard_name: 'dry_atmosphere_mole_fraction_of_methane', ancillary_variables: 'ch4_unc' },
+  };
+  const ch4Unc = {
+    name: 'ch4_unc',
+    dims: ['time', 'lat', 'lon'],
+    shape: [count, 2, 4],
+    chunks: [1, 2, 2],
+    shards: [4, 2, 2],
+    readGroup: [4, 1, 1],
+    nativeChunks: true,
+    attrs: { units: 'ppbv', standard_name: 'dry_atmosphere_mole_fraction_of_methane standard_error' },
+  };
+  const info = {
+    variables: [ch4, ch4Unc],
+    coords: [
+      { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+      { name: 'lat', dim: 'lat', values: Float64Array.from([66, 67]), attrs: { standard_name: 'latitude', units: 'degrees_north' } },
+      { name: 'lon', dim: 'lon', values: Float64Array.from([22, 23, 24, 25]), attrs: { standard_name: 'longitude', units: 'degrees_east' } },
+    ],
+  };
+  const bursts: string[][] = [];
+  let burst: string[] | undefined;
+  const client = {
+    open: vi.fn(async () => info),
+    dispose: vi.fn(),
+    chunk: vi.fn(async (_href: string, name: string, indices: number[]) => {
+      if (!burst) {
+        bursts.push(burst = []);
+        queueMicrotask(() => { burst = undefined; });
+      }
+      burst.push(`${name}:${indices.join(',')}`);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const [t, , xTile] = indices as [number, number, number];
+      const polarNightInRoi = xTile === 1 && t < 4;
+      const fill = polarNightInRoi ? NaN : (name === 'ch4' ? 1850 + t : 4);
+      return { values: new Float64Array(4).fill(fill), shape: [1, 2, 2], origin: [t, 0, xTile * 2] };
+    }),
+  };
+  const asset = { key: 'data', href: 'https://example.org/polar.zarr', start: 5, end: 85, metadata: {}, timeAxis, times };
+  const variables = [ch4, ch4Unc].map(v => ({ name: `data::${v.name}`, metadata: { 'viewer:time-dependent': true } }));
+  const source: NetCDFSource = {
+    groups: [{ id: 'data', label: 'Data', assets: [asset], variables }],
+    variables, client, open: client.open, rewrittenAssets: {}, rewrites: [], compatibility: false, resolveSelection: v => v,
+    frame: async (sel, instant) => {
+      const v = sel.endsWith('ch4_unc') ? ch4Unc : ch4;
+      return { asset, info, variable: v, axes: { x: 2, y: 1, time: 0 }, times, timeAxis, timeIndex: Math.max(0, times.findIndex(t => t >= instant)), selection: `data::${v.name}`, client };
+    },
+  };
+  const geometries = {
+    roi: {
+      title: 'ROI',
+      load: () => ({ type: 'Polygon' as const, coordinates: [[[23.5, 65.5], [25.5, 65.5], [25.5, 67.5], [23.5, 67.5], [23.5, 65.5]]] }),
+    },
+  };
+  // Missing spatialCorrelation still fails immediately from metadata even on polar-night-only windows, without reading tile 0.
+  const invalidGraph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::ch4' },
+    { id: 'g', geometry: 'builtin(roi)' },
+    { id: 'm', compute: { kind: 'mask', input: 'a', geometry: 'g' } },
+    { id: 'r', compute: { kind: 'mean', input: 'm' } },
+  ], new Map([['a', { source, variable: 'data::ch4', sourceTitle: 'CH4' }]]), { geometries: createViewerContext({ geometries }).geometries });
+  try {
+    await expect((async () => { for await (const _ of invalidGraph.series('r', [5, 45], new AbortController().signal)) { /* empty */ } })())
+      .rejects.toThrow(/explicit correlation assumption/);
+    expect(client.chunk).not.toHaveBeenCalled();
+  } finally { invalidGraph.dispose(); }
+
+  const validGraph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::ch4' },
+    { id: 'g', geometry: 'builtin(roi)' },
+    { id: 'm', compute: { kind: 'mask', input: 'a', geometry: 'g' } },
+    { id: 'r', compute: { kind: 'mean', input: 'm', spatialCorrelation: 'correlated' } },
+  ], new Map([['a', { source, variable: 'data::ch4', sourceTitle: 'CH4' }]]), { geometries: createViewerContext({ geometries }).geometries });
+  try {
+    resetComputationStats();
+    const parts = [];
+    for await (const part of validGraph.series('r', [5, 85], new AbortController().signal)) parts.push(part);
+    // Unselected spatial tile xTile=0 was NEVER read, even for polar-night frames 0..3.
+    expect(client.chunk.mock.calls.some(call => call[2][2] === 0)).toBe(false);
+    // Each ch4 chunk in xTile=1 was read once (8 total, never duplicated by uncertaintyChunk), and polar-night frames 0..3 skipped WASM kernels.
+    expect(client.chunk.mock.calls.filter(call => call[1] === 'ch4')).toHaveLength(8);
+    expect(computationStats().kernels).toBe(4);
+    // Sunlit sharded readGroup [4..7] co-scheduled all 4 ch4 chunks and all 4 ch4_unc chunks in the same microtask burst.
+    const sunlitBurst = bursts.find(b => b.includes('ch4:4,0,1'))!;
+    expect(sunlitBurst).toEqual(expect.arrayContaining([
+      'ch4:4,0,1', 'ch4:5,0,1', 'ch4:6,0,1', 'ch4:7,0,1',
+      'ch4_unc:4,0,1', 'ch4_unc:5,0,1', 'ch4_unc:6,0,1', 'ch4_unc:7,0,1',
+    ]));
+    expect(parts.slice(0, 4).every(p => Number.isNaN(p.values[0]!))).toBe(true);
+    expect(parts.slice(4).map(p => p.values[0])).toEqual([1854, 1855, 1856, 1857]);
+    expect(parts.slice(4).map(p => p.uncertainty!.slots[0]!.values[0])).toEqual([4, 4, 4, 4]);
+  } finally { validGraph.dispose(); }
+
+  // Unsharded sources check `allSelectedMissing` before requesting companion uncertainty chunks, so polar-night frames 0..3 read 0 uncertainty chunks.
+  clearSharedComputationCaches();
+  client.chunk.mockClear();
+  const unshardedCh4 = { ...ch4, shards: undefined, readGroup: undefined };
+  const unshardedUnc = { ...ch4Unc, shards: undefined, readGroup: undefined };
+  const unshardedInfo = { ...info, variables: [unshardedCh4, unshardedUnc] };
+  const unshardedSource: NetCDFSource = {
+    ...source,
+    open: vi.fn(async () => unshardedInfo),
+    frame: async (sel, instant) => {
+      const v = sel.endsWith('ch4_unc') ? unshardedUnc : unshardedCh4;
+      return { asset, info: unshardedInfo, variable: v, axes: { x: 2, y: 1, time: 0 }, times, timeAxis, timeIndex: Math.max(0, times.findIndex(t => t >= instant)), selection: `data::${v.name}`, client };
+    },
+  };
+  const unshardedGraph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::ch4' },
+    { id: 'g', geometry: 'builtin(roi)' },
+    { id: 'm', compute: { kind: 'mask', input: 'a', geometry: 'g' } },
+    { id: 'r', compute: { kind: 'mean', input: 'm', spatialCorrelation: 'correlated' } },
+  ], new Map([['a', { source: unshardedSource, variable: 'data::ch4', sourceTitle: 'CH4' }]]), { geometries: createViewerContext({ geometries }).geometries });
+  try {
+    const parts = [];
+    for await (const part of unshardedGraph.series('r', [5, 85], new AbortController().signal)) parts.push(part);
+    const uncCalls = client.chunk.mock.calls.filter(call => call[1] === 'ch4_unc').map(call => call[2][0]);
+    expect(uncCalls.sort()).toEqual([4, 5, 6, 7]);
+    expect(parts.slice(4).map(p => p.uncertainty!.slots[0]!.values[0])).toEqual([4, 4, 4, 4]);
+  } finally { unshardedGraph.dispose(); }
+});

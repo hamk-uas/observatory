@@ -302,7 +302,7 @@ function remove(row: LayerRow) {
       </li>
     </ol>
     <template v-if="editable && addLabels">
-      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
+      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :computed-metadata="computedMetadata" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
       <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
     <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="canEdit" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />

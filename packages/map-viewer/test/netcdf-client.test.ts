@@ -46,6 +46,72 @@ it('routes the chunks of a batch group to one worker and posts requests made tog
   client.dispose();
 });
 
+it('routes all inner chunks of a sharded Zarr variable to the same worker even when readGroup is smaller than the shard', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  FakeWorker.variables = [{
+    name: 'ch4',
+    dims: ['time', 'y', 'x'],
+    shape: [128, 400, 600],
+    chunks: [1, 400, 300],
+    shards: [32, 400, 300],
+    readGroup: [4, 1, 1],
+    nativeChunks: true,
+    attrs: {},
+  }];
+  const client = createNetCDFClient({ workers: 4 });
+  const href = 'https://example.org/sharded.zarr';
+  await client.open(href, { format: 'zarr' });
+  const tasks: Promise<unknown>[] = [];
+  for (let t = 0; t < 128; t++) {
+    for (const xTile of [0, 1]) tasks.push(client.chunk(href, 'ch4', [t, 0, xTile]));
+  }
+  await Promise.all(tasks);
+  // 4 time shards × 2 spatial tiles = 8 shards: every shard's 32 inner chunks stay on one worker, while shards spread across workers.
+  const shardWorkers = new Set<number>();
+  for (let shardT = 0; shardT < 4; shardT++) {
+    for (const xTile of [0, 1]) {
+      const owners = new Set<number>();
+      for (let dt = 0; dt < 32; dt++) {
+        const t = shardT * 32 + dt;
+        const owner = FakeWorker.created.findIndex(w =>
+          w.messages.some(m => m.type === 'chunk' && m.indices[0] === t && m.indices[2] === xTile));
+        owners.add(owner);
+      }
+      expect(owners.size).toBe(1);
+      shardWorkers.add([...owners][0]!);
+    }
+  }
+  expect(shardWorkers.size).toBeGreaterThan(1);
+  client.dispose();
+});
+
+it('resolves batched array replies posted in one worker message', async () => {
+  class BatchReplyWorker {
+    static created: BatchReplyWorker[] = [];
+    readonly listeners = new Map<string, (event: { data: unknown }) => void>();
+    constructor() { BatchReplyWorker.created.push(this); }
+    addEventListener(type: string, listener: (event: { data: unknown }) => void) { this.listeners.set(type, listener); }
+    postMessage(posted: NetCDFRequest | NetCDFRequest[]) {
+      const batch = Array.isArray(posted) ? posted : [posted];
+      const replies = batch.map(message => ({
+        id: message.id,
+        value: message.type === 'open'
+          ? { variables: [], coords: [] }
+          : { values: new Float64Array([message.indices[0]! * 10]), shape: [1], origin: message.indices },
+      }));
+      queueMicrotask(() => this.listeners.get('message')?.({ data: replies.length === 1 ? replies[0] : replies }));
+    }
+    terminate() {}
+  }
+  vi.stubGlobal('Worker', BatchReplyWorker);
+  const client = createNetCDFClient({ workers: 1 });
+  const href = 'https://example.org/batched-replies.zarr';
+  await client.open(href, { format: 'zarr' });
+  const results = await Promise.all([0, 1, 2, 3].map(t => client.chunk(href, 'ch4', [t])));
+  expect(results.map(r => r.values[0])).toEqual([0, 10, 20, 30]);
+  client.dispose();
+});
+
 it('spreads chunk reads over a lazily started worker pool with stable routing and per-worker open options', async () => {
   vi.stubGlobal('Worker', FakeWorker);
   const client = createNetCDFClient({ workers: 3 });

@@ -430,6 +430,11 @@ export interface NetCDFVariable {
      * ranges can share requests. Pools route such a group to one reader and schedulers count it as one unit of work.
      */
     readonly readGroup?: readonly number[];
+    /**
+     * Zarr outer shard shape in elements (for `sharding_indexed` arrays). Worker pools route all inner chunks of one
+     * shard to the same worker so its shard-index cache and range batcher are shared across the entire shard.
+     */
+    readonly shards?: readonly number[];
     readonly attrs: NdAttributes;
 }
 

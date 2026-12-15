@@ -7,11 +7,8 @@
  * @module
  */
 import {
-    DType, jit, lax, numpy as np, tree,
-} from '@hamk-uas/jax-js-nonconsuming';
-import {
-    dlmFit, dlmForecast, dlmGenSys, dlmGenSysTV, dlmMLE,
-    type DlmFitResult, type DlmModelSpec,
+    dlmFit, dlmForecast, dlmGenSys, dlmMLE, stuffIntegerTimestamps,
+    type DlmFitResult, type DlmMleOptions, type DlmModelSpec,
 } from 'dlm-js';
 import type { ComputationRange, TemporalSeries } from './computation.js';
 import { ensureArrayBackend } from './ndarray/backend.js';
@@ -30,6 +27,8 @@ import {
 import { divideUnits, parseUnit, serializeUnit } from './units.js';
 
 const DAY_MS = 86_400_000;
+const MISSING_OBS_STD = 1.0;
+const BASE_AR_COEFFICIENT = 0.5;
 
 /** Milliseconds in a mean Gregorian calendar year (365.2425 days, CF `standard` / `gregorian` / `proleptic_gregorian`). */
 export const MS_PER_GREGORIAN_YEAR = GREGORIAN_YEAR_DAYS * DAY_MS;
@@ -42,15 +41,28 @@ const MAX_TREND_POINTS = 50_000;
 
 /**
  * How observation noise (`obsStd`) is supplied to DLM trend fitting:
- * - `'auto'`: uses declared/selected input uncertainties when `characterisation === 'characterised'`, else estimates
- *   constant observation noise from residuals via maximum likelihood (`dlmMLE`).
+ * - `'auto'`: uses `fixedObsStd` when provided, else declared/selected input uncertainties when
+ *   `characterisation === 'characterised'`, else estimates scalar observation noise from residuals via `dlmMLE`.
  * - `'input'`: uses the input series's declared/selected uncertainty slots (failing explicitly when absent).
  * - `'residuals'`: estimates scalar observation noise from residuals via maximum likelihood regardless of input slots.
+ * - `'fixed'`: fixes observation noise to scalar `fixedObsStd` (mirroring `--mle-fixed-obs-std`).
  */
-export type DlmObsNoiseMode = 'auto' | 'input' | 'residuals';
+export type DlmObsNoiseMode = 'auto' | 'input' | 'residuals' | 'fixed';
 
 export function isDlmObsNoiseMode(value: unknown): value is DlmObsNoiseMode {
-    return value === 'auto' || value === 'input' || value === 'residuals';
+    return value === 'auto' || value === 'input' || value === 'residuals' || value === 'fixed';
+}
+
+/**
+ * Built-in seasonal process-noise grouping presets for `dlmMLE`:
+ * - `'tied'` (default, matching CARDS D-3 Figures 4–8): ties all seasonal harmonic state slots into one group.
+ * - `'per-harmonic'`: ties each `(cos, sin)` harmonic pair separately (`0,1,2,2,3,3,...`).
+ * - `'free'` (matching CARDS D-3 Figure 9 top): leaves every process-noise state slot independent.
+ */
+export type DlmSeasonalProcessGrouping = 'tied' | 'per-harmonic' | 'free';
+
+export function isDlmSeasonalProcessGrouping(value: unknown): value is DlmSeasonalProcessGrouping {
+    return value === 'tied' || value === 'per-harmonic' || value === 'free';
 }
 
 /** State trajectory to extract from a fitted DLM model. */
@@ -60,11 +72,34 @@ export function isDlmTrendComponent(value: unknown): value is DlmTrendComponent 
     return value === 'level' || value === 'slope' || value === 'level+seasonal' || value === 'seasonal';
 }
 
+/** Returns the state-vector / `processStd` slot count `m` for the given structural DLM specification. */
+export function processStdStateCount(model: {
+    readonly order?: number;
+    readonly harmonics?: number;
+    readonly seasonLength?: number;
+    readonly arOrder?: number;
+}): number {
+    const trendStates = (model.order ?? 1) + 1;
+    const harmonics = model.harmonics ?? 0;
+    const seasonLength = model.seasonLength ?? 12;
+    const arStates = model.arOrder ?? 0;
+    let seasonalStates = 0;
+    if (harmonics > 0) {
+        seasonalStates = Math.min(Math.floor(seasonLength) === seasonLength ? seasonLength - 1 : harmonics * 2, harmonics * 2);
+        if (harmonics === seasonLength / 2) seasonalStates -= 1;
+    }
+    return trendStates + seasonalStates + arStates;
+}
+
 export interface LinearTrendOptions {
     /** Optional half-open fit window `[startMs, endMs)` in UTC milliseconds; omitted fits the full series. */
     readonly range?: ComputationRange;
     /** Observation noise source (`'auto'` by default). */
     readonly obsNoise?: DlmObsNoiseMode;
+    /** Scalar fixed observation standard deviation (`>= 0`, used when `obsNoise === 'fixed'` or when explicitly set). */
+    readonly fixedObsStd?: number;
+    /** Optional forecast horizon in days beyond the last fitted observation (`0` by default). */
+    readonly forecastDays?: number;
     readonly signal?: AbortSignal;
 }
 
@@ -77,9 +112,11 @@ export interface LinearTrendFitSummary {
     /** Calendar year length in days used for `slopePerYear`. */
     readonly yearDays: number;
     /** Resolved observation-noise mode actually used. */
-    readonly obsNoiseMode: 'input' | 'residuals';
+    readonly obsNoiseMode: 'input' | 'residuals' | 'fixed';
     /** Maximum-likelihood observation standard deviation when `obsNoiseMode === 'residuals'`, else `NaN`. */
     readonly estimatedObsStd: number;
+    /** Fixed scalar observation standard deviation when `obsNoiseMode === 'fixed'`. */
+    readonly fixedObsStd?: number;
     /** Fitted linear slope in `<series unit> / year`. */
     readonly slopePerYear: number;
     /** 1-sigma standard uncertainty of `slopePerYear` in `<series unit> / year`. */
@@ -88,6 +125,8 @@ export interface LinearTrendFitSummary {
     readonly deviance: number;
     /** Root-mean-square residual around the fitted trend line over observed points. */
     readonly rmse: number;
+    /** Number of appended forecast steps (`0` when `forecastDays === 0`). */
+    readonly forecastSteps: number;
     /** Inclusive `[firstObsMs, lastObsMs]` timestamps of the first and last finite observations used. */
     readonly fittedSpan: readonly [number, number];
 }
@@ -102,14 +141,24 @@ export interface LinearTrendResult {
 export interface DlmModelOptions {
     /** Optional half-open fit window `[startMs, endMs)` in UTC milliseconds; omitted fits the full series. */
     readonly range?: ComputationRange;
-    /** Number of trigonometric seasonal harmonics (`0`, `1`, or `2`; default `2`, reduced automatically when Nyquist-limited). */
-    readonly harmonics?: 0 | 1 | 2;
-    /** Autoregressive order (`0` or `1`; default `1` matching CARDS D-3). */
-    readonly arOrder?: 0 | 1;
+    /** Number of trigonometric seasonal harmonics (`>= 0` integer; default `2`, reduced automatically when Nyquist-limited). */
+    readonly harmonics?: number;
+    /** Number of autoregressive terms (`>= 0` integer; default `1` matching CARDS D-3 `--ar-coeff-count`). */
+    readonly arOrder?: number;
     /** Observation noise source (`'auto'` by default). */
     readonly obsNoise?: DlmObsNoiseMode;
+    /** Scalar fixed observation standard deviation (`>= 0`, mirroring `--mle-fixed-obs-std`). */
+    readonly fixedObsStd?: number;
     /** Optional override for the fundamental seasonal period in days (auto-derived from the CF calendar when omitted). */
     readonly periodDays?: number;
+    /** Seasonal process-noise grouping preset (`'tied'` by default; ignored when `processStdGroups` is provided). */
+    readonly seasonalProcessGrouping?: DlmSeasonalProcessGrouping;
+    /** Explicit per-slot integer group IDs of length `m` for `dlmMLE` (`params.processStd.groups`, mirroring `--mle-process-groups`). */
+    readonly processStdGroups?: readonly number[];
+    /** Scalar or per-slot fixed process standard deviations (`null` keeps a slot free; `[0, null, ...]` when omitted, mirroring `--mle-fixed-process-std`). */
+    readonly fixedProcessStd?: number | readonly (number | null)[];
+    /** Scalar or per-slot fixed AR coefficients (`null` keeps a slot free; mirroring `--mle-fixed-ar-coeffs`). */
+    readonly fixedArCoefficients?: number | readonly (number | null)[];
     readonly signal?: AbortSignal;
 }
 
@@ -131,28 +180,36 @@ export interface DlmTrendFitSummary {
     readonly nobs: number;
     /** State vector dimension `m`. */
     readonly stateDim: number;
-    /** Effective number of trigonometric seasonal harmonics (`0`, `1`, or `2`). */
-    readonly harmonics: 0 | 1 | 2;
-    /** Effective autoregressive order (`0` or `1`). */
-    readonly arOrder: 0 | 1;
+    /** Effective number of trigonometric seasonal harmonics (`>= 0` integer). */
+    readonly harmonics: number;
+    /** Effective autoregressive coefficient count (`>= 0` integer). */
+    readonly arOrder: number;
     /** Resolved CF calendar of the input time coordinate. */
     readonly calendar: CFCalendar;
     /** Fundamental seasonal cycle length in days (`NaN` when `harmonics === 0` and `calendar === 'none'`). */
     readonly periodDays: number;
     /** Seasonal cycle length in model time steps (`NaN` when `harmonics === 0`). */
     readonly seasonLength: number;
-    /** Resolved observation-noise mode (`'input'` or `'residuals'`). */
-    readonly obsNoiseMode: 'input' | 'residuals';
+    /** Resolved observation-noise mode (`'input'`, `'residuals'`, or `'fixed'`). */
+    readonly obsNoiseMode: 'input' | 'residuals' | 'fixed';
     /** Estimated scalar observation standard deviation when `obsNoiseMode === 'residuals'` (or fallback), else `NaN`. */
     readonly estimatedObsStd: number;
+    /** Fixed scalar observation standard deviation when `obsNoiseMode === 'fixed'`. */
+    readonly fixedObsStd?: number;
+    /** Seasonal process-noise grouping mode used during fitting. */
+    readonly seasonalProcessGrouping: DlmSeasonalProcessGrouping | 'custom';
     /** Fitted slope random-walk standard deviation (`w[1]`, per model step). */
     readonly trendProcessStd: number;
-    /** Fitted tied seasonal harmonic process standard deviation (`w[2]`, per model step, or `0` when `harmonics === 0`). */
+    /** Fitted first seasonal harmonic process standard deviation (`w[2]`, per model step, or `0` when `harmonics === 0`). */
     readonly seasonalProcessStd: number;
-    /** Fitted AR innovation standard deviation (per model step, or `0` when `arOrder === 0`). */
+    /** Fitted first AR innovation standard deviation (per model step, or `0` when `arOrder === 0`). */
     readonly arProcessStd: number;
-    /** Fitted AR(1) coefficient (`NaN` when `arOrder === 0`). */
+    /** Full length-`m` process standard deviation vector (`processStd`) used in `dlmFit`. */
+    readonly processStd: readonly number[];
+    /** Fitted first AR coefficient (`NaN` when `arOrder === 0`). */
     readonly arCoefficient: number;
+    /** Full length-`arOrder` AR coefficient vector (`arCoefficients`) used in `dlmFit`. */
+    readonly arCoefficients: readonly number[];
     /** Number of MLE optimizer iterations. */
     readonly iterations: number;
     /** Kalman `-2 * log L` deviance at the optimum. */
@@ -386,290 +443,126 @@ function fillTrendQueryGaps(
     };
 }
 
-/**
- * Full 53-bit IEEE-754 `float64` elementwise division inside WASM `jit`.
- *
- * `jax-js` lowers `np.divide(a, b)` on WASM using a float32-precision initial reciprocal (`~3e-8` relative error);
- * one Newton-Raphson step `r1 = r0 * (2 - b * r0)` squares that relative error to `~1e-15`, restoring full `float64`
- * precision using only exact `multiply` and `subtract` primitives.
- */
-function exactDivF64(num: np.Array, den: np.Array, two: np.Array): np.Array {
-    const r0 = np.reciprocal(den);
-    const br0 = np.multiply(den, r0);
-    const corr = np.subtract(two, br0);
-    br0.dispose();
-    const r1 = np.multiply(r0, corr);
-    r0.dispose();
-    corr.dispose();
-    const out = np.multiply(num, r1);
-    r1.dispose();
-    return out;
-}
-
-type OlsKernelResult = {
-    intercept: np.Array;
-    slope: np.Array;
-    rss: np.Array;
-    stt: np.Array;
-    nobs: np.Array;
-};
-
-let _olsPolyKernel: ReturnType<typeof jit<(
-    tau: np.Array,
-    y: np.Array,
-    zero: np.Array,
-    one: np.Array,
-    two: np.Array,
-) => OlsKernelResult>> | undefined;
-
-function getOlsPolyKernel() {
-    _olsPolyKernel ??= jit((tau: np.Array, y: np.Array, zero: np.Array, one: np.Array, two: np.Array): OlsKernelResult => {
-        const isNan = np.isnan(y);
-        const mask = np.where(isNan, zero, one);
-        const ySafe = np.where(isNan, zero, y);
-        isNan.dispose();
-
-        const nobs = np.sum(mask);
-        const tauMasked = np.multiply(mask, tau);
-        const sumT = np.sum(tauMasked);
-        tauMasked.dispose();
-        const sumY = np.sum(ySafe);
-        const meanT = exactDivF64(sumT, nobs, two);
-        const meanY = exactDivF64(sumY, nobs, two);
-        sumT.dispose();
-        sumY.dispose();
-
-        const dtRaw = np.subtract(tau, meanT);
-        const dt = np.multiply(mask, dtRaw);
-        dtRaw.dispose();
-        const dyRaw = np.subtract(ySafe, meanY);
-        const dy = np.multiply(mask, dyRaw);
-        dyRaw.dispose();
-
-        const dt2 = np.multiply(dt, dt);
-        const stt = np.sum(dt2);
-        dt2.dispose();
-        const dtdy = np.multiply(dt, dy);
-        dt.dispose();
-        dy.dispose();
-        const sty = np.sum(dtdy);
-        dtdy.dispose();
-
-        const slope = exactDivF64(sty, stt, two);
-        sty.dispose();
-        const slopeMeanT = np.multiply(slope, meanT);
-        meanT.dispose();
-        const intercept = np.subtract(meanY, slopeMeanT);
-        meanY.dispose();
-        slopeMeanT.dispose();
-
-        const slopeTau = np.multiply(slope, tau);
-        const yhat = np.add(intercept, slopeTau);
-        slopeTau.dispose();
-        const residRaw = np.subtract(ySafe, yhat);
-        ySafe.dispose();
-        yhat.dispose();
-        const resid = np.multiply(mask, residRaw);
-        mask.dispose();
-        residRaw.dispose();
-        const resid2 = np.multiply(resid, resid);
-        resid.dispose();
-        const rss = np.sum(resid2);
-        resid2.dispose();
-
-        return { intercept, slope, rss, stt, nobs };
-    }, { dynamic_axes: { 0: 'T' } });
-    return _olsPolyKernel;
-}
-
-/** Ordinary least-squares fit on finite `(tau, y)` pairs on the WASM backend (`float64`), returning intercept at `tau = 0`, slope, and REML std `sqrt(RSS / (nobs - 2))`. */
-async function olsEstimate(tau: readonly number[], y: Float64Array): Promise<{ intercept: number; slope: number; rss: number; remlStd: number; nobs: number }> {
-    const tauArr = np.array(Float64Array.from(tau), { dtype: DType.Float64 });
-    const yArr = np.array(Float64Array.from(y), { dtype: DType.Float64 });
-    const zero = np.array(0, { dtype: DType.Float64 });
-    const one = np.array(1, { dtype: DType.Float64 });
-    const two = np.array(2, { dtype: DType.Float64 });
-    let res: OlsKernelResult | undefined;
-    try {
-        const out = getOlsPolyKernel()(tauArr, yArr, zero, one, two);
-        res = out;
-        const [interceptData, slopeData, rssData, sttData, nobsData] = await Promise.all([
-            out.intercept.data(),
-            out.slope.data(),
-            out.rss.data(),
-            out.stt.data(),
-            out.nobs.data(),
-        ]);
-        const stt = sttData[0]!;
-        if (!(stt > 0)) throw new Error('Linear trend requires observations at two or more distinct timestamps.');
-        const intercept = interceptData[0]!;
-        const slope = slopeData[0]!;
-        const rss = rssData[0]!;
-        const nobs = Math.round(nobsData[0]!);
-        const remlStd = nobs > 2 ? Math.sqrt(Math.max(0, rss / (nobs - 2))) : 0;
-        return { intercept, slope, rss, remlStd, nobs };
-    } finally {
-        if (res) tree.dispose(res);
-        tauArr.dispose();
-        yArr.dispose();
-        zero.dispose();
-        one.dispose();
-        two.dispose();
+/** Ordinary least-squares fit on finite `(tau, y)` pairs, returning intercept at `tau = 0`, slope, and REML std `sqrt(RSS / (nobs - 2))`. */
+function olsEstimate(tau: readonly number[], y: Float64Array): { intercept: number; slope: number; rss: number; remlStd: number; nobs: number } {
+    let nobs = 0;
+    let sumT = 0;
+    let sumY = 0;
+    for (let i = 0; i < y.length; i++) {
+        const yi = y[i]!;
+        if (!Number.isFinite(yi)) continue;
+        nobs++;
+        sumT += tau[i]!;
+        sumY += yi;
     }
-}
-
-type WlsSysKernelResult = {
-    values: np.Array;
-    signedValues: np.Array;
-    deltaSlope: np.Array;
-};
-
-let _wlsSysPolyKernel: ReturnType<typeof jit<(
-    tau: np.Array,
-    yFit: np.Array,
-    obsStd: np.Array,
-    uSigned: np.Array,
-    zero: np.Array,
-    one: np.Array,
-    two: np.Array,
-) => WlsSysKernelResult>> | undefined;
-
-function getWlsSysPolyKernel() {
-    _wlsSysPolyKernel ??= jit((
-        tau: np.Array,
-        yFit: np.Array,
-        obsStd: np.Array,
-        uSigned: np.Array,
-        zero: np.Array,
-        one: np.Array,
-        two: np.Array,
-    ): WlsSysKernelResult => {
-        const yNan = np.isnan(yFit);
-        const wMask = np.where(yNan, zero, one);
-        yNan.dispose();
-
-        const obsNan = np.isnan(obsStd);
-        const sSafe = np.where(obsNan, one, obsStd);
-        obsNan.dispose();
-        const s2 = np.multiply(sSafe, sSafe);
-        sSafe.dispose();
-        const invS2 = exactDivF64(one, s2, two);
-        s2.dispose();
-        const w = np.multiply(wMask, invS2);
-        wMask.dispose();
-        invS2.dispose();
-
-        const sumW = np.sum(w);
-        const wTau = np.multiply(w, tau);
-        const sumWTau = np.sum(wTau);
-        wTau.dispose();
-        const meanTau = exactDivF64(sumWTau, sumW, two);
-        sumWTau.dispose();
-
-        const dt = np.subtract(tau, meanTau);
-        const dt2 = np.multiply(dt, dt);
-        const wDt2 = np.multiply(w, dt2);
-        dt2.dispose();
-        const stt = np.sum(wDt2);
-        wDt2.dispose();
-
-        const uNan = np.isnan(uSigned);
-        const uSafe = np.where(uNan, zero, uSigned);
-        uNan.dispose();
-        const wU = np.multiply(w, uSafe);
-        w.dispose();
-        uSafe.dispose();
-        const sumWU = np.sum(wU);
-        const deltaMean = exactDivF64(sumWU, sumW, two);
-        sumWU.dispose();
-        sumW.dispose();
-
-        const wDtU = np.multiply(wU, dt);
-        wU.dispose();
-        const sumWDtU = np.sum(wDtU);
-        wDtU.dispose();
-        const hasStt = np.greater(stt, zero);
-        const sttSafe = np.where(hasStt, stt, one);
-        stt.dispose();
-        const rawDeltaSlope = exactDivF64(sumWDtU, sttSafe, two);
-        sumWDtU.dispose();
-        sttSafe.dispose();
-        const deltaSlope = np.where(hasStt, rawDeltaSlope, zero);
-        hasStt.dispose();
-        rawDeltaSlope.dispose();
-
-        const slopeTerm = np.multiply(dt, deltaSlope);
-        dt.dispose();
-        meanTau.dispose();
-        const signedValues = np.add(deltaMean, slopeTerm);
-        deltaMean.dispose();
-        slopeTerm.dispose();
-        const values = np.abs(signedValues);
-
-        return { values, signedValues, deltaSlope };
-    }, { dynamic_axes: { 0: 'T' } });
-    return _wlsSysPolyKernel;
+    const meanT = sumT / nobs;
+    const meanY = sumY / nobs;
+    let stt = 0;
+    let sty = 0;
+    for (let i = 0; i < y.length; i++) {
+        const yi = y[i]!;
+        if (!Number.isFinite(yi)) continue;
+        const dt = tau[i]! - meanT;
+        stt += dt * dt;
+        sty += dt * (yi - meanY);
+    }
+    if (!(stt > 0)) throw new Error('Linear trend requires observations at two or more distinct timestamps.');
+    const slope = sty / stt;
+    const intercept = meanY - slope * meanT;
+    let rss = 0;
+    for (let i = 0; i < y.length; i++) {
+        const yi = y[i]!;
+        if (!Number.isFinite(yi)) continue;
+        const resid = yi - (intercept + slope * tau[i]!);
+        rss += resid * resid;
+    }
+    const remlStd = nobs > 2 ? Math.sqrt(Math.max(0, rss / (nobs - 2))) : 0;
+    return { intercept, slope, rss, remlStd, nobs };
 }
 
 /**
  * Propagates a 100%-correlated-in-time (`systematic`) uncertainty slot analytically through weighted linear regression
- * `y_k = mu_0 + beta * tau_k` on the WASM backend (`float64`), preserving sign inversions and exact constant-offset
- * invariance (`sum_j d(mu_t)/d(y_j) = 1`).
+ * `y_k = mu_0 + beta * tau_k`, preserving sign inversions and exact constant-offset invariance (`sum_j d(mu_t)/d(y_j) = 1`).
  */
-async function propagateSystematicSlotLinear(
+function propagateSystematicSlotLinear(
     slot: UncertaintySlot,
     tau: readonly number[],
     yFit: Float64Array,
     obsStd: Float64Array,
-): Promise<{ slot: UncertaintySlot; slopeTauSignedStd: number }> {
-    const srcSigned = slot.signedValues ?? slot.values;
-    const tauArr = np.array(Float64Array.from(tau), { dtype: DType.Float64 });
-    const yFitArr = np.array(Float64Array.from(yFit), { dtype: DType.Float64 });
-    const obsStdArr = np.array(Float64Array.from(obsStd), { dtype: DType.Float64 });
-    const uArr = np.array(Float64Array.from(srcSigned), { dtype: DType.Float64 });
-    const zero = np.array(0, { dtype: DType.Float64 });
-    const one = np.array(1, { dtype: DType.Float64 });
-    const two = np.array(2, { dtype: DType.Float64 });
-    let res: WlsSysKernelResult | undefined;
-    try {
-        const out = getWlsSysPolyKernel()(tauArr, yFitArr, obsStdArr, uArr, zero, one, two);
-        res = out;
-        const [valBuf, signedBuf, slopeBuf] = await Promise.all([
-            out.values.data(),
-            out.signedValues.data(),
-            out.deltaSlope.data(),
-        ]);
-        const values = Float64Array.from(valBuf);
-        const signedValues = Float64Array.from(signedBuf);
-        const deltaSlope = slopeBuf[0]!;
-        return {
-            slot: {
-                effectId: slot.effectId,
-                name: slot.name,
-                role: 'systematic',
-                values,
-                signedValues,
-                correlation: { time: 'correlated' },
-                provenance: slot.provenance,
-                ...(slot.assumptions ? { assumptions: { ...slot.assumptions } } : {}),
-            },
-            slopeTauSignedStd: deltaSlope,
-        };
-    } finally {
-        if (res) tree.dispose(res);
-        tauArr.dispose();
-        yFitArr.dispose();
-        obsStdArr.dispose();
-        uArr.dispose();
-        zero.dispose();
-        one.dispose();
-        two.dispose();
+    evalTau: readonly number[] = tau,
+): { slot: UncertaintySlot; slopeTauSignedStd: number } {
+    let sumW = 0;
+    let sumWTau = 0;
+    for (let i = 0; i < yFit.length; i++) {
+        if (!Number.isFinite(yFit[i]!)) continue;
+        const s = obsStd[i]!;
+        const w = 1 / (s * s);
+        sumW += w;
+        sumWTau += w * tau[i]!;
     }
+    const meanTau = sumWTau / sumW;
+    let stt = 0;
+    for (let i = 0; i < yFit.length; i++) {
+        if (!Number.isFinite(yFit[i]!)) continue;
+        const s = obsStd[i]!;
+        const w = 1 / (s * s);
+        const dt = tau[i]! - meanTau;
+        stt += w * dt * dt;
+    }
+    const srcSigned = slot.signedValues ?? slot.values;
+    let deltaMean = 0;
+    let deltaSlope = 0;
+    for (let i = 0; i < yFit.length; i++) {
+        if (!Number.isFinite(yFit[i]!)) continue;
+        const uSigned = srcSigned[i]!;
+        if (!Number.isFinite(uSigned)) continue;
+        const s = obsStd[i]!;
+        const w = 1 / (s * s);
+        deltaMean += (w * uSigned) / sumW;
+        if (stt > 0) deltaSlope += (w * (tau[i]! - meanTau) * uSigned) / stt;
+    }
+    const outLen = evalTau.length;
+    const values = new Float64Array(outLen);
+    const signedValues = new Float64Array(outLen);
+    for (let t = 0; t < outLen; t++) {
+        const signed = deltaMean + (evalTau[t]! - meanTau) * deltaSlope;
+        signedValues[t] = signed;
+        values[t] = Math.abs(signed);
+    }
+    return {
+        slot: {
+            effectId: slot.effectId,
+            name: slot.name,
+            role: 'systematic',
+            values,
+            signedValues,
+            correlation: { time: 'correlated' },
+            provenance: slot.provenance,
+            ...(slot.assumptions ? { assumptions: { ...slot.assumptions } } : {}),
+        },
+        slopeTauSignedStd: deltaSlope,
+    };
+}
+
+function tryIntegerStepOffsets(tau: readonly number[]): number[] | undefined {
+    if (tau.length === 0) return [];
+    const out = new Array<number>(tau.length);
+    out[0] = 0;
+    for (let i = 1; i < tau.length; i++) {
+        const raw = tau[i]! - tau[0]!;
+        const rounded = Math.round(raw);
+        if (Math.abs(raw - rounded) > 1e-6 * Math.max(1, Math.abs(raw)) || rounded <= out[i - 1]!) {
+            return undefined;
+        }
+        out[i] = rounded;
+    }
+    return out;
 }
 
 /**
- * Fits a univariate linear trend (`order: 1`, `processStd: [0, 0]`) to `series` using `dlm-js` (`dlmFit` / `dlmMLE`),
- * returning the smoothed trend level and its 1-sigma uncertainty together on a `TemporalSeries`.
+ * Fits a univariate linear trend (`order: 1`, `processStd: [0, 0]`) to `series` using `dlm-js` (`dlmFit` / `dlmMLE` /
+ * `dlmForecast`), returning the smoothed trend level (plus optional forecast) and its 1-sigma uncertainty together on a
+ * `TemporalSeries`.
  */
 export async function fitLinearTrend(series: TemporalSeries, options: LinearTrendOptions = {}): Promise<LinearTrendResult> {
     options.signal?.throwIfAborted();
@@ -683,6 +576,16 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
     const requestedMode = options.obsNoise ?? 'auto';
     if (!isDlmObsNoiseMode(requestedMode)) {
         throw new Error(`Invalid DLM observation noise mode: ${String(requestedMode)}`);
+    }
+    if (options.fixedObsStd !== undefined && (!Number.isFinite(options.fixedObsStd) || options.fixedObsStd < 0)) {
+        throw new Error('DLM fixedObsStd must be a non-negative finite number.');
+    }
+    if (requestedMode === 'fixed' && options.fixedObsStd === undefined) {
+        throw new Error('DLM obsNoise="fixed" requires a finite fixedObsStd value.');
+    }
+    const forecastDays = options.forecastDays ?? 0;
+    if (!Number.isFinite(forecastDays) || forecastDays < 0 || !Number.isInteger(forecastDays)) {
+        throw new Error('DLM forecastDays must be a non-negative integer.');
     }
 
     if (options.range !== undefined) {
@@ -712,9 +615,11 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
 
     const trimmedIndices = firstPos <= lastPos ? inRange.slice(firstPos, lastPos + 1) : [];
     const slicedUnc = pickUncertaintyState(series.uncertainty, trimmedIndices, 1);
-    const resolvedMode: 'input' | 'residuals' = requestedMode === 'auto'
-        ? (slicedUnc?.characterisation === 'characterised' && slicedUnc.slots.length > 0 ? 'input' : 'residuals')
-        : requestedMode;
+    const resolvedMode: 'input' | 'residuals' | 'fixed' = options.fixedObsStd !== undefined && (requestedMode === 'auto' || requestedMode === 'fixed')
+        ? 'fixed'
+        : requestedMode === 'auto'
+            ? (slicedUnc?.characterisation === 'characterised' && slicedUnc.slots.length > 0 ? 'input' : 'residuals')
+            : requestedMode;
 
     if (resolvedMode === 'input' && (!slicedUnc || slicedUnc.slots.length === 0)) {
         throw new Error('Input series has no declared or selected uncertainty; choose residual MLE or attach an uncertainty variable.');
@@ -743,6 +648,7 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
     const baseStepMs = medianPositiveStep(axis.values);
     const t0 = axis.values[0]!;
     const tau = Array.from(axis.values, t => (t - t0) / baseStepMs);
+    const integerSteps = tryIntegerStepOffsets(tau);
     const isUniform = n <= 2 || tau.every((v, i) => i === 0 || Math.abs((v - tau[i - 1]!) - 1) <= 1e-7);
     const calendar = normalizeCFCalendar(series.axis.calendar ?? series.attrs['cf:calendar'] ?? series.attrs.calendar) ?? 'standard';
     const yearDays = cfCalendarYearDays(calendar) ?? GREGORIAN_YEAR_DAYS;
@@ -752,20 +658,68 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
     options.signal?.throwIfAborted();
 
     let fit: DlmFitResult;
+    let deviance = NaN;
     let estimatedObsStd = NaN;
-    let outUncertainty: UncertaintyState;
+    let fixedObsStdUsed: number | undefined;
     let slopePerYear: number;
     let slopePerYearStd: number;
     let nobsUsed: number;
     let firstObsMs = axis.values[0]!;
     let lastObsMs = axis.values[n - 1]!;
+    let baseUncertaintyCharacterisation: UncertaintyCharacterisation = 'characterised';
+    let neglected: readonly string[] | undefined;
+    let uncharacterised: readonly string[] | undefined;
+    let stateSlotMeta: {
+        effectId: string;
+        name: string;
+        provenance: 'declared' | 'selected';
+        assumptions?: Record<string, CorrelationAssumption>;
+        zeroed?: boolean;
+    } | undefined;
+    let systematicLinearInputs: {
+        slots: readonly UncertaintySlot[];
+        yForFit: Float64Array;
+        obsStdForFit: Float64Array;
+    } | undefined;
 
-    if (resolvedMode === 'residuals') {
-        const ols = await olsEstimate(tau, ySlice);
-        options.signal?.throwIfAborted();
-        let maxAbsY = 1;
-        for (let i = 0; i < n; i++) if (Number.isFinite(ySlice[i]!)) maxAbsY = Math.max(maxAbsY, Math.abs(ySlice[i]!));
-        const noiselessFloor = 1e-12 * maxAbsY;
+    let maxAbsY = 1;
+    for (let i = 0; i < n; i++) if (Number.isFinite(ySlice[i]!)) maxAbsY = Math.max(maxAbsY, Math.abs(ySlice[i]!));
+    const noiselessFloor = 1e-12 * maxAbsY;
+
+    if (resolvedMode === 'fixed') {
+        const cliFixed = options.fixedObsStd!;
+        fixedObsStdUsed = cliFixed;
+        if (cliFixed <= noiselessFloor) {
+            fit = await dlmFit(ySlice, {
+                order: 1,
+                processStd: [0, 0],
+                obsStd: noiselessFloor,
+                ...(isUniform ? {} : { timestamps: tau }),
+                dtype: 'f64',
+            });
+            options.signal?.throwIfAborted();
+            deviance = fit.deviance;
+            slopePerYear = fit.smoothed.get(0, 1) * yearScale;
+            slopePerYearStd = 0;
+            nobsUsed = fit.nobs;
+            stateSlotMeta = { effectId: 'dlm:linear-trend:state', name: 'trend_std', provenance: 'selected', zeroed: true };
+        } else {
+            fit = await dlmFit(ySlice, {
+                order: 1,
+                processStd: [0, 0],
+                obsStd: cliFixed,
+                ...(isUniform ? {} : { timestamps: tau }),
+                dtype: 'f64',
+            });
+            options.signal?.throwIfAborted();
+            deviance = fit.deviance;
+            slopePerYear = fit.smoothed.get(0, 1) * yearScale;
+            slopePerYearStd = fit.smoothedStd.get(0, 1) * yearScale;
+            nobsUsed = fit.nobs;
+            stateSlotMeta = { effectId: 'dlm:linear-trend:state', name: 'trend_std', provenance: 'selected' };
+        }
+    } else if (resolvedMode === 'residuals') {
+        const ols = olsEstimate(tau, ySlice);
 
         if (ols.remlStd <= noiselessFloor) {
             fit = await dlmFit(ySlice, {
@@ -776,51 +730,47 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
                 dtype: 'f64',
             });
             options.signal?.throwIfAborted();
+            deviance = fit.deviance;
             estimatedObsStd = 0;
             slopePerYear = fit.smoothed.get(0, 1) * yearScale;
             slopePerYearStd = 0;
             nobsUsed = ols.nobs;
-            const zeroStd = new Float64Array(n);
-            outUncertainty = {
-                characterisation: 'characterised',
-                slots: [{
-                    effectId: 'dlm:linear-trend:state',
-                    name: 'trend_std',
-                    role: 'standard_error',
-                    values: zeroStd,
-                    signedValues: zeroStd,
-                    correlation: {},
-                    provenance: 'declared',
-                }],
-            };
-        } else if (isUniform) {
-            const mle = await dlmMLE(ySlice, {
+            stateSlotMeta = { effectId: 'dlm:linear-trend:state', name: 'trend_std', provenance: 'declared', zeroed: true };
+        } else if (integerSteps && integerSteps[integerSteps.length - 1]! + 1 <= MAX_TREND_POINTS) {
+            const validIndices: number[] = [];
+            for (let i = 0; i < n; i++) if (Number.isFinite(ySlice[i]!)) validIndices.push(i);
+            const mleInput = stuffIntegerTimestamps(
+                validIndices.map(i => ySlice[i]!),
+                validIndices.map(i => integerSteps[i]!),
+                undefined,
+                undefined,
+            );
+            const mle = await dlmMLE(mleInput.y, {
                 order: 1,
+                dtype: 'f64',
                 params: {
-                    obsStd: { init: ols.remlStd },
                     processStd: { fixed: [0, 0] },
                 },
-                dtype: 'f64',
             });
             options.signal?.throwIfAborted();
-            fit = mle.fit;
             estimatedObsStd = mle.obsStd;
+            if (isUniform && mleInput.y.length === ySlice.length) {
+                fit = mle.fit;
+            } else {
+                fit = await dlmFit(ySlice, {
+                    order: 1,
+                    processStd: [0, 0],
+                    obsStd: estimatedObsStd,
+                    timestamps: tau,
+                    dtype: 'f64',
+                });
+                options.signal?.throwIfAborted();
+            }
+            deviance = Number.isFinite(fit.deviance) ? fit.deviance : mle.deviance;
             slopePerYear = fit.smoothed.get(0, 1) * yearScale;
             slopePerYearStd = fit.smoothedStd.get(0, 1) * yearScale;
             nobsUsed = fit.nobs;
-            const levelStd = Float64Array.from(fit.smoothedStd.series(0));
-            outUncertainty = {
-                characterisation: 'characterised',
-                slots: [{
-                    effectId: 'dlm:linear-trend:state',
-                    name: 'trend_std',
-                    role: 'standard_error',
-                    values: levelStd,
-                    signedValues: levelStd,
-                    correlation: {},
-                    provenance: 'declared',
-                }],
-            };
+            stateSlotMeta = { effectId: 'dlm:linear-trend:state', name: 'trend_std', provenance: 'declared' };
         } else {
             estimatedObsStd = ols.remlStd;
             fit = await dlmFit(ySlice, {
@@ -831,22 +781,11 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
                 dtype: 'f64',
             });
             options.signal?.throwIfAborted();
+            deviance = fit.deviance;
             slopePerYear = fit.smoothed.get(0, 1) * yearScale;
             slopePerYearStd = fit.smoothedStd.get(0, 1) * yearScale;
             nobsUsed = fit.nobs;
-            const levelStd = Float64Array.from(fit.smoothedStd.series(0));
-            outUncertainty = {
-                characterisation: 'characterised',
-                slots: [{
-                    effectId: 'dlm:linear-trend:state',
-                    name: 'trend_std',
-                    role: 'standard_error',
-                    values: levelStd,
-                    signedValues: levelStd,
-                    correlation: {},
-                    provenance: 'declared',
-                }],
-            };
+            stateSlotMeta = { effectId: 'dlm:linear-trend:state', name: 'trend_std', provenance: 'declared' };
         }
     } else {
         // Declared / selected input uncertainty mode.
@@ -855,12 +794,9 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
         const obsNoiseSlots = unc.slots.filter(slot => slot.correlation.time !== 'correlated');
 
         const yForFit = Float64Array.from(ySlice);
-        let maxAbsY = 1;
-        for (let i = 0; i < n; i++) if (Number.isFinite(yForFit[i]!)) maxAbsY = Math.max(maxAbsY, Math.abs(yForFit[i]!));
-        const stdFloor = 1e-12 * maxAbsY;
+        const stdFloor = noiselessFloor;
 
         const rawObsStd = new Float64Array(n).fill(NaN);
-        const validStds: number[] = [];
         let allZeroObsNoise = obsNoiseSlots.length === 0;
 
         if (obsNoiseSlots.length > 0) {
@@ -881,7 +817,6 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
                 const combined = Math.sqrt(sumSq);
                 if (combined > 0) anyPositive = true;
                 rawObsStd[i] = combined;
-                validStds.push(Math.max(combined, stdFloor));
             }
             if (!anyPositive) allZeroObsNoise = true;
         } else {
@@ -891,8 +826,7 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
                     yForFit[i] = NaN;
                     continue;
                 }
-                rawObsStd[i] = 1;
-                validStds.push(1);
+                rawObsStd[i] = MISSING_OBS_STD;
             }
         }
 
@@ -911,10 +845,8 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
             throw new Error(`Linear trend with input uncertainty requires at least 2 observations with finite uncertainty at distinct timestamps (got ${validObsCount}).`);
         }
 
-        validStds.sort((a, b) => a - b);
-        const fillStd = validStds[validStds.length >> 1] ?? 1;
         const obsStdForFit = Float64Array.from({ length: n }, (_, i) =>
-            Number.isFinite(yForFit[i]!) ? Math.max(rawObsStd[i]!, stdFloor) : fillStd,
+            Number.isFinite(yForFit[i]!) ? Math.max(rawObsStd[i]!, stdFloor) : MISSING_OBS_STD,
         );
 
         fit = await dlmFit(yForFit, {
@@ -925,14 +857,12 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
             dtype: 'f64',
         });
         options.signal?.throwIfAborted();
+        deviance = fit.deviance;
         nobsUsed = fit.nobs;
         slopePerYear = fit.smoothed.get(0, 1) * yearScale;
 
-        const outSlots: UncertaintySlot[] = [];
         let slopeVarTau = 0;
-
         if (!allZeroObsNoise && obsNoiseSlots.length > 0) {
-            const levelStd = Float64Array.from(fit.smoothedStd.series(0));
             const fitSlopeStd = fit.smoothedStd.get(0, 1);
             slopeVarTau += fitSlopeStd * fitSlopeStd;
 
@@ -944,51 +874,183 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
             }
             if (assumedTimeIndependent) mergedAssumptions.time = 'independent';
 
-            outSlots.push({
+            stateSlotMeta = {
                 effectId: `dlm:linear-trend:obs(${obsNoiseSlots.map(s => s.effectId).sort().join('+')})`,
                 name: 'trend_obs_std',
-                role: 'standard_error',
-                values: levelStd,
-                signedValues: levelStd,
-                correlation: {},
                 provenance: obsNoiseSlots.some(s => s.provenance === 'selected') ? 'selected' : 'declared',
                 ...(Object.keys(mergedAssumptions).length ? { assumptions: mergedAssumptions } : {}),
-            });
+            };
         }
 
-        for (const sysSlot of systematicTimeSlots) {
-            const propagated = await propagateSystematicSlotLinear(sysSlot, tau, yForFit, obsStdForFit);
-            options.signal?.throwIfAborted();
-            outSlots.push(propagated.slot);
-            slopeVarTau += propagated.slopeTauSignedStd * propagated.slopeTauSignedStd;
-        }
-
-        if (outSlots.length === 0) {
-            const zero = new Float64Array(n);
-            outSlots.push({
-                effectId: 'dlm:linear-trend:exact',
-                name: 'trend_std',
-                role: 'standard_error',
-                values: zero,
-                signedValues: zero,
-                correlation: {},
-                provenance: 'declared',
-            });
+        if (systematicTimeSlots.length > 0) {
+            systematicLinearInputs = { slots: systematicTimeSlots, yForFit, obsStdForFit };
+            for (const sysSlot of systematicTimeSlots) {
+                const { slopeTauSignedStd } = propagateSystematicSlotLinear(sysSlot, tau, yForFit, obsStdForFit, [0]);
+                slopeVarTau += slopeTauSignedStd * slopeTauSignedStd;
+            }
         }
 
         slopePerYearStd = Math.sqrt(slopeVarTau) * yearScale;
-        const characterisation: UncertaintyCharacterisation = unc.characterisation === 'partially_characterised'
+        baseUncertaintyCharacterisation = unc.characterisation === 'partially_characterised'
             ? 'partially_characterised'
             : 'characterised';
-        outUncertainty = {
-            characterisation,
-            slots: outSlots,
-            ...(unc.neglected?.length ? { neglected: [...unc.neglected] } : {}),
-            ...(unc.uncharacterised?.length ? { uncharacterised: [...unc.uncharacterised] } : {}),
-        };
+        neglected = unc.neglected;
+        uncharacterised = unc.uncharacterised;
     }
 
-    const levelValues = Float64Array.from(fit.smoothed.series(0));
+    let forecastSteps = 0;
+    let forecastTimestampsTau: number[] | undefined;
+    let outAxis = axis;
+    let fullTau: readonly number[] = tau;
+
+    if (forecastDays > 0) {
+        const calendarProbe = tryExpandCalendarGrid(axis, ySlice, undefined, baseStepMs);
+        if (calendarProbe && calendarProbe.axis.values.length === n) {
+            const rawH = calendarProbe.cadence.stepUnit === 'month'
+                ? Math.round(12 * (forecastDays / yearDays))
+                : Math.round(forecastDays / yearDays);
+            forecastSteps = Math.min(Math.max(1, rawH), Math.max(0, MAX_TREND_POINTS - n));
+            if (forecastSteps > 0) {
+                const total = n + forecastSteps;
+                const values = new Float64Array(total);
+                values.set(axis.values, 0);
+                const nom = axis.nominalValues ? new Float64Array(total) : undefined;
+                if (nom && axis.nominalValues) nom.set(axis.nominalValues, 0);
+                const bStart = axis.bounds ? new Float64Array(total) : undefined;
+                const bEnd = axis.bounds ? new Float64Array(total) : undefined;
+                if (bStart && bEnd && axis.bounds) {
+                    bStart.set(axis.bounds.start, 0);
+                    bEnd.set(axis.bounds.end, 0);
+                }
+                const tauExtended = tau.slice();
+                for (let k = 0; k < forecastSteps; k++) {
+                    const slot = calendarProbe.cadence.lastSlot + 1 + k;
+                    const tStart = sampleTime(calendarProbe.cadence.sampling, slot);
+                    const tEnd = sampleTime(calendarProbe.cadence.sampling, slot + 1);
+                    values[n + k] = tStart;
+                    if (nom) nom[n + k] = tStart;
+                    if (bStart && bEnd) {
+                        bStart[n + k] = tStart;
+                        bEnd[n + k] = tEnd;
+                    }
+                    tauExtended.push((tStart - t0) / baseStepMs);
+                }
+                fullTau = tauExtended;
+                if (!isUniform) forecastTimestampsTau = tauExtended.slice(n);
+                outAxis = {
+                    ...axis,
+                    values,
+                    nominalValues: nom,
+                    bounds: bStart && bEnd ? { start: bStart, end: bEnd } : undefined,
+                    cellBounds: axis.cellBounds && bStart && bEnd ? { start: bStart.slice(), end: bEnd.slice() } : undefined,
+                };
+                createTimeAxis(outAxis.values, outAxis);
+            }
+        } else {
+            const rawH = Math.round((forecastDays * DAY_MS) / baseStepMs);
+            forecastSteps = Math.min(Math.max(1, rawH), Math.max(0, MAX_TREND_POINTS - n));
+            if (forecastSteps > 0) {
+                const lastTau = tau[n - 1]!;
+                const fcTau = Array.from({ length: forecastSteps }, (_, k) => lastTau + k + 1);
+                fullTau = [...tau, ...fcTau];
+                if (!isUniform) forecastTimestampsTau = fcTau;
+                const total = n + forecastSteps;
+                const values = new Float64Array(total);
+                values.set(axis.values, 0);
+                const nom = axis.nominalValues ? new Float64Array(total) : undefined;
+                if (nom && axis.nominalValues) nom.set(axis.nominalValues, 0);
+                const bStart = axis.bounds ? new Float64Array(total) : undefined;
+                const bEnd = axis.bounds ? new Float64Array(total) : undefined;
+                if (bStart && bEnd && axis.bounds) {
+                    bStart.set(axis.bounds.start, 0);
+                    bEnd.set(axis.bounds.end, 0);
+                }
+                const lastVal = axis.values[n - 1]!;
+                const lastNom = axis.nominalValues?.[n - 1] ?? lastVal;
+                const lastEnd = axis.bounds?.end[n - 1] ?? lastVal;
+                for (let k = 0; k < forecastSteps; k++) {
+                    values[n + k] = Math.round(lastVal + (k + 1) * baseStepMs);
+                    if (nom) nom[n + k] = Math.round(lastNom + (k + 1) * baseStepMs);
+                    if (bStart && bEnd) {
+                        bStart[n + k] = Math.round(lastEnd + k * baseStepMs);
+                        bEnd[n + k] = Math.round(lastEnd + (k + 1) * baseStepMs);
+                    }
+                }
+                outAxis = {
+                    ...axis,
+                    values,
+                    nominalValues: nom,
+                    bounds: bStart && bEnd ? { start: bStart, end: bEnd } : undefined,
+                    cellBounds: axis.cellBounds && bStart && bEnd ? { start: bStart.slice(), end: bEnd.slice() } : undefined,
+                };
+                createTimeAxis(outAxis.values, outAxis);
+            }
+        }
+    }
+
+    const forecast = forecastSteps > 0
+        ? await dlmForecast(fit, forecastSteps, {
+            dtype: 'f64',
+            ...(forecastTimestampsTau ? { timestamps: forecastTimestampsTau } : {}),
+        })
+        : undefined;
+    options.signal?.throwIfAborted();
+
+    const totalLen = n + forecastSteps;
+    const levelValues = new Float64Array(totalLen);
+    levelValues.set(fit.smoothed.series(0), 0);
+    if (forecast) levelValues.set(forecast.predicted.series(0), n);
+
+    const outSlots: UncertaintySlot[] = [];
+    if (stateSlotMeta) {
+        const levelStd = new Float64Array(totalLen);
+        if (!stateSlotMeta.zeroed) {
+            levelStd.set(fit.smoothedStd.series(0), 0);
+            if (forecast) levelStd.set(forecast.predictedStd.series(0), n);
+        }
+        outSlots.push({
+            effectId: stateSlotMeta.effectId,
+            name: stateSlotMeta.name,
+            role: 'standard_error',
+            values: levelStd,
+            signedValues: levelStd,
+            correlation: {},
+            provenance: stateSlotMeta.provenance,
+            ...(stateSlotMeta.assumptions ? { assumptions: stateSlotMeta.assumptions } : {}),
+        });
+    }
+    if (systematicLinearInputs) {
+        for (const sysSlot of systematicLinearInputs.slots) {
+            const propagated = propagateSystematicSlotLinear(
+                sysSlot,
+                tau,
+                systematicLinearInputs.yForFit,
+                systematicLinearInputs.obsStdForFit,
+                fullTau,
+            );
+            outSlots.push(propagated.slot);
+        }
+    }
+    if (outSlots.length === 0) {
+        const zero = new Float64Array(totalLen);
+        outSlots.push({
+            effectId: 'dlm:linear-trend:exact',
+            name: 'trend_std',
+            role: 'standard_error',
+            values: zero,
+            signedValues: zero,
+            correlation: {},
+            provenance: 'declared',
+        });
+    }
+
+    const outUncertainty: UncertaintyState = {
+        characterisation: baseUncertaintyCharacterisation,
+        slots: outSlots,
+        ...(neglected?.length ? { neglected: [...neglected] } : {}),
+        ...(uncharacterised?.length ? { uncharacterised: [...uncharacterised] } : {}),
+    };
+
     let rss = 0;
     let finiteObs = 0;
     let minObsMs = Infinity;
@@ -1003,7 +1065,7 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
         const diff = yi - levelValues[i]!;
         rss += diff * diff;
     }
-    if (resolvedMode === 'residuals') {
+    if (resolvedMode !== 'input') {
         firstObsMs = minObsMs;
         lastObsMs = maxObsMs;
     }
@@ -1016,10 +1078,12 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
         yearDays,
         obsNoiseMode: resolvedMode,
         estimatedObsStd,
+        ...(fixedObsStdUsed !== undefined ? { fixedObsStd: fixedObsStdUsed } : {}),
         slopePerYear,
         slopePerYearStd,
-        deviance: fit.deviance,
+        deviance,
         rmse,
+        forecastSteps,
         fittedSpan: [firstObsMs, lastObsMs],
     };
 
@@ -1039,10 +1103,11 @@ export async function fitLinearTrend(series: TemporalSeries, options: LinearTren
     }
     attrs['cf:calendar'] = calendar;
     attrs['dlm:summary'] = summary;
+    if (forecastSteps > 0) attrs['dlm:forecastSteps'] = forecastSteps;
 
     return {
         series: {
-            axis,
+            axis: outAxis,
             values: levelValues,
             width: 1,
             attrs,
@@ -1081,16 +1146,20 @@ export interface DlmModelFit {
     readonly calendar: CFCalendar;
     readonly periodDays: number;
     readonly seasonLength: number;
-    readonly harmonics: 0 | 1 | 2;
-    readonly arOrder: 0 | 1;
+    readonly harmonics: number;
+    readonly arOrder: number;
     readonly nSeasonal: number;
     readonly obsVector: readonly number[];
-    readonly obsNoiseMode: 'input' | 'residuals';
+    readonly obsNoiseMode: 'input' | 'residuals' | 'fixed';
     readonly estimatedObsStd: number;
+    readonly fixedObsStd?: number;
+    readonly seasonalProcessGrouping: DlmSeasonalProcessGrouping | 'custom';
     readonly trendProcessStd: number;
     readonly seasonalProcessStd: number;
     readonly arProcessStd: number;
+    readonly processStd: readonly number[];
     readonly arCoefficient: number;
+    readonly arCoefficients: readonly number[];
     readonly iterations: number;
     readonly deviance: number;
     readonly rmse: number;
@@ -1231,275 +1300,203 @@ function tryExpandCalendarGrid(
     };
 }
 
-function scalarsFrom1D(vals: ArrayLike<number>): np.Array[] {
-    return Array.from({ length: vals.length }, (_, i) => np.array(Number(vals[i]), { dtype: DType.Float64 }));
-}
-
-function scalarsFrom2D(mat: readonly (readonly number[])[]): np.Array[] {
-    const out: np.Array[] = [];
-    for (const row of mat) {
-        for (const v of row) out.push(np.array(Number(v), { dtype: DType.Float64 }));
-    }
-    return out;
-}
-
-function disposeScalars(arrs: readonly np.Array[]): void {
-    for (const a of arrs) a.dispose();
-}
-
-function stackToShape(scalars: readonly np.Array[], shape: number[]): np.Array {
-    const flat = np.stack(scalars as np.Array[]);
-    const out = np.reshape(flat, shape);
-    flat.dispose();
-    return out;
-}
-
-type DlmSysScalarArgs = {
-    F_sc: np.Array[];
-    x0Pass1_sc: np.Array[];
-    C0Pass1_sc: np.Array[];
-    C0Pass2_sc: np.Array[];
-    zero: np.Array;
-    one: np.Array;
-    two: np.Array;
-    half: np.Array;
-    eye_sc: np.Array[];
-    zerosM_sc: np.Array[];
-};
-
-type DlmSysTwoPassFn = ReturnType<typeof jit<(
-    u_arr: np.Array,
-    V2_arr: np.Array,
-    G_scan: np.Array,
-    W_scan: np.Array,
-    sc: DlmSysScalarArgs,
-) => np.Array>>;
-
-const _dlmSysTwoPassCache = new Map<number, DlmSysTwoPassFn>();
-
-function getDlmSysTwoPassKernel(m: number): DlmSysTwoPassFn {
-    let fn = _dlmSysTwoPassCache.get(m);
-    if (!fn) {
-        type FwdCarry = { x: np.Array; C: np.Array };
-        type FwdOut1 = { K: np.Array; v: np.Array; Cp: np.Array; Gt: np.Array; mask: np.Array };
-        type FwdOut2 = { x_pred: np.Array; C_pred: np.Array; K: np.Array; v: np.Array; Cp: np.Array; Gt: np.Array; mask: np.Array };
-
-        fn = jit((
-            u_arr: np.Array,
-            V2_arr: np.Array,
-            G_scan: np.Array,
-            W_scan: np.Array,
-            sc: DlmSysScalarArgs,
-        ): np.Array => {
-            const F_row = stackToShape(sc.F_sc, [1, m]);
-            const F_col = np.transpose(F_row);
-            const x0Pass1 = stackToShape(sc.x0Pass1_sc, [m, 1]);
-            const C0Pass1 = stackToShape(sc.C0Pass1_sc, [m, m]);
-            const C0Pass2 = stackToShape(sc.C0Pass2_sc, [m, m]);
-            const r0 = stackToShape(sc.zerosM_sc, [m, 1]);
-            const I_eye = stackToShape(sc.eye_sc, [m, m]);
-            const zero_11 = np.reshape(sc.zero, [1, 1]);
-            const one_11 = np.reshape(sc.one, [1, 1]);
-            const two_11 = np.reshape(sc.two, [1, 1]);
-            const half = sc.half;
-
-            const stepForward = (
-                carry: FwdCarry,
-                inp: { y: np.Array; V2: np.Array; Gt: np.Array; Wt: np.Array },
-            ): { next: FwdCarry; K: np.Array; v: np.Array; Cp: np.Array } => {
-                const { x: xi, C: Ci } = carry;
-                const { y: yi, V2: V2i, Gt, Wt } = inp;
-                const isNan = np.isnan(yi);
-                const mask_t = np.where(isNan, zero_11, one_11);
-                const ySafe = np.where(isNan, zero_11, yi);
-                isNan.dispose();
-
-                const Fx = np.matmul(F_row, xi);
-                const vRaw = np.subtract(ySafe, Fx);
-                ySafe.dispose();
-                Fx.dispose();
-                const v = np.multiply(mask_t, vRaw);
-                vRaw.dispose();
-
-                const CFt = np.matmul(Ci, F_col);
-                const FCFt = np.matmul(F_row, CFt);
-                const Cp = np.add(FCFt, V2i);
-                FCFt.dispose();
-
-                const KfRaw = exactDivF64(CFt, Cp, two_11);
-                CFt.dispose();
-                const Kf = np.multiply(mask_t, KfRaw);
-                KfRaw.dispose();
-                mask_t.dispose();
-
-                const KfV = np.matmul(Kf, v);
-                const xFilt = np.add(xi, KfV);
-                KfV.dispose();
-
-                const K = np.matmul(Gt, Kf);
-                const KfF = np.matmul(Kf, F_row);
-                const IminusKF = np.subtract(I_eye, KfF);
-                KfF.dispose();
-                const IminusKFC = np.einsum('ij,jk,lk->il', IminusKF, Ci, IminusKF);
-                IminusKF.dispose();
-                const KfT = np.transpose(Kf);
-                const KfKfT = np.matmul(Kf, KfT);
-                Kf.dispose();
-                KfT.dispose();
-                const KV2Kt = np.multiply(V2i, KfKfT);
-                KfKfT.dispose();
-                const CFilt = np.add(IminusKFC, KV2Kt);
-                IminusKFC.dispose();
-                KV2Kt.dispose();
-
-                const xNext = np.matmul(Gt, xFilt);
-                xFilt.dispose();
-                const GCFiltGt = np.einsum('ij,jk,lk->il', Gt, CFilt, Gt);
-                CFilt.dispose();
-                const CNextRaw = np.add(GCFiltGt, Wt);
-                GCFiltGt.dispose();
-                const CNextT = np.transpose(CNextRaw);
-                const CNextSum = np.add(CNextRaw, CNextT);
-                CNextRaw.dispose();
-                CNextT.dispose();
-                const CNext = np.multiply(half, CNextSum);
-                CNextSum.dispose();
-
-                return { next: { x: xNext, C: CNext }, K, v, Cp };
-            };
-
-            // ── Pass 1: diffuse prior -> smoothed initial state x0Pass2 ──
-            const [fwdCarry1, fwd1] = lax.scan(
-                (carry: FwdCarry, inp: { y: np.Array; V2: np.Array; Gt: np.Array; Wt: np.Array }): [FwdCarry, FwdOut1] => {
-                    const s = stepForward(carry, inp);
-                    const isNan = np.isnan(inp.y);
-                    const mask_t = np.where(isNan, zero_11, one_11);
-                    isNan.dispose();
-                    return [s.next, { K: s.K, v: s.v, Cp: s.Cp, Gt: inp.Gt, mask: mask_t }];
-                },
-                { x: x0Pass1, C: C0Pass1 },
-                { y: u_arr, V2: V2_arr, Gt: G_scan, Wt: W_scan },
-            );
-            tree.dispose(fwdCarry1);
-
-            const [rCarry1] = lax.scan(
-                (r: np.Array, inp: FwdOut1): [np.Array, null] => {
-                    const KF = np.matmul(inp.K, F_row);
-                    const L = np.subtract(inp.Gt, KF);
-                    KF.dispose();
-                    const Lt = np.transpose(L);
-                    L.dispose();
-                    const LtR = np.matmul(Lt, r);
-                    Lt.dispose();
-                    const FtCpInv = exactDivF64(F_col, inp.Cp, two_11);
-                    const FtCpInvV = np.matmul(FtCpInv, inp.v);
-                    FtCpInv.dispose();
-                    const maskedTerm = np.multiply(inp.mask, FtCpInvV);
-                    FtCpInvV.dispose();
-                    const rPrev = np.add(maskedTerm, LtR);
-                    maskedTerm.dispose();
-                    LtR.dispose();
-                    return [rPrev, null];
-                },
-                r0,
-                fwd1,
-                { reverse: true },
-            );
-            tree.dispose(fwd1);
-
-            const c0r0 = np.matmul(C0Pass1, rCarry1);
-            rCarry1.dispose();
-            const x0Pass2 = np.add(x0Pass1, c0r0);
-            c0r0.dispose();
-            x0Pass1.dispose();
-            C0Pass1.dispose();
-
-            // ── Pass 2: refined initial state + primary fit.initialCov -> full smoothed trajectory ──
-            const [fwdCarry2, fwd2] = lax.scan(
-                (carry: FwdCarry, inp: { y: np.Array; V2: np.Array; Gt: np.Array; Wt: np.Array }): [FwdCarry, FwdOut2] => {
-                    const s = stepForward(carry, inp);
-                    const isNan = np.isnan(inp.y);
-                    const mask_t = np.where(isNan, zero_11, one_11);
-                    isNan.dispose();
-                    return [
-                        s.next,
-                        { x_pred: carry.x, C_pred: carry.C, K: s.K, v: s.v, Cp: s.Cp, Gt: inp.Gt, mask: mask_t },
-                    ];
-                },
-                { x: x0Pass2, C: C0Pass2 },
-                { y: u_arr, V2: V2_arr, Gt: G_scan, Wt: W_scan },
-            );
-            x0Pass2.dispose();
-            C0Pass2.dispose();
-            tree.dispose(fwdCarry2);
-
-            const [rCarry2, xSmooth] = lax.scan(
-                (r: np.Array, inp: FwdOut2): [np.Array, np.Array] => {
-                    const KF = np.matmul(inp.K, F_row);
-                    const L = np.subtract(inp.Gt, KF);
-                    KF.dispose();
-                    const Lt = np.transpose(L);
-                    L.dispose();
-                    const LtR = np.matmul(Lt, r);
-                    Lt.dispose();
-                    const FtCpInv = exactDivF64(F_col, inp.Cp, two_11);
-                    const FtCpInvV = np.matmul(FtCpInv, inp.v);
-                    FtCpInv.dispose();
-                    const maskedTerm = np.multiply(inp.mask, FtCpInvV);
-                    FtCpInvV.dispose();
-                    const rPrev = np.add(maskedTerm, LtR);
-                    maskedTerm.dispose();
-                    LtR.dispose();
-                    const Cr = np.matmul(inp.C_pred, rPrev);
-                    const xSmoothStep = np.add(inp.x_pred, Cr);
-                    Cr.dispose();
-                    return [rPrev, xSmoothStep];
-                },
-                r0,
-                fwd2,
-                { reverse: true },
-            );
-            rCarry2.dispose();
-            tree.dispose(fwd2);
-            r0.dispose();
-            I_eye.dispose();
-            F_row.dispose();
-            F_col.dispose();
-            zero_11.dispose();
-            one_11.dispose();
-            two_11.dispose();
-
-            return xSmooth as np.Array;
-        }, { dynamic_axes: { 0: 'T' } });
-        _dlmSysTwoPassCache.set(m, fn);
-    }
-    return fn;
-}
-
 /**
- * Exact two-pass scalar-observation Bryson-Frazier RTS smoother on the WASM backend (`float64`, polymorphic in `T`)
- * for propagating a 100%-correlated-in-time (`systematic`) signed error trajectory `uSigned` through the linear DLM
- * smoother map defined by `fit`.
+ * Exact two-pass scalar-observation Bryson-Frazier RTS smoother for propagating a 100%-correlated-in-time (`systematic`)
+ * signed error trajectory `uSigned` through the linear DLM smoother map defined by `fit`.
  *
  * Preserves exact constant-offset invariance (`u_t = c` gives `[c, 0, ..., 0]` at every timestep: `c` on level, `0` on
  * slope and seasonal harmonics) while accurately propagating time-varying systematic drifts into all state components.
  */
-async function propagateSystematicSlotDlm(
+function propagateSystematicSlotDlm(
     fit: DlmFitResult,
     yForFit: Float64Array,
     slot: UncertaintySlot,
     initWindowSteps: number,
-): Promise<Float64Array> {
+): Float64Array {
     const { n, m } = fit;
     const F = fit.F as number[];
     const srcSigned = slot.signedValues ?? slot.values;
     const uObs = Float64Array.from({ length: n }, (_, t) =>
         Number.isFinite(yForFit[t]!) && Number.isFinite(srcSigned[t]!) ? srcSigned[t]! : NaN,
     );
-    const v2Data = Float64Array.from({ length: n }, (_, t) => {
-        const s = fit.obsNoise[t]!;
-        return s * s;
-    });
+
+    const runSmootherPass = (x0Init: readonly number[], C0Init: readonly (readonly number[])[]): { xSmooth: Float64Array; C0Smooth: number[][] } => {
+        const xPred = new Float64Array(n * m);
+        const CPred = new Float64Array(n * m * m);
+        const vStore = new Float64Array(n);
+        const CpStore = new Float64Array(n);
+        const KPredStore = new Float64Array(n * m);
+        const obsMask = new Uint8Array(n);
+
+        let x: Float64Array = Float64Array.from(x0Init);
+        let C: Float64Array[] = C0Init.map(row => Float64Array.from(row));
+
+        for (let t = 0; t < n; t++) {
+            xPred.set(x, t * m);
+            for (let i = 0; i < m; i++) CPred.set(C[i]!, t * m * m + i * m);
+
+            const Gt = fit.transitionMatrices?.[t] ?? fit.G;
+            const Wt = fit.transitionCovariances?.[t] ?? fit.W;
+            const yt = uObs[t]!;
+
+            let xFilt: Float64Array;
+            let CFilt: Float64Array[];
+
+            if (Number.isFinite(yt)) {
+                obsMask[t] = 1;
+                let fx = 0;
+                const CFt = new Float64Array(m);
+                for (let i = 0; i < m; i++) {
+                    fx += F[i]! * x[i]!;
+                    let sum = 0;
+                    for (let j = 0; j < m; j++) sum += C[i]![j]! * F[j]!;
+                    CFt[i] = sum;
+                }
+                const vt = yt - fx;
+                const vtStd = fit.obsNoise[t]!;
+                let fCFt = 0;
+                for (let i = 0; i < m; i++) fCFt += F[i]! * CFt[i]!;
+                const Cp = fCFt + vtStd * vtStd;
+                vStore[t] = vt;
+                CpStore[t] = Cp;
+
+                const Kf = new Float64Array(m);
+                xFilt = new Float64Array(m);
+                for (let i = 0; i < m; i++) {
+                    Kf[i] = CFt[i]! / Cp;
+                    xFilt[i] = x[i]! + Kf[i]! * vt;
+                }
+                for (let i = 0; i < m; i++) {
+                    let gk = 0;
+                    for (let j = 0; j < m; j++) gk += Gt[i]![j]! * Kf[j]!;
+                    KPredStore[t * m + i] = gk;
+                }
+                // Joseph-form covariance update
+                const IminusKF: Float64Array[] = Array.from({ length: m }, (_, i) =>
+                    Float64Array.from({ length: m }, (_, j) => (i === j ? 1 : 0) - Kf[i]! * F[j]!),
+                );
+                const temp: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
+                for (let i = 0; i < m; i++) {
+                    for (let j = 0; j < m; j++) {
+                        let sum = 0;
+                        for (let l = 0; l < m; l++) sum += IminusKF[i]![l]! * C[l]![j]!;
+                        temp[i]![j] = sum;
+                    }
+                }
+                CFilt = Array.from({ length: m }, (_, i) => {
+                    const row = new Float64Array(m);
+                    for (let j = 0; j < m; j++) {
+                        let sum = 0;
+                        for (let l = 0; l < m; l++) sum += temp[i]![l]! * IminusKF[j]![l]!;
+                        row[j] = sum + Kf[i]! * (vtStd * vtStd) * Kf[j]!;
+                    }
+                    return row;
+                });
+            } else {
+                xFilt = x;
+                CFilt = C;
+            }
+
+            // Predict next step
+            const xNext = new Float64Array(m);
+            for (let i = 0; i < m; i++) {
+                let sum = 0;
+                for (let j = 0; j < m; j++) sum += Gt[i]![j]! * xFilt[j]!;
+                xNext[i] = sum;
+            }
+            const GC: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
+            for (let i = 0; i < m; i++) {
+                for (let j = 0; j < m; j++) {
+                    let sum = 0;
+                    for (let l = 0; l < m; l++) sum += Gt[i]![l]! * CFilt[l]![j]!;
+                    GC[i]![j] = sum;
+                }
+            }
+            const CNext: Float64Array[] = Array.from({ length: m }, (_, i) => {
+                const row = new Float64Array(m);
+                for (let j = 0; j < m; j++) {
+                    let sum = 0;
+                    for (let l = 0; l < m; l++) sum += GC[i]![l]! * Gt[j]![l]!;
+                    row[j] = sum + Wt[i]![j]!;
+                }
+                return row;
+            });
+            for (let i = 0; i < m; i++) {
+                for (let j = i + 1; j < m; j++) {
+                    const avg = 0.5 * (CNext[i]![j]! + CNext[j]![i]!);
+                    CNext[i]![j] = avg;
+                    CNext[j]![i] = avg;
+                }
+            }
+            x = xNext;
+            C = CNext;
+        }
+
+        // Backward Bryson-Frazier recursion
+        const xSmooth = new Float64Array(n * m);
+        let r: Float64Array = new Float64Array(m);
+        let N: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
+        let C0Smooth: number[][] = Array.from({ length: m }, () => new Array<number>(m).fill(0));
+
+        for (let t = n - 1; t >= 0; t--) {
+            const Gt = fit.transitionMatrices?.[t] ?? fit.G;
+            // L_t = G_t - K_pred,t * F
+            const Lt: Float64Array[] = Array.from({ length: m }, (_, i) =>
+                Float64Array.from({ length: m }, (_, j) =>
+                    Gt[i]![j]! - (obsMask[t] ? KPredStore[t * m + i]! * F[j]! : 0),
+                ),
+            );
+            const rPrev = new Float64Array(m);
+            for (let i = 0; i < m; i++) {
+                let ltR = 0;
+                for (let j = 0; j < m; j++) ltR += Lt[j]![i]! * r[j]!;
+                rPrev[i] = (obsMask[t] ? (F[i]! * vStore[t]!) / CpStore[t]! : 0) + ltR;
+            }
+            for (let i = 0; i < m; i++) {
+                let cr = 0;
+                for (let j = 0; j < m; j++) cr += CPred[t * m * m + i * m + j]! * rPrev[j]!;
+                xSmooth[t * m + i] = xPred[t * m + i]! + cr;
+            }
+            if (t === 0) {
+                const LtN: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
+                for (let i = 0; i < m; i++) {
+                    for (let j = 0; j < m; j++) {
+                        let sum = 0;
+                        for (let l = 0; l < m; l++) sum += Lt[l]![i]! * N[l]![j]!;
+                        LtN[i]![j] = sum;
+                    }
+                }
+                const NPrev: Float64Array[] = Array.from({ length: m }, (_, i) => {
+                    const row = new Float64Array(m);
+                    for (let j = 0; j < m; j++) {
+                        let sum = 0;
+                        for (let l = 0; l < m; l++) sum += LtN[i]![l]! * Lt[l]![j]!;
+                        row[j] = (obsMask[t] ? (F[i]! * F[j]!) / CpStore[t]! : 0) + sum;
+                    }
+                    return row;
+                });
+                N = NPrev;
+                // Compute C0Smooth = C0 - C0 * N0 * C0
+                const C0N: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m));
+                for (let i = 0; i < m; i++) {
+                    for (let j = 0; j < m; j++) {
+                        let sum = 0;
+                        for (let l = 0; l < m; l++) sum += CPred[i * m + l]! * N[l]![j]!;
+                        C0N[i]![j] = sum;
+                    }
+                }
+                C0Smooth = Array.from({ length: m }, (_, i) =>
+                    Array.from({ length: m }, (_, j) => {
+                        let sum = 0;
+                        for (let l = 0; l < m; l++) sum += C0N[i]![l]! * CPred[l * m + j]!;
+                        return CPred[i * m + j]! - sum;
+                    }),
+                );
+            }
+            r = rPrev;
+        }
+        return { xSmooth, C0Smooth };
+    };
 
     // Pass 1 diffuse initialization matching dlmFit
     let initSum = 0;
@@ -1519,78 +1516,82 @@ async function propagateSystematicSlotDlm(
     const meanY = initYCount > 0 ? initYSum / initYCount : 0;
     const c0Val = (Math.abs(meanY) * 0.5) ** 2;
     const c0 = c0Val === 0 ? 1e7 : c0Val;
+    const x0Pass1 = Array.from({ length: m }, (_, i) => (i === 0 ? meanU : 0));
+    const C0Pass1 = Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? c0 : 0)));
 
-    const uFlat = np.array(uObs, { dtype: DType.Float64 });
-    const u3d = np.reshape(uFlat, [n, 1, 1]);
-    uFlat.dispose();
+    const pass1 = runSmootherPass(x0Pass1, C0Pass1);
+    const x0Pass2 = Array.from({ length: m }, (_, i) => pass1.xSmooth[i]!);
+    const pass2 = runSmootherPass(x0Pass2, fit.initialCov);
+    return pass2.xSmooth;
+}
 
-    const v2Flat = np.array(v2Data, { dtype: DType.Float64 });
-    const v23d = np.reshape(v2Flat, [n, 1, 1]);
-    v2Flat.dispose();
+function normalizeFixedSlotVector(
+    raw: number | readonly (number | null)[] | undefined,
+    expectedLength: number,
+    optionName: string,
+    allowNegative: boolean,
+): Array<number | null> | undefined {
+    if (raw === undefined) return undefined;
+    if (typeof raw === 'number') {
+        if (!Number.isFinite(raw) || (!allowNegative && raw < 0)) {
+            throw new Error(`DLM ${optionName} must be a ${allowNegative ? 'finite' : 'non-negative finite'} number.`);
+        }
+        return new Array<number | null>(expectedLength).fill(raw);
+    }
+    if (!Array.isArray(raw) || raw.length !== expectedLength) {
+        throw new Error(`DLM ${optionName} list length ${Array.isArray(raw) ? raw.length : 'invalid'} does not match expected count ${expectedLength}.`);
+    }
+    return raw.map((entry, idx) => {
+        if (entry === null) return null;
+        if (typeof entry !== 'number' || !Number.isFinite(entry) || (!allowNegative && entry < 0)) {
+            throw new Error(`DLM ${optionName}[${idx}] must be null or a ${allowNegative ? 'finite' : 'non-negative finite'} number.`);
+        }
+        return entry;
+    });
+}
 
-    let G3d: np.Array;
-    if (fit.transitionMatrices) {
-        G3d = np.array(fit.transitionMatrices, { dtype: DType.Float64 });
+function buildProcessStdGroups(
+    m: number,
+    nSeasonal: number,
+    arOrder: number,
+    preset: DlmSeasonalProcessGrouping,
+    explicitGroups: readonly number[] | undefined,
+): { groups: number[] | undefined; mode: DlmSeasonalProcessGrouping | 'custom' } {
+    if (explicitGroups !== undefined) {
+        if (!Array.isArray(explicitGroups) || explicitGroups.length !== m) {
+            throw new Error(`DLM processStdGroups length ${Array.isArray(explicitGroups) ? explicitGroups.length : 'invalid'} does not match state dimension ${m}.`);
+        }
+        const groups = explicitGroups.map((g, idx) => {
+            if (!Number.isInteger(g) || g < 0) {
+                throw new Error(`DLM processStdGroups[${idx}] must be a non-negative integer.`);
+            }
+            return g;
+        });
+        return { groups, mode: 'custom' };
+    }
+    if (preset === 'free' || nSeasonal <= 1) {
+        return { groups: preset === 'free' ? undefined : undefined, mode: preset };
+    }
+    const groups: number[] = [0, 1];
+    let nextGroup = 2;
+    if (preset === 'tied') {
+        for (let i = 0; i < nSeasonal; i++) groups.push(nextGroup);
+        nextGroup++;
     } else {
-        const GMat = np.array(fit.G, { dtype: DType.Float64 });
-        const G1 = np.reshape(GMat, [1, m, m]);
-        GMat.dispose();
-        G3d = np.tile(G1, [n, 1, 1]);
-        G1.dispose();
+        // 'per-harmonic': tie each (cos, sin) pair (and any Nyquist singleton) into its own group.
+        for (let i = 0; i < nSeasonal; i += 2) {
+            groups.push(nextGroup);
+            if (i + 1 < nSeasonal) groups.push(nextGroup);
+            nextGroup++;
+        }
     }
-
-    let W3d: np.Array;
-    if (fit.transitionCovariances) {
-        W3d = np.array(fit.transitionCovariances, { dtype: DType.Float64 });
-    } else {
-        const WMat = np.array(fit.W, { dtype: DType.Float64 });
-        const W1 = np.reshape(WMat, [1, m, m]);
-        WMat.dispose();
-        W3d = np.tile(W1, [n, 1, 1]);
-        W1.dispose();
-    }
-
-    const F_sc = scalarsFrom1D(F);
-    const x0Pass1_sc = Array.from({ length: m }, (_, i) => np.array(i === 0 ? meanU : 0, { dtype: DType.Float64 }));
-    const C0Pass1_sc = scalarsFrom2D(Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? c0 : 0))));
-    const C0Pass2_sc = scalarsFrom2D(fit.initialCov);
-    const eye_sc = scalarsFrom2D(Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => (i === j ? 1 : 0))));
-    const zerosM_sc = Array.from({ length: m }, () => np.array(0, { dtype: DType.Float64 }));
-    const zero = np.array(0, { dtype: DType.Float64 });
-    const one = np.array(1, { dtype: DType.Float64 });
-    const two = np.array(2, { dtype: DType.Float64 });
-    const half = np.array(0.5, { dtype: DType.Float64 });
-
-    let xSmoothArr: np.Array | undefined;
-    try {
-        xSmoothArr = getDlmSysTwoPassKernel(m)(
-            u3d, v23d, G3d, W3d,
-            { F_sc, x0Pass1_sc, C0Pass1_sc, C0Pass2_sc, zero, one, two, half, eye_sc, zerosM_sc },
-        );
-        const buf = await xSmoothArr.data();
-        return Float64Array.from(buf);
-    } finally {
-        xSmoothArr?.dispose();
-        u3d.dispose();
-        v23d.dispose();
-        G3d.dispose();
-        W3d.dispose();
-        disposeScalars(F_sc);
-        disposeScalars(x0Pass1_sc);
-        disposeScalars(C0Pass1_sc);
-        disposeScalars(C0Pass2_sc);
-        disposeScalars(eye_sc);
-        disposeScalars(zerosM_sc);
-        zero.dispose();
-        one.dispose();
-        two.dispose();
-        half.dispose();
-    }
+    for (let k = 0; k < arOrder; k++) groups.push(nextGroup++);
+    return { groups, mode: preset };
 }
 
 /**
- * Fits the state-space Dynamic Linear Model (`order: 1`, fixed zero level process noise, optional tied trigonometric
- * seasonal harmonics, and optional `AR(1)`) to `series` via `dlmMLE` / `dlmFit`.
+ * Fits the state-space Dynamic Linear Model (`order: 1`, configurable trigonometric seasonal harmonics, AR order,
+ * process-noise grouping, and optional fixed/transferred parameters) to `series` via official `dlm-js` (`dlmMLE` / `dlmFit`).
  */
 export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptions = {}): Promise<DlmModelFit> {
     options.signal?.throwIfAborted();
@@ -1605,12 +1606,22 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
     if (!isDlmObsNoiseMode(requestedMode)) {
         throw new Error(`Invalid DLM observation noise mode: ${String(requestedMode)}`);
     }
-    if (options.harmonics !== undefined && options.harmonics !== 0 && options.harmonics !== 1 && options.harmonics !== 2) {
-        throw new Error(`Invalid DLM harmonics count: ${String(options.harmonics)} (expected 0, 1, or 2).`);
+    if (options.fixedObsStd !== undefined && (!Number.isFinite(options.fixedObsStd) || options.fixedObsStd < 0)) {
+        throw new Error('DLM fixedObsStd must be a non-negative finite number.');
     }
-    const arOrder: 0 | 1 = options.arOrder ?? 1;
-    if (arOrder !== 0 && arOrder !== 1) {
-        throw new Error(`Invalid DLM AR order: ${String(arOrder)} (expected 0 or 1).`);
+    if (requestedMode === 'fixed' && options.fixedObsStd === undefined) {
+        throw new Error('DLM obsNoise="fixed" requires a finite fixedObsStd value.');
+    }
+    if (options.harmonics !== undefined && (!Number.isInteger(options.harmonics) || options.harmonics < 0)) {
+        throw new Error(`Invalid DLM harmonics count: ${String(options.harmonics)} (expected a non-negative integer).`);
+    }
+    const arOrder: number = options.arOrder ?? 1;
+    if (!Number.isInteger(arOrder) || arOrder < 0) {
+        throw new Error(`Invalid DLM AR order: ${String(arOrder)} (expected a non-negative integer).`);
+    }
+    const groupingPreset: DlmSeasonalProcessGrouping = options.seasonalProcessGrouping ?? 'tied';
+    if (!isDlmSeasonalProcessGrouping(groupingPreset)) {
+        throw new Error(`Invalid DLM seasonalProcessGrouping: ${String(groupingPreset)}.`);
     }
     if (options.periodDays !== undefined && (!Number.isFinite(options.periodDays) || options.periodDays <= 0)) {
         throw new Error('DLM seasonal period (periodDays) must be a positive finite number.');
@@ -1643,9 +1654,11 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
 
     const trimmedIndices = firstPos <= lastPos ? inRange.slice(firstPos, lastPos + 1) : [];
     const slicedUnc = pickUncertaintyState(series.uncertainty, trimmedIndices, 1);
-    const resolvedMode: 'input' | 'residuals' = requestedMode === 'auto'
-        ? (slicedUnc?.characterisation === 'characterised' && slicedUnc.slots.length > 0 ? 'input' : 'residuals')
-        : requestedMode;
+    const resolvedMode: 'input' | 'residuals' | 'fixed' = options.fixedObsStd !== undefined && (requestedMode === 'auto' || requestedMode === 'fixed')
+        ? 'fixed'
+        : requestedMode === 'auto'
+            ? (slicedUnc?.characterisation === 'characterised' && slicedUnc.slots.length > 0 ? 'input' : 'residuals')
+            : requestedMode;
 
     if (resolvedMode === 'input' && (!slicedUnc || slicedUnc.slots.length === 0)) {
         throw new Error('Input series has no declared or selected uncertainty; choose residual MLE or attach an uncertainty variable.');
@@ -1670,12 +1683,14 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
     let stepsPerYear: number;
     let effectivePeriodDays: number;
     let candidateSeasonLength: number | undefined;
+    let integerSteps: number[] | undefined;
 
     if (calendarGrid) {
         axis = calendarGrid.axis;
         ySlice = calendarGrid.values;
         effectiveUnc = calendarGrid.uncertainty;
         cadence = calendarGrid.cadence;
+        integerSteps = Array.from({ length: axis.values.length }, (_, k) => k);
         const refYearDays = calendarYearDays ?? GREGORIAN_YEAR_DAYS;
         if (calendarGrid.cadence.stepUnit === 'month') {
             stepsPerYear = 12;
@@ -1694,6 +1709,7 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         const baseStepMs = medianPositiveStep(axis.values);
         const t0 = axis.values[0]!;
         const tau = Array.from(axis.values, t => (t - t0) / baseStepMs);
+        integerSteps = tryIntegerStepOffsets(tau);
         const isUniform = axis.values.length <= 2 || tau.every((v, i) => i === 0 || Math.abs((v - tau[i - 1]!) - 1) <= 1e-6);
         cadence = { kind: 'duration', baseStepMs, tau, isUniform };
         const rateYearDays = calendarYearDays ?? options.periodDays;
@@ -1703,11 +1719,11 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         candidateSeasonLength = pDays !== undefined ? (pDays * DAY_MS) / baseStepMs : undefined;
     }
 
-    if (cadence.kind === 'duration' && !cadence.isUniform && arOrder > 0) {
-        throw new Error('DLM autoregressive component (AR(1)) requires regular or integer-spaced timestamps; set AR order to 0 or aggregate to a regular step first.');
+    if (cadence.kind === 'duration' && !integerSteps && arOrder > 0) {
+        throw new Error('DLM autoregressive component requires regular or integer-spaced timestamps; set AR order to 0 or aggregate to a regular step first.');
     }
 
-    let resolvedHarmonics: 0 | 1 | 2;
+    let resolvedHarmonics: number;
     if (options.harmonics === undefined) {
         if (candidateSeasonLength === undefined || candidateSeasonLength <= 2) resolvedHarmonics = 0;
         else if (candidateSeasonLength <= 4) resolvedHarmonics = 1;
@@ -1727,14 +1743,30 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
     }
 
     const seasonLength = resolvedHarmonics > 0 ? candidateSeasonLength! : NaN;
+    const baseArCoefficients = Array.from({ length: arOrder }, () => BASE_AR_COEFFICIENT);
     const modelSpec: DlmModelSpec = {
         order: 1,
         ...(resolvedHarmonics > 0 ? { harmonics: resolvedHarmonics, seasonLength } : {}),
-        ...(arOrder === 1 ? { arCoefficients: [0.2] } : {}),
+        ...(arOrder > 0 ? { arCoefficients: baseArCoefficients } : {}),
     };
     const sys = dlmGenSys(modelSpec);
     const m = sys.m;
     const nSeasonal = m - 2 - arOrder;
+
+    const fixedProcessSlots = normalizeFixedSlotVector(options.fixedProcessStd, m, 'fixedProcessStd', false)
+        ?? Array.from({ length: m }, (_, i) => (i === 0 ? 0 : null));
+    const fixedArSlots = arOrder > 0
+        ? normalizeFixedSlotVector(options.fixedArCoefficients, arOrder, 'fixedArCoefficients', true)
+        : (options.fixedArCoefficients !== undefined
+            ? (() => { throw new Error('DLM fixedArCoefficients cannot be set when arOrder is 0.'); })()
+            : undefined);
+    const { groups: resolvedGroups, mode: resolvedGroupingMode } = buildProcessStdGroups(
+        m,
+        nSeasonal,
+        arOrder,
+        groupingPreset,
+        options.processStdGroups,
+    );
 
     const minRequiredObs = Math.max(4, m + 1);
     if (rawFiniteCount < minRequiredObs) {
@@ -1763,29 +1795,24 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
     const sData = Math.sqrt(varSum / Math.max(1, countY - 1)) || Math.max(1e-6 * maxAbsY, 1e-6);
     const stdFloor = 1e-12 * maxAbsY;
 
-    const wSlopeInit = Math.max(sData / Math.max(12, n), 1e-6 * sData);
-    const wSeasonalInit = Math.max(sData * 0.05, 1e-6 * sData);
-    const wArInit = Math.max(sData * 0.25, 1e-6 * sData);
-    const processInit: number[] = [
-        0,
-        wSlopeInit,
-        ...Array.from({ length: nSeasonal }, () => wSeasonalInit),
-        ...(arOrder === 1 ? [wArInit] : []),
-    ];
-    const groups: string[] = [
-        'level',
-        'slope',
-        ...Array.from({ length: nSeasonal }, () => 'seasonal'),
-        ...(arOrder === 1 ? ['ar0'] : []),
-    ];
+    type ArMleParamSpec = NonNullable<NonNullable<DlmMleOptions['params']>['arCoefficients']>;
+    const arMleSpec: ArMleParamSpec | undefined = arOrder === 0
+        ? undefined
+        : fixedArSlots === undefined
+            ? { fit: true }
+            : fixedArSlots.every(v => v !== null)
+                ? { fixed: fixedArSlots as number[] }
+                : { fit: true, fixed: fixedArSlots };
 
     await ensureArrayBackend();
     options.signal?.throwIfAborted();
 
     let fit: DlmFitResult;
+    let deviance = NaN;
     let yUsedForFit = ySlice;
     let estimatedObsStd = NaN;
-    let arCoefficient = arOrder === 1 ? 0.2 : NaN;
+    let fixedObsStdUsed: number | undefined;
+    let effectiveArCoefficients: number[] = baseArCoefficients;
     let iterations = 0;
     let hasStateUncertainty = true;
     let stateUncertaintyProvenance: 'declared' | 'selected' = 'declared';
@@ -1796,80 +1823,174 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
     let uncharacterised: readonly string[] | undefined;
 
     const isUniform = cadence.kind === 'calendar' || cadence.isUniform;
+    const canUseIntegerMle = integerSteps !== undefined && integerSteps[integerSteps.length - 1]! + 1 <= MAX_TREND_POINTS;
 
-    const binIrregularForMle = (vals: Float64Array, stds?: Float64Array) => {
-        if (cadence.kind !== 'duration') throw new Error('Expected duration cadence');
-        const maxTau = cadence.tau[cadence.tau.length - 1]!;
+    const runOfficialDlmMleAndFit = async (
+        yTarget: Float64Array,
+        obsStdSpec: { readonly kind: 'estimate' } | { readonly kind: 'scalar'; readonly value: number } | { readonly kind: 'vector'; readonly values: Float64Array },
+    ): Promise<void> => {
+        const allProcessZero = fixedProcessSlots.every(v => v === 0);
+        if (obsStdSpec.kind === 'scalar' && obsStdSpec.value <= stdFloor && allProcessZero) {
+            const fixedAr = fixedArSlots?.map((v, i) => v ?? baseArCoefficients[i]!) ?? baseArCoefficients;
+            effectiveArCoefficients = fixedAr;
+            fit = await dlmFit(yTarget, {
+                ...modelSpec,
+                ...(arOrder > 0 ? { arCoefficients: fixedAr } : {}),
+                obsStd: stdFloor,
+                processStd: new Array<number>(m).fill(0),
+                ...(isUniform ? {} : { timestamps: integerSteps ?? [...(cadence as Extract<DlmCadence, { kind: 'duration' }>).tau] }),
+                dtype: 'f64',
+            });
+            options.signal?.throwIfAborted();
+            deviance = fit.deviance;
+            hasStateUncertainty = false;
+            return;
+        }
+
+        if (canUseIntegerMle) {
+            const validIndices: number[] = [];
+            for (let i = 0; i < yTarget.length; i++) if (Number.isFinite(yTarget[i]!)) validIndices.push(i);
+            const mleInput = stuffIntegerTimestamps(
+                validIndices.map(i => yTarget[i]!),
+                validIndices.map(i => integerSteps![i]!),
+                undefined,
+                obsStdSpec.kind === 'vector' ? validIndices.map(i => obsStdSpec.values[i]!) : undefined,
+            );
+            const mleOptions: DlmMleOptions = {
+                ...modelSpec,
+                dtype: 'f64',
+                params: {
+                    ...(arMleSpec ? { arCoefficients: arMleSpec } : {}),
+                    processStd: {
+                        ...(resolvedGroups ? { groups: resolvedGroups } : {}),
+                        fixed: fixedProcessSlots,
+                    },
+                    ...(obsStdSpec.kind === 'scalar'
+                        ? { obsStd: { fixed: obsStdSpec.value } }
+                        : obsStdSpec.kind === 'vector'
+                            ? { obsStd: { fixed: mleInput.obsStdFixed! } }
+                            : {}),
+                },
+            };
+            const mle = await dlmMLE(mleInput.y, mleOptions);
+            options.signal?.throwIfAborted();
+            iterations = mle.iterations;
+            if (obsStdSpec.kind === 'estimate') estimatedObsStd = mle.obsStd;
+            effectiveArCoefficients = arOrder === 0
+                ? []
+                : fixedArSlots && fixedArSlots.every(v => v !== null)
+                    ? (fixedArSlots as number[])
+                    : (mle.arCoefficients?.length ?? 0) > 0
+                        ? [...mle.arCoefficients!]
+                        : fixedArSlots
+                            ? fixedArSlots.map((v, i) => v ?? baseArCoefficients[i]!)
+                            : baseArCoefficients;
+
+            if (isUniform && mleInput.y.length === yTarget.length) {
+                fit = mle.fit;
+            } else {
+                const fitObsStd: number | Float64Array = obsStdSpec.kind === 'scalar'
+                    ? obsStdSpec.value
+                    : obsStdSpec.kind === 'vector'
+                        ? obsStdSpec.values
+                        : mle.obsStd;
+                fit = await dlmFit(yTarget, {
+                    ...modelSpec,
+                    ...(arOrder > 0 ? { arCoefficients: effectiveArCoefficients } : {}),
+                    obsStd: fitObsStd,
+                    processStd: mle.processStd,
+                    ...(isUniform ? {} : { timestamps: integerSteps! }),
+                    dtype: 'f64',
+                });
+                options.signal?.throwIfAborted();
+            }
+            deviance = Number.isFinite(fit.deviance) ? fit.deviance : mle.deviance;
+            return;
+        }
+
+        // Non-integer irregular timestamps (only reachable when arOrder === 0).
+        const durationCadence = cadence as Extract<DlmCadence, { kind: 'duration' }>;
+        if (fixedProcessSlots.every(v => v !== null) && obsStdSpec.kind !== 'estimate') {
+            const fitObsStd: number | Float64Array = obsStdSpec.kind === 'scalar' ? obsStdSpec.value : obsStdSpec.values;
+            effectiveArCoefficients = [];
+            fit = await dlmFit(yTarget, {
+                ...modelSpec,
+                obsStd: fitObsStd,
+                processStd: fixedProcessSlots as number[],
+                timestamps: [...durationCadence.tau],
+                dtype: 'f64',
+            });
+            options.signal?.throwIfAborted();
+            deviance = fit.deviance;
+            return;
+        }
+
+        const maxTau = durationCadence.tau[durationCadence.tau.length - 1]!;
         const nGrid = Math.min(MAX_TREND_POINTS, Math.max(4, Math.round(maxTau) + 1));
         const scale = (nGrid - 1) / maxTau;
         const sums = new Float64Array(nGrid);
         const counts = new Uint32Array(nGrid);
-        const stdSqSums = stds ? new Float64Array(nGrid) : undefined;
-        for (let i = 0; i < vals.length; i++) {
-            const v = vals[i]!;
+        const stdSqSums = obsStdSpec.kind === 'vector' ? new Float64Array(nGrid) : undefined;
+        for (let i = 0; i < yTarget.length; i++) {
+            const v = yTarget[i]!;
             if (!Number.isFinite(v)) continue;
-            const idx = Math.min(nGrid - 1, Math.max(0, Math.round(cadence.tau[i]! * scale)));
+            const idx = Math.min(nGrid - 1, Math.max(0, Math.round(durationCadence.tau[i]! * scale)));
             sums[idx]! += v;
             counts[idx]!++;
-            if (stdSqSums && stds) stdSqSums[idx]! += stds[i]! * stds[i]!;
+            if (stdSqSums && obsStdSpec.kind === 'vector') stdSqSums[idx]! += obsStdSpec.values[i]! * obsStdSpec.values[i]!;
         }
         const yGrid = Float64Array.from({ length: nGrid }, (_, k) => (counts[k]! > 0 ? sums[k]! / counts[k]! : NaN));
-        let fallbackStd = sData * 0.5;
-        if (stds) {
-            const finite = Array.from(stds).filter(Number.isFinite);
-            if (finite.length) fallbackStd = finite[finite.length >> 1]!;
-        }
         const stdGrid = stdSqSums
             ? Float64Array.from({ length: nGrid }, (_, k) =>
-                counts[k]! > 0 ? Math.max(Math.sqrt(stdSqSums[k]!) / counts[k]!, stdFloor) : fallbackStd)
+                counts[k]! > 0 ? Math.max(Math.sqrt(stdSqSums[k]!) / counts[k]!, stdFloor) : MISSING_OBS_STD)
             : undefined;
-        return { yGrid, stdGrid, scale };
+        const gridSpec: DlmModelSpec = {
+            order: 1,
+            ...(resolvedHarmonics > 0 ? { harmonics: resolvedHarmonics, seasonLength: seasonLength * scale } : {}),
+        };
+        const scaledFixedProcess = fixedProcessSlots.map(v => (v === null ? null : v * Math.sqrt(scale)));
+        const mle = await dlmMLE(yGrid, {
+            ...gridSpec,
+            dtype: 'f64',
+            params: {
+                processStd: {
+                    ...(resolvedGroups ? { groups: resolvedGroups } : {}),
+                    fixed: scaledFixedProcess,
+                },
+                ...(obsStdSpec.kind === 'scalar'
+                    ? { obsStd: { fixed: obsStdSpec.value } }
+                    : stdGrid
+                        ? { obsStd: { fixed: stdGrid } }
+                        : {}),
+            },
+        });
+        options.signal?.throwIfAborted();
+        iterations = mle.iterations;
+        if (obsStdSpec.kind === 'estimate') estimatedObsStd = mle.obsStd;
+        effectiveArCoefficients = [];
+        const wUnscaled = mle.processStd.map((w, idx) => (fixedProcessSlots[idx] !== null ? fixedProcessSlots[idx]! : w / Math.sqrt(scale)));
+        const fitObsStd: number | Float64Array = obsStdSpec.kind === 'scalar'
+            ? obsStdSpec.value
+            : obsStdSpec.kind === 'vector'
+                ? obsStdSpec.values
+                : Math.max(estimatedObsStd, stdFloor);
+        fit = await dlmFit(yTarget, {
+            ...modelSpec,
+            obsStd: fitObsStd,
+            processStd: wUnscaled,
+            timestamps: [...durationCadence.tau],
+            dtype: 'f64',
+        });
+        options.signal?.throwIfAborted();
+        deviance = Number.isFinite(fit.deviance) ? fit.deviance : mle.deviance;
     };
 
-    if (resolvedMode === 'residuals') {
-        const obsInit = Math.max(sData * 0.5, stdFloor);
-        if (isUniform) {
-            const mle = await dlmMLE(ySlice, {
-                ...modelSpec,
-                params: {
-                    obsStd: { init: obsInit },
-                    processStd: { init: processInit, groups, fixed: { 0: 0 } },
-                    ...(arOrder === 1 ? { arCoefficients: { fit: true, init: [0.2] } } : {}),
-                },
-                dtype: 'f64',
-            });
-            options.signal?.throwIfAborted();
-            fit = mle.fit;
-            estimatedObsStd = mle.obsStd;
-            iterations = mle.iterations;
-            if (arOrder === 1) arCoefficient = mle.arCoefficients?.[0] ?? 0.2;
-        } else {
-            const { yGrid, scale } = binIrregularForMle(ySlice);
-            const gridSpec: DlmModelSpec = {
-                order: 1,
-                ...(resolvedHarmonics > 0 ? { harmonics: resolvedHarmonics, seasonLength: seasonLength * scale } : {}),
-            };
-            const mle = await dlmMLE(yGrid, {
-                ...gridSpec,
-                params: {
-                    obsStd: { init: obsInit },
-                    processStd: { init: processInit, groups, fixed: { 0: 0 } },
-                },
-                dtype: 'f64',
-            });
-            options.signal?.throwIfAborted();
-            estimatedObsStd = mle.obsStd;
-            iterations = mle.iterations;
-            const wScaled = mle.processStd.map((w, idx) => (idx === 0 ? 0 : w / Math.sqrt(scale)));
-            fit = await dlmFit(ySlice, {
-                ...modelSpec,
-                obsStd: Math.max(estimatedObsStd, stdFloor),
-                processStd: wScaled,
-                timestamps: [...(cadence as Extract<DlmCadence, { kind: 'duration' }>).tau],
-                dtype: 'f64',
-            });
-            options.signal?.throwIfAborted();
-        }
+    if (resolvedMode === 'fixed') {
+        fixedObsStdUsed = options.fixedObsStd!;
+        stateUncertaintyProvenance = 'selected';
+        await runOfficialDlmMleAndFit(ySlice, { kind: 'scalar', value: fixedObsStdUsed });
+    } else if (resolvedMode === 'residuals') {
+        await runOfficialDlmMleAndFit(ySlice, { kind: 'estimate' });
     } else {
         const unc = effectiveUnc!;
         const systematicTimeSlots = unc.slots.filter(slot => slot.correlation.time === 'correlated');
@@ -1877,7 +1998,6 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
 
         const yForFit = Float64Array.from(ySlice);
         const rawObsStd = new Float64Array(n).fill(NaN);
-        const validStds: number[] = [];
         let hasPositiveObsSlot = false;
 
         if (obsNoiseSlots.length > 0) {
@@ -1897,7 +2017,6 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
                 const combined = Math.sqrt(sumSq);
                 if (combined > 0) hasPositiveObsSlot = true;
                 rawObsStd[i] = combined;
-                validStds.push(Math.max(combined, stdFloor));
             }
         } else {
             for (let i = 0; i < n; i++) {
@@ -1917,51 +2036,10 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         yUsedForFit = yForFit;
 
         if (hasPositiveObsSlot) {
-            validStds.sort((a, b) => a - b);
-            const fillStd = validStds[validStds.length >> 1] ?? stdFloor;
             const obsStdForFit = Float64Array.from({ length: n }, (_, i) =>
-                Number.isFinite(yForFit[i]!) ? Math.max(rawObsStd[i]!, stdFloor) : fillStd,
+                Number.isFinite(yForFit[i]!) ? Math.max(rawObsStd[i]!, stdFloor) : MISSING_OBS_STD,
             );
-            if (isUniform) {
-                const mle = await dlmMLE(yForFit, {
-                    ...modelSpec,
-                    params: {
-                        obsStd: { fixed: obsStdForFit },
-                        processStd: { init: processInit, groups, fixed: { 0: 0 } },
-                        ...(arOrder === 1 ? { arCoefficients: { fit: true, init: [0.2] } } : {}),
-                    },
-                    dtype: 'f64',
-                });
-                options.signal?.throwIfAborted();
-                fit = mle.fit;
-                iterations = mle.iterations;
-                if (arOrder === 1) arCoefficient = mle.arCoefficients?.[0] ?? 0.2;
-            } else {
-                const { yGrid, stdGrid, scale } = binIrregularForMle(yForFit, obsStdForFit);
-                const gridSpec: DlmModelSpec = {
-                    order: 1,
-                    ...(resolvedHarmonics > 0 ? { harmonics: resolvedHarmonics, seasonLength: seasonLength * scale } : {}),
-                };
-                const mle = await dlmMLE(yGrid, {
-                    ...gridSpec,
-                    params: {
-                        obsStd: { fixed: stdGrid! },
-                        processStd: { init: processInit, groups, fixed: { 0: 0 } },
-                    },
-                    dtype: 'f64',
-                });
-                options.signal?.throwIfAborted();
-                iterations = mle.iterations;
-                const wScaled = mle.processStd.map((w, idx) => (idx === 0 ? 0 : w / Math.sqrt(scale)));
-                fit = await dlmFit(yForFit, {
-                    ...modelSpec,
-                    obsStd: obsStdForFit,
-                    processStd: wScaled,
-                    timestamps: [...(cadence as Extract<DlmCadence, { kind: 'duration' }>).tau],
-                    dtype: 'f64',
-                });
-                options.signal?.throwIfAborted();
-            }
+            await runOfficialDlmMleAndFit(yForFit, { kind: 'vector', values: obsStdForFit });
 
             const mergedAssumptions: Record<string, CorrelationAssumption> = {};
             let assumedTimeIndependent = false;
@@ -1974,36 +2052,21 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
             stateUncertaintyProvenance = obsNoiseSlots.some(s => s.provenance === 'selected') ? 'selected' : 'declared';
         } else {
             // Only systematic-in-time uncertainty was declared; estimate residual scatter for Kalman filter weights.
-            const obsInit = Math.max(sData * 0.5, stdFloor);
-            const mle = await dlmMLE(yForFit, {
-                ...modelSpec,
-                params: {
-                    obsStd: { init: obsInit },
-                    processStd: { init: processInit, groups, fixed: { 0: 0 } },
-                    ...(arOrder === 1 ? { arCoefficients: { fit: true, init: [0.2] } } : {}),
-                },
-                dtype: 'f64',
-            });
-            options.signal?.throwIfAborted();
-            fit = mle.fit;
-            estimatedObsStd = mle.obsStd;
-            iterations = mle.iterations;
-            if (arOrder === 1) arCoefficient = mle.arCoefficients?.[0] ?? 0.2;
+            await runOfficialDlmMleAndFit(yForFit, { kind: 'estimate' });
         }
 
         const initWindowSteps = Number.isFinite(seasonLength) ? seasonLength : 12;
-        systematicSlots = [];
-        for (const slot of systematicTimeSlots) {
-            const stateSigned = await propagateSystematicSlotDlm(fit, yForFit, slot, initWindowSteps);
-            options.signal?.throwIfAborted();
-            systematicSlots.push({ template: slot, stateSigned });
-        }
+        systematicSlots = systematicTimeSlots.map(slot => ({
+            template: slot,
+            stateSigned: propagateSystematicSlotDlm(fit!, yForFit, slot, initWindowSteps),
+        }));
         characterisation = unc.characterisation === 'partially_characterised' ? 'partially_characterised' : 'characterised';
         neglected = unc.neglected;
         uncharacterised = unc.uncharacterised;
     }
 
-    const F = fit.F as number[];
+    const fitResult = fit!;
+    const F = fitResult.F as number[];
     let rss = 0;
     let finiteObs = 0;
     let firstObsMs = Infinity;
@@ -2016,7 +2079,7 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         if (timeMs < firstObsMs) firstObsMs = timeMs;
         if (timeMs > lastObsMs) lastObsMs = timeMs;
         let yhatSmooth = 0;
-        for (let j = 0; j < m; j++) yhatSmooth += F[j]! * fit.smoothed.get(t, j);
+        for (let j = 0; j < m; j++) yhatSmooth += F[j]! * fitResult.smoothed.get(t, j);
         const resid = yt - yhatSmooth;
         rss += resid * resid;
     }
@@ -2037,8 +2100,11 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
     }
     baseAttrs['cf:calendar'] = calendar;
 
+    const fullProcessStd = Array.from(fitResult.processStd, Number);
+    const arCoefficient = arOrder > 0 ? (effectiveArCoefficients[0] ?? NaN) : NaN;
+
     return {
-        fit,
+        fit: fitResult,
         axis,
         cadence,
         stepsPerYear,
@@ -2051,12 +2117,16 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         obsVector: F,
         obsNoiseMode: resolvedMode,
         estimatedObsStd,
-        trendProcessStd: fit.processStd[1] ?? 0,
-        seasonalProcessStd: resolvedHarmonics > 0 ? (fit.processStd[2] ?? 0) : 0,
-        arProcessStd: arOrder === 1 ? (fit.processStd[2 + nSeasonal] ?? 0) : 0,
+        ...(fixedObsStdUsed !== undefined ? { fixedObsStd: fixedObsStdUsed } : {}),
+        seasonalProcessGrouping: resolvedGroupingMode,
+        trendProcessStd: fullProcessStd[1] ?? 0,
+        seasonalProcessStd: resolvedHarmonics > 0 ? (fullProcessStd[2] ?? 0) : 0,
+        arProcessStd: arOrder > 0 ? (fullProcessStd[2 + nSeasonal] ?? 0) : 0,
+        processStd: fullProcessStd,
         arCoefficient,
+        arCoefficients: effectiveArCoefficients,
         iterations,
-        deviance: fit.deviance,
+        deviance,
         rmse,
         fittedSpan: [firstObsMs, lastObsMs],
         baseAttrs,
@@ -2068,147 +2138,6 @@ export async function fitDlmModel(series: TemporalSeries, options: DlmModelOptio
         ...(neglected?.length ? { neglected } : {}),
         ...(uncharacterised?.length ? { uncharacterised } : {}),
     };
-}
-
-type ProjectStateCovOut = {
-    mean: np.Array;
-    std: np.Array;
-};
-
-const _projectStateCovCache = new Map<number, ReturnType<typeof jit<(
-    xScan: np.Array,
-    CScan: np.Array,
-    w_sc: np.Array[],
-    zero: np.Array,
-) => ProjectStateCovOut>>>();
-
-function getProjectStateCovKernel(m: number) {
-    let fn = _projectStateCovCache.get(m);
-    if (!fn) {
-        fn = jit((
-            xScan: np.Array,
-            CScan: np.Array,
-            w_sc: np.Array[],
-            zero: np.Array,
-        ): ProjectStateCovOut => {
-            const wRow = stackToShape(w_sc, [1, m]);
-            const zero_11 = np.reshape(zero, [1, 1]);
-            const [fc, out] = lax.scan(
-                (carry: np.Array, inp: { x: np.Array; C: np.Array }): [np.Array, ProjectStateCovOut] => {
-                    const mean = np.matmul(wRow, inp.x);
-                    const varRaw = np.einsum('ij,jk,lk->il', wRow, inp.C, wRow);
-                    const varClamped = np.maximum(zero_11, varRaw);
-                    varRaw.dispose();
-                    const std = np.sqrt(varClamped);
-                    varClamped.dispose();
-                    return [carry, { mean, std }];
-                },
-                zero,
-                { x: xScan, C: CScan },
-            );
-            fc.dispose();
-            wRow.dispose();
-            zero_11.dispose();
-            return out as ProjectStateCovOut;
-        }, { dynamic_axes: { 0: 'T' } });
-        _projectStateCovCache.set(m, fn);
-    }
-    return fn;
-}
-
-type ProjectSignedOut = {
-    signed: np.Array;
-    abs: np.Array;
-};
-
-const _projectStateMeanCache = new Map<number, ReturnType<typeof jit<(
-    xScan: np.Array,
-    w_sc: np.Array[],
-    zero: np.Array,
-) => ProjectSignedOut>>>();
-
-function getProjectStateMeanKernel(m: number) {
-    let fn = _projectStateMeanCache.get(m);
-    if (!fn) {
-        fn = jit((xScan: np.Array, w_sc: np.Array[], zero: np.Array): ProjectSignedOut => {
-            const wRow = stackToShape(w_sc, [1, m]);
-            const [fc, out] = lax.scan(
-                (carry: np.Array, inp: np.Array): [np.Array, ProjectSignedOut] => {
-                    const signed = np.matmul(wRow, inp);
-                    const abs = np.abs(signed);
-                    return [carry, { signed, abs }];
-                },
-                zero,
-                xScan,
-            );
-            fc.dispose();
-            wRow.dispose();
-            return out as ProjectSignedOut;
-        }, { dynamic_axes: { 0: 'T' } });
-        _projectStateMeanCache.set(m, fn);
-    }
-    return fn;
-}
-
-const _forecastSysStateCache = new Map<number, ReturnType<typeof jit<(
-    GScan: np.Array,
-    xLast_sc: np.Array[],
-    w_sc: np.Array[],
-) => ProjectSignedOut>>>();
-
-function getForecastSysStateKernel(m: number) {
-    let fn = _forecastSysStateCache.get(m);
-    if (!fn) {
-        fn = jit((GScan: np.Array, xLast_sc: np.Array[], w_sc: np.Array[]): ProjectSignedOut => {
-            const xLast = stackToShape(xLast_sc, [m, 1]);
-            const wRow = stackToShape(w_sc, [1, m]);
-            const [fc, out] = lax.scan(
-                (xPrev: np.Array, Gt: np.Array): [np.Array, ProjectSignedOut] => {
-                    const xNext = np.matmul(Gt, xPrev);
-                    const signed = np.matmul(wRow, xNext);
-                    const abs = np.abs(signed);
-                    return [xNext, { signed, abs }];
-                },
-                xLast,
-                GScan,
-            );
-            fc.dispose();
-            xLast.dispose();
-            wRow.dispose();
-            return out as ProjectSignedOut;
-        }, { dynamic_axes: { 0: 'H' } });
-        _forecastSysStateCache.set(m, fn);
-    }
-    return fn;
-}
-
-async function projectStateAndCovWasm(
-    stateData: ArrayLike<number>,
-    covData: ArrayLike<number>,
-    len: number,
-    m: number,
-    w_sc: np.Array[],
-    zero: np.Array,
-): Promise<{ mean: Float64Array; std: Float64Array }> {
-    const xFlat = np.array(Float64Array.from(stateData), { dtype: DType.Float64 });
-    const x3d = np.reshape(xFlat, [len, m, 1]);
-    xFlat.dispose();
-
-    const cFlat = np.array(Float64Array.from(covData), { dtype: DType.Float64 });
-    const c3d = np.reshape(cFlat, [len, m, m]);
-    cFlat.dispose();
-
-    let out: ProjectStateCovOut | undefined;
-    try {
-        const res = getProjectStateCovKernel(m)(x3d, c3d, w_sc, zero);
-        out = res;
-        const [meanBuf, stdBuf] = await Promise.all([res.mean.data(), res.std.data()]);
-        return { mean: Float64Array.from(meanBuf), std: Float64Array.from(stdBuf) };
-    } finally {
-        if (out) tree.dispose(out);
-        x3d.dispose();
-        c3d.dispose();
-    }
 }
 
 /**
@@ -2347,173 +2276,166 @@ export async function extractDlmComponent(modelFit: DlmModelFit, options: DlmExt
     const outValues = new Float64Array(totalLen);
     const stateStd = new Float64Array(totalLen);
 
-    const w_sc = scalarsFrom1D(weights);
-    const zero = np.array(0, { dtype: DType.Float64 });
-    let G3dForecast: np.Array | undefined;
-    try {
-        const fittedProj = await projectStateAndCovWasm(
-            fit.smoothed.data,
-            fit.smoothedCov.data,
-            n,
-            m,
-            w_sc,
-            zero,
-        );
-        options.signal?.throwIfAborted();
-        outValues.set(fittedProj.mean, 0);
-        stateStd.set(fittedProj.std, 0);
-
-        if (forecast) {
-            const fcProj = await projectStateAndCovWasm(
-                forecast.predicted.data,
-                forecast.predictedCov.data,
-                forecastSteps,
-                m,
-                w_sc,
-                zero,
-            );
-            options.signal?.throwIfAborted();
-            outValues.set(fcProj.mean, n);
-            stateStd.set(fcProj.std, n);
-        }
-
-        const outSlots: UncertaintySlot[] = [];
-        if (modelFit.hasStateUncertainty) {
-            outSlots.push({
-                effectId: `dlm:trend:${component}:state`,
-                name: `dlm_${component}_std`,
-                role: 'standard_error',
-                values: stateStd,
-                signedValues: stateStd,
-                correlation: {},
-                provenance: modelFit.stateUncertaintyProvenance,
-                ...(modelFit.stateAssumptions ? { assumptions: { ...modelFit.stateAssumptions } } : {}),
-            });
-        }
-
-        if (modelFit.systematicSlots.length > 0 && forecastSteps > 0) {
-            if (forecastTimestampsTau) {
-                const baseTimeline = Array.from(fit.timestamps as ArrayLike<number>, Number);
-                const tv = dlmGenSysTV(fit.modelSpec, [baseTimeline[n - 1]!, ...forecastTimestampsTau], fit.processStd);
-                G3dForecast = np.array(tv.G.slice(0, forecastSteps), { dtype: DType.Float64 });
-            } else {
-                const GMat = np.array(fit.G, { dtype: DType.Float64 });
-                const G1 = np.reshape(GMat, [1, m, m]);
-                GMat.dispose();
-                G3dForecast = np.tile(G1, [forecastSteps, 1, 1]);
-                G1.dispose();
+    for (let t = 0; t < n; t++) {
+        let mean = 0;
+        let variance = 0;
+        for (let i = 0; i < m; i++) {
+            const wi = weights[i]!;
+            if (wi === 0) continue;
+            mean += wi * fit.smoothed.get(t, i);
+            for (let j = 0; j < m; j++) {
+                const wj = weights[j]!;
+                if (wj === 0) continue;
+                variance += wi * wj * fit.smoothedCov.get(t, i, j);
             }
         }
+        outValues[t] = mean;
+        stateStd[t] = Math.sqrt(Math.max(0, variance));
+    }
 
-        for (const sys of modelFit.systematicSlots) {
-            const signedValues = new Float64Array(totalLen);
-            const absValues = new Float64Array(totalLen);
-
-            const xFlat = np.array(Float64Array.from(sys.stateSigned), { dtype: DType.Float64 });
-            const x3d = np.reshape(xFlat, [n, m, 1]);
-            xFlat.dispose();
-            let meanOut: ProjectSignedOut | undefined;
-            try {
-                const res = getProjectStateMeanKernel(m)(x3d, w_sc, zero);
-                meanOut = res;
-                const [sBuf, aBuf] = await Promise.all([res.signed.data(), res.abs.data()]);
-                signedValues.set(sBuf, 0);
-                absValues.set(aBuf, 0);
-            } finally {
-                if (meanOut) tree.dispose(meanOut);
-                x3d.dispose();
-            }
-
-            if (forecastSteps > 0 && G3dForecast) {
-                const xLast_sc = Array.from({ length: m }, (_, i) => np.array(sys.stateSigned[(n - 1) * m + i]!, { dtype: DType.Float64 }));
-                let fcSysOut: ProjectSignedOut | undefined;
-                try {
-                    const res = getForecastSysStateKernel(m)(G3dForecast, xLast_sc, w_sc);
-                    fcSysOut = res;
-                    const [sFcBuf, aFcBuf] = await Promise.all([res.signed.data(), res.abs.data()]);
-                    signedValues.set(sFcBuf, n);
-                    absValues.set(aFcBuf, n);
-                } finally {
-                    if (fcSysOut) tree.dispose(fcSysOut);
-                    disposeScalars(xLast_sc);
+    if (forecast) {
+        for (let k = 0; k < forecastSteps; k++) {
+            let mean = 0;
+            let variance = 0;
+            for (let i = 0; i < m; i++) {
+                const wi = weights[i]!;
+                if (wi === 0) continue;
+                mean += wi * forecast.predicted.get(k, i);
+                for (let j = 0; j < m; j++) {
+                    const wj = weights[j]!;
+                    if (wj === 0) continue;
+                    variance += wi * wj * forecast.predictedCov.get(k, i, j);
                 }
             }
-            options.signal?.throwIfAborted();
-
-            outSlots.push({
-                effectId: sys.template.effectId,
-                name: sys.template.name,
-                role: 'systematic',
-                values: absValues,
-                signedValues,
-                correlation: { time: 'correlated' },
-                provenance: sys.template.provenance,
-                ...(sys.template.assumptions ? { assumptions: { ...sys.template.assumptions } } : {}),
-            });
+            outValues[n + k] = mean;
+            stateStd[n + k] = Math.sqrt(Math.max(0, variance));
         }
+    }
 
-        const attrs: Record<string, unknown> = { ...modelFit.baseAttrs };
-        if (component === 'slope' || component === 'seasonal') {
-            delete attrs['cf:standard_name'];
-            delete attrs.standard_name;
-            delete attrs['sem:concepts'];
+    const outSlots: UncertaintySlot[] = [];
+    if (modelFit.hasStateUncertainty) {
+        outSlots.push({
+            effectId: `dlm:trend:${component}:state`,
+            name: `dlm_${component}_std`,
+            role: 'standard_error',
+            values: stateStd,
+            signedValues: stateStd,
+            correlation: {},
+            provenance: modelFit.stateUncertaintyProvenance,
+            ...(modelFit.stateAssumptions ? { assumptions: { ...modelFit.stateAssumptions } } : {}),
+        });
+    }
+
+    for (const sys of modelFit.systematicSlots) {
+        const signedValues = new Float64Array(totalLen);
+        const absValues = new Float64Array(totalLen);
+        for (let t = 0; t < n; t++) {
+            let sVal = 0;
+            for (let i = 0; i < m; i++) sVal += weights[i]! * sys.stateSigned[t * m + i]!;
+            signedValues[t] = sVal;
+            absValues[t] = Math.abs(sVal);
         }
-        if (component === 'slope') {
-            const slopeUnit = deriveSlopeUnit(attrs.units ?? attrs.unit);
-            if (slopeUnit) {
-                attrs.units = slopeUnit;
-                attrs.unit = slopeUnit;
-            } else {
-                delete attrs.units;
-                delete attrs.unit;
+        if (forecastSteps > 0) {
+            let xPred = Float64Array.from({ length: m }, (_, i) => sys.stateSigned[(n - 1) * m + i]!);
+            for (let k = 0; k < forecastSteps; k++) {
+                const xNext = new Float64Array(m);
+                for (let i = 0; i < m; i++) {
+                    let sum = 0;
+                    for (let j = 0; j < m; j++) sum += fit.G[i]![j]! * xPred[j]!;
+                    xNext[i] = sum;
+                }
+                xPred = xNext;
+                let sVal = 0;
+                for (let i = 0; i < m; i++) sVal += weights[i]! * xPred[i]!;
+                signedValues[n + k] = sVal;
+                absValues[n + k] = Math.abs(sVal);
             }
         }
-
-        const summary: DlmTrendFitSummary = {
-            kind: 'dlm-trend',
-            component,
-            nobs: modelFit.fit.nobs,
-            stateDim: m,
-            harmonics: modelFit.harmonics,
-            arOrder: modelFit.arOrder,
-            calendar: modelFit.calendar,
-            periodDays: modelFit.periodDays,
-            seasonLength: modelFit.seasonLength,
-            obsNoiseMode: modelFit.obsNoiseMode,
-            estimatedObsStd: modelFit.estimatedObsStd,
-            trendProcessStd: modelFit.trendProcessStd,
-            seasonalProcessStd: modelFit.seasonalProcessStd,
-            arProcessStd: modelFit.arProcessStd,
-            arCoefficient: modelFit.arCoefficient,
-            iterations: modelFit.iterations,
-            deviance: modelFit.deviance,
-            rmse: modelFit.rmse,
-            forecastSteps,
-            fittedSpan: modelFit.fittedSpan,
-        };
-        attrs['dlm:summary'] = summary;
-        if (forecastSteps > 0) attrs['dlm:forecastSteps'] = forecastSteps;
-
-        return {
-            series: {
-                axis: outAxis,
-                values: outValues,
-                width: 1,
-                attrs,
-                uncertainty: {
-                    characterisation: modelFit.characterisation,
-                    slots: outSlots,
-                    ...(modelFit.neglected?.length ? { neglected: [...modelFit.neglected] } : {}),
-                    ...(modelFit.uncharacterised?.length ? { uncharacterised: [...modelFit.uncharacterised] } : {}),
-                },
-            },
-            summary,
-        };
-    } finally {
-        G3dForecast?.dispose();
-        disposeScalars(w_sc);
-        zero.dispose();
+        outSlots.push({
+            effectId: sys.template.effectId,
+            name: sys.template.name,
+            role: 'systematic',
+            values: absValues,
+            signedValues,
+            correlation: { time: 'correlated' },
+            provenance: sys.template.provenance,
+            ...(sys.template.assumptions ? { assumptions: { ...sys.template.assumptions } } : {}),
+        });
     }
+    if (outSlots.length === 0) {
+        const zero = new Float64Array(totalLen);
+        outSlots.push({
+            effectId: `dlm:trend:${component}:exact`,
+            name: `dlm_${component}_std`,
+            role: 'standard_error',
+            values: zero,
+            signedValues: zero,
+            correlation: {},
+            provenance: 'declared',
+        });
+    }
+
+    const attrs: Record<string, unknown> = { ...modelFit.baseAttrs };
+    if (component === 'slope' || component === 'seasonal') {
+        delete attrs['cf:standard_name'];
+        delete attrs.standard_name;
+        delete attrs['sem:concepts'];
+    }
+    if (component === 'slope') {
+        const slopeUnit = deriveSlopeUnit(attrs.units ?? attrs.unit);
+        if (slopeUnit) {
+            attrs.units = slopeUnit;
+            attrs.unit = slopeUnit;
+        } else {
+            delete attrs.units;
+            delete attrs.unit;
+        }
+    }
+
+    const summary: DlmTrendFitSummary = {
+        kind: 'dlm-trend',
+        component,
+        nobs: modelFit.fit.nobs,
+        stateDim: m,
+        harmonics: modelFit.harmonics,
+        arOrder: modelFit.arOrder,
+        calendar: modelFit.calendar,
+        periodDays: modelFit.periodDays,
+        seasonLength: modelFit.seasonLength,
+        obsNoiseMode: modelFit.obsNoiseMode,
+        estimatedObsStd: modelFit.estimatedObsStd,
+        ...(modelFit.fixedObsStd !== undefined ? { fixedObsStd: modelFit.fixedObsStd } : {}),
+        seasonalProcessGrouping: modelFit.seasonalProcessGrouping,
+        trendProcessStd: modelFit.trendProcessStd,
+        seasonalProcessStd: modelFit.seasonalProcessStd,
+        arProcessStd: modelFit.arProcessStd,
+        processStd: modelFit.processStd,
+        arCoefficient: modelFit.arCoefficient,
+        arCoefficients: modelFit.arCoefficients,
+        iterations: modelFit.iterations,
+        deviance: modelFit.deviance,
+        rmse: modelFit.rmse,
+        forecastSteps,
+        fittedSpan: modelFit.fittedSpan,
+    };
+    attrs['dlm:summary'] = summary;
+    if (forecastSteps > 0) attrs['dlm:forecastSteps'] = forecastSteps;
+
+    return {
+        series: {
+            axis: outAxis,
+            values: outValues,
+            width: 1,
+            attrs,
+            uncertainty: {
+                characterisation: modelFit.characterisation,
+                slots: outSlots,
+                ...(modelFit.neglected?.length ? { neglected: [...modelFit.neglected] } : {}),
+                ...(modelFit.uncharacterised?.length ? { uncharacterised: [...modelFit.uncharacterised] } : {}),
+            },
+        },
+        summary,
+    };
 }
 
 /**
@@ -2523,5 +2445,18 @@ export async function extractDlmComponent(modelFit: DlmModelFit, options: DlmExt
 export async function fitDlmTrend(series: TemporalSeries, options: DlmTrendOptions = {}): Promise<DlmTrendResult> {
     const modelFit = await fitDlmModel(series, options);
     return extractDlmComponent(modelFit, options);
+}
+
+/**
+ * Initializes the shared `jax-js-nonconsuming` WASM backend ahead of time (for example inside a Web Worker while
+ * upstream Zarr/NetCDF slices are still downloading) without altering `dlm-js`'s algorithms.
+ */
+export async function warmupDlmKernels(_options?: {
+    readonly operation?: 'linear-trend' | 'dlm-trend';
+    readonly harmonics?: number;
+    readonly arOrder?: number;
+    readonly obsNoise?: DlmObsNoiseMode;
+}): Promise<void> {
+    await ensureArrayBackend();
 }
 

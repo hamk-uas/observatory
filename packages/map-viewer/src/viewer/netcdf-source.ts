@@ -602,7 +602,14 @@ export type NetCDFFrame = NonNullable<Awaited<ReturnType<Awaited<ReturnType<type
   /** Effective cell-edge footprint in WGS84; null means no geometry-selected cells. */
   footprint?: number[] | null;
   /** Lazy chunk-level propagated uncertainty state aligned with `client.chunk`. */
-  uncertaintyChunk?: (indices: readonly number[], signal: AbortSignal) => Promise<UncertaintyState | undefined>;
+  uncertaintyChunk?: (
+    indices: readonly number[],
+    signal: AbortSignal,
+    preloadedData?: { readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }
+      | Promise<{ readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }>,
+  ) => Promise<UncertaintyState | undefined>;
+  /** Metadata-only slot descriptors (`name` + per-axis `correlation`) for validating axis correlation without chunk I/O. */
+  uncertaintyDescriptors?: readonly { readonly name: string; readonly correlation: Readonly<Record<string, UncertaintyState['slots'][number]['correlation'][string]>> }[];
   /** Cache key component identifying the uncertainty bindings of a source frame when uncertainty is active. */
   uncertaintyKey?: unknown;
 };

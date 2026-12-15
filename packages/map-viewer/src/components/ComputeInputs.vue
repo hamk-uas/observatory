@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import LayerInputSelect from './LayerInputSelect.vue';
-import type { AddLayerLabels } from '../labels';
+import { defaultViewerLabels, formatLabel, type AddLayerLabels } from '../labels';
 import {
-  isDlmTrendComponent, isDlmTrendOperation, isSpatialReduction, isSpatialReductionOperation,
-  isTrendObsNoiseMode, isTrendOperation,
+  expectedDlmStateCount, isDlmSeasonalProcessGrouping, isDlmTrendComponent, isDlmTrendOperation,
+  isSpatialReduction, isSpatialReductionOperation, isTrendObsNoiseMode, isTrendOperation,
   type ComputeInputOption, type ComputeOperation, type CorrelationAssumption,
 } from '../viewer/layers';
 import { useViewerContext } from '../viewer/context';
 
-const props = defineProps<{ layers: readonly ComputeInputOption[]; labels: AddLayerLabels }>();
+const props = defineProps<{
+  layers: readonly ComputeInputOption[];
+  computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  labels: AddLayerLabels;
+}>();
 const model = defineModel<ComputeOperation>({ required: true });
 const viewerContext = useViewerContext();
+const fallbackLabels = defaultViewerLabels.addLayer;
 const supportsLinearTrend = computed(() =>
   viewerContext.seriesPlugins.some(plugin => plugin.operations.includes('linear-trend')) || model.value.kind === 'linear-trend',
 );
@@ -98,11 +103,21 @@ const trendEndDate = computed({
   },
 });
 const trendObsNoise = computed({
-  get: () => isTrendOperation(model.value) ? (model.value.obsNoise ?? 'auto') : 'auto',
+  get: () => {
+    if (!isTrendOperation(model.value)) return 'auto';
+    if (model.value.fixedObsStd !== undefined) return 'fixed';
+    return model.value.obsNoise ?? 'auto';
+  },
   set: (value: string) => {
     if (!isTrendOperation(model.value) || !isTrendObsNoiseMode(value)) return;
-    const { obsNoise: _o, ...rest } = model.value;
-    model.value = value === 'auto' ? rest : { ...rest, obsNoise: value };
+    const { obsNoise: _o, fixedObsStd: currentFixed, ...rest } = model.value;
+    if (value === 'fixed') {
+      model.value = { ...rest, obsNoise: 'fixed', ...(currentFixed !== undefined ? { fixedObsStd: currentFixed } : {}) };
+    } else if (value === 'auto') {
+      model.value = rest;
+    } else {
+      model.value = { ...rest, obsNoise: value };
+    }
   },
 });
 const dlmComponent = computed({
@@ -118,7 +133,7 @@ const dlmHarmonics = computed({
   set: (value: string) => {
     if (!isDlmTrendOperation(model.value)) return;
     const num = Number(value);
-    if (num !== 0 && num !== 1 && num !== 2) return;
+    if (!Number.isSafeInteger(num) || num < 0 || num > 32) return;
     const { harmonics: _h, component: currentComp, ...rest } = model.value;
     const keepComp = num === 0 && (currentComp === 'seasonal' || currentComp === 'level+seasonal') ? undefined : currentComp;
     model.value = {
@@ -128,18 +143,68 @@ const dlmHarmonics = computed({
     };
   },
 });
+const extraHarmonicCount = computed(() => {
+  if (!isDlmTrendOperation(model.value)) return undefined;
+  const h = model.value.harmonics;
+  return h !== undefined && h > 3 ? h : undefined;
+});
 const dlmArOrder = computed({
   get: () => isDlmTrendOperation(model.value) ? String(model.value.arOrder ?? 1) : '1',
   set: (value: string) => {
     if (!isDlmTrendOperation(model.value)) return;
     const num = Number(value);
-    if (num !== 0 && num !== 1) return;
-    const { arOrder: _a, ...rest } = model.value;
-    model.value = num === 1 ? rest : { ...rest, arOrder: num };
+    if (!Number.isSafeInteger(num) || num < 0 || num > 12) return;
+    const { arOrder: _a, fixedArCoefficients: currentFixedAr, ...rest } = model.value;
+    model.value = {
+      ...rest,
+      ...(num === 1 ? {} : { arOrder: num }),
+      ...(num > 0 && currentFixedAr !== undefined ? { fixedArCoefficients: currentFixedAr } : {}),
+    };
   },
 });
+const extraArCount = computed(() => {
+  if (!isDlmTrendOperation(model.value)) return undefined;
+  const a = model.value.arOrder;
+  return a !== undefined && a > 2 ? a : undefined;
+});
+const dlmStateCount = computed(() => isDlmTrendOperation(model.value) ? expectedDlmStateCount(model.value) : 7);
+const dlmEffectiveArOrder = computed(() => isDlmTrendOperation(model.value) ? (model.value.arOrder ?? 1) : 1);
+
+const customGroupEditing = ref(false);
+const dlmGroupingMode = computed({
+  get: () => {
+    if (!isDlmTrendOperation(model.value)) return 'tied';
+    if (model.value.processStdGroups !== undefined || customGroupEditing.value) return 'custom';
+    return model.value.seasonalProcessGrouping ?? 'tied';
+  },
+  set: (value: string) => {
+    if (!isDlmTrendOperation(model.value)) return;
+    const { seasonalProcessGrouping: _g, processStdGroups: _pg, ...rest } = model.value;
+    if (value === 'custom') {
+      customGroupEditing.value = true;
+      const defaultGroups = Array.from({ length: dlmStateCount.value }, (_, idx) =>
+        idx === 0 ? 0 : idx === 1 ? 1 : idx < dlmStateCount.value - dlmEffectiveArOrder.value ? 2 : 3 + (idx - (dlmStateCount.value - dlmEffectiveArOrder.value)));
+      rawProcessGroupsText.value = defaultGroups.join(', ');
+      model.value = { ...rest, processStdGroups: defaultGroups };
+      return;
+    }
+    customGroupEditing.value = false;
+    rawProcessGroupsText.value = '';
+    if (value === 'tied' || !isDlmSeasonalProcessGrouping(value)) {
+      model.value = rest;
+    } else {
+      model.value = { ...rest, seasonalProcessGrouping: value };
+    }
+  },
+});
+
 const rawPeriodText = ref('');
 const rawForecastText = ref('');
+const rawFixedObsText = ref('');
+const rawProcessGroupsText = ref('');
+const rawFixedProcessText = ref('');
+const rawFixedArText = ref('');
+
 watch(() => isDlmTrendOperation(model.value) ? model.value.periodDays : undefined, val => {
   if (val === undefined) {
     if (!Number.isNaN(Number(rawPeriodText.value)) || rawPeriodText.value === '') rawPeriodText.value = '';
@@ -147,25 +212,84 @@ watch(() => isDlmTrendOperation(model.value) ? model.value.periodDays : undefine
     rawPeriodText.value = String(val);
   }
 }, { immediate: true });
-watch(() => isDlmTrendOperation(model.value) ? model.value.forecastDays : undefined, val => {
+
+watch(() => isTrendOperation(model.value) ? model.value.forecastDays : undefined, val => {
   if (val === undefined || val === 0) {
     if (!Number.isNaN(Number(rawForecastText.value)) || rawForecastText.value === '' || rawForecastText.value === '0') rawForecastText.value = '';
   } else if (Number.isFinite(val)) {
     rawForecastText.value = String(val);
   }
 }, { immediate: true });
+
+watch(() => isTrendOperation(model.value) ? model.value.fixedObsStd : undefined, val => {
+  if (val === undefined) {
+    if (!Number.isNaN(Number(rawFixedObsText.value)) || rawFixedObsText.value === '') rawFixedObsText.value = '';
+  } else if (Number.isFinite(val)) {
+    rawFixedObsText.value = String(val);
+  }
+}, { immediate: true });
+
+watch(() => isDlmTrendOperation(model.value) ? model.value.processStdGroups : undefined, val => {
+  if (!val) {
+    if (!customGroupEditing.value) rawProcessGroupsText.value = '';
+  } else if (val.every(v => Number.isFinite(v) && v >= 0)) {
+    const formatted = val.join(', ');
+    if (rawProcessGroupsText.value.split(',').map(s => s.trim()).join(', ') !== formatted) {
+      rawProcessGroupsText.value = formatted;
+    }
+  }
+}, { immediate: true });
+
+function formatFixedVector(val: number | readonly (number | null)[] | undefined): string {
+  if (val === undefined) return '';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : rawFixedProcessText.value;
+  return val.map(v => v === null ? '_' : String(v)).join(', ');
+}
+
+watch(() => isDlmTrendOperation(model.value) ? model.value.fixedProcessStd : undefined, val => {
+  if (val === undefined) {
+    if (rawFixedProcessText.value && !rawFixedProcessText.value.includes('invalid')) {
+      const trimmed = rawFixedProcessText.value.trim();
+      if (!trimmed || /^0(?:\s*,\s*(?:_|null))+$/i.test(trimmed) || !Number.isNaN(Number(trimmed))) rawFixedProcessText.value = '';
+    }
+  } else if (typeof val === 'number' ? Number.isFinite(val) : val.every(v => v === null || Number.isFinite(v))) {
+    const next = formatFixedVector(val);
+    if (rawFixedProcessText.value.split(',').map(s => s.trim() || '_').join(', ') !== next) {
+      rawFixedProcessText.value = next;
+    }
+  }
+}, { immediate: true });
+
+watch(() => isDlmTrendOperation(model.value) ? model.value.fixedArCoefficients : undefined, val => {
+  if (val === undefined) {
+    const trimmed = rawFixedArText.value.trim();
+    if (!trimmed || /^(?:_|null)(?:\s*,\s*(?:_|null))*$/i.test(trimmed) || !Number.isNaN(Number(trimmed))) rawFixedArText.value = '';
+  } else if (typeof val === 'number' ? Number.isFinite(val) : val.every(v => v === null || Number.isFinite(v))) {
+    const next = typeof val === 'number' ? String(val) : val.map(v => v === null ? '_' : String(v)).join(', ');
+    if (rawFixedArText.value.split(',').map(s => s.trim() || '_').join(', ') !== next) {
+      rawFixedArText.value = next;
+    }
+  }
+}, { immediate: true });
+
+function parseDecimalToken(token: string, allowNegative: boolean): number {
+  const normalized = token.trim().replace(',', '.');
+  const pattern = allowNegative ? /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i : /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  return pattern.test(normalized) ? Number(normalized) : NaN;
+}
+
 function updateDlmPeriod(event: Event) {
   if (!isDlmTrendOperation(model.value)) return;
   const raw = (event.target as HTMLInputElement).value;
   rawPeriodText.value = raw;
-  const trimmed = raw.trim().replace(',', '.');
+  const trimmed = raw.trim();
   const { periodDays: _p, ...rest } = model.value;
   if (!trimmed) { model.value = rest; return; }
-  const parsed = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed) ? Number(trimmed) : NaN;
-  model.value = { ...rest, periodDays: parsed };
+  model.value = { ...rest, periodDays: parseDecimalToken(trimmed, false) };
 }
-function updateDlmForecast(event: Event) {
-  if (!isDlmTrendOperation(model.value)) return;
+
+function updateTrendForecast(event: Event) {
+  if (!isTrendOperation(model.value)) return;
   const raw = (event.target as HTMLInputElement).value;
   rawForecastText.value = raw;
   const trimmed = raw.trim();
@@ -174,6 +298,143 @@ function updateDlmForecast(event: Event) {
   const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
   model.value = { ...rest, forecastDays: parsed };
 }
+
+function updateTrendFixedObs(event: Event) {
+  if (!isTrendOperation(model.value)) return;
+  const raw = (event.target as HTMLInputElement).value;
+  rawFixedObsText.value = raw;
+  const trimmed = raw.trim();
+  const { fixedObsStd: _fo, ...rest } = model.value;
+  if (!trimmed) { model.value = { ...rest, obsNoise: 'fixed' }; return; }
+  model.value = { ...rest, obsNoise: 'fixed', fixedObsStd: parseDecimalToken(trimmed, false) };
+}
+
+function updateDlmProcessGroups(event: Event) {
+  if (!isDlmTrendOperation(model.value)) return;
+  const raw = (event.target as HTMLInputElement).value;
+  rawProcessGroupsText.value = raw;
+  const { seasonalProcessGrouping: _sg, processStdGroups: _pg, ...rest } = model.value;
+  const tokens = raw.split(',').map(s => s.trim());
+  if (!raw.trim() || tokens.some(t => !/^\d+$/.test(t))) {
+    model.value = { ...rest, processStdGroups: [-1] };
+    return;
+  }
+  model.value = { ...rest, processStdGroups: tokens.map(Number) };
+}
+
+function updateDlmFixedProcess(event: Event) {
+  if (!isDlmTrendOperation(model.value)) return;
+  const raw = (event.target as HTMLInputElement).value;
+  rawFixedProcessText.value = raw;
+  const trimmed = raw.trim();
+  const { fixedProcessStd: _fp, ...rest } = model.value;
+  if (!trimmed) { model.value = rest; return; }
+  if (!trimmed.includes(',')) {
+    model.value = { ...rest, fixedProcessStd: parseDecimalToken(trimmed, false) };
+    return;
+  }
+  const parsed = trimmed.split(',').map(item => {
+    const tok = item.trim();
+    if (tok === '' || tok === '_' || /^null$/i.test(tok)) return null;
+    return parseDecimalToken(tok, false);
+  });
+  if (parsed.length === dlmStateCount.value && parsed[0] === 0 && parsed.slice(1).every(v => v === null)) {
+    model.value = rest;
+    return;
+  }
+  model.value = { ...rest, fixedProcessStd: parsed };
+}
+
+function updateDlmFixedAr(event: Event) {
+  if (!isDlmTrendOperation(model.value)) return;
+  const raw = (event.target as HTMLInputElement).value;
+  rawFixedArText.value = raw;
+  const trimmed = raw.trim();
+  const { fixedArCoefficients: _fa, ...rest } = model.value;
+  if (!trimmed) { model.value = rest; return; }
+  if (!trimmed.includes(',')) {
+    model.value = { ...rest, fixedArCoefficients: parseDecimalToken(trimmed, true) };
+    return;
+  }
+  const parsed = trimmed.split(',').map(item => {
+    const tok = item.trim();
+    if (tok === '' || tok === '_' || /^null$/i.test(tok)) return null;
+    return parseDecimalToken(tok, true);
+  });
+  if (parsed.every(v => v === null)) {
+    model.value = rest;
+    return;
+  }
+  model.value = { ...rest, fixedArCoefficients: parsed };
+}
+
+interface FittedDlmCandidate {
+  id: string;
+  title: string;
+  harmonics: number;
+  arOrder: number;
+  processStd: number[];
+  arCoefficients: number[];
+}
+
+const dlmTransferCandidates = computed<FittedDlmCandidate[]>(() => {
+  if (!props.computedMetadata) return [];
+  const candidates: FittedDlmCandidate[] = [];
+  for (const opt of props.layers) {
+    const summary = props.computedMetadata[opt.id]?.['dlm:summary'] as Record<string, unknown> | undefined;
+    if (!summary || summary.kind !== 'dlm-trend' || !Array.isArray(summary.processStd)) continue;
+    const processStd = summary.processStd.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (processStd.length !== summary.processStd.length || processStd.length < 2) continue;
+    const harmonics = typeof summary.harmonics === 'number' && Number.isSafeInteger(summary.harmonics) ? summary.harmonics : 2;
+    const arOrder = typeof summary.arOrder === 'number' && Number.isSafeInteger(summary.arOrder) ? summary.arOrder : 0;
+    const arCoefficients = Array.isArray(summary.arCoefficients)
+      ? summary.arCoefficients.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      : typeof summary.arCoefficient === 'number' && Number.isFinite(summary.arCoefficient) ? [summary.arCoefficient] : [];
+    candidates.push({ id: opt.id, title: opt.title, harmonics, arOrder, processStd, arCoefficients });
+  }
+  return candidates;
+});
+
+function applyTransferredDlmParams(event: Event) {
+  if (!isDlmTrendOperation(model.value)) return;
+  const sourceId = (event.target as HTMLSelectElement).value;
+  if (!sourceId) {
+    const { fixedProcessStd: _fp, fixedArCoefficients: _fa, ...rest } = model.value;
+    rawFixedProcessText.value = '';
+    rawFixedArText.value = '';
+    model.value = rest;
+    return;
+  }
+  const cand = dlmTransferCandidates.value.find(c => c.id === sourceId);
+  if (!cand) return;
+  const { harmonics: _h, arOrder: _a, seasonalProcessGrouping: _sg, processStdGroups: _pg, fixedProcessStd: _fp, fixedArCoefficients: _fa, component: currentComp, ...rest } = model.value;
+  customGroupEditing.value = false;
+  rawProcessGroupsText.value = '';
+  const keepComp = cand.harmonics === 0 && (currentComp === 'seasonal' || currentComp === 'level+seasonal') ? undefined : currentComp;
+  const fmt = (v: number) => Number(v.toPrecision(6));
+  const nextFixedProcess = cand.processStd.map(fmt);
+  const nextFixedAr = cand.arOrder > 0 && cand.arCoefficients.length === cand.arOrder ? cand.arCoefficients.map(fmt) : undefined;
+  rawFixedProcessText.value = nextFixedProcess.join(', ');
+  rawFixedArText.value = nextFixedAr ? nextFixedAr.join(', ') : '';
+  model.value = {
+    ...rest,
+    ...(keepComp ? { component: keepComp } : {}),
+    ...(cand.harmonics === 2 ? {} : { harmonics: cand.harmonics }),
+    ...(cand.arOrder === 1 ? {} : { arOrder: cand.arOrder }),
+    fixedProcessStd: nextFixedProcess,
+    ...(nextFixedAr ? { fixedArCoefficients: nextFixedAr.length === 1 ? nextFixedAr[0]! : nextFixedAr } : {}),
+  };
+}
+
+const hasAdvancedDlmSettings = computed(() => {
+  if (!isDlmTrendOperation(model.value)) return false;
+  return model.value.seasonalProcessGrouping !== undefined
+    || model.value.processStdGroups !== undefined
+    || model.value.fixedProcessStd !== undefined
+    || model.value.fixedArCoefficients !== undefined
+    || customGroupEditing.value;
+});
+
 watch([firstInputs, secondInputs], () => {
   const input = (first.value && firstInputs.value.some(option => option.id === first.value)) ? first.value : (firstInputs.value[0]?.id || '');
   const other = (second.value && secondInputs.value.some(option => option.id === second.value)) ? second.value : (secondInputs.value[0]?.id || '');
@@ -194,17 +455,30 @@ watch([firstInputs, secondInputs], () => {
     <p v-if="operation === 'weighted-sum' || operation === 'weighted-mean'">{{ labels.weightedHint }}</p>
     <template v-if="model.kind === 'dlm-trend'">
       <label>{{ labels.dlmComponent }}<select v-model="dlmComponent" data-dlm-component><option value="level">{{ labels.dlmComponentLevel }}</option><option value="slope">{{ labels.dlmComponentSlope }}</option><option value="level+seasonal" :disabled="dlmHarmonics === '0'">{{ labels.dlmComponentLevelSeasonal }}</option><option value="seasonal" :disabled="dlmHarmonics === '0'">{{ labels.dlmComponentSeasonal }}</option></select></label>
-      <label>{{ labels.dlmHarmonics }}<select v-model="dlmHarmonics" data-dlm-harmonics><option value="2">{{ labels.dlmHarmonics2 }}</option><option value="1">{{ labels.dlmHarmonics1 }}</option><option value="0">{{ labels.dlmHarmonics0 }}</option></select></label>
-      <label>{{ labels.dlmArOrder }}<select v-model="dlmArOrder" data-dlm-ar><option value="1">{{ labels.dlmAr1 }}</option><option value="0">{{ labels.dlmAr0 }}</option></select></label>
+      <label>{{ labels.dlmHarmonics }}<select v-model="dlmHarmonics" data-dlm-harmonics><option v-if="extraHarmonicCount !== undefined" :value="String(extraHarmonicCount)">{{ formatLabel(labels.dlmHarmonicsCount ?? fallbackLabels.dlmHarmonicsCount!, { count: extraHarmonicCount }) }}</option><option value="3">{{ labels.dlmHarmonics3 ?? fallbackLabels.dlmHarmonics3 }}</option><option value="2">{{ labels.dlmHarmonics2 }}</option><option value="1">{{ labels.dlmHarmonics1 }}</option><option value="0">{{ labels.dlmHarmonics0 }}</option></select></label>
+      <label>{{ labels.dlmArOrder }}<select v-model="dlmArOrder" data-dlm-ar><option v-if="extraArCount !== undefined" :value="String(extraArCount)">{{ formatLabel(labels.dlmArCount ?? fallbackLabels.dlmArCount!, { count: extraArCount }) }}</option><option value="2">{{ labels.dlmAr2 ?? fallbackLabels.dlmAr2 }}</option><option value="1">{{ labels.dlmAr1 }}</option><option value="0">{{ labels.dlmAr0 }}</option></select></label>
       <label v-if="dlmHarmonics !== '0'">{{ labels.dlmPeriodDays }}<input :value="rawPeriodText" data-dlm-period type="text" inputmode="decimal" :placeholder="labels.dlmPeriodAutoPlaceholder" @input="updateDlmPeriod" /></label>
-      <label>{{ labels.dlmForecastDays }}<input :value="rawForecastText" data-dlm-forecast type="text" inputmode="numeric" placeholder="0" @input="updateDlmForecast" /></label>
-      <label>{{ labels.trendObsNoise }}<select v-model="trendObsNoise" data-trend-obs-noise><option value="auto">{{ labels.trendObsNoiseAuto }}</option><option value="input">{{ labels.trendObsNoiseInput }}</option><option value="residuals">{{ labels.trendObsNoiseResiduals }}</option></select></label>
+      <label>{{ labels.dlmForecastDays }}<input :value="rawForecastText" data-dlm-forecast type="text" inputmode="numeric" placeholder="0" @input="updateTrendForecast" /></label>
+      <label>{{ labels.trendObsNoise }}<select v-model="trendObsNoise" data-trend-obs-noise><option value="auto">{{ labels.trendObsNoiseAuto }}</option><option value="input">{{ labels.trendObsNoiseInput }}</option><option value="residuals">{{ labels.trendObsNoiseResiduals }}</option><option value="fixed">{{ labels.trendObsNoiseFixed ?? fallbackLabels.trendObsNoiseFixed }}</option></select></label>
+      <label v-if="trendObsNoise === 'fixed'">{{ labels.trendFixedObsStd ?? fallbackLabels.trendFixedObsStd }}<input :value="rawFixedObsText" data-trend-fixed-obs type="text" inputmode="decimal" required @input="updateTrendFixedObs" /></label>
       <label>{{ labels.trendStartDate }}<input v-model="trendStartDate" data-trend-start type="text" inputmode="numeric" placeholder="YYYY-MM-DD" /></label>
       <label>{{ labels.trendEndDate }}<input v-model="trendEndDate" data-trend-end type="text" inputmode="numeric" placeholder="YYYY-MM-DD" /></label>
+      <details class="dlm-advanced" data-dlm-advanced :open="hasAdvancedDlmSettings || undefined">
+        <summary>{{ labels.dlmAdvancedParams ?? fallbackLabels.dlmAdvancedParams }}</summary>
+        <div class="dlm-advanced-body">
+          <label v-if="dlmTransferCandidates.length">{{ labels.dlmTransferFrom ?? fallbackLabels.dlmTransferFrom }}<select data-dlm-transfer value="" @change="applyTransferredDlmParams"><option value="">{{ labels.dlmTransferNone ?? fallbackLabels.dlmTransferNone }}</option><option v-for="cand in dlmTransferCandidates" :key="cand.id" :value="cand.id">{{ cand.title }}</option></select></label>
+          <label>{{ labels.dlmProcessGrouping ?? fallbackLabels.dlmProcessGrouping }}<select v-model="dlmGroupingMode" data-dlm-grouping><option value="tied">{{ labels.dlmGroupingTied ?? fallbackLabels.dlmGroupingTied }}</option><option value="per-harmonic">{{ labels.dlmGroupingPerHarmonic ?? fallbackLabels.dlmGroupingPerHarmonic }}</option><option value="free">{{ labels.dlmGroupingFree ?? fallbackLabels.dlmGroupingFree }}</option><option value="custom">{{ labels.dlmGroupingCustom ?? fallbackLabels.dlmGroupingCustom }}</option></select></label>
+          <label v-if="dlmGroupingMode === 'custom'">{{ formatLabel(labels.dlmProcessGroups ?? fallbackLabels.dlmProcessGroups!, { count: dlmStateCount }) }}<input :value="rawProcessGroupsText" data-dlm-process-groups type="text" placeholder="0, 1, 2, 2, 2, 2, 3" @input="updateDlmProcessGroups" /></label>
+          <label>{{ formatLabel(labels.dlmFixedProcessStd ?? fallbackLabels.dlmFixedProcessStd!, { count: dlmStateCount }) }}<input :value="rawFixedProcessText" data-dlm-fixed-process type="text" :placeholder="`0${', _'.repeat(Math.max(1, dlmStateCount - 1))}`" @input="updateDlmFixedProcess" /></label>
+          <label v-if="dlmEffectiveArOrder > 0">{{ formatLabel(labels.dlmFixedArCoeffs ?? fallbackLabels.dlmFixedArCoeffs!, { count: dlmEffectiveArOrder }) }}<input :value="rawFixedArText" data-dlm-fixed-ar type="text" placeholder="0.5" @input="updateDlmFixedAr" /></label>
+        </div>
+      </details>
       <p>{{ labels.dlmTrendHint }}</p>
     </template>
     <template v-if="model.kind === 'linear-trend'">
-      <label>{{ labels.trendObsNoise }}<select v-model="trendObsNoise" data-trend-obs-noise><option value="auto">{{ labels.trendObsNoiseAuto }}</option><option value="input">{{ labels.trendObsNoiseInput }}</option><option value="residuals">{{ labels.trendObsNoiseResiduals }}</option></select></label>
+      <label>{{ labels.dlmForecastDays }}<input :value="rawForecastText" data-dlm-forecast type="text" inputmode="numeric" placeholder="0" @input="updateTrendForecast" /></label>
+      <label>{{ labels.trendObsNoise }}<select v-model="trendObsNoise" data-trend-obs-noise><option value="auto">{{ labels.trendObsNoiseAuto }}</option><option value="input">{{ labels.trendObsNoiseInput }}</option><option value="residuals">{{ labels.trendObsNoiseResiduals }}</option><option value="fixed">{{ labels.trendObsNoiseFixed ?? fallbackLabels.trendObsNoiseFixed }}</option></select></label>
+      <label v-if="trendObsNoise === 'fixed'">{{ labels.trendFixedObsStd ?? fallbackLabels.trendFixedObsStd }}<input :value="rawFixedObsText" data-trend-fixed-obs type="text" inputmode="decimal" required @input="updateTrendFixedObs" /></label>
       <label>{{ labels.trendStartDate }}<input v-model="trendStartDate" data-trend-start type="text" inputmode="numeric" placeholder="YYYY-MM-DD" /></label>
       <label>{{ labels.trendEndDate }}<input v-model="trendEndDate" data-trend-end type="text" inputmode="numeric" placeholder="YYYY-MM-DD" /></label>
       <p>{{ labels.linearTrendHint }}</p>
@@ -223,4 +497,7 @@ watch([firstInputs, secondInputs], () => {
 .compute-inputs { display: grid; gap: 0.5rem; }
 label { display: grid; gap: 0.3rem; font-weight: 600; }
 select, input { box-sizing: border-box; width: 100%; min-width: 0; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 400; }
+.dlm-advanced { border: 1px solid var(--border); border-radius: 4px; padding: 0.45rem 0.55rem; background: var(--surface); }
+.dlm-advanced summary { cursor: pointer; font-weight: 600; user-select: none; }
+.dlm-advanced-body { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
 </style>

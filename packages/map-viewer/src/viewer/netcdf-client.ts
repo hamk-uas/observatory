@@ -71,12 +71,16 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
   const openOptions = new Map<string, RasterOpenOptions | undefined>();
   const infos = new Map<string, NetCDFInfo>();
   /**
-   * The routing key of a chunk: its indices, or those of its batch group for variables that declare `readGroup`, so
-   * neighbouring chunks of a shard reach the same worker, whose store can then fetch their byte ranges together.
+   * The routing key of a chunk: its outer Zarr shard when sharded (so one worker owns the shard's index cache and
+   * range batcher across all inner chunks of that shard), else its batch group (`readGroup`), else its chunk indices.
    */
   const routed = (href: string, variable: string, indices: number[], level: number) => {
     const info = infos.get(href);
-    const group = (level ? info?.overviews?.[level - 1] : info)?.variables.find(candidate => candidate.name === variable)?.readGroup;
+    const v = (level ? info?.overviews?.[level - 1] : info)?.variables.find(candidate => candidate.name === variable);
+    if (v?.shards && v.shards.length === indices.length && v.chunks.length === indices.length) {
+      return indices.map((index, axis) => Math.floor((index * v.chunks[axis]!) / v.shards![axis]!));
+    }
+    const group = v?.readGroup;
     return group ? indices.map((index, axis) => Math.floor(index / (group[axis] ?? 1))) : indices;
   };
   let nextId = 0;
@@ -101,12 +105,15 @@ export function createNetCDFClient(options: { workers?: number } = {}) {
     if (workers[index]) return workers[index];
     const created = new Worker(new URL('./netcdf.worker.ts', import.meta.url), { type: 'module', name: `observatory-netcdf-${index + 1}` });
     created.addEventListener('error', event => { failure = new Error(event.message || 'NetCDF worker failed'); fail(failure); });
-    created.addEventListener('message', (event: MessageEvent<NetCDFResponse>) => {
-      const request = pending.get(event.data.id);
-      if (!request) return;
-      pending.delete(event.data.id);
-      if (event.data.error) request.reject(new Error(event.data.error));
-      else request.resolve(event.data.value as never);
+    created.addEventListener('message', (event: MessageEvent<NetCDFResponse | NetCDFResponse[]>) => {
+      const batch = Array.isArray(event.data) ? event.data : [event.data];
+      for (const item of batch) {
+        const request = pending.get(item.id);
+        if (!request) continue;
+        pending.delete(item.id);
+        if (item.error) request.reject(new Error(item.error));
+        else request.resolve(item.value as never);
+      }
     });
     workers[index] = created;
     configured[index] = new Set();

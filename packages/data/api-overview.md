@@ -565,33 +565,33 @@ separate. No automatic spatial reduction or annual Finland-area series is perfor
 
 ## DLM time-series trend fitting (`@observatory/data/dlm`)
 
-The opt-in {@link dlm | @observatory/data/dlm} subpath wraps `dlm-js` on the shared `jax-js-nonconsuming` WASM backend
-to fit univariate 1D state-space trend models on a {@link computation.TemporalSeries} without pulling `dlm-js` into
-applications that do not import it. Kernels run in `float64` on WASM using cached polymorphic-length `jit`
-(`dynamic_axes: { 0: 'T' }` / `{ 0: 'H' }`), so distinct series lengths and forecast horizons share one compiled WASM
-program per state dimension `m` without retracing.
+The opt-in {@link dlm | @observatory/data/dlm} subpath wraps official `dlm-js` (`dlmMLE`, `dlmFit`, `dlmForecast`,
+`stuffIntegerTimestamps` in `dtype: 'f64'`) on the shared `jax-js-nonconsuming` WASM backend to fit univariate 1D
+state-space trend models on a {@link computation.TemporalSeries} without pulling `dlm-js` into applications that do not
+import it.
 
 ```ts
 import { extractDlmComponent, fitDlmModel, fitLinearTrend } from '@observatory/data/dlm';
 
 const model = await fitDlmModel(observations, {
     range: [Date.UTC(2020, 0, 1), Date.UTC(2025, 0, 1)],
-    harmonics: 2, // tied harmonic process std; period derived from CF calendar unless periodDays is set
-    arOrder: 1,   // AR(1) fitted jointly by autodiff MLE
+    harmonics: 2, // tied harmonic process std by default; period derived from CF calendar unless periodDays is set
+    arOrder: 1,   // AR(1) fitted jointly by autodiff MLE (or fixed via fixedArCoefficients)
     obsNoise: 'auto',
     signal,
 });
 const level = await extractDlmComponent(model, { component: 'level', forecastDays: 365, signal });
 const slope = await extractDlmComponent(model, { component: 'slope', signal }); // in `<unit> / year`
-const linear = await fitLinearTrend(observations, { obsNoise: 'auto', signal });
+const linear = await fitLinearTrend(observations, { obsNoise: 'auto', forecastDays: 365, signal });
 ```
 
 <dl style="display:grid;grid-template-columns:max-content 1fr;column-gap:1rem;row-gap:0.35rem;align-items:start;">
-	<dt style="margin:0;">{@link dlm.fitDlmTrend}</dt><dd style="margin:0;">Fits a state-space Dynamic Linear Model (<code>order: 1</code>, zero level process noise, tied seasonal harmonics with CF-calendar period, optional <code>AR(1)</code>) and extracts the requested component and optional forecast.</dd>
-	<dt style="margin:0;">{@link dlm.fitDlmModel}</dt><dd style="margin:0;">Estimates DLM parameters via <code>dlmMLE</code> and propagates systematic-in-time uncertainty slots via an exact Bryson-Frazier smoother, returning a reusable {@link dlm.DlmModelFit}.</dd>
+	<dt style="margin:0;">{@link dlm.fitDlmTrend}</dt><dd style="margin:0;">Fits a state-space Dynamic Linear Model (<code>order: 1</code>, configurable trigonometric seasonal harmonics with CF-calendar period, configurable <code>AR(p)</code>, process-noise grouping, and optional fixed/transferred parameters) and extracts the requested component and optional forecast.</dd>
+	<dt style="margin:0;">{@link dlm.fitDlmModel}</dt><dd style="margin:0;">Estimates DLM parameters via official <code>dlm-js</code> (<code>stuffIntegerTimestamps</code> + <code>dlmMLE</code> + <code>dlmFit</code> in <code>dtype: 'f64'</code>) and propagates systematic-in-time uncertainty slots via an exact Bryson-Frazier smoother, returning a reusable {@link dlm.DlmModelFit}.</dd>
+	<dt style="margin:0;">{@link dlm.warmupDlmKernels}</dt><dd style="margin:0;">Initializes the shared WASM runtime ahead of time inside background workers while upstream inputs load.</dd>
 	<dt style="margin:0;">{@link dlm.extractDlmComponent}</dt><dd style="margin:0;">Extracts <code>'level'</code>, <code>'slope'</code> (<code>&lt;unit&gt; / year</code>), <code>'level+seasonal'</code> or <code>'seasonal'</code> and optional <code>dlmForecast</code> steps from a {@link dlm.DlmModelFit}.</dd>
-	<dt style="margin:0;">{@link dlm.fitLinearTrend}</dt><dd style="margin:0;">Fits a 1st-order polynomial DLM with zero process noise (<code>order: 1</code>, <code>processStd: [0, 0]</code>), expanding omitted cadence frames/gaps with <code>NaN</code> smoother query slots and returning the smoothed trend level with its 1-sigma {@link uncertainty.UncertaintyState}.</dd>
-	<dt style="margin:0;">{@link dlm.DlmTrendOptions}</dt><dd style="margin:0;">Combined structural, observation-noise, CF period override (<code>periodDays</code>), component and forecast options for {@link dlm.fitDlmTrend}.</dd>
-	<dt style="margin:0;">{@link dlm.DlmTrendFitSummary}</dt><dd style="margin:0;">Fitted DLM diagnostics: <code>nobs</code>, CF <code>calendar</code>, <code>periodDays</code>, <code>seasonLength</code>, fitted process <code>σ</code> values, <code>AR(1)</code> coefficient, MLE iterations, deviance, RMSE and forecast step count.</dd>
-	<dt style="margin:0;">{@link dlm.DlmObsNoiseMode}</dt><dd style="margin:0;">Observation-noise selection: <code>'auto'</code>, <code>'input'</code> (analytical propagation of 100%-correlated-in-time systematic slots alongside <code>dlmFit</code> observation noise) or <code>'residuals'</code> (maximum likelihood).</dd>
+	<dt style="margin:0;">{@link dlm.fitLinearTrend}</dt><dd style="margin:0;">Fits a 1st-order polynomial DLM with zero process noise (<code>order: 1</code>, <code>processStd: [0, 0]</code>) and optional <code>dlmForecast</code> continuation, expanding omitted cadence frames/gaps with <code>NaN</code> smoother query slots and returning the smoothed trend level with its 1-sigma {@link uncertainty.UncertaintyState}.</dd>
+	<dt style="margin:0;">{@link dlm.DlmTrendOptions}</dt><dd style="margin:0;">Combined structural, observation-noise, grouping, fixed/transferred parameter, CF period override (<code>periodDays</code>), component and forecast options for {@link dlm.fitDlmTrend}.</dd>
+	<dt style="margin:0;">{@link dlm.DlmTrendFitSummary}</dt><dd style="margin:0;">Fitted DLM diagnostics: <code>nobs</code>, CF <code>calendar</code>, <code>periodDays</code>, <code>seasonLength</code>, fitted <code>processStd</code> vector, <code>arCoefficients</code>, MLE iterations, deviance, RMSE and forecast step count.</dd>
+	<dt style="margin:0;">{@link dlm.DlmObsNoiseMode}</dt><dd style="margin:0;">Observation-noise selection: <code>'auto'</code>, <code>'input'</code>, <code>'residuals'</code> (maximum likelihood) or <code>'fixed'</code> (scalar <code>fixedObsStd</code>).</dd>
 </dl>

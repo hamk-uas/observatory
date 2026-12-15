@@ -210,6 +210,8 @@ it('round-trips linear-trend layers over tabular or reduced series and rejects i
     f: 'linear-trend(b,2021-03-15)',
     g: 'linear-trend(b,,,input)',
     h: 'convert(c,ppbv,0%2E001,ppmv)',
+    i: 'linear-trend(b,forecast=1826).Linear%20forecast',
+    j: 'linear-trend(b,2020-01-01,2024-12-31,fixedObs=1%2E5,forecast=365)',
   };
   const parsed = parseLayerQuery(query);
   expect(parsed.layers.find(l => l.id === 'c')).toEqual({
@@ -225,6 +227,20 @@ it('round-trips linear-trend layers over tabular or reduced series and rejects i
   expect(parsed.layers.find(l => l.id === 'e')?.compute).toEqual({ kind: 'linear-trend', input: 'b', endDate: '2023-06-30' });
   expect(parsed.layers.find(l => l.id === 'f')?.compute).toEqual({ kind: 'linear-trend', input: 'b', startDate: '2021-03-15' });
   expect(parsed.layers.find(l => l.id === 'g')?.compute).toEqual({ kind: 'linear-trend', input: 'b', obsNoise: 'input' });
+  expect(parsed.layers.find(l => l.id === 'i')).toEqual({
+    id: 'i',
+    name: 'Linear forecast',
+    compute: { kind: 'linear-trend', input: 'b', forecastDays: 1826 },
+  });
+  expect(parsed.layers.find(l => l.id === 'j')?.compute).toEqual({
+    kind: 'linear-trend',
+    input: 'b',
+    startDate: '2020-01-01',
+    endDate: '2024-12-31',
+    obsNoise: 'fixed',
+    fixedObsStd: 1.5,
+    forecastDays: 365,
+  });
   expect(serializeLayerQuery(parsed)).toEqual(query);
 
   for (const bad of [
@@ -248,6 +264,8 @@ it('round-trips dlm-trend layers with canonical key=value parameters and rejects
     d: 'dlm-trend(b,out=slope).Growth%20rate',
     e: 'dlm-trend(b,out=level%2Bseasonal,harmonics=1,ar=0,noise=residuals,period=365%2E25,forecast=1826,start=2020-01-01,end=2024-12-31).Custom%20DLM',
     f: 'convert(d,ppbv%20year%5E-1,0%2E001,ppmv%20year%5E-1)',
+    g: 'dlm-trend(b,fixedObs=0%2E8,groups=per-harmonic,fixedProcess=0:0%2E00174:0%2E0951:0%2E0951:0%2E0951:0%2E0951:18%2E6,fixedAr=0%2E423).Transferred%20DLM',
+    h: 'dlm-trend(b,harmonics=3,ar=2,groups=0:1:2:2:3:3:4:4:5:6,fixedProcess=0:_:0%2E05:0%2E05:_:_:_:_:_:0%2E1,fixedAr=0%2E6:-0%2E2)',
   };
   const parsed = parseLayerQuery(query);
   expect(parsed.layers.find(l => l.id === 'c')).toEqual({
@@ -276,6 +294,28 @@ it('round-trips dlm-trend layers with canonical key=value parameters and rejects
       endDate: '2024-12-31',
     },
   });
+  expect(parsed.layers.find(l => l.id === 'g')).toEqual({
+    id: 'g',
+    name: 'Transferred DLM',
+    compute: {
+      kind: 'dlm-trend',
+      input: 'b',
+      obsNoise: 'fixed',
+      fixedObsStd: 0.8,
+      seasonalProcessGrouping: 'per-harmonic',
+      fixedProcessStd: [0, 0.00174, 0.0951, 0.0951, 0.0951, 0.0951, 18.6],
+      fixedArCoefficients: 0.423,
+    },
+  });
+  expect(parsed.layers.find(l => l.id === 'h')?.compute).toEqual({
+    kind: 'dlm-trend',
+    input: 'b',
+    harmonics: 3,
+    arOrder: 2,
+    processStdGroups: [0, 1, 2, 2, 3, 3, 4, 4, 5, 6],
+    fixedProcessStd: [0, null, 0.05, 0.05, null, null, null, null, null, 0.1],
+    fixedArCoefficients: [0.6, -0.2],
+  });
   expect(serializeLayerQuery(parsed)).toEqual(query);
 
   for (const bad of [
@@ -284,6 +324,11 @@ it('round-trips dlm-trend layers with canonical key=value parameters and rejects
     { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,harmonics=2)' },
     { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,ar=1)' },
     { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,noise=auto)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,noise=fixed)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,noise=input,fixedObs=1)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,groups=tied)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,fixedProcess=0:_:_:_:_:_:_)' },
+    { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,ar=0,fixedAr=0.5)' },
     { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,out=seasonal,harmonics=0)' },
     { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,out=slope,out=slope)' },
     { a: 'catalog.station', b: 'a.ch4', c: 'dlm-trend(b,forecast=0)' },

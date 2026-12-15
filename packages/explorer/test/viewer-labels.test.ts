@@ -45,18 +45,25 @@ describe('viewer texts', () => {
     const trendKeys = [
       'linearTrend', 'dlmTrend', 'dlmComponent', 'dlmComponentLevel', 'dlmComponentSlope',
       'dlmComponentLevelSeasonal', 'dlmComponentSeasonal', 'dlmTrendSlopeName', 'dlmTrendSeasonalName',
-      'dlmSeasonalName', 'dlmHarmonics', 'dlmHarmonics2', 'dlmHarmonics1', 'dlmHarmonics0',
-      'dlmArOrder', 'dlmAr1', 'dlmAr0', 'dlmPeriodDays', 'dlmPeriodAutoPlaceholder',
-      'dlmForecastDays', 'dlmTrendHint', 'dlmForecastNotice', 'invalidDlmOptions',
+      'dlmSeasonalName', 'dlmHarmonics', 'dlmHarmonics3', 'dlmHarmonics2', 'dlmHarmonics1', 'dlmHarmonics0',
+      'dlmHarmonicsCount', 'dlmArOrder', 'dlmAr2', 'dlmAr1', 'dlmAr0', 'dlmArCount',
+      'dlmPeriodDays', 'dlmPeriodAutoPlaceholder', 'dlmForecastDays',
+      'dlmAdvancedParams', 'dlmTransferFrom', 'dlmTransferNone', 'dlmProcessGrouping',
+      'dlmGroupingTied', 'dlmGroupingPerHarmonic', 'dlmGroupingFree', 'dlmGroupingCustom',
+      'dlmProcessGroups', 'dlmFixedProcessStd', 'dlmFixedArCoeffs',
+      'dlmTrendHint', 'dlmForecastNotice', 'invalidDlmOptions',
       'seriesInput', 'trendStartDate', 'trendEndDate',
       'trendObsNoise', 'trendObsNoiseAuto', 'trendObsNoiseInput', 'trendObsNoiseResiduals',
+      'trendObsNoiseFixed', 'trendFixedObsStd',
       'linearTrendHint', 'invalidTrendRange',
     ] as const;
     for (const key of trendKeys) {
       expect(addLayerLabels.fi[key], `fi.${key}`).not.toBe(addLayerLabels.en[key]);
       expect(addLayerLabels.sv[key], `sv.${key}`).not.toBe(addLayerLabels.en[key]);
-      expect(addLayerLabels.fi[key].length).toBeGreaterThan(0);
-      expect(addLayerLabels.sv[key].length).toBeGreaterThan(0);
+      expect(placeholders(addLayerLabels.fi[key]!)).toEqual(placeholders(addLayerLabels.en[key]!));
+      expect(placeholders(addLayerLabels.sv[key]!)).toEqual(placeholders(addLayerLabels.en[key]!));
+      expect(addLayerLabels.fi[key]!.length).toBeGreaterThan(0);
+      expect(addLayerLabels.sv[key]!.length).toBeGreaterThan(0);
     }
   });
 });

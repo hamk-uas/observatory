@@ -96,15 +96,30 @@ export interface AddLayerLabels {
   dlmTrendSeasonalName: string;
   dlmSeasonalName: string;
   dlmHarmonics: string;
+  dlmHarmonics3?: string;
   dlmHarmonics2: string;
   dlmHarmonics1: string;
   dlmHarmonics0: string;
+  dlmHarmonicsCount?: string;
   dlmArOrder: string;
+  dlmAr2?: string;
   dlmAr1: string;
   dlmAr0: string;
+  dlmArCount?: string;
   dlmPeriodDays: string;
   dlmPeriodAutoPlaceholder: string;
   dlmForecastDays: string;
+  dlmAdvancedParams?: string;
+  dlmTransferFrom?: string;
+  dlmTransferNone?: string;
+  dlmProcessGrouping?: string;
+  dlmGroupingTied?: string;
+  dlmGroupingPerHarmonic?: string;
+  dlmGroupingFree?: string;
+  dlmGroupingCustom?: string;
+  dlmProcessGroups?: string;
+  dlmFixedProcessStd?: string;
+  dlmFixedArCoeffs?: string;
   dlmTrendHint: string;
   dlmForecastNotice: string;
   invalidDlmOptions: string;
@@ -114,6 +129,8 @@ export interface AddLayerLabels {
   trendObsNoiseAuto: string;
   trendObsNoiseInput: string;
   trendObsNoiseResiduals: string;
+  trendObsNoiseFixed?: string;
+  trendFixedObsStd?: string;
   linearTrendHint: string;
   invalidTrendRange: string;
   dependency: string;
@@ -146,8 +163,9 @@ export interface LayerInfoLabels {
   editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; geojsonEvenOddNotice?: string;
   technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
   fitDiagnostics?: string; fitObservations?: string; fitCalendarPeriod?: string; fitCalendarDays?: string;
-  fitSlopePerYear?: string; fitSlopeValue?: string; fitObsStd?: string; fitTrendProcessStd?: string;
-  fitSeasonalProcessStd?: string; fitArParam?: string; fitDevianceRmse?: string;
+  fitSlopePerYear?: string; fitSlopeValue?: string; fitObsStd?: string; fitFixedObsStd?: string;
+  fitTrendProcessStd?: string; fitSeasonalProcessStd?: string; fitProcessStdVector?: string;
+  fitArParam?: string; fitArParams?: string; fitDevianceRmse?: string;
 }
 export const defaultLayerInfoLabels: LayerInfoLabels = {
   providers: 'Providers', providerRoles: { producer: 'Producer', licensor: 'Licensor', processor: 'Processor', host: 'Host' }, collection: 'Collection',
@@ -180,9 +198,12 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   fitSlopePerYear: 'Linear slope',
   fitSlopeValue: '{slope} ± {std} / year',
   fitObsStd: 'Observation noise (MLE σ)',
+  fitFixedObsStd: 'Observation noise (fixed σ)',
   fitTrendProcessStd: 'Trend process σ (per step)',
   fitSeasonalProcessStd: 'Seasonal process σ (per step)',
+  fitProcessStdVector: 'Process σ vector',
   fitArParam: 'AR(1) (φ, σ)',
+  fitArParams: 'AR({order}) (φ, σ)',
   fitDevianceRmse: 'Deviance / RMSE',
   unitHint: 'Changes unit metadata only; numerical values are not converted. Leave blank to calculate automatically.',
 };
@@ -431,24 +452,41 @@ export const defaultViewerLabels: ViewerLabels = {
     dlmTrendSeasonalName: 'DLM trend + seasonal',
     dlmSeasonalName: 'DLM seasonal cycle',
     dlmHarmonics: 'Seasonal harmonics',
+    dlmHarmonics3: '3 harmonics (annual + semi-annual + terannual)',
     dlmHarmonics2: '2 harmonics (annual + semi-annual)',
     dlmHarmonics1: '1 harmonic (annual)',
     dlmHarmonics0: 'None (0 harmonics)',
+    dlmHarmonicsCount: '{count} harmonics',
     dlmArOrder: 'Autoregressive component',
+    dlmAr2: 'AR(2) (2 coefficients)',
     dlmAr1: 'AR(1) (fitted by MLE)',
     dlmAr0: 'None',
+    dlmArCount: 'AR({count}) ({count} coefficients)',
     dlmPeriodDays: 'Seasonal period (days, optional)',
     dlmPeriodAutoPlaceholder: 'Auto from CF calendar (e.g. 365.2425)',
     dlmForecastDays: 'Forecast horizon (days, optional)',
-    dlmTrendHint: 'Decomposes a 1D time series into a time-varying trend (fixed zero level noise, MLE slope noise), optional trigonometric seasonal harmonics (tied process noise, period from CF calendar unless overridden) and AR(1) residuals (dlm-js), returning the selected component and its ±1σ uncertainty.',
+    dlmAdvancedParams: 'Parameter constraints & transfer (optional)',
+    dlmTransferFrom: 'Transfer fitted parameters from layer',
+    dlmTransferNone: 'Estimate by MLE (no transfer)',
+    dlmProcessGrouping: 'Process noise grouping',
+    dlmGroupingTied: 'Tie all seasonal harmonics (D-3 default)',
+    dlmGroupingPerHarmonic: 'Tie each harmonic pair separately',
+    dlmGroupingFree: 'Independent per state',
+    dlmGroupingCustom: 'Custom group IDs',
+    dlmProcessGroups: 'Process σ group IDs ({count} states)',
+    dlmFixedProcessStd: 'Fixed process σ (scalar or {count} values, _ = free)',
+    dlmFixedArCoeffs: 'Fixed AR coefficients (scalar or {count} values, _ = free)',
+    dlmTrendHint: 'Decomposes a 1D time series into a time-varying trend (fixed zero level noise, MLE slope noise), optional trigonometric seasonal harmonics (tied process noise, period from CF calendar unless overridden) and AR residuals (dlm-js), returning the selected component and its ±1σ uncertainty.',
     dlmForecastNotice: 'Forecast values extrapolate the last estimated state dynamics forward without a physical model; uncertainty widens with horizon.',
-    invalidDlmOptions: 'Enter valid ISO dates (YYYY-MM-DD), a positive seasonal period, and an integer forecast horizon (0–36525 days).',
+    invalidDlmOptions: 'Enter valid ISO dates (YYYY-MM-DD), a positive seasonal period, valid fixed/group parameter vectors, and an integer forecast horizon (0–36525 days).',
     trendStartDate: 'Start date (UTC, optional)',
     trendEndDate: 'End date (UTC, inclusive, optional)',
     trendObsNoise: 'Observation uncertainty',
     trendObsNoiseAuto: 'Automatic (input uncertainty if available, else residual MLE)',
     trendObsNoiseInput: 'Declared / selected input uncertainty',
     trendObsNoiseResiduals: 'Estimate from residuals (MLE)',
+    trendObsNoiseFixed: 'Fixed scalar value',
+    trendFixedObsStd: 'Fixed observation σ',
     linearTrendHint: 'Fits a 1st-order polynomial dynamic linear model with zero process noise (dlm-js) over a 1D time series, returning the smoothed trend level and its ±1σ standard uncertainty. Leave dates blank to fit the full series.',
     invalidTrendRange: 'Enter valid ISO dates (YYYY-MM-DD) with start date not after end date.',
     dependency: 'Remove dependent compute layers first.',

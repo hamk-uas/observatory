@@ -6,7 +6,7 @@ import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isChartUnitCompatible, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isSeriesLayer, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { isChartUnitCompatible, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, isTrendOperation, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
 import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import { provideUncertaintyFormat, provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
@@ -399,7 +399,7 @@ const chartComputationNotice = (chart: { layers: readonly { id: string }[] }) =>
   if (msgs.length) return msgs.join(' ');
   const hasForecast = chart.layers.some(l => {
     const def = layers.value.find(candidate => candidate.id === l.id);
-    return def && isComputeLayer(def) && isDlmTrendOperation(def.compute) && (def.compute.forecastDays ?? 0) > 0;
+    return def && isComputeLayer(def) && isTrendOperation(def.compute) && (def.compute.forecastDays ?? 0) > 0;
   });
   return hasForecast ? labels.value.addLayer.dlmForecastNotice : undefined;
 };

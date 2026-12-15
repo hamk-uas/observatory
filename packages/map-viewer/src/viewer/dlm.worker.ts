@@ -1,24 +1,45 @@
 /// <reference lib="webworker" />
 import type { TemporalSeries } from '@observatory/data/computation';
 import {
-  extractDlmComponent, fitDlmModel, fitLinearTrend,
-  type DlmModelFit, type DlmModelOptions, type DlmObsNoiseMode, type DlmTrendComponent,
+  extractDlmComponent, fitDlmModel, fitLinearTrend, warmupDlmKernels,
+  type DlmModelFit, type DlmModelOptions, type DlmObsNoiseMode, type DlmSeasonalProcessGrouping, type DlmTrendComponent,
 } from '@observatory/data/dlm';
 import type { TimeRange } from '../time-range';
 
 export type DlmWorkerRequest =
-  | { id: number; type: 'linear-trend'; series: TemporalSeries; range?: TimeRange; obsNoise?: DlmObsNoiseMode }
+  | {
+    id: number;
+    type: 'warmup';
+    operation: 'linear-trend' | 'dlm-trend';
+    harmonics?: number;
+    arOrder?: number;
+    obsNoise?: DlmObsNoiseMode;
+  }
+  | {
+    id: number;
+    type: 'linear-trend';
+    series: TemporalSeries;
+    range?: TimeRange;
+    obsNoise?: DlmObsNoiseMode;
+    fixedObsStd?: number;
+    forecastDays?: number;
+  }
   | {
     id: number;
     type: 'dlm-trend';
     series: TemporalSeries;
     range?: TimeRange;
     component?: DlmTrendComponent;
-    harmonics?: 0 | 1 | 2;
-    arOrder?: 0 | 1;
+    harmonics?: number;
+    arOrder?: number;
     obsNoise?: DlmObsNoiseMode;
+    fixedObsStd?: number;
     periodDays?: number;
     forecastDays?: number;
+    seasonalProcessGrouping?: DlmSeasonalProcessGrouping;
+    processStdGroups?: readonly number[];
+    fixedProcessStd?: number | readonly (number | null)[];
+    fixedArCoefficients?: number | readonly (number | null)[];
   }
   | { id: number; type: 'cancel' };
 
@@ -71,7 +92,12 @@ function dlmModelKey(series: TemporalSeries, opts: DlmModelOptions): string {
     opts.harmonics ?? null,
     opts.arOrder ?? 1,
     opts.obsNoise ?? 'auto',
+    opts.fixedObsStd ?? null,
     opts.periodDays ?? null,
+    opts.seasonalProcessGrouping ?? 'tied',
+    opts.processStdGroups ?? null,
+    opts.fixedProcessStd ?? null,
+    opts.fixedArCoefficients ?? null,
   ]);
   return `${h.toString(16)}:${meta}`;
 }
@@ -144,6 +170,15 @@ const controllers = new Map<number, AbortController>();
 
 self.addEventListener('message', (event: MessageEvent<DlmWorkerRequest>) => {
   const message = event.data;
+  if (message.type === 'warmup') {
+    void warmupDlmKernels({
+      operation: message.operation,
+      harmonics: message.harmonics,
+      arOrder: message.arOrder,
+      obsNoise: message.obsNoise,
+    }).catch(() => {});
+    return;
+  }
   if (message.type === 'cancel') {
     controllers.get(message.id)?.abort();
     controllers.delete(message.id);
@@ -155,6 +190,8 @@ self.addEventListener('message', (event: MessageEvent<DlmWorkerRequest>) => {
     ? fitLinearTrend(message.series, {
       range: message.range,
       obsNoise: message.obsNoise,
+      fixedObsStd: message.fixedObsStd,
+      forecastDays: message.forecastDays,
       signal: controller.signal,
     }).then(r => r.series)
     : acquireModelFit(
@@ -164,7 +201,12 @@ self.addEventListener('message', (event: MessageEvent<DlmWorkerRequest>) => {
         harmonics: message.harmonics,
         arOrder: message.arOrder,
         obsNoise: message.obsNoise,
+        fixedObsStd: message.fixedObsStd,
         periodDays: message.periodDays,
+        seasonalProcessGrouping: message.seasonalProcessGrouping,
+        processStdGroups: message.processStdGroups,
+        fixedProcessStd: message.fixedProcessStd,
+        fixedArCoefficients: message.fixedArCoefficients,
       },
       controller.signal,
     ).then(fit => extractDlmComponent(fit, {

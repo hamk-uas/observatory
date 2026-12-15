@@ -1,7 +1,7 @@
 import {
-  isComputeLayer, isDataLayer, isDlmTrendComponent, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation,
-  isSpatialReduction, isSpatialReductionOperation, isTrendObsNoiseMode, isUncertaintyBindingRole,
-  validateDlmTrendOperation, validateLayerGraph, validateLinearTrendOperation,
+  expectedDlmStateCount, isComputeLayer, isDataLayer, isDlmSeasonalProcessGrouping, isDlmTrendComponent, isDlmTrendOperation,
+  isGeometryLayer, isLinearTrendOperation, isSpatialReduction, isSpatialReductionOperation, isTrendObsNoiseMode,
+  isUncertaintyBindingRole, validateDlmTrendOperation, validateLayerGraph, validateLinearTrendOperation,
   type ComputeOperation, type CorrelationAssumption, type DlmTrendOperation, type LayerUncertaintyBinding, type LinearTrendOperation, type ViewerLayer,
 } from '@observatory/map-viewer/viewer/layers';
 import { isCorrelationAssumption } from '@observatory/data/uncertainty';
@@ -17,7 +17,23 @@ export interface ViewerQuery { features: FeatureReference[]; layers: LayerRefere
 const aliasPattern = /^[a-z]{1,2}$/;
 // Catalog IDs escape parentheses, so an unescaped call form is always a geometry definition.
 const geometryPattern = /^[A-Za-z_]\w*\(/;
+const nonNegativeNumberPattern = /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const signedNumberPattern = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const encodePart = (value: string) => encodeURIComponent(value).replaceAll('.', '%2E').replaceAll('(', '%28').replaceAll(')', '%29');
+
+function parseColonFixedVector(raw: string, allowNegative: boolean, entryId: string, paramName: string): number | (number | null)[] {
+  const numPattern = allowNegative ? signedNumberPattern : nonNegativeNumberPattern;
+  if (!raw.includes(':')) {
+    if (!numPattern.test(raw)) throw new Error(`Invalid dlm-trend ${paramName} in viewer entry: ${entryId}`);
+    return Number(raw);
+  }
+  const parts = raw.split(':');
+  return parts.map(part => {
+    if (part === '_') return null;
+    if (!numPattern.test(part)) throw new Error(`Invalid dlm-trend ${paramName} in viewer entry: ${entryId}`);
+    return Number(part);
+  });
+}
 
 export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
   const entries = Object.entries(query).filter(([key]) => aliasPattern.test(key));
@@ -54,22 +70,53 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
             }
             compute.component = paramVal;
           } else if (paramKey === 'harmonics') {
-            if (paramVal !== '0' && paramVal !== '1') {
+            if (!/^\d+$/.test(paramVal)) {
               throw new Error(`Invalid dlm-trend harmonics in viewer entry: ${id}`);
             }
-            compute.harmonics = Number(paramVal) as 0 | 1;
+            const parsedHarmonics = Number(paramVal);
+            if (parsedHarmonics === 2) {
+              throw new Error(`Non-canonical default dlm-trend harmonics in viewer entry: ${id}`);
+            }
+            compute.harmonics = parsedHarmonics;
           } else if (paramKey === 'ar') {
-            if (paramVal !== '0') {
+            if (!/^\d+$/.test(paramVal)) {
               throw new Error(`Invalid dlm-trend ar in viewer entry: ${id}`);
             }
-            compute.arOrder = 0;
+            const parsedAr = Number(paramVal);
+            if (parsedAr === 1) {
+              throw new Error(`Non-canonical default dlm-trend ar in viewer entry: ${id}`);
+            }
+            compute.arOrder = parsedAr;
           } else if (paramKey === 'noise') {
-            if (!isTrendObsNoiseMode(paramVal) || paramVal === 'auto') {
+            if (seenKeys.has('fixedObs') || (paramVal !== 'input' && paramVal !== 'residuals')) {
               throw new Error(`Invalid dlm-trend noise in viewer entry: ${id}`);
             }
             compute.obsNoise = paramVal;
+          } else if (paramKey === 'fixedObs') {
+            if (seenKeys.has('noise') || !nonNegativeNumberPattern.test(paramVal)) {
+              throw new Error(`Invalid dlm-trend fixedObs in viewer entry: ${id}`);
+            }
+            compute.obsNoise = 'fixed';
+            compute.fixedObsStd = Number(paramVal);
+          } else if (paramKey === 'groups') {
+            if (paramVal === 'tied') {
+              throw new Error(`Non-canonical default dlm-trend groups in viewer entry: ${id}`);
+            }
+            if (isDlmSeasonalProcessGrouping(paramVal)) {
+              compute.seasonalProcessGrouping = paramVal;
+            } else {
+              const parts = paramVal.split(':');
+              if (parts.length < 2 || parts.some(p => !/^\d+$/.test(p))) {
+                throw new Error(`Invalid dlm-trend groups in viewer entry: ${id}`);
+              }
+              compute.processStdGroups = parts.map(Number);
+            }
+          } else if (paramKey === 'fixedProcess') {
+            compute.fixedProcessStd = parseColonFixedVector(paramVal, false, id, 'fixedProcess');
+          } else if (paramKey === 'fixedAr') {
+            compute.fixedArCoefficients = parseColonFixedVector(paramVal, true, id, 'fixedAr');
           } else if (paramKey === 'period') {
-            if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(paramVal)) {
+            if (!nonNegativeNumberPattern.test(paramVal)) {
               throw new Error(`Invalid dlm-trend period in viewer entry: ${id}`);
             }
             compute.periodDays = Number(paramVal);
@@ -86,30 +133,70 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
             throw new Error(`Unknown dlm-trend parameter "${paramKey}" in viewer entry: ${id}`);
           }
         }
+        if (Array.isArray(compute.fixedProcessStd)
+          && compute.fixedProcessStd.length === expectedDlmStateCount(compute)
+          && compute.fixedProcessStd[0] === 0
+          && compute.fixedProcessStd.slice(1).every(v => v === null)) {
+          throw new Error(`Non-canonical default dlm-trend fixedProcess in viewer entry: ${id}`);
+        }
         validateDlmTrendOperation(compute);
         layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
         continue;
       }
       if (kind === 'linear-trend') {
-        if (inputs.length < 1 || inputs.length > 4 || !aliasPattern.test(inputs[0]!)) {
+        if (inputs.length < 1 || !aliasPattern.test(inputs[0]!)) {
           throw new Error(`Invalid computation in viewer entry: ${id}`);
         }
-        if (inputs.length > 1 && inputs.at(-1) === '') {
+        let firstNamedIdx = inputs.findIndex((tok, idx) => idx >= 1 && tok.includes('='));
+        if (firstNamedIdx < 0) firstNamedIdx = inputs.length;
+        const positional = inputs.slice(0, firstNamedIdx);
+        const named = inputs.slice(firstNamedIdx);
+        if (positional.length > 4) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        if (positional.length > 1 && positional.at(-1) === '') {
           throw new Error(`Invalid trailing empty argument in viewer entry: ${id}`);
         }
-        const rawStart = inputs[1] ? decodeURIComponent(inputs[1]) : undefined;
-        const rawEnd = inputs[2] ? decodeURIComponent(inputs[2]) : undefined;
-        const rawNoise = inputs[3] !== undefined ? decodeURIComponent(inputs[3]) : undefined;
-        if (rawNoise !== undefined && (!isTrendObsNoiseMode(rawNoise) || rawNoise === 'auto')) {
+        const rawStart = positional[1] ? decodeURIComponent(positional[1]) : undefined;
+        const rawEnd = positional[2] ? decodeURIComponent(positional[2]) : undefined;
+        const rawNoise = positional[3] !== undefined ? decodeURIComponent(positional[3]) : undefined;
+        if (rawNoise !== undefined && rawNoise !== 'input' && rawNoise !== 'residuals') {
           throw new Error(`Invalid linear-trend obsNoise in viewer entry: ${id}`);
         }
         const compute: LinearTrendOperation = {
           kind: 'linear-trend',
-          input: inputs[0]!,
+          input: positional[0]!,
           ...(rawStart ? { startDate: rawStart } : {}),
           ...(rawEnd ? { endDate: rawEnd } : {}),
           ...(rawNoise ? { obsNoise: rawNoise } : {}),
         };
+        const seenKeys = new Set<string>();
+        for (const token of named) {
+          const eq = token.indexOf('=');
+          if (eq < 1 || eq === token.length - 1) {
+            throw new Error(`Invalid linear-trend parameter in viewer entry: ${id}`);
+          }
+          const paramKey = token.slice(0, eq);
+          const paramVal = decodeURIComponent(token.slice(eq + 1));
+          if (seenKeys.has(paramKey)) {
+            throw new Error(`Duplicate linear-trend parameter "${paramKey}" in viewer entry: ${id}`);
+          }
+          seenKeys.add(paramKey);
+          if (paramKey === 'fixedObs') {
+            if (rawNoise !== undefined || !nonNegativeNumberPattern.test(paramVal)) {
+              throw new Error(`Invalid linear-trend fixedObs in viewer entry: ${id}`);
+            }
+            compute.obsNoise = 'fixed';
+            compute.fixedObsStd = Number(paramVal);
+          } else if (paramKey === 'forecast') {
+            if (!/^[1-9]\d*$/.test(paramVal)) {
+              throw new Error(`Invalid linear-trend forecast in viewer entry: ${id}`);
+            }
+            compute.forecastDays = Number(paramVal);
+          } else {
+            throw new Error(`Unknown linear-trend parameter "${paramKey}" in viewer entry: ${id}`);
+          }
+        }
         validateLinearTrendOperation(compute);
         layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
         continue;
@@ -260,19 +347,45 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
         if (op.component && op.component !== 'level') inputs.push(`out=${encodePart(op.component)}`);
         if (op.harmonics !== undefined && op.harmonics !== 2) inputs.push(`harmonics=${op.harmonics}`);
         if (op.arOrder !== undefined && op.arOrder !== 1) inputs.push(`ar=${op.arOrder}`);
-        if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(`noise=${encodePart(op.obsNoise)}`);
+        if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${encodePart(String(op.fixedObsStd))}`);
+        else if (op.obsNoise && op.obsNoise !== 'auto' && op.obsNoise !== 'fixed') inputs.push(`noise=${encodePart(op.obsNoise)}`);
+        if (op.processStdGroups) inputs.push(`groups=${op.processStdGroups.join(':')}`);
+        else if (op.seasonalProcessGrouping && op.seasonalProcessGrouping !== 'tied') inputs.push(`groups=${encodePart(op.seasonalProcessGrouping)}`);
+        if (op.fixedProcessStd !== undefined) {
+          const isDefaultFixed = Array.isArray(op.fixedProcessStd)
+            && op.fixedProcessStd.length === expectedDlmStateCount(op)
+            && op.fixedProcessStd[0] === 0
+            && op.fixedProcessStd.slice(1).every(v => v === null);
+          if (!isDefaultFixed) {
+            const rawFixed = typeof op.fixedProcessStd === 'number'
+              ? encodePart(String(op.fixedProcessStd))
+              : op.fixedProcessStd.map(v => v === null ? '_' : encodePart(String(v))).join(':');
+            inputs.push(`fixedProcess=${rawFixed}`);
+          }
+        }
+        if (op.fixedArCoefficients !== undefined) {
+          const rawAr = typeof op.fixedArCoefficients === 'number'
+            ? encodePart(String(op.fixedArCoefficients))
+            : op.fixedArCoefficients.map(v => v === null ? '_' : encodePart(String(v))).join(':');
+          inputs.push(`fixedAr=${rawAr}`);
+        }
         if (op.periodDays !== undefined) inputs.push(`period=${encodePart(String(op.periodDays))}`);
         if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}`);
         if (op.startDate) inputs.push(`start=${encodePart(op.startDate)}`);
         if (op.endDate) inputs.push(`end=${encodePart(op.endDate)}`);
       } else if (isLinearTrendOperation(op)) {
+        validateLinearTrendOperation(op);
         inputs = [op.input];
-        const noise = op.obsNoise && op.obsNoise !== 'auto' ? encodePart(op.obsNoise) : '';
+        const noise = op.fixedObsStd === undefined && op.obsNoise && op.obsNoise !== 'auto' && op.obsNoise !== 'fixed'
+          ? encodePart(op.obsNoise)
+          : '';
         const end = op.endDate ? encodePart(op.endDate) : '';
         const start = op.startDate ? encodePart(op.startDate) : '';
         if (noise) inputs.push(start, end, noise);
         else if (end) inputs.push(start, end);
         else if (start) inputs.push(start);
+        if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${encodePart(String(op.fixedObsStd))}`);
+        if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}`);
       } else {
         inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry]
           : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)]

@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkLeaks, clearCaches, defaultDevice, getCacheSizes } from '@hamk-uas/jax-js-nonconsuming';
+import { checkLeaks, clearCaches, defaultDevice } from '@hamk-uas/jax-js-nonconsuming';
+import { dlmForecast, dlmMLE, stuffIntegerTimestamps } from 'dlm-js';
 
 import {
-    extractDlmComponent, fitDlmModel, fitDlmTrend, fitLinearTrend,
+    extractDlmComponent, fitDlmModel, fitDlmTrend, fitLinearTrend, processStdStateCount, warmupDlmKernels,
     MS_PER_GREGORIAN_YEAR, MS_PER_JULIAN_YEAR,
 } from '../dist/dlm.js';
 import { cfCalendarYearDays, createTimeAxis, regularTimeAxis } from '../dist/temporal.js';
@@ -405,98 +406,196 @@ describe('fitDlmTrend & CF calendar periods (@observatory/data/dlm)', () => {
     });
 });
 
-describe('polymorphic WASM JIT execution (@observatory/data/dlm)', () => {
-    function makeMonthlySynthetic(months) {
-        const axis = regularTimeAxis({ origin: Date.UTC(2016, 0, 1), step: 'P1M' }, months);
-        const values = Float64Array.from({ length: months }, (_, k) => {
-            if (k === Math.floor(months / 3)) return NaN;
-            return 1850 + 0.6 * k + 7.5 * Math.sin((2 * Math.PI * k) / 12) + (k % 2 ? 0.35 : -0.35);
-        });
-        const randStd = new Float64Array(months).fill(0.5);
-        const sysDrift = Float64Array.from({ length: months }, (_, k) => 2.5 + 0.01 * k);
-        return {
-            axis,
-            values,
-            width: 1,
-            attrs: { units: 'ppbv', 'cf:standard_name': 'dry_atmosphere_mole_fraction_of_methane' },
-            uncertainty: {
-                characterisation: 'characterised',
-                slots: [
-                    {
-                        effectId: 'poly:rand',
-                        name: 'rand',
-                        role: 'random',
-                        values: randStd,
-                        signedValues: randStd,
-                        correlation: { time: 'independent' },
-                        provenance: 'declared',
-                    },
-                    {
-                        effectId: 'poly:sys',
-                        name: 'sys',
-                        role: 'systematic',
-                        values: Float64Array.from(sysDrift, Math.abs),
-                        signedValues: sysDrift,
-                        correlation: { time: 'correlated' },
-                        provenance: 'declared',
-                    },
-                ],
-            },
-        };
-    }
-
-    it('runs on WASM with zero JIT recompilation, zero retraces, and zero array leaks across non-monotone series and forecast lengths', async () => {
-        // Ensure WASM backend is initialized and start leak tracking from a clean cache state.
-        await fitLinearTrend(makeMonthlySynthetic(24), { obsNoise: 'residuals' });
+describe('official dlm-js parity and D-3 workflows (@observatory/data/dlm)', () => {
+    it('matches direct official dlm-js (stuffIntegerTimestamps + dlmMLE + dlmFit + dlmForecast) bit-for-bit without array leaks', async () => {
+        await warmupDlmKernels({ operation: 'dlm-trend', harmonics: 2, arOrder: 1, obsNoise: 'input' });
         assert.equal(defaultDevice(), 'wasm');
+
+        // Gapped daily series (omitted day 12, interior NaN days 25..28) with per-observation uncertainty.
+        const presentDays = Array.from({ length: 80 }, (_, d) => d).filter(d => d !== 12);
+        const t0 = Date.UTC(2022, 2, 1);
+        const starts = Float64Array.from(presentDays, d => t0 + d * DAY_MS);
+        const ends = Float64Array.from(presentDays, d => t0 + (d + 1) * DAY_MS);
+        const axis = createTimeAxis(starts, {
+            bounds: { start: starts, end: ends },
+            cellBounds: { start: starts, end: ends },
+            calendar: 'julian',
+        });
+        const values = Float64Array.from(presentDays, d => {
+            if (d >= 25 && d <= 28) return NaN;
+            return 1860 + 0.04 * d + 9 * Math.cos((2 * Math.PI * d) / 365.25) + (((d * 7) % 5) - 2) * 0.45;
+        });
+        const obsStds = Float64Array.from(presentDays, d => (d >= 25 && d <= 28 ? NaN : 1.1 + (d % 3) * 0.2));
+
         clearCaches();
         checkLeaks.start();
         try {
-            // Warm up the polymorphic kernels once on N=60, forecastDays=120.
-            const warmSeries = makeMonthlySynthetic(60);
-            await fitLinearTrend(warmSeries, { obsNoise: 'residuals' });
-            await fitLinearTrend(warmSeries, { obsNoise: 'input' });
-            const warmModel = await fitDlmModel(warmSeries, { obsNoise: 'input' });
-            for (const component of ['level', 'slope', 'level+seasonal', 'seasonal']) {
-                await extractDlmComponent(warmModel, { component, forecastDays: 120 });
+            const model = await fitDlmModel({
+                axis,
+                values,
+                width: 1,
+                attrs: { units: 'ppbv' },
+                uncertainty: {
+                    characterisation: 'characterised',
+                    slots: [{
+                        effectId: 'tropomi:ch4:se',
+                        name: 'se',
+                        role: 'standard_error',
+                        values: obsStds,
+                        signedValues: obsStds,
+                        correlation: {},
+                        provenance: 'selected',
+                    }],
+                },
+            }, { harmonics: 2, arOrder: 1 });
+
+            const level = await extractDlmComponent(model, { component: 'level', forecastDays: 30 });
+            const slope = await extractDlmComponent(model, { component: 'slope', forecastDays: 30 });
+
+            // Direct official dlm-js reference workflow from dlm-js-test/trend_analysis.js
+            const validIdx = presentDays.flatMap((_, i) => Number.isFinite(values[i]) ? [i] : []);
+            const mleInput = stuffIntegerTimestamps(
+                validIdx.map(i => values[i]),
+                validIdx.map(i => presentDays[i]),
+                undefined,
+                validIdx.map(i => obsStds[i]),
+            );
+            const mle = await dlmMLE(mleInput.y, {
+                order: 1,
+                harmonics: 2,
+                seasonLength: 365.25,
+                arCoefficients: [0.5],
+                dtype: 'f64',
+                params: {
+                    arCoefficients: { fit: true },
+                    processStd: {
+                        groups: [0, 1, 2, 2, 2, 2, 3],
+                        fixed: [0, null, null, null, null, null, null],
+                    },
+                    obsStd: { fixed: mleInput.obsStdFixed },
+                },
+            });
+            const fc = await dlmForecast(mle.fit, 30, { dtype: 'f64' });
+
+            assert.deepEqual(model.processStd, mle.processStd);
+            assert.deepEqual(model.arCoefficients, mle.arCoefficients);
+            assert.deepEqual(Array.from(level.series.values), [...mle.fit.smoothed.series(0), ...fc.predicted.series(0)]);
+            const levelStd = combinedStandardUncertainty(level.series.uncertainty, level.series.values.length, level.series.values);
+            assert.deepEqual(Array.from(levelStd), [...mle.fit.smoothedStd.series(0), ...fc.predictedStd.series(0)]);
+            assert.deepEqual(
+                Array.from(slope.series.values),
+                [...mle.fit.smoothed.series(1), ...fc.predicted.series(1)].map(v => v * 365.25),
+            );
+        } finally {
+            const leakReport = checkLeaks.stop();
+            assert.equal(leakReport.leaked, 0, leakReport.summary);
+        }
+    });
+
+    it('supports linear-trend forecasting, fixed scalar obsStd, multi-harmonic/multi-AR models, processStd grouping, and transferred fixed parameters', async () => {
+        assert.equal(processStdStateCount({ order: 1, harmonics: 2, seasonLength: 365.25, arOrder: 1 }), 7);
+        assert.equal(processStdStateCount({ order: 1, harmonics: 3, seasonLength: 365.25, arOrder: 2 }), 10);
+
+        const axis = regularTimeAxis({ origin: Date.UTC(2019, 0, 1), step: 'P1M' }, 48);
+        const values = Float64Array.from({ length: 48 }, (_, m) =>
+            1840 + 0.5 * m + 8 * Math.cos((2 * Math.PI * m) / 12) + 2.5 * Math.sin((4 * Math.PI * m) / 12) + (m % 3 - 1) * 0.3);
+        const series = { axis, values, width: 1, attrs: { units: 'ppbv' } };
+
+        checkLeaks.start();
+        try {
+            // Figure 4 Bottom pattern: linear regression with multi-year forecast and fixed scalar obsStd
+            const linFc = await fitLinearTrend(series, { obsNoise: 'fixed', fixedObsStd: 1.2, forecastDays: 365 });
+            assert.equal(linFc.summary.obsNoiseMode, 'fixed');
+            assert.equal(linFc.summary.fixedObsStd, 1.2);
+            assert.equal(linFc.summary.forecastSteps, 12);
+            assert.equal(linFc.series.values.length, 60);
+            const linStd = combinedStandardUncertainty(linFc.series.uncertainty, 60, linFc.series.values);
+            assert.ok(linStd[59] > linStd[47], 'forecast uncertainty widens with horizon');
+
+            // Per-harmonic grouping + harmonics=3 + AR(2)
+            const richModel = await fitDlmModel(series, {
+                harmonics: 3,
+                arOrder: 2,
+                seasonalProcessGrouping: 'per-harmonic',
+                obsNoise: 'fixed',
+                fixedObsStd: 0.8,
+            });
+            assert.equal(richModel.fit.m, 10);
+            assert.equal(richModel.arCoefficients.length, 2);
+            assert.equal(richModel.processStd[2], richModel.processStd[3]);
+            assert.equal(richModel.processStd[4], richModel.processStd[5]);
+            assert.equal(richModel.processStd[6], richModel.processStd[7]);
+
+            // Figure 9 Bottom pattern: transferred fixed processStd and fixed AR coefficient
+            const transferredProcess = [0, 0.00174, 0.0951, 0.0951, 0.0951, 0.0951, 1.86];
+            const transferred = await fitDlmTrend(series, {
+                harmonics: 2,
+                arOrder: 1,
+                obsNoise: 'fixed',
+                fixedObsStd: 0.9,
+                fixedProcessStd: transferredProcess,
+                fixedArCoefficients: 0.423,
+            });
+            assert.deepEqual(transferred.summary.processStd, transferredProcess);
+            assert.deepEqual(transferred.summary.arCoefficients, [0.423]);
+            assert.ok(Number.isFinite(transferred.summary.deviance));
+        } finally {
+            const leakReport = checkLeaks.stop();
+            assert.equal(leakReport.leaked, 0, leakReport.summary);
+        }
+    });
+
+    it('converges with finite deviance on multi-year daily polar-night series, prewarms cleanly, and honours AbortSignal', async () => {
+        checkLeaks.start();
+        try {
+            await warmupDlmKernels({ operation: 'dlm-trend', harmonics: 2, arOrder: 1, obsNoise: 'input' });
+            await warmupDlmKernels({ operation: 'linear-trend', obsNoise: 'auto' });
+
+            // 4 years (1,461 days) of daily observations with 4-month winter polar-night NaN gaps each year.
+            const n = 1461;
+            const t0 = Date.UTC(2020, 4, 1);
+            const times = Float64Array.from({ length: n }, (_, d) => t0 + d * DAY_MS);
+            const values = new Float64Array(n).fill(NaN);
+            const stds = new Float64Array(n).fill(NaN);
+            let ar = 0;
+            for (let d = 0; d < n; d++) {
+                const mo = new Date(times[d]).getUTCMonth();
+                ar = 0.4 * ar + (((d * 13) % 7) - 3) * 0.7;
+                if (mo >= 10 || mo <= 1) continue;
+                const yrs = d / 365.2425;
+                values[d] = 1850 + 8.5 * yrs + 12 * Math.sin(2 * Math.PI * yrs) - 4 * Math.cos(4 * Math.PI * yrs) + ar;
+                stds[d] = 4.5 + (d % 3) * 0.5;
             }
+            const series = {
+                axis: createTimeAxis(times),
+                values,
+                width: 1,
+                attrs: { units: 'ppbv' },
+                uncertainty: {
+                    characterisation: 'characterised',
+                    slots: [{
+                        effectId: 'arctic:ch4:se',
+                        name: 'se',
+                        role: 'standard_error',
+                        values: stds,
+                        signedValues: stds,
+                        correlation: {},
+                        provenance: 'selected',
+                        assumptions: { space: 'correlated' },
+                    }],
+                },
+            };
 
-            const baselineCaches = getCacheSizes();
-            assert.ok(baselineCaches.jitCompile > 0, 'expected compiled WASM kernels after warmup');
+            const model = await fitDlmModel(series, { obsNoise: 'input' });
+            assert.ok(Number.isFinite(model.deviance), `expected finite deviance, got ${model.deviance}`);
+            assert.ok(Math.abs(model.arCoefficient) < 1, `expected stationary AR(1), got ${model.arCoefficient}`);
+            const extracted = await extractDlmComponent(model, { component: 'level' });
+            assert.equal(extracted.series.values.length, n);
+            for (const v of extracted.series.values) assert.ok(Number.isFinite(v));
 
-            // Exercise non-monotone lengths (longer -> shorter -> medium -> shorter) and distinct forecast horizons.
-            const cases = [
-                { months: 96, forecastDays: 365 },
-                { months: 36, forecastDays: 60 },
-                { months: 72, forecastDays: 240 },
-                { months: 42, forecastDays: 90 },
-            ];
-            for (const { months, forecastDays } of cases) {
-                const s = makeMonthlySynthetic(months);
-                const linRes = await fitLinearTrend(s, { obsNoise: 'residuals' });
-                const linInp = await fitLinearTrend(s, { obsNoise: 'input' });
-                assert.equal(linRes.series.values.length, months);
-                assert.equal(linInp.series.values.length, months);
-                assert.ok(
-                    Math.abs(linRes.summary.slopePerYear - linInp.summary.slopePerYear) < 0.05,
-                    `N=${months}: residual vs input slope mismatch (${linRes.summary.slopePerYear} vs ${linInp.summary.slopePerYear})`,
-                );
-                assert.ok(Math.abs(linInp.summary.slopePerYear - 7.2) < 2.0, `N=${months}: unexpected linear slope ${linInp.summary.slopePerYear}`);
-
-                const dlmModel = await fitDlmModel(s, { obsNoise: 'input' });
-                for (const component of ['level', 'slope', 'level+seasonal', 'seasonal']) {
-                    const ext = await extractDlmComponent(dlmModel, { component, forecastDays });
-                    assert.equal(ext.series.values.length, months + ext.summary.forecastSteps);
-                    assert.ok(ext.summary.forecastSteps > 0);
-                    for (const v of ext.series.values) assert.ok(Number.isFinite(v));
-                }
-
-                assert.deepEqual(
-                    getCacheSizes(),
-                    baselineCaches,
-                    `cache sizes grew at months=${months}, forecastDays=${forecastDays}`,
-                );
-            }
+            const aborted = new AbortController();
+            aborted.abort();
+            await assert.rejects(() => fitDlmModel(series, { obsNoise: 'input', signal: aborted.signal }), /Abort|aborted/i);
         } finally {
             const leakReport = checkLeaks.stop();
             assert.equal(leakReport.leaked, 0, leakReport.summary);

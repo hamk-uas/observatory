@@ -246,3 +246,70 @@ it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular
   } finally { withDlm.unmount(); }
 });
 
+it('supports linear-trend forecasting, fixed scalar obsStd, process grouping, and 1-click DLM parameter transfer', async () => {
+  const layers = [
+    { id: 's', title: 'Sodankylä CH4 mean', kind: 'series' as const, computed: true },
+    { id: 'e', title: 'East Trout Lake CH4 mean', kind: 'series' as const, computed: true },
+    { id: 'd', title: 'Sodankylä DLM', kind: 'series' as const, computed: true },
+  ];
+  const computedMetadata = {
+    d: {
+      'dlm:summary': {
+        kind: 'dlm-trend',
+        harmonics: 2,
+        arOrder: 1,
+        processStd: [0, 0.00174, 0.0951, 0.0951, 0.0951, 0.0951, 18.6],
+        arCoefficients: [0.423],
+      },
+    },
+  };
+  const dlmContext = createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin({ worker: false })] });
+  const panel = mount(AddLayerPanel, {
+    props: { builtins: [], labels: defaultViewerLabels.addLayer, layers, computedMetadata },
+    global: { provide: { [viewerContextKey as symbol]: dlmContext } },
+  });
+  try {
+    // Linear trend with 5-year forecast and fixed scalar observation noise (Figure 4 bottom + CLI fixed obsStd).
+    await panel.get('select').setValue('linear-trend');
+    await panel.get('[data-dlm-forecast]').setValue('1826');
+    await panel.get('[data-trend-obs-noise]').setValue('fixed');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('[data-trend-fixed-obs]').setValue('1.25');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![0]).toEqual([{
+      name: 'Linear trend (DLM)',
+      compute: { kind: 'linear-trend', input: 's', obsNoise: 'fixed', fixedObsStd: 1.25, forecastDays: 1826 },
+    }]);
+
+    // DLM trend: transfer fitted Sodankylä parameters onto East Trout Lake (Figure 9 bottom).
+    await panel.get('select').setValue('dlm-trend');
+    await panel.get('[role="combobox"]').trigger('click');
+    await panel.get('[data-value="e"]').trigger('click');
+    await panel.get('[data-dlm-transfer]').setValue('d');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![1]).toEqual([{
+      name: 'Dynamic linear model (DLM)',
+      compute: {
+        kind: 'dlm-trend',
+        input: 'e',
+        fixedProcessStd: [0, 0.00174, 0.0951, 0.0951, 0.0951, 0.0951, 18.6],
+        fixedArCoefficients: 0.423,
+      },
+    }]);
+
+    // Typing canonical default `0, _, _, _, _, _, _` omits fixedProcessStd cleanly.
+    await panel.get('[data-dlm-fixed-process]').setValue('0, _, _, _, _, _, _');
+    await panel.get('[data-dlm-fixed-ar]').setValue('');
+    await panel.get('[data-dlm-grouping]').setValue('free');
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![2]).toEqual([{
+      name: 'Dynamic linear model (DLM)',
+      compute: {
+        kind: 'dlm-trend',
+        input: 'e',
+        seasonalProcessGrouping: 'free',
+      },
+    }]);
+  } finally { panel.unmount(); }
+});
+

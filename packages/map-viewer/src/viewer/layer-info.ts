@@ -125,14 +125,26 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   if (layer.compute.kind === 'convert') inputs.push(`1 ${layer.compute.fromUnit} = ${layer.compute.toValue} ${layer.compute.toUnit}`);
   else if (isSpatialReductionOperation(layer.compute) && layer.compute.spatialCorrelation) inputs.push(layer.compute.spatialCorrelation);
   else if (isLinearTrendOperation(layer.compute)) {
-    if (layer.compute.startDate || layer.compute.endDate) inputs.push(`${layer.compute.startDate ?? ''}..${layer.compute.endDate ?? ''}`);
-    if (layer.compute.obsNoise && layer.compute.obsNoise !== 'auto') inputs.push(layer.compute.obsNoise);
+    const op = layer.compute;
+    if (op.startDate || op.endDate) inputs.push(`${op.startDate ?? ''}..${op.endDate ?? ''}`);
+    if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${op.fixedObsStd}`);
+    else if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(op.obsNoise);
+    if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
   } else if (isDlmTrendOperation(layer.compute)) {
     const op = layer.compute;
     if (op.component && op.component !== 'level') inputs.push(`out=${op.component}`);
     if (op.harmonics !== undefined && op.harmonics !== 2) inputs.push(`harmonics=${op.harmonics}`);
     if (op.arOrder !== undefined && op.arOrder !== 1) inputs.push(`ar=${op.arOrder}`);
-    if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(`noise=${op.obsNoise}`);
+    if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${op.fixedObsStd}`);
+    else if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(`noise=${op.obsNoise}`);
+    if (op.processStdGroups) inputs.push(`groups=${op.processStdGroups.join(':')}`);
+    else if (op.seasonalProcessGrouping && op.seasonalProcessGrouping !== 'tied') inputs.push(`groups=${op.seasonalProcessGrouping}`);
+    if (op.fixedProcessStd !== undefined) {
+      inputs.push(`fixedProcess=${typeof op.fixedProcessStd === 'number' ? op.fixedProcessStd : op.fixedProcessStd.map(v => v ?? '_').join(':')}`);
+    }
+    if (op.fixedArCoefficients !== undefined) {
+      inputs.push(`fixedAr=${typeof op.fixedArCoefficients === 'number' ? op.fixedArCoefficients : op.fixedArCoefficients.map(v => v ?? '_').join(':')}`);
+    }
     if (op.periodDays !== undefined) inputs.push(`period=${op.periodDays}d`);
     if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
     if (op.startDate || op.endDate) inputs.push(`${op.startDate ?? ''}..${op.endDate ?? ''}`);

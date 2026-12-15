@@ -268,13 +268,14 @@ function columnSelected(column: ChartColumn): boolean {
 const columnTargets = computed(() => {
   if (!frame.value?.columns?.length) return [];
   const { plot } = frame.value;
+  const trackById = new Map(tracks.value.map(track => [track.id, track]));
   const byTime = new Map<number, ChartColumn[]>();
   for (const column of frame.value.columns) {
+    if (!trackById.has(column.layer)) continue;
     let group = byTime.get(column.time);
     if (!group) { group = []; byTime.set(column.time, group); }
     group.push(column);
   }
-  const trackById = new Map(tracks.value.map(track => [track.id, track]));
   const rasterYears = props.rasterYears ? new Set(props.rasterYears) : undefined;
   return [...byTime.entries()].sort((left, right) => left[0] - right[0]).map(([time, columns]) => {
     const year = new Date(time).getUTCFullYear();

@@ -404,7 +404,15 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
     const window = readWindow(array, spatialAxes(variable.dims));
     const group = readGroup(array, window, shards);
     const varCrs = gridProj ?? (cfMappings ? resolveVariableCRS(variable.attrs, variable.dims, coordMap, cfMappings)?.crs : undefined) ?? projection;
-    return { ...variable, ...(varCrs ? { crs: varCrs } : {}), shape: array.shape, chunks: window, readBytes: windowBytes(array, window), ...(group ? { readGroup: group } : {}) };
+    return {
+      ...variable,
+      ...(varCrs ? { crs: varCrs } : {}),
+      shape: array.shape,
+      chunks: window,
+      readBytes: windowBytes(array, window),
+      ...(group ? { readGroup: group } : {}),
+      ...(shards ? { shards } : {}),
+    };
   };
   const shardShapes = new Map(await Promise.all(names.map(async name => [name, await store.shards(`${prefix}${name}`)] as const)));
   variables = variables.map(variable => arrays.has(variable.name) ? windowed(variable, arrays.get(variable.name)!, shardShapes.get(variable.name)) : variable);
@@ -429,6 +437,7 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
       return { ...variable, name, dims: variable.dims.filter((_, axis) => axis !== channel.axis), shape: variable.shape.filter((_, axis) => axis !== channel.axis),
         chunks: variable.chunks.filter((_, axis) => axis !== channel.axis),
         ...(variable.readGroup ? { readGroup: variable.readGroup.filter((_, axis) => axis !== channel.axis) } : {}),
+        ...(variable.shards ? { shards: variable.shards.filter((_, axis) => axis !== channel.axis) } : {}),
         attrs: { ...variable.attrs, long_name: `${typeof variable.attrs.long_name === 'string' ? variable.attrs.long_name : variable.name}, ${label}` } };
     });
   });
@@ -451,9 +460,17 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
       const parentDims = [...variable.dims];
       if (layout.channel) parentDims.splice(layout.channel.axis, 0, array.dimensionNames?.[layout.channel.axis] ?? '');
       const window = readWindow(array, spatialAxes(parentDims));
-      const group = readGroup(array, window, await store.shards(layout.paths[level]!));
-      const { readGroup: _base, ...rest } = variable;
-      return { ...rest, shape: array.shape.filter(keep), chunks: window.filter(keep), readBytes: windowBytes(array, window), ...(group ? { readGroup: group.filter(keep) } : {}) };
+      const levelShards = await store.shards(layout.paths[level]!);
+      const group = readGroup(array, window, levelShards);
+      const { readGroup: _base, shards: _baseShards, ...rest } = variable;
+      return {
+        ...rest,
+        shape: array.shape.filter(keep),
+        chunks: window.filter(keep),
+        readBytes: windowBytes(array, window),
+        ...(group ? { readGroup: group.filter(keep) } : {}),
+        ...(levelShards ? { shards: levelShards.filter(keep) } : {}),
+      };
     }));
     overviews.push({ variables: levelVariables, coords: levelCoords, ...(projection ? { projection } : {}), ...(proj4Defs ? { proj4Defs } : {}) });
   }

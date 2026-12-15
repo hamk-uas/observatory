@@ -203,6 +203,8 @@ const fitSummaryRows = computed(() => {
   }
   if (typeof s.estimatedObsStd === 'number' && Number.isFinite(s.estimatedObsStd)) {
     rows.push({ label: props.labels.fitObsStd ?? defaultLayerInfoLabels.fitObsStd!, value: formatUncertainty(s.estimatedObsStd, props.locale) });
+  } else if (typeof s.fixedObsStd === 'number' && Number.isFinite(s.fixedObsStd)) {
+    rows.push({ label: props.labels.fitFixedObsStd ?? defaultLayerInfoLabels.fitFixedObsStd!, value: formatUncertainty(s.fixedObsStd, props.locale) });
   }
   if (s.kind === 'dlm-trend') {
     if (typeof s.trendProcessStd === 'number' && Number.isFinite(s.trendProcessStd)) {
@@ -211,9 +213,24 @@ const fitSummaryRows = computed(() => {
     if (typeof s.harmonics === 'number' && s.harmonics > 0 && typeof s.seasonalProcessStd === 'number' && Number.isFinite(s.seasonalProcessStd)) {
       rows.push({ label: props.labels.fitSeasonalProcessStd ?? defaultLayerInfoLabels.fitSeasonalProcessStd!, value: formatUncertainty(s.seasonalProcessStd, props.locale) });
     }
-    if (typeof s.arOrder === 'number' && s.arOrder > 0 && typeof s.arCoefficient === 'number' && Number.isFinite(s.arCoefficient)) {
-      const arStd = typeof s.arProcessStd === 'number' && Number.isFinite(s.arProcessStd) ? `, ${formatUncertainty(s.arProcessStd, props.locale)}` : '';
-      rows.push({ label: props.labels.fitArParam ?? defaultLayerInfoLabels.fitArParam!, value: `${formatScalarValue(s.arCoefficient, props.locale, 4)}${arStd}` });
+    if (Array.isArray(s.processStd) && s.processStd.every((v): v is number => typeof v === 'number' && Number.isFinite(v))) {
+      rows.push({
+        label: props.labels.fitProcessStdVector ?? defaultLayerInfoLabels.fitProcessStdVector!,
+        value: `[${s.processStd.map(v => formatUncertainty(v, props.locale)).join(', ')}]`,
+      });
+    }
+    if (typeof s.arOrder === 'number' && s.arOrder > 0) {
+      const coeffs = Array.isArray(s.arCoefficients) && s.arCoefficients.every((v): v is number => typeof v === 'number' && Number.isFinite(v)) && s.arCoefficients.length > 0
+        ? s.arCoefficients
+        : typeof s.arCoefficient === 'number' && Number.isFinite(s.arCoefficient) ? [s.arCoefficient] : [];
+      if (coeffs.length > 0) {
+        const phiText = coeffs.length === 1 ? formatScalarValue(coeffs[0]!, props.locale, 4) : `[${coeffs.map(v => formatScalarValue(v, props.locale, 4)).join(', ')}]`;
+        const arStd = typeof s.arProcessStd === 'number' && Number.isFinite(s.arProcessStd) ? `, ${formatUncertainty(s.arProcessStd, props.locale)}` : '';
+        const arLabel = s.arOrder === 1
+          ? (props.labels.fitArParam ?? defaultLayerInfoLabels.fitArParam!)
+          : formatLabel(props.labels.fitArParams ?? defaultLayerInfoLabels.fitArParams!, { order: s.arOrder });
+        rows.push({ label: arLabel, value: `${phiText}${arStd}` });
+      }
     }
   }
   if (typeof s.deviance === 'number' && Number.isFinite(s.deviance) && typeof s.rmse === 'number' && Number.isFinite(s.rmse)) {
@@ -300,7 +317,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
             <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}<span v-if="item.qualifier" class="uncertainty-qualifier"> ({{ item.qualifier }})</span><span v-if="item.detail" class="uncertainty-qualifier"> ({{ item.detail }})</span></dd></template>
           </dl>
         </div>
-        <ComputeInputs v-model="computation" :layers="inputs" :labels="computeLabels" />
+        <ComputeInputs v-model="computation" :layers="inputs" :computed-metadata="computedMetadata" :labels="computeLabels" />
         <p>{{ computeLabels.computePending }}</p>
         <label class="name">{{ computeLabels.name }}<input v-model="name" type="text" /></label>
         <label class="name unit-override">{{ labels.unit }}<input v-model="unit" type="text" :placeholder="labels.automaticUnit" :aria-describedby="`${id}-unit-hint`" /></label>

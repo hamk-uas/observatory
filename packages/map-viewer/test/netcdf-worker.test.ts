@@ -23,6 +23,7 @@ function file() {
 }
 let send: (data: NetCDFRequest) => void;
 let replies: NetCDFResponse[];
+let postBatches: number[];
 let nextId: number;
 const href = 'https://example.org/data.zarr';
 function open(url = href, format: 'zarr' | 'geotiff' = 'zarr') {
@@ -48,10 +49,18 @@ beforeEach(async () => {
   vi.resetAllMocks();
   nextId = 0;
   replies = [];
+  postBatches = [];
   vi.stubGlobal('self', {
     addEventListener(_type: string, listener: (event: { data: NetCDFRequest }) => void) { send = data => listener({ data }); },
-    postMessage(response: NetCDFResponse, options?: StructuredSerializeOptions) {
-      replies.push(structuredClone(response, options));
+    postMessage(response: NetCDFResponse | NetCDFResponse[], options?: StructuredSerializeOptions) {
+      const cloned = structuredClone(response, options);
+      if (Array.isArray(cloned)) {
+        postBatches.push(cloned.length);
+        replies.push(...cloned);
+      } else {
+        postBatches.push(1);
+        replies.push(cloned);
+      }
     },
   });
   await import('../src/viewer/netcdf.worker');
@@ -124,6 +133,7 @@ it('shares pending opens and chunks while transferring independent reply buffers
   const original = chunk(42);
   reading.resolve(original);
   const [first, second] = await Promise.all(reads.map(reply));
+  expect(postBatches).toContain(2);
   expect(Array.from(values(first!))).toEqual([42]);
   expect(Array.from(values(second!))).toEqual([42]);
   expect(values(first!).buffer).not.toBe(values(second!).buffer);

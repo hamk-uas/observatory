@@ -11,7 +11,7 @@ import { isDlmTrendOperation, isLinearTrendOperation, validateDlmTrendOperation,
 import ComputeInputs from './ComputeInputs.vue';
 import { validateUnitConversion } from '../viewer/unit-conversion';
 
-const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly ComputeInputOption[]; labels: AddLayerLabels; catalogHref?: string }>();
+const props = defineProps<{ builtins: readonly BuiltinLayerOption[]; layers: readonly ComputeInputOption[]; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; labels: AddLayerLabels; catalogHref?: string }>();
 const emit = defineEmits<{ add: [layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>]; 'create-polygon': [mode: CustomPolygonMode]; close: []; 'open-catalog': [event: MouseEvent] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
@@ -124,7 +124,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
           <Calculator :size="16" aria-hidden="true" /><span>{{ labels.compute }}</span>
         </label>
         <div v-if="choice === 'compute'" class="compute">
-          <ComputeInputs v-model="computation" :layers="layers" :labels="labels" />
+          <ComputeInputs v-model="computation" :layers="layers" :computed-metadata="computedMetadata" :labels="labels" />
           <p v-if="conversionError" role="alert">{{ conversionError }}</p>
           <p class="pending" role="status">{{ labels.computePending }}</p>
         </div>

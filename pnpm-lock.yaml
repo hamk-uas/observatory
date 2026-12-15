@@ -140,8 +140,8 @@ importers:
         specifier: ^5.0.1
         version: 5.0.1
       lpcodec-wasm:
-        specifier: file:vendor/lpcodec-wasm-0.4.1.tgz
-        version: file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz(zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105))
+        specifier: file:vendor/lpcodec-wasm-0.5.0.tgz
+        version: file:packages/data/vendor/lpcodec-wasm-0.5.0.tgz(zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105))
       netcdfjs:
         specifier: ^4.0.0
         version: 4.0.0
@@ -1513,7 +1513,7 @@ packages:
     resolution: {integrity: sha512-c68LpLbO+7kP/b1Hr1qs8/BJ09F5khZGTxqxZuhzxpmwJKOgRFHJWIb9/KmqnqHhLdO55aOxFH/EGBvUQbL/RQ==}
 
   dlm-js@file:packages/data/vendor/dlm-js-0.1.0.tgz:
-    resolution: {integrity: sha512-R4z5DUb9wbDfz3iHu3UswZi/96yp7FP3tiEKC+JbzxLsP0TkOoaD4xjwClQFjUCwNECG8ReVceduWEOmu868pA==, tarball: file:packages/data/vendor/dlm-js-0.1.0.tgz}
+    resolution: {integrity: sha512-OTLkFimHWInvCtv5xBFpH+baRu57UDA686wBP6iRy98TLTIebPMpY2GYerQncL5nrL2sYQx8/Kb+5FX80IaKpQ==, tarball: file:packages/data/vendor/dlm-js-0.1.0.tgz}
     version: 0.1.0
     peerDependencies:
       '@hamk-uas/jax-js-nonconsuming': '>=0.11.0'
@@ -1781,9 +1781,9 @@ packages:
     resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
     engines: {node: '>=14'}
 
-  lpcodec-wasm@file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz:
-    resolution: {integrity: sha512-LjXaY23bs8rEZs5cpPlnSgxTHo1QPewIK2bKO06BcDW2uVaADj9mti8zM7eIettkry3tfbr1EC8kJ+I7aFkeog==, tarball: file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz}
-    version: 0.4.1
+  lpcodec-wasm@file:packages/data/vendor/lpcodec-wasm-0.5.0.tgz:
+    resolution: {integrity: sha512-iLzRh9CX9pOmvO5cfjkcGrLXl5xNC2OqrIlnXLSGEcXqJipUyZA28i79WDXnd6esSamfTpJuTEZfZ7cUrwvf5g==, tarball: file:packages/data/vendor/lpcodec-wasm-0.5.0.tgz}
+    version: 0.5.0
     peerDependencies:
       zarrita: '>=0.5.0'
     peerDependenciesMeta:
@@ -3792,7 +3792,7 @@ snapshots:
       pkg-types: 2.3.1
       quansync: 0.2.11
 
-  lpcodec-wasm@file:packages/data/vendor/lpcodec-wasm-0.4.1.tgz(zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)):
+  lpcodec-wasm@file:packages/data/vendor/lpcodec-wasm-0.5.0.tgz(zarrita@0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)):
     optionalDependencies:
       zarrita: 0.7.5(patch_hash=55beef8d6c53b1a7278029c5b0f370622c37161cd4fcebf9d0841d32c3fc7105)
 

@@ -71,8 +71,9 @@ the views. README, Best practices and API pages are English.
   Large rasters use native chunks/range reads and workers, not eager full-array
   downloads merely to simplify a UI operation. Zarr range requests are scheduled
   by bytes, never by chunk count or as whole shards: large chunks keep parallel
-  requests and small neighbours share one, which needs their reads to start
-  together (see `readGroup` in the [map-viewer guide](packages/map-viewer/README.md));
+  requests and small neighbours share one, which needs their reads (including companion uncertainty arrays) to start
+  together and sharded inner chunks to route by outer shard so one worker owns each shard's index cache and range batcher
+  (see `readGroup` and `shards` in the [map-viewer guide](packages/map-viewer/README.md));
   chunk/shard decode or range mismatches evict the object's byte and shard-index
   caches and retry with browser-cache refresh (`reload` then `no-store`) because
   sparse HTTP caches without `Cache-Control` (and Azure `2009-09-19` ignoring
@@ -82,18 +83,22 @@ the views. README, Best practices and API pages are English.
   (`packages/map-viewer/src/viewer/cpu-reproj.ts`) rather than bare `ol/source/DataTile`,
   whose `ol/reproj/DataTile` requires WebGL and fails when GPU/WebGL is disabled.
   The vendored `jax-js-nonconsuming` fork has its own ownership model; do not
-  substitute assumptions from upstream jax-js. When using polymorphic `jit`
-  (`dynamic_axes: { 0: 'T' }` on WASM, as in `dlm-js` and `@observatory/data/dlm`),
-  keep dynamic axis `0` contiguous (`lax.scan` with `{ reverse: true }` rather than
-  `np.flip`/`np.moveaxis` on symbolic dimensions, which freeze the first trace's size
-  in `ShapeTracker`) and pass non-time state/parameter constants as 0-D scalar PyTrees;
-  note also that `jax-js` WASM lowers `reciprocal`/`log`/`exp`/trig with `float32`-grade
-  approximations even on `float64` arrays.
+  substitute assumptions from upstream jax-js. DLM time-series trend fitting
+  (`@observatory/data/dlm` and vendored `packages/data/vendor/dlm-js-*.tgz`) must
+  delegate strictly to unmodified official `hamk-uas/dlm-js` algorithms (`dlmMLE`,
+  `dlmFit`, `dlmForecast`, `stuffIntegerTimestamps` in `dtype: 'f64'`, verified
+  against the MATLAB/Octave DLM reference); do not introduce local algorithm or
+  optimizer modifications in Observatory or the vendored `dlm-js` tarball.
 - Computation is an explicit graph: spatial sums do not implicitly apply area
   weights, masks do not imply regridding, and conversions require compatible
   declared units. Keep CRS, dimensions/shape, runtime/storage `dtype`, temporal
   bounds, missingness, quality and source rights across the graph and surface
   them in layer/computation information.
+  Graph execution is incremental per node by structural signature (`SpatialComputation.update`
+  and `createSeriesGraphRunner` in `packages/map-viewer/src/viewer/series-graph.ts`):
+  adding, removing, hiding or renaming layers must not abort or recompute unaffected
+  upstream or sibling nodes, and downstream 1D consumers share their input reduction's
+  single progressive producer rather than launching competing streams.
   Uncertainty is propagated jointly from the original error effects (`UncertaintySlot`s keyed by source/variable/component),
   never stage by stage from intermediate standard uncertainties that lose correlation information between data derived
   from the same original data; when reducing or aggregating along an axis whose error correlation is not declared in
@@ -252,6 +257,9 @@ before `pnpm install`: `schemas/stac-schema-explorer` is also a workspace packag
 - [ ] Embedded-metadata field descriptions (format and convention schemas) are
   English only; STAC core has `x-i18n` translations through `schema-i18n.mjs`,
   these schemas do not yet. The crosswalk notes are English data too.
+- [ ] Move spatial tile reduction kernels (`spatial-computation.ts`) into the raster
+  worker pool so streaming multi-year reductions do not transfer full decoded spatial
+  chunks to the main thread.
 
 ## Keep this guide current
 

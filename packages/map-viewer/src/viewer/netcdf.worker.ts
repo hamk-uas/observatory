@@ -123,13 +123,35 @@ function drain() {
     void respond(message!, zarr);
   }
 }
+// Replies settled in the same microtask turn (such as the chunks of one merged Zarr range read) are posted together so
+// they arrive on the main thread in one message task and keep downstream companion reads grouped.
+const outbox: NetCDFResponse[] = [];
+const transfers: Transferable[] = [];
+let flushing = false;
+function flushReplies() {
+  flushing = false;
+  if (!outbox.length) return;
+  const messages = outbox.splice(0);
+  const transfer = transfers.splice(0);
+  const payload = messages.length === 1 ? messages[0]! : messages;
+  if (transfer.length) self.postMessage(payload, { transfer });
+  else self.postMessage(payload);
+}
+function enqueueReply(response: NetCDFResponse, transfer?: Transferable) {
+  outbox.push(response);
+  if (transfer) transfers.push(transfer);
+  if (!flushing) {
+    flushing = true;
+    queueMicrotask(flushReplies);
+  }
+}
 async function respond(message: NetCDFRequest, zarr: boolean) {
   try {
     const value = await handle(message);
-    const response: NetCDFResponse = { id: message.id, value };
-    self.postMessage(response, 'values' in value ? { transfer: [value.values.buffer] } : undefined);
-  } catch (error) { self.postMessage({ id: message.id, error: error instanceof Error ? error.message : String(error) } satisfies NetCDFResponse); }
-  finally { if (zarr) activeZarr--; else active--; drain(); }
+    enqueueReply({ id: message.id, value }, 'values' in value ? value.values.buffer : undefined);
+  } catch (error) {
+    enqueueReply({ id: message.id, error: error instanceof Error ? error.message : String(error) });
+  } finally { if (zarr) activeZarr--; else active--; drain(); }
 }
 self.addEventListener('message', (event: MessageEvent<NetCDFRequest | NetCDFRequest[]>) => {
   // Requests posted together are started together (see the client).

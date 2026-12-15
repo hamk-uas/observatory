@@ -10,6 +10,7 @@ import { createViewerContext } from '../src/viewer/context';
 import { dlmTimeSeriesPlugin } from '../src/viewer/dlm-plugin';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
+import { SpatialComputation, clearSharedComputationCaches } from '../src/viewer/spatial-computation';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
 
 beforeEach(() => {
@@ -229,6 +230,9 @@ it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declar
     assets: { data: { href: 'https://example.org/arctic.zarr', type: 'application/vnd.zarr; version=3', roles: ['data'] } },
   }));
 
+  const basePlugin = dlmTimeSeriesPlugin({ worker: false });
+  const warmupSpy = vi.fn();
+  const trackedPlugin = { ...basePlugin, warmup: warmupSpy };
   const context = createViewerContext({
     geometries: {
       sodankyla_roi: {
@@ -236,7 +240,7 @@ it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declar
         load: () => ({ type: 'Polygon', coordinates: [[[25.5, 65.5], [27.5, 65.5], [27.5, 67.5], [25.5, 67.5], [25.5, 65.5]]] }),
       },
     },
-    seriesPlugins: [dlmTimeSeriesPlugin({ worker: false })],
+    seriesPlugins: [trackedPlugin],
   });
   const source = createFeatureSource(context);
   vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(rasterFeature);
@@ -277,6 +281,7 @@ it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declar
       expect(trendChart.text()).toContain('spatial 100% correlated');
       expect(trendChart.text()).toContain('temporal independent');
     }, { timeout: 10_000 });
+    expect(warmupSpy).toHaveBeenCalledWith({ operation: 'linear-trend', obsNoise: undefined });
 
     // Pointing linear-trend directly at a raster reports a clear error.
     await wrapper.setProps({
@@ -532,3 +537,180 @@ it('drags legend items between same-unit charts, blocks incompatible units, and 
     vi.restoreAllMocks();
   }
 }, 15_000);
+
+it('shares one spatial reduction stream with downstream trends and preserves computed upstream/sibling nodes across layer additions, renames, and removals', async () => {
+  clearSharedComputationCaches();
+  const DAY_MS = 86_400_000;
+  const n = 16;
+  const t0 = Date.UTC(2024, 0, 1);
+  const starts = Float64Array.from({ length: n }, (_, d) => t0 + d * DAY_MS);
+  const ends = Float64Array.from({ length: n }, (_, d) => t0 + (d + 1) * DAY_MS);
+  const timeAxis = createTimeAxis(starts, { bounds: { start: starts, end: ends }, cellBounds: { start: starts, end: ends } });
+  const times = Array.from(starts);
+
+  const dataVar = {
+    name: 'ch4',
+    dims: ['time', 'lat', 'lon'],
+    shape: [n, 2, 2],
+    chunks: [1, 2, 2],
+    nativeChunks: true,
+    attrs: { units: 'ppbv', 'cf:standard_name': 'dry_atmosphere_mole_fraction_of_methane', ancillary_variables: 'ch4_unc' },
+  };
+  const uncVar = {
+    name: 'ch4_unc',
+    dims: ['time', 'lat', 'lon'],
+    shape: [n, 2, 2],
+    chunks: [1, 2, 2],
+    nativeChunks: true,
+    attrs: { units: 'ppbv', standard_name: 'dry_atmosphere_mole_fraction_of_methane standard_error' },
+  };
+  const info = {
+    variables: [dataVar, uncVar],
+    coords: [
+      { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+      { name: 'lat', dim: 'lat', values: Float64Array.from([66, 67]), attrs: { units: 'degrees_north', standard_name: 'latitude' } },
+      { name: 'lon', dim: 'lon', values: Float64Array.from([26, 27]), attrs: { units: 'degrees_east', standard_name: 'longitude' } },
+    ],
+  };
+  const client = {
+    open: vi.fn(async () => info),
+    dispose: vi.fn(),
+    chunk: vi.fn(async (_href: string, name: string, indices: number[]) => {
+      const idx = indices[0]!;
+      const val = name === 'ch4' ? 1850 + idx * 0.4 + ((idx % 3) - 1) * 0.2 : 0.8;
+      return { values: new Float64Array(4).fill(val), shape: [1, 2, 2], origin: [idx, 0, 0] };
+    }),
+  };
+  const asset = {
+    key: 'data',
+    href: 'https://example.org/incremental.zarr',
+    start: starts[0]!,
+    end: ends[n - 1]!,
+    metadata: {},
+    timeAxis,
+    times,
+  };
+  const frame: NetCDFFrame = {
+    asset, info, variable: dataVar, axes: { x: 2, y: 1, time: 0 }, times, timeAxis, timeIndex: 0, selection: 'data::ch4', client,
+  };
+  const rasterVariables = [
+    { name: 'data::ch4', metadata: { 'viewer:time-dependent': true }, related: [{ column: 'data::ch4_unc', relation: 'standard_error' }] },
+    { name: 'data::ch4_unc', metadata: { 'viewer:time-dependent': true } },
+  ];
+  const netcdfSource: NetCDFSource = {
+    groups: [{ id: 'data', label: 'Data', assets: [asset], variables: rasterVariables }],
+    variables: rasterVariables,
+    client,
+    open: client.open,
+    rewrittenAssets: {},
+    rewrites: [],
+    compatibility: false,
+    resolveSelection: v => v,
+    frame: async (_sel, instant) => ({ ...frame, timeIndex: Math.max(0, times.findIndex(t => t >= instant)) }),
+  };
+  const rasterFeature = new DataFeature(new STACFeature({
+    id: 'incremental-tropomi',
+    sourceHref: 'https://example.org/incremental-item.json',
+    geometry: { type: 'Polygon', coordinates: [[[25, 65], [28, 65], [28, 68], [25, 68], [25, 65]]] },
+    properties: { datetime: '2024-01-01T00:00:00Z' },
+    assets: { data: { href: asset.href, type: 'application/vnd.zarr; version=3', roles: ['data'] } },
+  }));
+
+  const plugin = dlmTimeSeriesPlugin({ worker: false });
+  const runLinearSpy = vi.spyOn(plugin, 'runLinearTrend');
+  const runDlmSpy = vi.spyOn(plugin, 'runDlmTrend');
+  const seriesStreamSpy = vi.spyOn(SpatialComputation.prototype, 'series');
+  const disposeSpy = vi.spyOn(SpatialComputation.prototype, 'dispose');
+
+  const context = createViewerContext({
+    geometries: {
+      roi: {
+        title: 'ROI',
+        load: () => ({ type: 'Polygon', coordinates: [[[25.5, 65.5], [27.5, 65.5], [27.5, 67.5], [25.5, 67.5], [25.5, 65.5]]] }),
+      },
+    },
+    seriesPlugins: [plugin],
+  });
+  const source = createFeatureSource(context);
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(rasterFeature);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockResolvedValue(netcdfSource);
+
+  const baseLayers = [
+    { id: 'r', featureId: 'a', variable: 'data::ch4', hidden: true },
+    { id: 'g', geometry: 'builtin(roi)', hidden: true },
+    { id: 'm', compute: { kind: 'mask' as const, input: 'r', geometry: 'g' }, hidden: true },
+    { id: 'w', compute: { kind: 'mean' as const, input: 'm', spatialCorrelation: 'correlated' as const }, name: 'ROI mean' },
+    { id: 't1', compute: { kind: 'linear-trend' as const, input: 'w' }, name: 'Linear trend' },
+  ];
+
+  const wrapper = mount(MapDataViewer, {
+    props: { features: [{ id: 'a', href: rasterFeature.href }], layers: baseLayers, source, context },
+    global: { stubs: { CatalogMap: true } },
+  });
+
+  try {
+    const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(wrapper.findAllComponents(TimeSeriesChart)).toHaveLength(1));
+
+    // Single-producer: even with both `w` and `t1` visible on initial load, `SpatialComputation.series('w')` ran only ONCE!
+    expect(seriesStreamSpy).toHaveBeenCalledTimes(1);
+    expect(runLinearSpy).toHaveBeenCalledTimes(1);
+    const initialChunkReads = client.chunk.mock.calls.length;
+
+    const closeSpy = vi.spyOn(viewer.series, 'close');
+
+    // 1. Adding a downstream DLM trend layer (`t2`) + an unrelated spatial layer (`area`) does NOT dispose SpatialComputation,
+    //    does NOT close or re-stream `w`, and does NOT re-run `t1`!
+    const withMoreLayers = [
+      ...baseLayers,
+      { id: 'area', compute: { kind: 'area' as const, input: 'm' }, hidden: true },
+      { id: 't2', compute: { kind: 'dlm-trend' as const, input: 'w', harmonics: 1, periodDays: 8 }, name: 'DLM trend' },
+    ];
+    await wrapper.setProps({ layers: withMoreLayers });
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(wrapper.getComponent(TimeSeriesChart).text()).toContain('DLM trend'));
+
+    expect(disposeSpy).not.toHaveBeenCalled();
+    expect(seriesStreamSpy).toHaveBeenCalledTimes(1);
+    expect(client.chunk.mock.calls.length).toBe(initialChunkReads);
+    expect(runLinearSpy).toHaveBeenCalledTimes(1);
+    expect(runDlmSpy).toHaveBeenCalledTimes(1);
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // 2. Renaming `w` and `t1` updates chart labels in-place without re-streaming chunks or re-running plugins.
+    await wrapper.setProps({
+      layers: withMoreLayers.map(l =>
+        l.id === 'w' ? { ...l, name: 'Renamed ROI mean' }
+          : l.id === 't1' ? { ...l, name: 'Renamed linear trend' }
+          : l),
+    });
+    await flushPromises();
+    await vi.waitFor(() => {
+      const text = wrapper.getComponent(TimeSeriesChart).text();
+      expect(text).toContain('Renamed ROI mean');
+      expect(text).toContain('Renamed linear trend');
+    });
+    expect(seriesStreamSpy).toHaveBeenCalledTimes(1);
+    expect(runLinearSpy).toHaveBeenCalledTimes(1);
+    expect(runDlmSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Removing `t2` and `area` closes ONLY `compute:t2` while keeping `w` and `t1` untouched with zero recomputation.
+    closeSpy.mockClear();
+    await wrapper.setProps({
+      layers: baseLayers.map(l =>
+        l.id === 'w' ? { ...l, name: 'Renamed ROI mean' }
+          : l.id === 't1' ? { ...l, name: 'Renamed linear trend' }
+          : l),
+    });
+    await flushPromises();
+    expect(closeSpy.mock.calls.map(c => c[0])).toEqual(['compute:t2']);
+    expect(disposeSpy).not.toHaveBeenCalled();
+    expect(seriesStreamSpy).toHaveBeenCalledTimes(1);
+    expect(client.chunk.mock.calls.length).toBe(initialChunkReads);
+    expect(runLinearSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    wrapper.unmount();
+    vi.restoreAllMocks();
+  }
+}, 20_000);

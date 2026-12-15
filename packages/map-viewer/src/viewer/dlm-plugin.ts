@@ -10,7 +10,7 @@
 import type { TemporalSeries } from '@observatory/data/computation';
 import type { DlmModelFit } from '@observatory/data/dlm';
 import type { DlmWorkerRequest, DlmWorkerResponse } from './dlm.worker';
-import type { DlmTrendPluginRequest, LinearTrendPluginRequest, TimeSeriesComputationPlugin } from './series-plugins';
+import type { DlmTrendPluginRequest, LinearTrendPluginRequest, SeriesPluginWarmupRequest, TimeSeriesComputationPlugin } from './series-plugins';
 
 interface PendingCall {
   resolve(series: TemporalSeries): void;
@@ -37,7 +37,12 @@ function inlineModelKey(series: TemporalSeries, req: DlmTrendPluginRequest): str
     req.harmonics ?? null,
     req.arOrder ?? 1,
     req.obsNoise ?? 'auto',
+    req.fixedObsStd ?? null,
     req.periodDays ?? null,
+    req.seasonalProcessGrouping ?? 'tied',
+    req.processStdGroups ?? null,
+    req.fixedProcessStd ?? null,
+    req.fixedArCoefficients ?? null,
   ]);
 }
 
@@ -52,9 +57,11 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
   let nextId = 0;
   const pending = new Map<number, PendingCall>();
   const inlineCache = new Map<string, Promise<DlmModelFit>>();
+  const warmed = new Set<string>();
 
   const ensureWorker = (): Worker => {
     if (!worker) {
+      warmed.clear();
       worker = new Worker(new URL('./dlm.worker.ts', import.meta.url), { type: 'module', name: 'observatory-dlm' });
       worker.addEventListener('message', (event: MessageEvent<DlmWorkerResponse>) => {
         const entry = pending.get(event.data.id);
@@ -100,6 +107,23 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
   return {
     name: 'observatory:dlm',
     operations: ['linear-trend', 'dlm-trend'],
+    warmup(request: SeriesPluginWarmupRequest): void {
+      const useWorker = options.worker ?? typeof Worker === 'function';
+      if (!useWorker) return;
+      const key = `${request.operation}|${request.harmonics ?? ''}|${request.arOrder ?? ''}|${request.obsNoise ?? ''}`;
+      const activeWorker = ensureWorker();
+      if (warmed.has(key)) return;
+      warmed.add(key);
+      const msg: DlmWorkerRequest = {
+        id: 0,
+        type: 'warmup',
+        operation: request.operation,
+        ...(request.harmonics !== undefined ? { harmonics: request.harmonics } : {}),
+        ...(request.arOrder !== undefined ? { arOrder: request.arOrder } : {}),
+        ...(request.obsNoise !== undefined ? { obsNoise: request.obsNoise } : {}),
+      };
+      activeWorker.postMessage(msg);
+    },
     async runLinearTrend(request: LinearTrendPluginRequest): Promise<TemporalSeries> {
       request.signal.throwIfAborted();
       const useWorker = options.worker ?? typeof Worker === 'function';
@@ -110,6 +134,8 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
         const result = await fitLinearTrend(clonedSeries, {
           range: request.range,
           obsNoise: request.obsNoise,
+          fixedObsStd: request.fixedObsStd,
+          forecastDays: request.forecastDays,
           signal: request.signal,
         });
         return structuredClone(result.series);
@@ -120,6 +146,8 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
         series: request.series,
         ...(request.range ? { range: [request.range[0], request.range[1]] } : {}),
         ...(request.obsNoise ? { obsNoise: request.obsNoise } : {}),
+        ...(request.fixedObsStd !== undefined ? { fixedObsStd: request.fixedObsStd } : {}),
+        ...(request.forecastDays !== undefined ? { forecastDays: request.forecastDays } : {}),
       }));
     },
     async runDlmTrend(request: DlmTrendPluginRequest): Promise<TemporalSeries> {
@@ -140,7 +168,12 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
             harmonics: request.harmonics,
             arOrder: request.arOrder,
             obsNoise: request.obsNoise,
+            fixedObsStd: request.fixedObsStd,
             periodDays: request.periodDays,
+            seasonalProcessGrouping: request.seasonalProcessGrouping,
+            processStdGroups: request.processStdGroups,
+            fixedProcessStd: request.fixedProcessStd,
+            fixedArCoefficients: request.fixedArCoefficients,
           });
           fitPromise.catch(() => {
             if (inlineCache.get(key) === fitPromise) inlineCache.delete(key);
@@ -170,8 +203,17 @@ export function dlmTimeSeriesPlugin(options: { worker?: boolean } = {}): TimeSer
         ...(request.harmonics !== undefined ? { harmonics: request.harmonics } : {}),
         ...(request.arOrder !== undefined ? { arOrder: request.arOrder } : {}),
         ...(request.obsNoise ? { obsNoise: request.obsNoise } : {}),
+        ...(request.fixedObsStd !== undefined ? { fixedObsStd: request.fixedObsStd } : {}),
         ...(request.periodDays !== undefined ? { periodDays: request.periodDays } : {}),
         ...(request.forecastDays !== undefined ? { forecastDays: request.forecastDays } : {}),
+        ...(request.seasonalProcessGrouping ? { seasonalProcessGrouping: request.seasonalProcessGrouping } : {}),
+        ...(request.processStdGroups ? { processStdGroups: [...request.processStdGroups] } : {}),
+        ...(request.fixedProcessStd !== undefined
+          ? { fixedProcessStd: typeof request.fixedProcessStd === 'number' ? request.fixedProcessStd : [...request.fixedProcessStd] }
+          : {}),
+        ...(request.fixedArCoefficients !== undefined
+          ? { fixedArCoefficients: typeof request.fixedArCoefficients === 'number' ? request.fixedArCoefficients : [...request.fixedArCoefficients] }
+          : {}),
       }));
     },
   };

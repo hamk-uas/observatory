@@ -2,7 +2,10 @@ import type { DataFeature } from '@observatory/data';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assertCorrelationAssumption, isCorrelationAssumption, type CorrelationAssumption } from '@observatory/data/uncertainty';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
-import { isDlmTrendComponent, isTrendObsNoiseMode, type DlmTrendComponent, type TrendObsNoiseMode } from './series-plugins';
+import {
+  isDlmSeasonalProcessGrouping, isDlmTrendComponent, isTrendObsNoiseMode,
+  type DlmSeasonalProcessGrouping, type DlmTrendComponent, type TrendObsNoiseMode,
+} from './series-plugins';
 import {
   defaultVariableSemanticsResolvers, resolveVariableSemantics,
   type SemanticVariableIdentity, type VariableSemanticsResolver,
@@ -10,7 +13,10 @@ import {
 import { sameSeriesUnit } from '../units';
 import type { MarkdownSource } from '../markdown';
 
-export { isDlmTrendComponent, isTrendObsNoiseMode, type DlmTrendComponent, type TrendObsNoiseMode };
+export {
+  isDlmSeasonalProcessGrouping, isDlmTrendComponent, isTrendObsNoiseMode,
+  type DlmSeasonalProcessGrouping, type DlmTrendComponent, type TrendObsNoiseMode,
+};
 export type { CorrelationAssumption };
 export type UncertaintyBindingRole = 'standard_error' | 'random' | 'systematic';
 export interface LayerUncertaintyBinding {
@@ -62,26 +68,40 @@ export interface LinearTrendOperation {
   endDate?: string;
   /** Observation uncertainty mode (`'auto'` when omitted). */
   obsNoise?: TrendObsNoiseMode;
+  /** Scalar fixed observation standard deviation (`>= 0`, required when `obsNoise === 'fixed'`). */
+  fixedObsStd?: number;
+  /** Optional forecast horizon in days beyond the last observation (`0` when omitted). */
+  forecastDays?: number;
 }
 export interface DlmTrendOperation {
   kind: 'dlm-trend';
   input: string;
   /** Extracted state signal (`'level'` when omitted). */
   component?: DlmTrendComponent;
-  /** Number of trigonometric seasonal harmonics (`0`, `1`, or `2`; `2` when omitted). */
-  harmonics?: 0 | 1 | 2;
-  /** Autoregressive order (`0` or `1`; `1` when omitted). */
-  arOrder?: 0 | 1;
+  /** Number of trigonometric seasonal harmonics (`>= 0` integer; `2` when omitted). */
+  harmonics?: number;
+  /** Number of autoregressive coefficients (`>= 0` integer; `1` when omitted). */
+  arOrder?: number;
   /** Optional start date (`YYYY-MM-DD`, inclusive 00:00 UTC). */
   startDate?: string;
   /** Optional end date (`YYYY-MM-DD`, inclusive through 24:00 UTC). */
   endDate?: string;
   /** Observation uncertainty mode (`'auto'` when omitted). */
   obsNoise?: TrendObsNoiseMode;
+  /** Scalar fixed observation standard deviation (`>= 0`, required when `obsNoise === 'fixed'`). */
+  fixedObsStd?: number;
   /** Optional custom seasonal fundamental period in days (auto from CF calendar when omitted). */
   periodDays?: number;
   /** Optional forecast horizon in days beyond the last observation (`0` when omitted). */
   forecastDays?: number;
+  /** Seasonal process-noise grouping preset (`'tied'` when omitted). */
+  seasonalProcessGrouping?: DlmSeasonalProcessGrouping;
+  /** Explicit per-slot integer group IDs for `dlmMLE` (`params.processStd.groups`). */
+  processStdGroups?: readonly number[];
+  /** Scalar or per-slot fixed `processStd` values (`null` keeps a slot free; `[0, null, ...]` when omitted). */
+  fixedProcessStd?: number | readonly (number | null)[];
+  /** Scalar or per-slot fixed AR coefficients (`null` keeps a slot free). */
+  fixedArCoefficients?: number | readonly (number | null)[];
 }
 export type ComputeOperation =
   | { kind: 'mask'; input: string; geometry: string }
@@ -137,6 +157,19 @@ export function parseLinearTrendBounds(operation: Pick<LinearTrendOperation, 'st
   return { ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}) };
 }
 
+export function expectedDlmStateCount(operation: Pick<DlmTrendOperation, 'harmonics' | 'arOrder' | 'periodDays'>): number {
+  const harmonics = operation.harmonics ?? 2;
+  const arOrder = operation.arOrder ?? 1;
+  const seasonLength = operation.periodDays;
+  let seasonalStates = 0;
+  if (harmonics > 0) {
+    seasonalStates = seasonLength !== undefined && Number.isInteger(seasonLength)
+      ? Math.min(seasonLength - 1, harmonics * 2) - (harmonics === seasonLength / 2 ? 1 : 0)
+      : harmonics * 2;
+  }
+  return 2 + seasonalStates + arOrder;
+}
+
 export function validateLinearTrendOperation(operation: LinearTrendOperation): void {
   if (operation.startDate === '' || operation.endDate === '') {
     throw new Error('Empty trend date bound must be omitted rather than an empty string.');
@@ -144,6 +177,19 @@ export function validateLinearTrendOperation(operation: LinearTrendOperation): v
   parseLinearTrendBounds(operation);
   if (operation.obsNoise !== undefined && !isTrendObsNoiseMode(operation.obsNoise)) {
     throw new Error(`Invalid linear-trend obsNoise mode: ${String(operation.obsNoise)}`);
+  }
+  if (operation.fixedObsStd !== undefined) {
+    if (!Number.isFinite(operation.fixedObsStd) || operation.fixedObsStd < 0) {
+      throw new Error('Fixed observation uncertainty must be a non-negative finite number.');
+    }
+    if (operation.obsNoise !== undefined && operation.obsNoise !== 'fixed' && operation.obsNoise !== 'auto') {
+      throw new Error('fixedObsStd cannot be combined with input or residual obsNoise mode.');
+    }
+  } else if (operation.obsNoise === 'fixed') {
+    throw new Error('Fixed observation uncertainty mode requires fixedObsStd.');
+  }
+  if (operation.forecastDays !== undefined && (!Number.isSafeInteger(operation.forecastDays) || operation.forecastDays < 0 || operation.forecastDays > 36_525)) {
+    throw new Error('Trend forecast horizon must be an integer between 0 and 36525 days.');
   }
 }
 
@@ -155,23 +201,73 @@ export function validateDlmTrendOperation(operation: DlmTrendOperation): void {
   if (operation.component !== undefined && !isDlmTrendComponent(operation.component)) {
     throw new Error(`Invalid dlm-trend component: ${String(operation.component)}`);
   }
-  if (operation.harmonics !== undefined && operation.harmonics !== 0 && operation.harmonics !== 1 && operation.harmonics !== 2) {
+  if (operation.harmonics !== undefined && (!Number.isSafeInteger(operation.harmonics) || operation.harmonics < 0 || operation.harmonics > 32)) {
     throw new Error(`Invalid dlm-trend harmonics: ${String(operation.harmonics)}`);
   }
   if (operation.component === 'seasonal' && operation.harmonics === 0) {
     throw new Error('Seasonal output component requires at least 1 seasonal harmonic.');
   }
-  if (operation.arOrder !== undefined && operation.arOrder !== 0 && operation.arOrder !== 1) {
+  if (operation.arOrder !== undefined && (!Number.isSafeInteger(operation.arOrder) || operation.arOrder < 0 || operation.arOrder > 12)) {
     throw new Error(`Invalid dlm-trend arOrder: ${String(operation.arOrder)}`);
   }
   if (operation.obsNoise !== undefined && !isTrendObsNoiseMode(operation.obsNoise)) {
     throw new Error(`Invalid dlm-trend obsNoise mode: ${String(operation.obsNoise)}`);
+  }
+  if (operation.fixedObsStd !== undefined) {
+    if (!Number.isFinite(operation.fixedObsStd) || operation.fixedObsStd < 0) {
+      throw new Error('Fixed observation uncertainty must be a non-negative finite number.');
+    }
+    if (operation.obsNoise !== undefined && operation.obsNoise !== 'fixed' && operation.obsNoise !== 'auto') {
+      throw new Error('fixedObsStd cannot be combined with input or residual obsNoise mode.');
+    }
+  } else if (operation.obsNoise === 'fixed') {
+    throw new Error('Fixed observation uncertainty mode requires fixedObsStd.');
   }
   if (operation.periodDays !== undefined && (!Number.isFinite(operation.periodDays) || operation.periodDays <= 0 || operation.periodDays > 100_000)) {
     throw new Error('DLM seasonal period must be a positive finite number of days.');
   }
   if (operation.forecastDays !== undefined && (!Number.isSafeInteger(operation.forecastDays) || operation.forecastDays < 0 || operation.forecastDays > 36_525)) {
     throw new Error('DLM forecast horizon must be an integer between 0 and 36525 days.');
+  }
+  if (operation.seasonalProcessGrouping !== undefined && !isDlmSeasonalProcessGrouping(operation.seasonalProcessGrouping)) {
+    throw new Error(`Invalid dlm-trend seasonalProcessGrouping: ${String(operation.seasonalProcessGrouping)}`);
+  }
+  const expectedM = expectedDlmStateCount(operation);
+  if (operation.processStdGroups !== undefined) {
+    if (operation.seasonalProcessGrouping !== undefined) {
+      throw new Error('processStdGroups cannot be combined with seasonalProcessGrouping.');
+    }
+    if (!Array.isArray(operation.processStdGroups) || operation.processStdGroups.length !== expectedM
+      || !operation.processStdGroups.every(g => Number.isSafeInteger(g) && g >= 0)) {
+      throw new Error(`processStdGroups must be an array of ${expectedM} non-negative integer group IDs.`);
+    }
+  }
+  if (operation.fixedProcessStd !== undefined) {
+    if (typeof operation.fixedProcessStd === 'number') {
+      if (!Number.isFinite(operation.fixedProcessStd) || operation.fixedProcessStd < 0) {
+        throw new Error('fixedProcessStd must be a non-negative finite number.');
+      }
+    } else if (!Array.isArray(operation.fixedProcessStd)
+      || operation.fixedProcessStd.length !== expectedM
+      || !operation.fixedProcessStd.every(v => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0))) {
+      throw new Error(`fixedProcessStd list must have ${expectedM} non-negative numbers or null placeholders.`);
+    }
+  }
+  const effectiveArOrder = operation.arOrder ?? 1;
+  if (operation.fixedArCoefficients !== undefined) {
+    if (effectiveArOrder === 0) {
+      throw new Error('fixedArCoefficients cannot be set when arOrder is 0.');
+    }
+    if (typeof operation.fixedArCoefficients === 'number') {
+      if (!Number.isFinite(operation.fixedArCoefficients)) {
+        throw new Error('fixedArCoefficients must be a finite number.');
+      }
+    } else if (!Array.isArray(operation.fixedArCoefficients)
+      || operation.fixedArCoefficients.length !== effectiveArOrder
+      || !operation.fixedArCoefficients.every(v => v === null || (typeof v === 'number' && Number.isFinite(v)))
+      || operation.fixedArCoefficients.every(v => v === null)) {
+      throw new Error(`fixedArCoefficients list must have ${effectiveArOrder} finite numbers or null placeholders.`);
+    }
   }
 }
 

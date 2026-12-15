@@ -19,6 +19,7 @@ import { computedUnit } from './computed-unit';
 import { rasterCellAreas } from './raster-cell-area';
 import { rasterizePolygonMask } from './mask-raster';
 import { conversionFactor } from './unit-conversion';
+import { applySeriesUnitConversion } from './series-graph';
 import { ndarray } from './ndarray';
 import { projectGeometry } from '../catalog/spatial';
 
@@ -48,6 +49,48 @@ const areaTileSize = 256;
 // Computed frame hrefs are structural descriptions, not layer ids, so equivalent graphs share results.
 const computedHrefPrefix = '["compute"';
 const allMissing = (values: ArrayLike<number>) => { for (let index = 0; index < values.length; index++) if (!Number.isNaN(values[index])) return false; return true; };
+
+function allSelectedMissing(
+  dataValues: ArrayLike<number>,
+  spatialFactors: ArrayLike<number> | undefined,
+  axes: { x: number; y: number },
+  chunkShape: readonly number[],
+): boolean {
+  if (!spatialFactors) return allMissing(dataValues);
+  const width = chunkShape[axes.x]!, height = chunkShape[axes.y]!;
+  const chunkStrides = chunkShape.map((_, axis) => product(chunkShape.slice(axis + 1)));
+  const nonSpatialAxes = chunkShape.map((_, axis) => axis).filter(axis => axis !== axes.x && axis !== axes.y);
+  const reducedShape = chunkShape.filter((_, axis) => axis !== axes.x && axis !== axes.y);
+  const reducedLen = product(reducedShape);
+  const reducedStrides = reducedShape.map((_, i) => product(reducedShape.slice(i + 1)));
+  const xFirst = axes.x < axes.y;
+  const sx = chunkStrides[axes.x]!, sy = chunkStrides[axes.y]!;
+  for (let rIdx = 0; rIdx < reducedLen; rIdx++) {
+    let baseOffset = 0;
+    for (let k = 0; k < nonSpatialAxes.length; k++) {
+      const coord = Math.floor(rIdx / reducedStrides[k]!) % reducedShape[k]!;
+      baseOffset += coord * chunkStrides[nonSpatialAxes[k]!]!;
+    }
+    for (let iy = 0; iy < height; iy++) {
+      const yOffset = baseOffset + iy * sy;
+      for (let ix = 0; ix < width; ix++) {
+        const factorIdx = xFirst ? ix * height + iy : iy * width + ix;
+        if (!Number.isNaN(spatialFactors[factorIdx]!) && !Number.isNaN(dataValues[yOffset + ix * sx]!)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+const sourceIds = new WeakMap<object, number>();
+let nextSourceId = 0;
+function rasterSourceId(source: NetCDFSource): number {
+  let id = sourceIds.get(source);
+  if (id === undefined) sourceIds.set(source, id = ++nextSourceId);
+  return id;
+}
 
 interface ReducedSlotTile {
   readonly effectId: string;
@@ -298,6 +341,15 @@ async function readBlock(frame: NetCDFFrame, origin: readonly number[], shape: r
   const chunks = frame.variable.chunks;
   const first = origin.map((start, axis) => Math.floor(start / chunks[axis]!));
   const last = origin.map((start, axis) => Math.floor((start + shape[axis]! - 1) / chunks[axis]!));
+  if (first.every((f, axis) => f === last[axis])) {
+    signal.throwIfAborted();
+    const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, first);
+    signal.throwIfAborted();
+    if (origin.every((start, axis) => start === chunk.origin[axis]) && shape.every((size, axis) => size === chunk.shape[axis])) {
+      const values = chunk.values instanceof Float64Array ? chunk.values : new Float64Array(chunk.values);
+      return { values, shape, origin };
+    }
+  }
   const indices = [...first];
   const values = new Float64Array(product(shape));
   const strides = shape.map((_, axis) => product(shape.slice(axis + 1)));
@@ -334,8 +386,10 @@ async function readBlock(frame: NetCDFFrame, origin: readonly number[], shape: r
 
 /** A lazy DAG over native raster chunks. Graph-local display buffers use a bounded LRU; grid products and reductions use shared tiers. */
 export class SpatialComputation {
-  readonly #layers: Map<string, ViewerLayer>;
-  readonly #rasters: ReadonlyMap<string, ComputationRaster>;
+  readonly #layers = new Map<string, ViewerLayer>();
+  readonly #rasters = new Map<string, ComputationRaster>();
+  readonly #signatures = new Map<string, string>();
+  readonly #nodeControllers = new Map<string, AbortController>();
   readonly #controller = new AbortController();
   readonly #display: BlockCache;
   readonly #geometries: GeometryLibrary;
@@ -353,15 +407,96 @@ export class SpatialComputation {
    */
   constructor(layers: readonly ViewerLayer[], rasters: ReadonlyMap<string, ComputationRaster>,
     options: { geometries?: GeometryLibrary; maxBytes?: number; shared?: typeof sharedComputationCaches } = {}) {
-    validateLayerGraph(layers);
-    this.#layers = new Map(layers.map(layer => [layer.id, layer]));
-    this.#rasters = rasters;
     this.#geometries = options.geometries ?? defaultViewerContext.geometries;
     this.#display = new BlockCache(options.maxBytes ?? 128 * MiB, displayCounters);
     this.shared = options.shared ?? sharedComputationCaches;
+    this.update(layers, rasters);
+  }
+  /**
+   * Updates layer and raster definitions in place, aborting and evicting only nodes whose structural definition or
+   * upstream inputs changed while leaving unaffected subgraphs, cached frames and in-flight streams running.
+   */
+  update(layers: readonly ViewerLayer[], rasters: ReadonlyMap<string, ComputationRaster>): { invalidated: ReadonlySet<string>; changed: boolean } {
+    validateLayerGraph(layers);
+    const nextLayers = new Map(layers.map(layer => [layer.id, layer]));
+    const nextSignatures = new Map<string, string>();
+    const signatureOf = (id: string): string => {
+      const existing = nextSignatures.get(id);
+      if (existing !== undefined) return existing;
+      const layer = nextLayers.get(id);
+      if (!layer) return 'missing';
+      let sig: string;
+      if (isGeometryLayer(layer)) {
+        sig = JSON.stringify(['geometry', layer.geometry, this.#geometries.revision(layer.geometry)]);
+      } else if (isDataLayer(layer)) {
+        const raster = rasters.get(id);
+        sig = JSON.stringify([
+          'data',
+          layer.featureId,
+          layer.variable,
+          layer.uncertainty ?? null,
+          raster ? [rasterSourceId(raster.source), raster.variable, raster.bbox ?? null] : null,
+        ]);
+      } else {
+        sig = JSON.stringify([
+          'compute',
+          layer.compute,
+          layer.unit ?? null,
+          computeInputs(layer.compute).map(signatureOf),
+        ]);
+      }
+      nextSignatures.set(id, sig);
+      return sig;
+    };
+    for (const layer of layers) signatureOf(layer.id);
+
+    let added = false;
+    const invalidated = new Set<string>();
+    for (const [id, oldSig] of this.#signatures) {
+      if (nextSignatures.get(id) !== oldSig) invalidated.add(id);
+    }
+    for (const [id] of nextSignatures) {
+      if (!this.#signatures.has(id)) {
+        added = true;
+        for (const frameKey of [...this.#frames.keys()]) {
+          if ((JSON.parse(frameKey) as [string, number])[0] === id) this.#frames.delete(frameKey);
+        }
+      }
+    }
+    for (const id of invalidated) {
+      this.#nodeControllers.get(id)?.abort();
+      this.#nodeControllers.delete(id);
+      for (const frameKey of [...this.#frames.keys()]) {
+        if ((JSON.parse(frameKey) as [string, number])[0] === id) this.#frames.delete(frameKey);
+      }
+    }
+
+    const changed = added || invalidated.size > 0;
+    this.#layers.clear();
+    for (const [id, layer] of nextLayers) this.#layers.set(id, layer);
+    this.#rasters.clear();
+    for (const [id, raster] of rasters) this.#rasters.set(id, raster);
+    this.#signatures.clear();
+    for (const [id, sig] of nextSignatures) this.#signatures.set(id, sig);
+    return { invalidated, changed };
+  }
+  /** Canonical structural signature of `id` and all of its spatial dependencies, independent of display labels/visibility. */
+  nodeSignature(id: string): string | undefined {
+    return this.#signatures.get(id);
+  }
+  #nodeSignal(id: string): AbortSignal {
+    let controller = this.#nodeControllers.get(id);
+    if (!controller) {
+      controller = new AbortController();
+      this.#nodeControllers.set(id, controller);
+    }
+    return controller.signal;
   }
   dispose(): void {
-    this.#controller.abort(); this.#display.clear(); this.#frames.clear(); this.#geometry.clear(); this.#footprints.clear();
+    this.#controller.abort();
+    for (const controller of this.#nodeControllers.values()) controller.abort();
+    this.#nodeControllers.clear();
+    this.#display.clear(); this.#frames.clear(); this.#geometry.clear(); this.#footprints.clear();
   }
   source(id: string): ComputationRaster {
     const layer = this.#layers.get(id);
@@ -592,7 +727,7 @@ export class SpatialComputation {
         attrs['viewer:color-range'] = colorRange;
       }
       const cachedClient = { ...frame.client, chunk: (href: string, name: string, indices: number[]) =>
-        this.#cached(JSON.stringify(['source', id, href, name, indices]), async () => {
+        this.#cached(JSON.stringify(['source', href, name, indices]), async () => {
           const chunk = await frame.client.chunk(href, name, indices);
           work.sourceReads++; work.sourceBytes += chunk.values.byteLength;
           return chunk;
@@ -672,6 +807,11 @@ export class SpatialComputation {
       geometryDefinition ? [geometryDefinition, this.#geometries.revision(geometryDefinition)] : null, identity(left), right ? identity(right) : null]);
     const footprint = await this.footprint(id, left);
     const hasDerivedUnc = !!(cellAreas || left.uncertaintyChunk || right?.uncertaintyChunk);
+    const uncertaintyDescriptors = cellAreas ? []
+      : !right ? left.uncertaintyDescriptors
+      : ((!left.uncertaintyChunk || left.uncertaintyDescriptors) && (!right.uncertaintyChunk || right.uncertaintyDescriptors)
+        ? [...(left.uncertaintyDescriptors ?? []), ...(right.uncertaintyDescriptors ?? [])]
+        : undefined);
     const uncertaintyChunk = hasDerivedUnc ? async (indices: readonly number[], signal: AbortSignal): Promise<UncertaintyState | undefined> => {
       const origin = indices.map((index, axis) => index * variable.chunks[axis]!);
       const shape = variable.shape.map((size, axis) => Math.min(variable.chunks[axis]!, size - origin[axis]!));
@@ -701,7 +841,7 @@ export class SpatialComputation {
         const sameChunking = target.variable.shape.every((size, axis) => size === 1 || target.variable.chunks[axis] === variable.chunks[axis]);
         if (!sameChunking) throw new Error('Product uncertainty requires matching chunk layouts on uncertain inputs');
         const targetIndices = indices.map((idx, axis) => target.variable.shape[axis] === 1 ? 0 : idx);
-        const rawUnc = await target.uncertaintyChunk(targetIndices, signal);
+        const rawUnc = await target.uncertaintyChunk(targetIndices, signal, block);
         return { values: expandedValues, unc: expandUncertaintyToShape(rawUnc, block.shape, shape) };
       };
       const [leftAligned, rightAligned] = await Promise.all([readUncAligned(left), readUncAligned(right)]);
@@ -714,6 +854,7 @@ export class SpatialComputation {
       times: cellAreas ? left.times.slice(0, 1) : temporal.times, timeAxis, timeIndex: cellAreas ? 0 : temporal.timeIndex,
       info: { ...left.info, projection, coords, variables: [variable], overviews: undefined },
       ...(uncertaintyChunk ? { uncertaintyChunk } : {}),
+      ...(uncertaintyDescriptors ? { uncertaintyDescriptors } : {}),
       client: { ...left.client, chunk: (_href, _name, indices, level) => {
         if (level) return Promise.reject(new Error('Computed rasters use native resolution only'));
         return this.#cached(JSON.stringify([href, indices]), async () => {
@@ -780,17 +921,10 @@ export class SpatialComputation {
   async *series(id: string, range: readonly [number, number], signal: AbortSignal): AsyncGenerator<TemporalSeries> {
     const layer = this.#layers.get(id);
     if (layer && isComputeLayer(layer) && layer.compute.kind === 'convert') {
-      for await (const part of this.series(layer.compute.input, range, signal)) {
-        signal.throwIfAborted(); this.#controller.signal.throwIfAborted();
-        const factor = conversionFactor(layer.compute, part.attrs.units);
-        const attrs: Record<string, unknown> = { ...part.attrs, units: computedUnit(layer.unit, layer.compute.toUnit), 'viewer:dtype': 'float64' };
-        delete attrs['viewer:storage-dtype'];
-        delete attrs.standard_name;
-        delete attrs['cf:standard_name'];
-        delete attrs['viewer:color-scale'];
-        delete attrs['viewer:color-range'];
-        const uncertainty = scaleUncertaintyState(part.uncertainty, factor);
-        yield { ...part, attrs, values: Float64Array.from(part.values, value => value * factor), ...(uncertainty ? { uncertainty } : {}) };
+      const nodeSignal = this.#nodeSignal(id);
+      for await (const part of this.series(layer.compute.input, range, AbortSignal.any([signal, nodeSignal, this.#controller.signal]))) {
+        signal.throwIfAborted(); nodeSignal.throwIfAborted(); this.#controller.signal.throwIfAborted();
+        yield applySeriesUnitConversion(part, layer.compute, layer.unit);
       }
       return;
     }
@@ -860,22 +994,30 @@ export class SpatialComputation {
     const shape = frame.variable.shape.map((size, axis) => Math.min(frame.variable.chunks[axis]!, size - origin[axis]!));
     const reducedShape = shape.filter((_, axis) => axis !== x && axis !== y);
     const missing = () => ({ values: new Float64Array(product(reducedShape)).fill(NaN), shape: reducedShape, origin: [] });
-    const computationSignal = AbortSignal.any([signal, this.#controller.signal]);
+    const computationSignal = AbortSignal.any([signal, this.#nodeSignal(id), this.#controller.signal]);
     const weights = !mean || statics.length ? await this.#weights(frame, statics, origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal) : undefined;
     if (weights?.fill === 'empty') return missing();
-    const block = await readBlock(data, origin, shape, signal);
-    signal.throwIfAborted();
-    if (allMissing(block.values)) return missing();
-    let areaWeights: { values: Float64Array<ArrayBuffer>; fill: 'empty' | 'partial' } | undefined;
-    if (mean && weighted) {
-      areaWeights = await this.#weights(frame, [{ kind: 'area', masks: staticFactors(statics).masks }],
-        origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal);
-    }
-    let uncertaintyTile: ReducedUncertaintyTile | undefined;
     if (data.uncertaintyChunk) {
       const sameChunking = data.variable.chunks.every((size, axis) => size === frame.variable.chunks[axis]);
       if (!sameChunking) throw new Error('Fused spatial uncertainty requires matching chunk layout');
-      const rawUnc = await data.uncertaintyChunk(indices, signal);
+    }
+    const areaWeights = mean && weighted
+      ? await this.#weights(frame, [{ kind: 'area', masks: staticFactors(statics).masks }],
+        origin[x]!, origin[y]!, shape[x]!, shape[y]!, computationSignal)
+      : undefined;
+    // On sharded Zarr, empty inner chunks resolve from the cached shard index without network I/O, so starting data and
+    // companion uncertainty reads together halves serial RTTs and batches ranges; on unsharded/NetCDF/GeoTIFF sources,
+    // checking `allSelectedMissing` first avoids fetching separate companion chunks on all-missing masked blocks.
+    const coScheduleUnc = Boolean(data.uncertaintyChunk && data.variable.shards);
+    const blockPromise = readBlock(data, origin, shape, computationSignal);
+    const uncPromise = coScheduleUnc ? data.uncertaintyChunk!(indices, computationSignal, blockPromise) : undefined;
+    uncPromise?.catch(() => {});
+    const block = await blockPromise;
+    computationSignal.throwIfAborted();
+    if (allSelectedMissing(block.values, weights?.values, frame.axes, block.shape)) return missing();
+    let uncertaintyTile: ReducedUncertaintyTile | undefined;
+    if (data.uncertaintyChunk) {
+      const rawUnc = await (uncPromise ?? data.uncertaintyChunk(indices, computationSignal, block));
       const numeratorFactors = areaWeights
         ? Float64Array.from(areaWeights.values, (area, idx) => (weights ? weights.values[idx]! : 1) * area)
         : weights?.values;
@@ -950,6 +1092,16 @@ export class SpatialComputation {
       const groupKey = (indices: readonly number[]) => batch && JSON.stringify([reader.asset.href, reader.variable.name, indices.map((index, axis) => Math.floor(index / (batch[axis] ?? 1)))]);
       const span = batch?.[timeAxis] ?? 1;
       const spatialCorrelation = isSpatialReductionOperation(layer.compute) ? layer.compute.spatialCorrelation : undefined;
+      const uncSourceFrame = dataFrame ?? frame;
+      const spatialDims = [frame.variable.dims[frame.axes.y]!, frame.variable.dims[frame.axes.x]!];
+      let correlationValidated = false;
+      if (uncSourceFrame.uncertaintyDescriptors) {
+        for (const desc of uncSourceFrame.uncertaintyDescriptors) {
+          resolveAxisCorrelation(desc, spatialDims, spatialCorrelation, 'Spatial reduction');
+        }
+        correlationValidated = true;
+      }
+      let fallbackValidationPromise: Promise<void> | undefined;
       const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href]
         : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, frame.uncertaintyKey] : [frame.asset.href, frame.variable.name];
       const reductionIdentity = dataFrame ? [mean ? 'mean' : 'sum', dataFrame.asset.href, dataFrame.variable.name,
@@ -967,23 +1119,26 @@ export class SpatialComputation {
         seen.add(key);
         const tiles = Array.from({ length: rows * columns }, (_, tile) => frame.variable.dims.map((_, dim) =>
           dim === frame.axes.x ? tile % columns : dim === frame.axes.y ? Math.floor(tile / columns) : dim === timeAxis ? start / size : 0));
+        const nodeSignal = this.#nodeSignal(id);
+        const activeSignal = AbortSignal.any([signal, nodeSignal, this.#controller.signal]);
         const reduce = (indices: number[]) => this.#limited(() => {
-          signal.throwIfAborted(); this.#controller.signal.throwIfAborted();
-          // Fused reads observe the request signal: an entry left by an aborted request is retried by other requests.
+          activeSignal.throwIfAborted();
+          // Fused reads observe the request and node signals: an entry left by an aborted request is retried by other requests.
           return this.#shared(this.shared.reductions, JSON.stringify([...reductionIdentity, indices]), async (): Promise<Chunk & { weights?: Float64Array; uncertainty?: ReducedUncertaintyTile }> => {
-            if (dataFrame) return this.#fusedReduction(id, frame, dataFrame, fused!.statics, mean, weighted, spatialCorrelation, indices, signal);
+            if (dataFrame) return this.#fusedReduction(id, frame, dataFrame, fused!.statics, mean, weighted, spatialCorrelation, indices, activeSignal);
             const chunk = await frame.client.chunk(frame.asset.href, frame.variable.name, indices);
+            activeSignal.throwIfAborted();
             const shape = chunk.shape.filter((_, axis) => axis !== frame.axes.x && axis !== frame.axes.y);
             if (allMissing(chunk.values)) return { values: new Float64Array(product(shape)).fill(NaN), shape, origin: [] };
             let areaValues: Float64Array<ArrayBuffer> | undefined;
             if (weighted) {
               const areas = await this.#weights(frame, [{ kind: 'area', masks: [] }],
-                chunk.origin[frame.axes.x]!, chunk.origin[frame.axes.y]!, chunk.shape[frame.axes.x]!, chunk.shape[frame.axes.y]!);
+                chunk.origin[frame.axes.x]!, chunk.origin[frame.axes.y]!, chunk.shape[frame.axes.x]!, chunk.shape[frame.axes.y]!, activeSignal);
               areaValues = areas.values;
             }
             let uncertaintyTile: ReducedUncertaintyTile | undefined;
             if (frame.uncertaintyChunk) {
-              const rawUnc = await frame.uncertaintyChunk(indices, signal);
+              const rawUnc = await frame.uncertaintyChunk(indices, activeSignal, chunk);
               uncertaintyTile = reduceSpatialUncertaintyTile(chunk.values, rawUnc, frame.variable.dims, frame.axes, chunk.shape, spatialCorrelation, areaValues);
               if (uncertaintyTile && weighted) {
                 uncertaintyTile = { ...uncertaintyTile, neglected: [...new Set([...(uncertaintyTile.neglected ?? []), 'cell_area'])] };
@@ -1013,19 +1168,21 @@ export class SpatialComputation {
                 return { values: Float64Array.from(await result.toTypedArray()), shape: result.shape, origin: [], ...(uncertaintyTile ? { uncertainty: uncertaintyTile } : {}) };
               });
             } finally { arrays.forEach(array => array.dispose()); }
-          }, AbortSignal.any([signal, this.#controller.signal]));
+          }, activeSignal);
         }, groupKey(indices));
         yield { weight: 1 / span, ...(span > 1 ? { group: JSON.stringify([reader.asset.href, Math.floor(start / size / span)]) } : {}), run: async () => {
           const reduced = await Promise.all(tiles.map(reduce));
-          signal.throwIfAborted();
-          // Validate spatial correlation requirement even when every spatial tile in a polar-night frame is missing.
-          const uncSourceFrame = dataFrame ?? frame;
-          if (uncSourceFrame.uncertaintyChunk && !reduced.some(tile => tile.uncertainty)) {
-            const probeUnc = await uncSourceFrame.uncertaintyChunk(tiles[0]!, signal);
-            if (probeUnc?.slots.length) {
-              const spatialDims = [frame.variable.dims[frame.axes.y]!, frame.variable.dims[frame.axes.x]!];
-              for (const slot of probeUnc.slots) resolveAxisCorrelation(slot, spatialDims, spatialCorrelation, 'Spatial reduction');
-            }
+          activeSignal.throwIfAborted();
+          if (reduced.some(tile => tile.uncertainty)) {
+            correlationValidated = true;
+          } else if (!correlationValidated && uncSourceFrame.uncertaintyChunk) {
+            fallbackValidationPromise ??= uncSourceFrame.uncertaintyChunk(tiles[0]!, activeSignal).then(probeUnc => {
+              if (probeUnc?.slots.length) {
+                for (const slot of probeUnc.slots) resolveAxisCorrelation(slot, spatialDims, spatialCorrelation, 'Spatial reduction');
+              }
+              correlationValidated = true;
+            });
+            await fallbackValidationPromise;
           }
           // Tiles are added in row-major order whatever order their reads finished in, so totals are deterministic.
           const countT = end - start;
@@ -1204,26 +1361,42 @@ export function attachDataFrameUncertainty(
       return lastChunk;
     },
   };
-  const uncertaintyChunk = async (indices: readonly number[], signal: AbortSignal): Promise<UncertaintyState> => {
-    const dataChunk = await client.chunk(frame.asset.href, frame.variable.name, [...indices]);
-    signal.throwIfAborted();
-    const slots = await Promise.all(uncComps.map(async comp => {
+  const uncertaintyDescriptors = uncComps.map(c => ({
+    name: c.label ?? c.variable,
+    correlation: { ...c.correlation },
+  }));
+  const uncertaintyChunk = async (
+    indices: readonly number[],
+    signal: AbortSignal,
+    preloadedData?: { readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }
+      | Promise<{ readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }>,
+  ): Promise<UncertaintyState> => {
+    const origin = indices.map((index, axis) => index * frame.variable.chunks[axis]!);
+    const shape = frame.variable.shape.map((size, axis) => Math.min(frame.variable.chunks[axis]!, size - origin[axis]!));
+    const compVars = uncComps.map(comp => {
       const compVar = frame.info.variables.find(v => v.name === comp.variable);
       if (!compVar) throw new Error(`${frame.asset.key} lacks uncertainty variable ${comp.variable}`);
-      const compFrame: NetCDFFrame = { ...frame, variable: compVar, client };
-      const block = await readBlock(compFrame, dataChunk.origin, dataChunk.shape, signal);
-      return createUncertaintySlot({
-        source: sourceAssetHref(frame),
-        variable: frame.variable.name,
-        component: comp,
-        rawValues: block.values,
-        dataValues: dataChunk.values,
-        dataUnit: frame.variable.attrs.units,
-        uncertaintyUnit: compVar.attrs.units,
-      });
+      return compVar;
+    });
+    const dataPromise = preloadedData !== undefined
+      ? Promise.resolve(preloadedData)
+      : client.chunk(frame.asset.href, frame.variable.name, [...indices]);
+    const [dataChunk, ...compBlocks] = await Promise.all([
+      dataPromise,
+      ...compVars.map(compVar => readBlock({ ...frame, variable: compVar, client }, origin, shape, signal)),
+    ]);
+    signal.throwIfAborted();
+    const slots = uncComps.map((comp, idx) => createUncertaintySlot({
+      source: sourceAssetHref(frame),
+      variable: frame.variable.name,
+      component: comp,
+      rawValues: compBlocks[idx]!.values,
+      dataValues: dataChunk.values,
+      dataUnit: frame.variable.attrs.units,
+      uncertaintyUnit: compVars[idx]!.attrs.units,
     }));
     return { characterisation: 'characterised', slots };
   };
   const uncertaintyKey = uncComps.map(c => [c.variable, c.role, c.representation, c.coverageFactor, c.correlation]);
-  return { ...frame, client, uncertaintyChunk, uncertaintyKey };
+  return { ...frame, client, uncertaintyChunk, uncertaintyDescriptors, uncertaintyKey };
 }
