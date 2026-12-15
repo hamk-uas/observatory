@@ -213,7 +213,10 @@ export interface ChartLabels {
   uncertaintyAuto?: string;
   uncertaintyBand?: string;
   uncertaintyBars?: string;
+  uncertaintyBandExpanded?: string;
+  uncertaintyBarsExpanded?: string;
   uncertaintyHidden?: string;
+  standardUncertaintyLabel?: string;
   uncertaintyAssumptions?: string;
   uncertaintySpaceIndependent?: string;
   uncertaintySpaceCorrelated?: string;
@@ -233,7 +236,10 @@ export const defaultChartLabels: ChartLabels = {
   uncertaintyAuto: 'Auto (band or error bars)',
   uncertaintyBand: 'Shaded area (±1σ)',
   uncertaintyBars: 'Error bars (±1σ)',
+  uncertaintyBandExpanded: 'Shaded area (±2σ, k = 2)',
+  uncertaintyBarsExpanded: 'Error bars (±2σ, k = 2)',
   uncertaintyHidden: 'Hide uncertainty',
+  standardUncertaintyLabel: 'Standard uncertainty (1σ)',
   uncertaintyAssumptions: 'Uncertainty assumption: {assumptions}',
   uncertaintySpaceIndependent: 'spatial independent (0% correlation)',
   uncertaintySpaceCorrelated: 'spatial 100% correlated',

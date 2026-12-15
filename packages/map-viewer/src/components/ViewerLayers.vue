@@ -274,7 +274,7 @@ function remove(row: LayerRow) {
 </script>
 
 <template>
-  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!creatingPolygon || !!infoRow || !!downloadMenuRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length)" :aria-label="label" @update:expanded="onExpanded">
+  <MapSelector v-model:expanded="expanded" class="viewer-layers" :class="{ 'has-floating-content': adding || !!creatingPolygon || !!infoRow || !!downloadMenuRow, 'is-readonly': !editable }" :label="label" :value="formatNumber(rows.length, locale)" :aria-label="label" @update:expanded="onExpanded">
     <template v-if="editable && addLabels && expanded" #actions>
       <button ref="addButton" class="add-layer" type="button" aria-haspopup="dialog" :aria-expanded="adding || !!creatingPolygon" :title="addLabels.open" @click="inspecting = undefined; closeDownloadMenu(); expanded = true; (adding || creatingPolygon) ? closeAdd() : adding = true"><Plus :size="18" aria-hidden="true" /><span>{{ addLabels.open }}</span></button>
     </template>

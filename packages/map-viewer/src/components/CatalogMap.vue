@@ -31,9 +31,11 @@ import type { EventsKey } from 'ol/events';
 import { registerDebugMap } from '../viewer/debug';
 import { useRasterInspection } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
-import { createNumberFormatter, formatUncertainty, formatValueWithUncertainty } from '../number-format';
+import { formatQuantity, formatUncertaintyComponent, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { defaultChartLabels } from '../labels';
+import { useUncertaintyFormat } from '../viewer/context';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; standardUncertaintyLabel?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
 /** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]]; 'draw-rectangle': [bounds: [number, number, number, number]]; 'draw-point': [point: [number, number]]; 'draw-move-point': [payload: { index: number; point: [number, number] }]; 'draw-hover': [point: [number, number] | undefined]; 'draw-hover-target': [target: MapHoverTarget | undefined]; 'draw-edge-click': [edgeIndex: number] }>();
 // The pointer cursor promises a click action, so it is shown only when the host handles selection.
@@ -75,11 +77,25 @@ const shapes = computed(() => [
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
 const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
-const number = computed(() => createNumberFormatter(props.locale ?? 'en', { maximumSignificantDigits: 6 }));
-function formatRasterValue(value: number, uncertainty?: number): string {
-  if (uncertainty === undefined) return number.value.format(value);
-  const pair = formatValueWithUncertainty(value, uncertainty, props.locale ?? 'en');
-  return `${pair.value} ± ${pair.uncertainty}`;
+const activeUncertaintyFormat = useUncertaintyFormat(() => props.uncertaintyFormat);
+const uncertaintyLineLabel = computed(() => props.standardUncertaintyLabel ?? defaultChartLabels.standardUncertaintyLabel!);
+function formatRasterSample(entry: (typeof samples.value)[number]): FormattedQuantity {
+  const unit = formatUnit(entry.raster.frame.variable.attrs.units);
+  const rawPdf = entry.raster.frame.variable.attrs.pdf_shape;
+  return formatQuantity(entry.value, {
+    locale: props.locale ?? 'en',
+    unit,
+    uncertainty: entry.uncertainty,
+    uncertaintyFormat: activeUncertaintyFormat.value,
+    pdfShape: typeof rawPdf === 'string' ? rawPdf : undefined,
+  });
+}
+function formatRasterComponent(value: number, units: unknown): string {
+  return formatUncertaintyComponent(value, {
+    locale: props.locale ?? 'en',
+    unit: formatUnit(units),
+    uncertaintyFormat: activeUncertaintyFormat.value,
+  });
 }
 let observer: IntersectionObserver | undefined;
 const theme = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -1077,8 +1093,9 @@ onBeforeUnmount(() => {
         <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
         <strong v-if="entry.raster.sourceTitle" class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</strong>
         <span class="raster-tooltip-asset">{{ entry.raster.frame.asset.key }}</span>
-        <span class="raster-tooltip-value">{{ formatRasterValue(entry.value, entry.uncertainty) }}<template v-if="formatUnit(entry.raster.frame.variable.attrs.units)">{{ ' ' }}<span>{{ formatUnit(entry.raster.frame.variable.attrs.units) }}</span></template><template v-if="entry.uncertainty !== undefined">{{ ' (±1σ)' }}</template></span>
-        <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: ±{{ formatUncertainty(compValue, props.locale ?? 'en') }}</span>
+        <span class="raster-tooltip-value">{{ formatRasterSample(entry).primary }}<span v-if="formatRasterSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRasterSample(entry).qualifier }})</span></span>
+        <span v-if="formatRasterSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRasterSample(entry).uncertaintyDetail }}</span>
+        <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.raster.frame.variable.attrs.units) }}</span>
       </div>
     </div>
   </Teleport>
@@ -1101,6 +1118,7 @@ onBeforeUnmount(() => {
 .raster-tooltip.caret-top::before { bottom: 100%; border-bottom-color: rgb(255 255 255 / 60%); }
 .raster-tooltip-asset { font-size: 0.7rem; color: #cbd0d5; }
 .raster-tooltip-value { font-variant-numeric: tabular-nums; }
+.uncertainty-qualifier { font-size: 0.78em; color: rgb(203 208 213 / 78%); font-weight: 400; }
 .catalog-map :deep(.catalog-footprints) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 65%)); }
 .catalog-map :deep(.ol-attribution) { max-width: calc(100% - 1rem); background: rgb(2 6 21 / 75%); border-radius: 4px; }
 .catalog-map :deep(.ol-attribution button) { color: #d7f0c7; background: transparent; cursor: pointer; }

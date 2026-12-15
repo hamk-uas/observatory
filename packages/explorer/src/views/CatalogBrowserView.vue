@@ -24,7 +24,7 @@ import { useClampedText } from '@observatory/map-viewer/clamped-text';
 import { markdownText } from '../catalog/markdown';
 import { locale } from '../i18n';
 import { metadataFixLabels } from '../viewer/viewer-labels';
-import { formatNumber } from '@observatory/map-viewer/number-format';
+import { formatNumber } from '@observatory/data/number-format';
 import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { useCatalogScan } from '../catalog/useCatalogScan';
 import { provideShowFieldNames } from '../catalog/field-names';

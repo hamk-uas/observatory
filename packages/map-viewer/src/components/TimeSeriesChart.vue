@@ -12,7 +12,8 @@ import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
-import { createNumberFormatter, formatNumber, formatUncertainty, formatValueWithUncertainty } from '../number-format';
+import { formatNumber, formatQuantity, formatScalarValue, formatUncertaintyComponent, uncertaintyCoverageFactor, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { useUncertaintyFormat } from '../viewer/context';
 import { buildChartDescriptionGroups, markdownText, type MarkdownSource } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
 import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, formatLabel, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels } from '../labels';
@@ -21,7 +22,7 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ chartId?: string; chartTitle?: string; chartDescriptions?: readonly MarkdownSource[]; draggableSeries?: readonly string[]; dropState?: 'compatible' | 'active' | 'incompatible'; client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
+const props = withDefaults(defineProps<{ chartId?: string; chartTitle?: string; chartDescriptions?: readonly MarkdownSource[]; draggableSeries?: readonly string[]; dropState?: 'compatible' | 'active' | 'incompatible'; client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
 const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number]; 'legend-drag-start': [layerId: string]; 'legend-drag-hover': [target: ChartLegendMoveTarget | undefined]; 'legend-drag-end': [target: ChartLegendMoveTarget | undefined] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
@@ -111,7 +112,9 @@ const allPlainDescriptionTexts = computed(() => descriptionResolution.value.labe
   ? descriptionResolution.value.groups.flatMap(g => g.sources.map(s => s.text))
   : descriptionResolution.value.flatSources.map(s => s.text));
 const title = computed(() => markdownText(allPlainDescriptionTexts.value.join('\n\n') || heading.value));
-const number = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 6 }));
+const activeUncertaintyFormat = useUncertaintyFormat(() => props.uncertaintyFormat);
+const coverageFactor = computed(() => uncertaintyCoverageFactor(activeUncertaintyFormat.value));
+const standardUncertaintyLabel = computed(() => props.labels.standardUncertaintyLabel ?? defaultChartLabels.standardUncertaintyLabel!);
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
 const aggregationStep = ref<string>();
@@ -124,23 +127,39 @@ const effectiveUncertaintyMode = computed<'band' | 'bars' | 'hidden'>(() =>
     : uncertaintyMode.value,
 );
 const uncertaintyDisplayLabel = computed(() => props.labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay!);
+const uncertaintyBandOptionLabel = computed(() => coverageFactor.value === 2
+  ? (props.labels.uncertaintyBandExpanded ?? defaultChartLabels.uncertaintyBandExpanded!)
+  : (props.labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!));
+const uncertaintyBarsOptionLabel = computed(() => coverageFactor.value === 2
+  ? (props.labels.uncertaintyBarsExpanded ?? defaultChartLabels.uncertaintyBarsExpanded!)
+  : (props.labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!));
 const uncertaintyModeLabel = computed(() => {
   switch (uncertaintyMode.value) {
-    case 'band': return props.labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!;
-    case 'bars': return props.labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!;
+    case 'band': return uncertaintyBandOptionLabel.value;
+    case 'bars': return uncertaintyBarsOptionLabel.value;
     case 'hidden': return props.labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden!;
     default: return props.labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto!;
   }
 });
-function formatSeriesReadout(value: number | null, uncertainty: number | null | undefined): string {
-  if (value == null) {
-    return uncertainty != null ? `NaN ± ${formatUncertainty(uncertainty, props.locale)}` : 'NaN';
-  }
-  if (uncertainty != null) {
-    const pair = formatValueWithUncertainty(value, uncertainty, props.locale);
-    return `${pair.value} ± ${pair.uncertainty}`;
-  }
-  return number.value.format(value);
+function formatSeriesQuantity(value: number | null, uncertainty: number | null | undefined, track: ChartLayer): FormattedQuantity {
+  const rawPdf = track.definition.metadata?.pdf_shape;
+  return formatQuantity(value, {
+    locale: props.locale,
+    unit: trackUnit(track),
+    uncertainty,
+    uncertaintyFormat: activeUncertaintyFormat.value,
+    pdfShape: typeof rawPdf === 'string' ? rawPdf : undefined,
+  });
+}
+function formatSeriesComponent(value: number | null, track: ChartLayer): string {
+  return formatUncertaintyComponent(value, {
+    locale: props.locale,
+    unit: trackUnit(track),
+    uncertaintyFormat: activeUncertaintyFormat.value,
+  });
+}
+function formatQualityValue(value: number | null): string {
+  return value == null ? '—' : formatScalarValue(value, props.locale, 6);
 }
 const temporalCorrelationSelection = computed({
   get: () => temporalCorrelation.value ?? '',
@@ -209,6 +228,7 @@ const contentSpec = computed<Omit<ChartSpec, 'width' | 'height' | 'range'>>(() =
   columnColors: props.columnColors,
   drawingMode: drawingMode.value,
   ...(uncertaintyMode.value !== 'auto' ? { uncertaintyMode: uncertaintyMode.value } : {}),
+  ...(coverageFactor.value !== 1 ? { uncertaintyCoverageFactor: coverageFactor.value } : {}),
   aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
   aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
   ...(aggregationStep.value && temporalCorrelation.value ? { temporalCorrelation: temporalCorrelation.value } : {}),
@@ -265,7 +285,7 @@ const columnTargets = computed(() => {
     const right = bounded ? Math.max(...columns.map(column => column.x + column.width)) : Math.min(plot.left + plot.width, xOf((next.getTime() + time) / 2));
     const label = columns.map(column => {
       const track = trackById.get(column.layer)!;
-      return `${tracks.value.length > 1 ? `${trackDisplayLabel(track)}: ` : ''}${number.value.format(column.value)} ${trackUnit(track)}`;
+      return `${tracks.value.length > 1 ? `${trackDisplayLabel(track)}: ` : ''}${formatScalarValue(column.value, props.locale, 6)} ${trackUnit(track)}`;
     }).join(', ');
     const disabled = rasterYears !== undefined && !rasterYears.has(year);
     const stamp = bounded && props.rasterYears === undefined ? new Date(time).toISOString() : year;
@@ -667,8 +687,8 @@ async function download() {
             :aria-label="`${uncertaintyDisplayLabel}: ${uncertaintyModeLabel}`"
             :title="`${uncertaintyDisplayLabel}: ${uncertaintyModeLabel}`">
             <option value="auto">{{ labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto }}</option>
-            <option value="band">{{ labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand }}</option>
-            <option value="bars">{{ labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars }}</option>
+            <option value="band">{{ uncertaintyBandOptionLabel }}</option>
+            <option value="bars">{{ uncertaintyBarsOptionLabel }}</option>
             <option value="hidden">{{ labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
           </select>
         </div>
@@ -782,14 +802,15 @@ async function download() {
         <button v-if="$slots.info" type="button" class="chart-info-button legend-info-button" aria-haspopup="dialog" :aria-expanded="inspectedTrackId === track.id" :title="trackInfoLabel(track)" :aria-label="trackInfoLabel(track)" @click.stop="toggleTrackInfo(track.id, $event)"><Info :size="14" aria-hidden="true" /></button>
       </li>
     </ul>
-    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesReadout(series.value, series.uncertainty) }}<template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span></template></template></output>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
     <Teleport to="body">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
         <template v-for="(series, index) in active.series" :key="series.id">
-          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${trackDisplayLabel(tracks[index]!)} ` : '' }}<strong>{{ formatSeriesReadout(series.value, series.uncertainty) }}</strong><template v-if="trackUnit(tracks[index]!)">{{ ` ${trackUnit(tracks[index]!)}` }}</template><template v-if="series.uncertainty != null">{{ ' (±1σ)' }}</template></span>
-          <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: ±{{ uVal == null ? 'NaN' : formatUncertainty(uVal, locale) }}</span>
-          <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ value == null ? 'NaN' : number.format(value) }}</span>
+          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${trackDisplayLabel(tracks[index]!)} ` : '' }}<strong>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).primary }}</strong><span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier" class="uncertainty-qualifier"> ({{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier }})</span></span>
+          <span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail" class="chart-tooltip-quality">{{ standardUncertaintyLabel }}: {{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail }}</span>
+          <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span>
+          <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ formatQualityValue(value) }}</span>
         </template>
       </div>
     </Teleport>
@@ -870,6 +891,7 @@ header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 /* The readout is announced from here and shown in the floating .chart-tooltip. */
 .readout-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .chart-tooltip-time { color: #cbd0d5; font-size: 0.7rem; }
-.chart-tooltip-quality { color: #cbd0d5; font-size: 0.7rem; }
+.chart-tooltip-quality { color: #cbd0d5; font-size: 0.7rem; font-variant-numeric: tabular-nums; }
+.uncertainty-qualifier { font-size: 0.78em; color: rgb(203 208 213 / 78%); font-weight: 400; }
 .chart-tooltip-swatch { display: inline-block; width: 0.6rem; height: 0.6rem; margin-right: 0.35rem; border-radius: 2px; }
 </style>

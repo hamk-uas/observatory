@@ -1,4 +1,5 @@
 import type { DataContext } from '@observatory/data';
+import { formatNumber } from '@observatory/data/number-format';
 import type { EmbeddedFieldInfo, EmbeddedMetadata, EmbeddedNode, STACComparisonTarget, STACCorrespondence } from '@observatory/data/embedded';
 import { formatLabel } from '@observatory/map-viewer/labels';
 import { escapeJsonPointerSegment, isRecord } from '@observatory/data';
@@ -110,15 +111,16 @@ export function embeddedNodeView(module: EmbeddedModule, metadata: EmbeddedMetad
 }
 
 /** A short description of a node for its summary line: data type and shape, or image size. */
-export function embeddedNodeFacts(node: EmbeddedNode): string {
+export function embeddedNodeFacts(node: EmbeddedNode, locale = 'en'): string {
     const { metadata } = node;
-    const shape = Array.isArray(metadata.shape) ? metadata.shape.join(' × ') : undefined;
+    const formatDim = (value: unknown) => typeof value === 'number' || typeof value === 'bigint' ? formatNumber(value, locale) : String(value);
+    const shape = Array.isArray(metadata.shape) ? metadata.shape.map(formatDim).join(' × ') : undefined;
     const type = typeof metadata.data_type === 'string' ? metadata.data_type : typeof metadata.dtype === 'string' ? metadata.dtype : undefined;
     const dimensions = Array.isArray(metadata.dimension_names) ? metadata.dimension_names
         : Array.isArray(metadata.dimensions) ? metadata.dimensions : undefined;
     if (node.nodeType === 'image' && isRecord(metadata.tags)) {
         const { ImageWidth: width, ImageLength: height } = metadata.tags;
-        return typeof width === 'number' && typeof height === 'number' ? `${width} × ${height}` : '';
+        return typeof width === 'number' && typeof height === 'number' ? `${formatNumber(width, locale)} × ${formatNumber(height, locale)}` : '';
     }
     return [type, shape && (dimensions?.length === Array.from(metadata.shape as unknown[]).length ? `${shape} (${dimensions.join(', ')})` : shape)].filter(Boolean).join(', ');
 }

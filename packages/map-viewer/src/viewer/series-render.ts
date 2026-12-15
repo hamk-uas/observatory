@@ -1,6 +1,6 @@
 import type { TimeRange } from '../time-range';
 import type { ChartColumn, ChartFrame, ChartSpec, PlotArea } from './series-protocol';
-import { createNumberFormatter } from '../number-format';
+import { formatScaleTicks } from '@observatory/data/number-format';
 import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
 import { columnColor } from './series-data';
 import { lowerBound } from '@observatory/data/utils';
@@ -50,17 +50,11 @@ const TICK_FORMATS = {
 } as const satisfies Record<string, Intl.DateTimeFormatOptions>;
 type TickUnit = keyof typeof TICK_FORMATS;
 
-const formatters = new Map<string, Intl.DateTimeFormat | ReturnType<typeof createNumberFormatter>>();
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 function dateFormat(locale: string, unit: TickUnit) {
   const key = `date:${locale}:${unit}`;
-  let format = formatters.get(key) as Intl.DateTimeFormat | undefined;
-  if (!format) formatters.set(key, format = new Intl.DateTimeFormat(locale, { ...TICK_FORMATS[unit], timeZone: 'UTC' }));
-  return format;
-}
-function numberFormat(locale: string) {
-  const key = `number:${locale}`;
-  let format = formatters.get(key) as ReturnType<typeof createNumberFormatter> | undefined;
-  if (!format) formatters.set(key, format = createNumberFormatter(locale, { maximumSignificantDigits: 6 }));
+  let format = dateFormatters.get(key);
+  if (!format) dateFormatters.set(key, format = new Intl.DateTimeFormat(locale, { ...TICK_FORMATS[unit], timeZone: 'UTC' }));
   return format;
 }
 
@@ -228,7 +222,7 @@ function* stepPoints(layer: RenderLayer, range: TimeRange) {
   }
 }
 
-function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, includeUncertainty = false): [number, number, number] {
+function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, includeUncertainty = false, coverageFactor = 1): [number, number, number] {
   let minimum = Infinity;
   let maximum = -Infinity;
   let count = 0;
@@ -243,7 +237,7 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, in
       const value = values[index]!;
       if (!Number.isFinite(value)) continue;
       const u = includeUncertainty && uncertainty ? uncertainty[index]! : 0;
-      const delta = Number.isFinite(u) && u > 0 ? u : 0;
+      const delta = Number.isFinite(u) && u > 0 ? u * coverageFactor : 0;
       if (value - delta < minimum) minimum = value - delta;
       if (value + delta > maximum) maximum = value + delta;
     }
@@ -256,7 +250,7 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, in
 }
 
 /** Step-interval runs of `(start, end, low, high)` inside `range` for shaded uncertainty bands and error bars. */
-function collectUncertaintySpans(layer: RenderLayer, range: TimeRange) {
+function collectUncertaintySpans(layer: RenderLayer, range: TimeRange, coverageFactor = 1) {
   const cadence = layerCadence(layer);
   const spans: { start: number; end: number; mid: number; low: number; high: number; connected: boolean }[] = [];
   let prevEnd = NaN;
@@ -271,8 +265,9 @@ function collectUncertaintySpans(layer: RenderLayer, range: TimeRange) {
         if (end <= start) continue;
         const v = values[i]!, u = uncertainty[i]!;
         if (!Number.isFinite(v) || !Number.isFinite(u) || u < 0) { prevEnd = NaN; continue; }
+        const delta = u * coverageFactor;
         const mid = Math.max(range[0], Math.min(range[1], (bounds.start[i]! + bounds.end[i]!) / 2));
-        spans.push({ start, end, mid, low: v - u, high: v + u, connected: start === prevEnd });
+        spans.push({ start, end, mid, low: v - delta, high: v + delta, connected: start === prevEnd });
         prevEnd = end;
       }
       continue;
@@ -284,21 +279,22 @@ function collectUncertaintySpans(layer: RenderLayer, range: TimeRange) {
     for (let i = from; i < to; i++) {
       const t = time[i]!, v = values[i]!, u = uncertainty[i]!;
       if (!Number.isFinite(v) || !Number.isFinite(u) || u < 0) { prevEnd = NaN; continue; }
+      const delta = u * coverageFactor;
       const left = i > 0 && time[i]! - time[i - 1]! <= gap ? (time[i - 1]! + t) / 2 : t - step * 0.5;
       const right = i + 1 < time.length && time[i + 1]! - t <= gap ? (t + time[i + 1]!) / 2 : t + step * 0.5;
       const start = Math.max(range[0], left);
       const end = Math.min(range[1], Math.max(start, right));
       if (end < range[0] || start > range[1]) continue;
       if (end === start && (t < range[0] || t >= range[1])) continue;
-      spans.push({ start, end, mid: t, low: v - u, high: v + u, connected: Math.abs(start - prevEnd) <= 1e-6 });
+      spans.push({ start, end, mid: t, low: v - delta, high: v + delta, connected: Math.abs(start - prevEnd) <= 1e-6 });
       prevEnd = end;
     }
   }
   return spans;
 }
 
-export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>): string {
-  const spans = collectUncertaintySpans(layer, range);
+export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>, coverageFactor = 1): string {
+  const spans = collectUncertaintySpans(layer, range, coverageFactor);
   if (!spans.length) return '';
   const kx = area.width / (range[1] - range[0]);
   const ky = area.height / (scale.max - scale.min);
@@ -370,8 +366,8 @@ export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: 
   return parts.join('');
 }
 
-export function uncertaintyErrorBarsPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>): string {
-  const spans = collectUncertaintySpans(layer, range).filter(s => s.mid >= range[0] && s.mid <= range[1]);
+export function uncertaintyErrorBarsPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>, coverageFactor = 1): string {
+  const spans = collectUncertaintySpans(layer, range, coverageFactor).filter(s => s.mid >= range[0] && s.mid <= range[1]);
   if (!spans.length) return '';
   const kx = area.width / (range[1] - range[0]);
   const ky = area.height / (scale.max - scale.min);
@@ -521,6 +517,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     : spec.uncertaintyMode === 'bars' ? 'bars'
     : drawingMode === 'columns' ? 'bars' : 'band';
   const showUncertainty = uncertaintyMode !== 'hidden';
+  const coverageFactor = spec.uncertaintyCoverageFactor ?? 1;
   const annualLayers = layers.filter(layer => layer.annual);
   const annualOnly = layers.length > 0 && annualLayers.length === layers.length && layers.every(layer => layer.segments.every(segment => !segment.timezoneOffsetMinutes));
   const range: TimeRange = spec.range;
@@ -531,7 +528,7 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const visibleCounts: number[] = new Array(layers.length);
   for (let i = 0; i < layers.length; i++) {
     const layer = layers[i]!;
-    const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line', showUncertainty);
+    const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line', showUncertainty, coverageFactor);
     visibleCounts[i] = count;
     const extent = extents.get(layer.scale);
     const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
@@ -540,7 +537,6 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     samples = Math.max(samples, count);
   }
   const scales = spec.scales.map(scale => scaleDomain(scale.key, extents.get(scale.key)![0]!, extents.get(scale.key)![1]!, area.height));
-  const numbers = numberFormat(spec.locale);
   const tickInfo = timeTicks(range, area.width);
   const annualTimes = annualOnly ? [...new Set(annualLayers.flatMap(layer => layer.segments.flatMap(({ time }) => Array.from(time.subarray(lowerBound(time, spec.range[0]), lowerBound(time, spec.range[1]))))))].sort((left, right) => left - right) : [];
   const tickStep = Math.max(1, Math.ceil(annualTimes.length / Math.max(1, Math.floor(area.width / 60))));
@@ -560,10 +556,16 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     const offset = Math.floor(index / 2) * AXIS_WIDTH;
     const onLeft = index % 2 === 0;
     const x = onLeft ? area.left - offset - 6 : right + offset + 6;
+    const tickValues: number[] = [];
     for (let step = 0, value = scale.min; value <= scale.max + scale.step / 2; value = scale.min + ++step * scale.step) {
+      tickValues.push(value);
+    }
+    const tickLabels = formatScaleTicks(tickValues, scale.step, spec.locale);
+    for (let i = 0; i < tickValues.length; i++) {
+      const value = tickValues[i]!;
       const y = (bottom - (value - scale.min) * ky).toFixed(1);
       if (index === 0) grid.push(`M${area.left} ${y}H${right}`);
-      text.push(`<text class="tick" x="${x}" y="${y}" text-anchor="${onLeft ? 'end' : 'start'}" dominant-baseline="middle">${escapeMarkup(numbers.format(value))}</text>`);
+      text.push(`<text class="tick" x="${x}" y="${y}" text-anchor="${onLeft ? 'end' : 'start'}" dominant-baseline="middle">${escapeMarkup(tickLabels[i]!)}</text>`);
     }
     if (scales.length > 1) {
       const labelX = onLeft ? area.left - offset - AXIS_WIDTH + 10 : right + offset + AXIS_WIDTH - 10;
@@ -577,10 +579,10 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     const scale = scales.find(candidate => candidate.key === layer.scale);
     if (scale && showUncertainty) {
       if (uncertaintyMode === 'band') {
-        const band = uncertaintyBandPath(layer, range, area, scale);
+        const band = uncertaintyBandPath(layer, range, area, scale, coverageFactor);
         if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
       } else {
-        const bars = uncertaintyErrorBarsPath(layer, range, area, scale);
+        const bars = uncertaintyErrorBarsPath(layer, range, area, scale, coverageFactor);
         const stroke = drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
         if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
       }

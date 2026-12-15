@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue
 import { STAC_LINT_RULES, type STACLintSeverity } from '@observatory/data/metadata';
 import { DataFeature } from '@observatory/data';
 import { createFeatureSource, csvAssets } from '@observatory/map-viewer/viewer/feature-source';
-import { formatNumber } from '@observatory/map-viewer/number-format';
+import { formatNumber } from '@observatory/data/number-format';
 import { getAncestorHrefs, type BrowserNode, type useCatalogTree } from './useCatalogTree';
 import { getLintFindings, type DisplayFinding } from './display-fields';
 import { locale } from '../i18n';

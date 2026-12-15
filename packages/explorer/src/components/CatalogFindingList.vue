@@ -4,7 +4,7 @@ import { Lightbulb, TriangleAlert } from '@lucide/vue';
 import type { DisplayFinding } from '../catalog/display-fields';
 import { locale } from '../i18n';
 import { useExplorer } from '../explorer';
-import { formatNumber } from '@observatory/map-viewer/number-format';
+import { formatNumber } from '@observatory/data/number-format';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 
 const { messages } = useExplorer();

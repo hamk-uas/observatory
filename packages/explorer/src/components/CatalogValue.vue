@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { browserHref, isRecord } from '../catalog/display-fields';
 import { locale } from '../i18n';
 import { useExplorer } from '../explorer';
-import { formatNumber } from '@observatory/map-viewer/number-format';
+import { formatNumber } from '@observatory/data/number-format';
 import type { STACSchemaInfo, STACValuePathSegment } from '@observatory/data/metadata';
 import CatalogMarkdown from './CatalogMarkdown.vue';
 import CatalogFieldLabel from './CatalogFieldLabel.vue';

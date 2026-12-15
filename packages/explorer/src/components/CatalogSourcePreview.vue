@@ -99,7 +99,7 @@ function openViewer() {
 </script>
 
 <template>
-  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event" @update:uncertainty="onUpdateUncertainty">
+  <FeatureSourceControl class="catalog-source-preview" :viewer="viewer" :labels="labels" :locale="locale" embedded :auto-select-single="state.status.value !== 'preparing'" @choose="selected = $event" @update:uncertainty="onUpdateUncertainty">
     <template #actions>
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="supported" class="viewer-actions">

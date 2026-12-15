@@ -892,8 +892,18 @@ The `zstd` codec is recommended due to its low library bundle size and fast deco
 
 This section is for -- hopefully temporary -- sketches and freeform notes. Anything here may be unfinished without a specific mention.
 
-## Observatory ecosystem data catalogs and Observatory ecosystem data product embedded metadata
+## Formatting of numerical values and uncertainties in UI
 
+* The ± symbol is discouraged for standard uncertainty (k=1) because it is often associated with the high-confidence 95 % (k=2) interval. Options:
+  1. switch to the form ´1.23(12) ppb´ for k=1 uncertainties
+  2. continue using ± but move to k=2 uncertainties, e.g. ´(1.23 ± 0.24) ppb´
+  3. continue using ± with k=1 and with the explicit (±1σ) qualifier strictly shown everywhere alongside
+* When ± is used with a unit, the unit must unambiguously apply to both terms -- ´(1.23 ± 0.12) ppb´ or ´1.23 ppb ± 0.12 ppb´, never ´1.23 ± 0.12 ppb´
+* Narrow no-break space should be used as thousand separator, but standalone 4-digit numbers are customarily left ungrouped except when written in aligned columns or tables
+* SI brochure: "A solidus must not be used more than once in a given expression without parentheses to remove ambiguities." Compliant forms are negative exponents (mol m⁻² s⁻¹, preferred in scientific/CF practice) or parenthesized denominator (mol / (m² · s))
+* scientific notation should use SI-standard x10^n instead of the computer e-notation
+
+## Observatory ecosystem data catalogs and Observatory ecosystem data product embedded metadata
 
 ## Level 3 
 

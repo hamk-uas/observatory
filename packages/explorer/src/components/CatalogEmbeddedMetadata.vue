@@ -152,7 +152,7 @@ const statusIcon = { same: CircleCheck, different: TriangleAlert, related: Link2
         <summary>
           <span class="node-type">{{ messages.nodeTypes[node.nodeType] }}</span>
           <code class="node-path">{{ nodeLabel(node) }}</code>
-          <span class="node-facts">{{ embeddedNodeFacts(node) }}</span>
+          <span class="node-facts">{{ embeddedNodeFacts(node, locale) }}</span>
           <span v-if="metadata.warnings.some(warning => warning.node === node.path)" class="node-warning"><TriangleAlert :size="13" aria-hidden="true" /><span class="visually-hidden">{{ formatLabel(messages.warnings, { count: metadata.warnings.filter(warning => warning.node === node.path).length }) }}</span></span>
         </summary>
         <template v-if="openNodes.has(node.path)">

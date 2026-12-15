@@ -822,15 +822,15 @@ it('formats unit labels and cursor readouts without merging raw unit scale ident
   try {
     await flushPromises();
     expect(charts[0]!.spec!.scales).toEqual([
-      { key: 'mol m-2 year-1', label: 'mol / m² / year' },
-      { key: 'mol / (m² year)', label: 'mol / m² / year' },
+      { key: 'mol m-2 year-1', label: 'mol m⁻² year⁻¹' },
+      { key: 'mol / (m² year)', label: 'mol m⁻² year⁻¹' },
     ]);
-    expect(wrapper.get('header').text()).toContain('mol / m² / year');
-    expect(wrapper.findAll('.series-legend li').every(entry => entry.text().includes('mol / m² / year'))).toBe(true);
+    expect(wrapper.get('header').text()).toContain('mol m⁻² year⁻¹');
+    expect(wrapper.findAll('.series-legend li').every(entry => entry.text().includes('mol m⁻² year⁻¹'))).toBe(true);
     render();
     await wrapper.setProps({ cursorTime: 1000 });
     await flushPromises();
-    expect(wrapper.get('output').text()).toContain('1.5 mol / m² / year');
+    expect(wrapper.get('output').text()).toContain('1.5 mol m⁻² year⁻¹');
     expect(series[0]!.definition.metadata?.unit).toBe('mol m-2 year-1');
   } finally { wrapper.unmount(); }
 });
@@ -878,7 +878,7 @@ it.each([false, true])('keeps legends below plots and only re-renders when the c
   } finally { wrapper.unmount(); }
 });
 
-it('shows a collapsed icon-only uncertainty display control and formats probe readouts with GUM precision and (±1σ)', async () => {
+it('shows a collapsed icon-only uncertainty display control and formats probe readouts across uncertainty formats A–D', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   const { client, charts } = fakeClient(async time => ({
     time,
@@ -903,10 +903,26 @@ it('shows a collapsed icon-only uncertainty display control and formats probe re
     expect(control.classes()).toContain('active');
     await wrapper.setProps({ cursorTime: 5000 });
     await flushPromises();
-    const readout = wrapper.get('output').text();
-    expect(readout).toContain('1.23 ± 0.12 ppb (±1σ)');
-    expect(readout).toContain('u_ran: ±0.10');
-    expect(readout).toContain('u_sys: ±0.073');
+    // Default Option A ('separate')
+    const readoutA = wrapper.get('output').text();
+    expect(readoutA).toContain('1.23 ppb (u = 0.12 ppb)');
+    expect(readoutA).toContain('u_ran: 0.10 ppb');
+    expect(readoutA).toContain('u_sys: 0.073 ppb');
+    // Option B ('parenthetical')
+    await wrapper.setProps({ uncertaintyFormat: 'parenthetical' });
+    await flushPromises();
+    expect(wrapper.get('output').text()).toContain('1.23(12) ppb');
+    // Option C ('plus-minus-1sigma')
+    await wrapper.setProps({ uncertaintyFormat: 'plus-minus-1sigma' });
+    await flushPromises();
+    expect(wrapper.get('output').text()).toContain('(1.23 ± 0.12) ppb (k = 1, 1σ)');
+    // Option D ('expanded-2sigma') updates both readout and chart coverage factor
+    await wrapper.setProps({ uncertaintyFormat: 'expanded-2sigma' });
+    expect(charts[0]!.spec?.uncertaintyCoverageFactor).toBe(2);
+    charts[0]!.listener!({ ...renderChart(charts[0]!.spec!, []), hasUncertainty: true, uncertaintyMode: 'hidden' });
+    await flushPromises();
+    expect(wrapper.get('output').text()).toContain('(1.23 ± 0.25) ppb (k = 2, 2σ)');
+    expect(wrapper.get('output').text()).toContain('u_ran: 0.20 ppb');
   } finally { wrapper.unmount(); }
 });
 

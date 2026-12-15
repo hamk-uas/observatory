@@ -72,7 +72,7 @@ export function parseUnit(value: string): Unit {
       space();
       if (position === text.length || text[position] === ')') break;
       const operator = text[position];
-      if (operator === '/' || operator === '*' || operator === '·' || operator === '⋅') position++;
+      if (operator === '/' || operator === '*' || operator === '·' || operator === '⋅' || operator === '×') position++;
       else if (!/[\p{L}_%°(\d.]/u.test(operator!) || (position === beforeSpace && /[\d.]/.test(operator!))) fail();
       const next = factor();
       result = operator === '/' ? divideUnits(result, next) : multiplyUnits(result, next);
@@ -86,6 +86,13 @@ export function parseUnit(value: string): Unit {
 }
 
 const scaleText = (scale: number) => scale < 0.001 || scale >= 1e6 ? scale.toExponential() : String(scale);
+const toSuperscript = (power: number) => (power < 0 ? '⁻' : '') + [...String(Math.abs(power))].map(digit => superscripts[Number(digit)]).join('');
+function displayScale(scale: number): string {
+  if (scale >= 0.001 && scale < 1e6) return String(scale);
+  const [mantissa, exp] = scale.toExponential().split('e');
+  const power = `10${toSuperscript(Number(exp))}`;
+  return mantissa === '1' ? power : `${mantissa} × ${power}`;
+}
 function factorText(factor: UnitFactor, power: string): string {
   const qualifier = factor.symbol.indexOf('(');
   return qualifier < 0 ? factor.symbol + power : factor.symbol.slice(0, qualifier) + power + factor.symbol.slice(qualifier);
@@ -95,10 +102,17 @@ export function serializeUnit(value: Unit): string {
   return [...(value.scale !== 1 ? [scaleText(value.scale)] : []),
     ...value.factors.map(factor => factorText(factor, factor.power === 1 ? '' : `^${factor.power}`))].join(' ') || '1';
 }
-/** Human-readable notation with superscript powers and successive division. */
+/** Human-readable SI-conformant notation: superscript powers, at most one solidus, negative exponents for compound denominators. */
 export function formatUnit(value: Unit): string {
-  const render = (factor: UnitFactor) => factorText(factor, Math.abs(factor.power) === 1 ? ''
-    : [...String(Math.abs(factor.power))].map(digit => superscripts[Number(digit)]).join(''));
-  const numerator = [...(value.scale !== 1 ? [scaleText(value.scale)] : []), ...value.factors.filter(factor => factor.power > 0).map(render)].join(' ') || '1';
-  return [numerator, ...value.factors.filter(factor => factor.power < 0).map(render)].join(' / ');
+  const renderAbs = (factor: UnitFactor) => factorText(factor, Math.abs(factor.power) === 1 ? '' : toSuperscript(Math.abs(factor.power)));
+  const renderSigned = (factor: UnitFactor) => factorText(factor, factor.power === 1 ? '' : toSuperscript(factor.power));
+  const positive = value.factors.filter(factor => factor.power > 0);
+  const negative = value.factors.filter(factor => factor.power < 0);
+  const prefix = value.scale !== 1 ? [displayScale(value.scale)] : [];
+  if (negative.length === 0) return [...prefix, ...positive.map(renderAbs)].join(' ') || '1';
+  if (negative.length === 1) {
+    const numerator = [...prefix, ...positive.map(renderAbs)].join(' ') || '1';
+    return `${numerator} / ${renderAbs(negative[0]!)}`;
+  }
+  return [...prefix, ...positive.map(renderAbs), ...negative.map(renderSigned)].join(' ');
 }

@@ -49,7 +49,7 @@ describe('embedded metadata fields', () => {
   it('summarises nodes by type, shape and dimensions', async () => {
     const { metadata } = await readArcticCH4();
     expect(embeddedNodeFacts(metadata.nodes.find(node => node.path === 'CH4_column_volume_mixing_ratio_dry_air')!))
-      .toBe('float32, 364 × 800 × 7200 (time, latitude, longitude)');
+      .toBe('float32, 364 × 800 × 7\u202f200 (time, latitude, longitude)');
     expect(embeddedNodeFacts(metadata.nodes[0]!)).toBe('');
   });
 

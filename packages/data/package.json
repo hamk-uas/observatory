@@ -32,6 +32,10 @@
       "types": "./dist/units.d.ts",
       "import": "./dist/units.js"
     },
+    "./number-format": {
+      "types": "./dist/number-format.d.ts",
+      "import": "./dist/number-format.js"
+    },
     "./computation": {
       "types": "./dist/computation.d.ts",
       "import": "./dist/computation.js"

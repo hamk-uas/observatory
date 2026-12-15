@@ -31,6 +31,8 @@ export interface ChartSpec {
   columnColors?: ColumnColors;
   drawingMode?: ChartDrawingMode;
   uncertaintyMode?: ChartUncertaintyMode;
+  /** Coverage factor for plotted uncertainty bands/bars (`1` for ±1σ, `2` for ±2σ). */
+  uncertaintyCoverageFactor?: 1 | 2;
 }
 
 export interface PlotArea { left: number; top: number; width: number; height: number }

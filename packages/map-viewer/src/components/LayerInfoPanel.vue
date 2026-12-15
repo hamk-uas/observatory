@@ -9,12 +9,12 @@ import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
 import { isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, validateDlmTrendOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { parseGeometryDefinition } from '../viewer/geometry';
-import { useViewerContext } from '../viewer/context';
+import { useUncertaintyFormat, useViewerContext } from '../viewer/context';
 import { computationExpression, computationGraphNodes, layerDependsOn, layerRights, propagateGraphTechnicalMetadata, type LayerDetails, type LayerTechnicalDetails, type LayerTechnicalMetadata } from '../viewer/layer-info';
-import { createNumberFormatter, formatNumber, formatValueWithUncertainty } from '../number-format';
+import { formatNumber, formatQuantity, formatScalarValue, formatUncertainty, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { defaultLayerInfoLabels, formatLabel, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
 const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': [] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
@@ -151,13 +151,13 @@ function dtypeParts(meta: LayerTechnicalMetadata): TokenPart[] {
   }
   return [{ code: true, text: primary }];
 }
-const sigFmt = computed(() => createNumberFormatter(props.locale, { maximumSignificantDigits: 4 }));
+const activeUncertaintyFormat = useUncertaintyFormat(() => props.uncertaintyFormat);
 const fitSummaryRows = computed(() => {
   if (!layer.value) return [];
   const raw = props.computedMetadata?.[layer.value.id]?.['dlm:summary'];
   if (!raw || typeof raw !== 'object') return [];
   const s = raw as Record<string, unknown>;
-  const rows: { label: string; value: string; codePrefix?: string }[] = [];
+  const rows: { label: string; value: string; qualifier?: string; detail?: string }[] = [];
   if (typeof s.nobs === 'number' && Number.isFinite(s.nobs)) {
     rows.push({ label: props.labels.fitObservations ?? defaultLayerInfoLabels.fitObservations!, value: formatNumber(s.nobs, props.locale) });
   }
@@ -169,44 +169,57 @@ const fitSummaryRows = computed(() => {
       label: props.labels.fitCalendarPeriod ?? defaultLayerInfoLabels.fitCalendarPeriod!,
       value: formatLabel(props.labels.fitCalendarDays ?? defaultLayerInfoLabels.fitCalendarDays!, {
         calendar: cal,
-        days: sigFmt.value.format(pDays),
+        days: formatScalarValue(pDays, props.locale, 4),
       }),
     });
   }
   if (typeof s.slopePerYear === 'number' && Number.isFinite(s.slopePerYear)) {
     const std = typeof s.slopePerYearStd === 'number' && Number.isFinite(s.slopePerYearStd) && s.slopePerYearStd > 0 ? s.slopePerYearStd : undefined;
+    // Extract the localized "/ year" unit suffix from fitSlopeValue (e.g. "{slope} ± {std} / year" -> "/ year").
+    const template = props.labels.fitSlopeValue ?? defaultLayerInfoLabels.fitSlopeValue!;
+    const suffixMatch = /\{std\}\s*(.+)$/.exec(template);
+    const perYearSuffix = suffixMatch?.[1]?.trim() || '/ year';
+    const baseUnit = layer.value.unit?.trim();
+    const slopeUnit = baseUnit ? `${baseUnit} ${perYearSuffix}` : perYearSuffix;
     if (std !== undefined) {
-      const pair = formatValueWithUncertainty(s.slopePerYear, std, props.locale);
+      const formatted = formatQuantity(s.slopePerYear, {
+        locale: props.locale,
+        unit: slopeUnit,
+        uncertainty: std,
+        uncertaintyFormat: activeUncertaintyFormat.value,
+      });
       rows.push({
         label: props.labels.fitSlopePerYear ?? defaultLayerInfoLabels.fitSlopePerYear!,
-        value: formatLabel(props.labels.fitSlopeValue ?? defaultLayerInfoLabels.fitSlopeValue!, { slope: pair.value, std: pair.uncertainty }),
+        value: formatted.primary,
+        qualifier: formatted.qualifier,
+        detail: formatted.uncertaintyDetail ? `u = ${formatted.uncertaintyDetail}` : undefined,
       });
     } else {
       rows.push({
         label: props.labels.fitSlopePerYear ?? defaultLayerInfoLabels.fitSlopePerYear!,
-        value: sigFmt.value.format(s.slopePerYear),
+        value: `${formatScalarValue(s.slopePerYear, props.locale, 4)} ${slopeUnit}`,
       });
     }
   }
   if (typeof s.estimatedObsStd === 'number' && Number.isFinite(s.estimatedObsStd)) {
-    rows.push({ label: props.labels.fitObsStd ?? defaultLayerInfoLabels.fitObsStd!, value: sigFmt.value.format(s.estimatedObsStd) });
+    rows.push({ label: props.labels.fitObsStd ?? defaultLayerInfoLabels.fitObsStd!, value: formatUncertainty(s.estimatedObsStd, props.locale) });
   }
   if (s.kind === 'dlm-trend') {
     if (typeof s.trendProcessStd === 'number' && Number.isFinite(s.trendProcessStd)) {
-      rows.push({ label: props.labels.fitTrendProcessStd ?? defaultLayerInfoLabels.fitTrendProcessStd!, value: sigFmt.value.format(s.trendProcessStd) });
+      rows.push({ label: props.labels.fitTrendProcessStd ?? defaultLayerInfoLabels.fitTrendProcessStd!, value: formatUncertainty(s.trendProcessStd, props.locale) });
     }
     if (typeof s.harmonics === 'number' && s.harmonics > 0 && typeof s.seasonalProcessStd === 'number' && Number.isFinite(s.seasonalProcessStd)) {
-      rows.push({ label: props.labels.fitSeasonalProcessStd ?? defaultLayerInfoLabels.fitSeasonalProcessStd!, value: sigFmt.value.format(s.seasonalProcessStd) });
+      rows.push({ label: props.labels.fitSeasonalProcessStd ?? defaultLayerInfoLabels.fitSeasonalProcessStd!, value: formatUncertainty(s.seasonalProcessStd, props.locale) });
     }
     if (typeof s.arOrder === 'number' && s.arOrder > 0 && typeof s.arCoefficient === 'number' && Number.isFinite(s.arCoefficient)) {
-      const arStd = typeof s.arProcessStd === 'number' && Number.isFinite(s.arProcessStd) ? `, ${sigFmt.value.format(s.arProcessStd)}` : '';
-      rows.push({ label: props.labels.fitArParam ?? defaultLayerInfoLabels.fitArParam!, value: `${sigFmt.value.format(s.arCoefficient)}${arStd}` });
+      const arStd = typeof s.arProcessStd === 'number' && Number.isFinite(s.arProcessStd) ? `, ${formatUncertainty(s.arProcessStd, props.locale)}` : '';
+      rows.push({ label: props.labels.fitArParam ?? defaultLayerInfoLabels.fitArParam!, value: `${formatScalarValue(s.arCoefficient, props.locale, 4)}${arStd}` });
     }
   }
   if (typeof s.deviance === 'number' && Number.isFinite(s.deviance) && typeof s.rmse === 'number' && Number.isFinite(s.rmse)) {
     rows.push({
       label: props.labels.fitDevianceRmse ?? defaultLayerInfoLabels.fitDevianceRmse!,
-      value: `${sigFmt.value.format(s.deviance)} / ${sigFmt.value.format(s.rmse)}`,
+      value: `${formatScalarValue(s.deviance, props.locale, 4)} / ${formatScalarValue(s.rmse, props.locale, 4)}`,
     });
   }
   return rows;
@@ -248,7 +261,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <div v-if="fitSummaryRows.length" class="technical-section fit-diagnostics">
         <h4>{{ labels.fitDiagnostics ?? defaultLayerInfoLabels.fitDiagnostics }}</h4>
         <dl class="technical-metadata">
-          <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}</dd></template>
+          <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}<span v-if="item.qualifier" class="uncertainty-qualifier"> ({{ item.qualifier }})</span><span v-if="item.detail" class="uncertainty-qualifier"> ({{ item.detail }})</span></dd></template>
         </dl>
       </div>
       <div v-if="graphNodes.length" class="graph-metadata">
@@ -284,7 +297,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
         <div v-if="fitSummaryRows.length" class="technical-section fit-diagnostics">
           <h4>{{ labels.fitDiagnostics ?? defaultLayerInfoLabels.fitDiagnostics }}</h4>
           <dl class="technical-metadata">
-            <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}</dd></template>
+            <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}<span v-if="item.qualifier" class="uncertainty-qualifier"> ({{ item.qualifier }})</span><span v-if="item.detail" class="uncertainty-qualifier"> ({{ item.detail }})</span></dd></template>
           </dl>
         </div>
         <ComputeInputs v-model="computation" :layers="inputs" :labels="computeLabels" />
@@ -348,4 +361,5 @@ summary { cursor: pointer; font-weight: 600; }
 .name input, .name select { box-sizing: border-box; width: 100%; padding: 0.45rem 0.5rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
 .save-computation { justify-self: end; padding: 0.5rem 0.9rem; border: 0; border-radius: 4px; background: var(--accent); color: var(--surface-raised); font: inherit; font-weight: 700; cursor: pointer; }
 .save-computation:disabled { opacity: 0.45; cursor: default; }
+.uncertainty-qualifier { font-size: 0.85em; color: var(--text-muted); }
 </style>

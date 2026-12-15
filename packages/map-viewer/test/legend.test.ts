@@ -16,7 +16,7 @@ it('edits the color scale maximum in place of a separate Scale control', async (
   await input.setValue('-3');
   expect(wrapper.emitted('scale')).toHaveLength(1);
   expect((input.element as HTMLInputElement).value).toBe('15');
-  expect(wrapper.findAll('.legend-scale span')[4]!.text()).toBe('-15');
+  expect(wrapper.findAll('.legend-scale span')[4]!.text()).toBe('−15.0');
 });
 
 it('resets the scale with a magnifier button only while editable and changed', async () => {

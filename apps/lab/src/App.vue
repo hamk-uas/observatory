@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import { UNCERTAINTY_DISPLAY_FORMATS, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { provideUncertaintyFormat } from '@observatory/map-viewer/viewer/context';
 import ViewerHeaderActions from '@observatory/explorer/components/ViewerHeaderActions.vue';
 
 import { languageNames, locale, messages } from './i18n';
 import { deploymentBase, localizedHref, locales } from './site';
 
 const route = useRoute();
+// Temporary selector state for testing uncertainty display options A–D across the viewer UI.
+const uncertaintyFormat = ref<UncertaintyDisplayFormat>('separate');
+provideUncertaintyFormat(uncertaintyFormat);
 // API docs are static TypeDoc pages next to the app (outside the router), shared by all languages.
 const apiHref = computed(() => `${deploymentBase(window.location.pathname)}api/`);
 const schemaExplorerParams = new URLSearchParams([
@@ -30,6 +35,11 @@ const languageHref = (target: typeof locales[number]) => `${localizedHref(target
         <RouterLink class="site-nav-link" :to="{ name: 'viewer' }">{{ messages.nav.viewer }}</RouterLink>
         <a class="site-nav-link" :href="schemaExplorerHref" target="_blank" rel="noopener">{{ messages.nav.schemaExplorer }} ↗</a>
       </nav>
+      <!-- Temporary selector for comparing uncertainty display options A–D. -->
+      <select v-if="route.name === 'viewer'" v-model="uncertaintyFormat" class="uncertainty-format-select"
+        :aria-label="messages.uncertaintyFormat.label" :title="messages.uncertaintyFormat.label">
+        <option v-for="option of UNCERTAINTY_DISPLAY_FORMATS" :key="option" :value="option">{{ messages.uncertaintyFormat[option] }}</option>
+      </select>
       <!-- Share links of the STAC Browser and Data viewer; the viewer also teleports its edit (pen) toggle here. -->
       <ViewerHeaderActions v-if="route.name === 'viewer' || route.name === 'catalog'" />
       <nav class="language-nav" :aria-label="messages.languageNav">
@@ -54,6 +64,9 @@ const languageHref = (target: typeof locales[number]) => `${localizedHref(target
 .language-nav a { padding: 0.2rem 0.6rem; border-radius: var(--radius-pill); color: rgb(255 255 255 / 75%); font-size: 0.8rem; font-weight: 600; text-decoration: none; }
 .language-nav a:hover { color: #fff; }
 .language-nav a[aria-current='page'] { color: var(--navy); background: #fff; }
+.uncertainty-format-select { padding: 0.3rem 0.65rem; border: 1px solid rgb(255 255 255 / 22%); border-radius: var(--radius-pill); background: rgb(255 255 255 / 8%); color: #fff; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.uncertainty-format-select:hover, .uncertainty-format-select:focus-visible { background: rgb(255 255 255 / 16%); outline: none; }
+.uncertainty-format-select option { background: var(--navy); color: #fff; }
 .site-main { flex: 1; min-width: 0; }
 /* The Data viewer fills the window below the header; its charts may extend the page. */
 .app-viewer .site-main { display: flex; min-height: calc(100dvh - 3.5rem); }
