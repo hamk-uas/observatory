@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import RasterLegend from '../src/components/RasterLegend.vue';
-import { dimmedColor, mapDimming, rasterColor, rasterColors, sequentialRasterColor, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { dimmedColor, mapDimming, rasterColor, rasterColors, rasterScaleColor, sequentialRasterColor, type RasterDisplay } from '../src/viewer/raster-tiles';
 
 vi.mock('@observatory/blur-halo/vue', () => ({ BlurHalo: { template: '<i />' } }));
 const raster = { id: 'a', maximum: 15, frame: { asset: { metadata: {} }, variable: { name: 'flux', attrs: { units: 'mol m-2 year-1' } } } } as unknown as RasterDisplay;
@@ -79,3 +79,22 @@ it('dims the gradient and the above/below-scale caps exactly like the map overla
   expect((wrapper.get('.legend-cap.above').element as HTMLElement).style.background).toBe(rgb(sequentialRasterColor(1)));
   expect((wrapper.get('.legend-cap.below').element as HTMLElement).style.background).toBe(rgb(sequentialRasterColor(0)));
 });
+
+it('renders standalone vector color scales via scale prop and maps values with rasterScaleColor', async () => {
+  expect(rasterScaleColor(0, 15)).toEqual(rasterColors.centre);
+  expect(rasterScaleColor(-20, 15)).toEqual(rasterColors.clipBelow);
+  expect(rasterScaleColor(20, 15)).toEqual(rasterColors.clipAbove);
+  expect(rasterScaleColor(Number.NaN, 15)).toBeUndefined();
+
+  const wrapper = mount(RasterLegend, {
+    props: { scale: { id: 'prebas', title: 'Net biome emissions', note: 'Per PREBAS forest area', units: 'kg CO2eq ha-1 year-1', maximum: 5000 }, locale: 'en' },
+  });
+  expect(wrapper.get('.legend-variable').text()).toBe('Net biome emissions');
+  expect(wrapper.get('.legend-note').text()).toBe('Per PREBAS forest area');
+  expect(wrapper.get('.legend-unit-row').text()).toContain('kg CO2eq ha⁻¹ year⁻¹');
+  const input = wrapper.get('input.legend-maximum');
+  expect((input.element as HTMLInputElement).value).toBe('5000');
+  await input.setValue('8000');
+  expect(wrapper.emitted('scale')).toEqual([[8000]]);
+});
+

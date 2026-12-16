@@ -22,7 +22,7 @@ import { floorSampleIndex, sampleTime } from '@observatory/data/temporal';
 
 export interface GeometryState { status: 'loading' | 'ready' | 'error'; title: string; features: readonly GeometryFeature[]; convertedEvenOdd?: boolean; error?: string }
 export type ComputedSeriesTransform = SeriesTransform;
-const annualMolarFluxMaximum = 15;
+export const annualMolarFluxMaximum = 15;
 
 /** The first adapter default color scale for a layer, if any. */
 function defaultColorRange(adapters: readonly RasterSourceAdapter[], feature: DataFeature | undefined, selection: string, units: string, sequential: boolean): RasterColorRange | undefined {

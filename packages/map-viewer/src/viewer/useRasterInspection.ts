@@ -10,15 +10,36 @@ export interface RasterSample {
   uncertainty?: number;
   uncertaintyComponents?: Readonly<Record<string, number>>;
 }
+
+export interface MapRecordInspection {
+  readonly title: string;
+  readonly variable?: string;
+  readonly subtitle?: string;
+  readonly note?: string;
+  readonly value: number;
+  readonly units?: string;
+  readonly uncertainty?: number;
+  readonly uncertaintyComponents?: Readonly<Record<string, number>>;
+  readonly pdfShape?: string;
+  readonly iconColor?: string;
+}
+
+export interface RecordInspectionSample {
+  readonly id: string;
+  readonly inspection: MapRecordInspection;
+}
 /** Caret size and the gap between its tip and the inspected pixel, which stays visible. */
 const CARET = 6;
 const CARET_GAP = 4;
 
 export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap: () => Map | undefined,
-  rasters: () => readonly RasterDisplay[] | undefined, padding: () => number[] | undefined, onError: (message: string) => void) {
+  rasters: () => readonly RasterDisplay[] | undefined, padding: () => number[] | undefined, onError: (message: string) => void,
+  inspectRecords?: (pixel: number[]) => readonly RecordInspectionSample[], hasInspectableRecords?: () => boolean) {
   const tooltip = ref<HTMLElement>();
-  // Every raster with a value at the point, in display order.
+  // Every raster or vector record with a value at the point, in display order.
   const samples = shallowRef<RasterSample[]>([]);
+  const recordSamples = shallowRef<RecordInspectionSample[]>([]);
+  const canInspect = () => Boolean(rasters()?.length || hasInspectableRecords?.());
   const position = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'visible' | 'hidden' });
   // A touch inspection stays pinned after the finger lifts, with a caret on the tooltip edge pointing at the pixel.
   const caret = ref<{ side: 'top' | 'bottom'; x: number }>();
@@ -42,13 +63,14 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     pinned = false;
     caret.value = undefined;
     samples.value = [];
+    recordSamples.value = [];
     revision++;
     cancelAnimationFrame(animation);
     animation = 0;
   }
   async function place() {
     await nextTick();
-    if (!point || !tooltip.value || !target.value || !samples.value.length) return;
+    if (!point || !tooltip.value || !target.value || (!samples.value.length && !recordSamples.value.length)) return;
     const bounds = target.value.getBoundingClientRect();
     const [top = 0, right = 0, bottom = 0, left = 0] = padding() ?? [];
     const width = tooltip.value.offsetWidth;
@@ -91,36 +113,42 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     const request = revision;
     running = true;
     try {
-      const view = map.getView();
-      const viewProj = view.getProjection();
-      const viewRes = typeof view.getResolution === 'function' ? view.getResolution() : undefined;
-      const mapCoord = map.getCoordinateFromPixel(map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent));
-      const coordinate = transform(mapCoord, viewProj, 'EPSG:4326');
+      const pixel = map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent);
       const list = rasters() ?? [];
-      const results = await Promise.all(list.map(async raster => {
-        const level = raster.frame.info?.overviews?.length && viewRes !== undefined
-          ? rasterOverviewLevelForView(raster.frame, mapCoord, viewProj, viewRes)
-          : 0;
-        const activeFrame = level ? rasterOverviewFrame(raster.frame, level) : raster.frame;
-        let read = probes.get(activeFrame);
-        if (!read) { read = createRasterProbe(activeFrame); probes.set(activeFrame, read); }
-        let readUnc = uncertaintyProbes.get(activeFrame);
-        if (readUnc === undefined && !uncertaintyProbes.has(activeFrame)) {
-          readUnc = createRasterUncertaintyProbe(activeFrame);
-          uncertaintyProbes.set(activeFrame, readUnc);
-        }
-        const [value, unc] = await Promise.all([read(coordinate), readUnc ? readUnc(coordinate) : Promise.resolve(undefined)]);
-        return value === undefined ? undefined : {
-          raster: level ? { ...raster, frame: activeFrame } : raster,
-          value,
-          ...(unc !== undefined ? { uncertainty: unc.uncertainty, ...(unc.components ? { uncertaintyComponents: unc.components } : {}) } : {}),
-        } satisfies RasterSample;
-      }));
+      let results: (RasterSample | undefined)[] = [];
+      if (list.length) {
+        const view = map.getView();
+        const viewProj = view.getProjection();
+        const viewRes = typeof view.getResolution === 'function' ? view.getResolution() : undefined;
+        const mapCoord = map.getCoordinateFromPixel(pixel);
+        const coordinate = transform(mapCoord, viewProj, 'EPSG:4326');
+        results = await Promise.all(list.map(async raster => {
+          const level = raster.frame.info?.overviews?.length && viewRes !== undefined
+            ? rasterOverviewLevelForView(raster.frame, mapCoord, viewProj, viewRes)
+            : 0;
+          const activeFrame = level ? rasterOverviewFrame(raster.frame, level) : raster.frame;
+          let read = probes.get(activeFrame);
+          if (!read) { read = createRasterProbe(activeFrame); probes.set(activeFrame, read); }
+          let readUnc = uncertaintyProbes.get(activeFrame);
+          if (readUnc === undefined && !uncertaintyProbes.has(activeFrame)) {
+            readUnc = createRasterUncertaintyProbe(activeFrame);
+            uncertaintyProbes.set(activeFrame, readUnc);
+          }
+          const [value, unc] = await Promise.all([read(coordinate), readUnc ? readUnc(coordinate) : Promise.resolve(undefined)]);
+          return value === undefined ? undefined : {
+            raster: level ? { ...raster, frame: activeFrame } : raster,
+            value,
+            ...(unc !== undefined ? { uncertainty: unc.uncertainty, ...(unc.components ? { uncertaintyComponents: unc.components } : {}) } : {}),
+          } satisfies RasterSample;
+        }));
+      }
+      const nextRecords = inspectRecords ? [...inspectRecords(pixel)] : [];
       if (request !== revision || disposed) return;
       samples.value = results.filter((entry): entry is RasterSample => entry !== undefined);
-      if (samples.value.length) await place();
+      recordSamples.value = nextRecords;
+      if (samples.value.length || recordSamples.value.length) await place();
     } catch (error) {
-      if (request === revision && !disposed) { samples.value = []; onError(error instanceof Error ? error.message : String(error)); }
+      if (request === revision && !disposed) { samples.value = []; recordSamples.value = []; onError(error instanceof Error ? error.message : String(error)); }
     } finally {
       running = false;
       if (request !== revision) schedule();
@@ -128,12 +156,13 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
   }
   function inspect(x: number, y: number, touch: boolean) {
     const bounds = target.value?.getBoundingClientRect();
-    if (!bounds || !rasters()?.length || x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) { hide(); return; }
+    if (!bounds || !canInspect() || x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) { hide(); return; }
     point = { x, y, touch };
     pinned = false;
     caret.value = undefined;
     revision++;
     samples.value = [];
+    recordSamples.value = [];
     schedule();
   }
   function cancelHold() { clearTimeout(holdTimer); holdTimer = undefined; }
@@ -170,7 +199,7 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     if (event.pointerType !== 'touch') { hide(); return; }
     touches.add(event.pointerId);
     if (touches.size !== 1 || !event.isPrimary) { finish(); return; }
-    if (!rasters()?.length || (event.target as Element).closest('.ol-control')) return;
+    if (!canInspect() || (event.target as Element).closest('.ol-control')) return;
     hide();
     origin = { id: event.pointerId, x: event.clientX, y: event.clientY };
     holdTimer = setTimeout(() => {
@@ -236,5 +265,5 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     window.removeEventListener('resize', reset);
     window.removeEventListener('scroll', reset, true);
   });
-  return { tooltip, samples, position, caret, hide, consumeDismissal, refresh: () => { if (point) { revision++; schedule(); } } };
+  return { tooltip, samples, recordSamples, position, caret, hide, consumeDismissal, refresh: () => { if (point) { revision++; schedule(); } } };
 }

@@ -29,13 +29,13 @@ import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterLayout
 import { unByKey } from 'ol/Observable';
 import type { EventsKey } from 'ol/events';
 import { registerDebugMap } from '../viewer/debug';
-import { useRasterInspection } from '../viewer/useRasterInspection';
+import { useRasterInspection, type MapRecordInspection, type RecordInspectionSample } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
 import { formatQuantity, formatUncertaintyComponent, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { defaultChartLabels } from '../labels';
 import { useUncertaintyFormat } from '../viewer/context';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; standardUncertaintyLabel?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; fillColor?: string; inspection?: MapRecordInspection; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; standardUncertaintyLabel?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
 /** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]]; 'draw-rectangle': [bounds: [number, number, number, number]]; 'draw-point': [point: [number, number]]; 'draw-move-point': [payload: { index: number; point: [number, number] }]; 'draw-hover': [point: [number, number] | undefined]; 'draw-hover-target': [target: MapHoverTarget | undefined]; 'draw-edge-click': [edgeIndex: number] }>();
 // The pointer cursor promises a click action, so it is shown only when the host handles selection.
@@ -71,12 +71,34 @@ function recordGeometries(entry: NonNullable<typeof props.records>[number]): { g
   return rasterGeometries(entry) ?? spatialGeometries(entry.record).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326' }));
 }
 const shapes = computed(() => [
-  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326', key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, skipFit: false, selectable: true })),
-  ...(props.records ?? []).flatMap(entry => recordGeometries(entry).map(({ geometry, sourceProjection }) => ({ geometry, sourceProjection, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, skipFit: entry.skipFit, selectable: entry.selectable !== false }))),
+  ...visibleGeometries(props.record, props.inherited).map(geometry => ({ geometry, sourceProjection: 'EPSG:4326', key: undefined as string | undefined, collection: isCollection(props.record), raster: false, colorKey: undefined as string | undefined, fillColor: undefined as string | undefined, inspection: undefined as MapRecordInspection | undefined, order: undefined as number | undefined, hideFootprint: false, label: undefined as string | undefined, labelOrder: undefined as number | undefined, hideLabel: true, skipFit: false, selectable: true })),
+  ...(props.records ?? []).flatMap(entry => recordGeometries(entry).map(({ geometry, sourceProjection }) => ({ geometry, sourceProjection, key: entry.key, collection: isCollection(entry.record), raster: entry.raster, colorKey: entry.colorKey, fillColor: entry.fillColor, inspection: entry.inspection, order: entry.order, hideFootprint: entry.hideFootprint, label: entry.label, labelOrder: entry.labelOrder, hideLabel: entry.hideLabel, skipFit: entry.skipFit, selectable: entry.selectable !== false }))),
 ].map(shape => ({ ...shape, geometryKey: shape.sourceProjection === 'EPSG:4326' ? mapGeometryKey(shape.geometry) : `${shape.sourceProjection}|${mapGeometryKey(shape.geometry)}` })));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
-const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal, refresh: refreshInspection } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
+function inspectRecordsAtPixel(pixel: number[]): RecordInspectionSample[] {
+  if (!map || isDrawingOnMap()) return [];
+  const found: RecordInspectionSample[] = [];
+  const seen = new Set<string>();
+  map.forEachFeatureAtPixel(pixel, feature => {
+    const inspection = feature.get('inspection') as MapRecordInspection | undefined;
+    if (!inspection) return;
+    const key = String(feature.get('nodeKey') ?? '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push({ id: key, inspection });
+  }, { hitTolerance: 0, layerFilter: layer => vectorLayers.some(candidate => candidate === layer) });
+  return found;
+}
+const { tooltip, samples, recordSamples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal, refresh: refreshInspection } = useRasterInspection(
+  target,
+  () => map,
+  () => props.rasters,
+  () => props.padding,
+  message => emit('raster-error', message),
+  inspectRecordsAtPixel,
+  () => shapes.value.some(shape => !!shape.inspection),
+);
 const activeUncertaintyFormat = useUncertaintyFormat(() => props.uncertaintyFormat);
 const uncertaintyLineLabel = computed(() => props.standardUncertaintyLabel ?? defaultChartLabels.standardUncertaintyLabel!);
 function formatRasterSample(entry: (typeof samples.value)[number]): FormattedQuantity {
@@ -88,6 +110,15 @@ function formatRasterSample(entry: (typeof samples.value)[number]): FormattedQua
     uncertainty: entry.uncertainty,
     uncertaintyFormat: activeUncertaintyFormat.value,
     pdfShape: typeof rawPdf === 'string' ? rawPdf : undefined,
+  });
+}
+function formatRecordSample(entry: RecordInspectionSample): FormattedQuantity {
+  return formatQuantity(entry.inspection.value, {
+    locale: props.locale ?? 'en',
+    unit: formatUnit(entry.inspection.units),
+    uncertainty: entry.inspection.uncertainty,
+    uncertaintyFormat: activeUncertaintyFormat.value,
+    pdfShape: entry.inspection.pdfShape,
   });
 }
 function formatRasterComponent(value: number, units: unknown): string {
@@ -718,9 +749,30 @@ function colorStyle(key: string) {
   }
   return style;
 }
+const filledAreaStyles = new globalThis.Map<string, Style>();
+function filledAreaStyle(fillColor: string, selected: boolean): Style {
+  const key = `${selected ? '1' : '0'}:${fillColor}`;
+  let style = filledAreaStyles.get(key);
+  if (!style) {
+    const activeStroke = selected ? selectedAreaStroke : stroke;
+    style = new Style({
+      stroke: activeStroke,
+      fill: new Fill({ color: fillColor }),
+      image: new Circle({ radius: selected ? 7 : 5, stroke: activeStroke, fill: new Fill({ color: selected ? '#344018' : '#2d8cf0' }) }),
+      ...(selected ? { zIndex: 1 } : {}),
+    });
+    filledAreaStyles.set(key, style);
+  }
+  return style;
+}
 const projected = new WeakMap<object, { resolution: number; geometry: Geometry }>();
 // Polygon edges are straight in the source CRS, so they are refined for the map CRS at the current resolution.
 function featureStyle(feature: FeatureLike, resolution: number): Style {
+  const fillColor = feature.get('fillColor') as string | undefined;
+  if (fillColor) {
+    const selected = !!props.selectedKeys?.includes(feature.get('nodeKey'));
+    return projectedStyle(feature, resolution, filledAreaStyle(fillColor, selected));
+  }
   const colorKey = (feature.get('colorKey') ?? (feature.get('raster') ? feature.get('nodeKey') : undefined)) as string | undefined;
   const base = colorKey !== undefined ? colorStyle(colorKey)
     : props.selectionMode === 'cycle' ? (props.selectedKeys?.includes(feature.get('nodeKey')) ? selectedAreaStyle : areaStyle)
@@ -975,19 +1027,21 @@ function update() {
         geometry: shape.geometry.clone().transform(shape.sourceProjection, frame.projection),
         sourceGeometry: shape.geometry, sourceProjection: shape.sourceProjection, geometryKey, viewProjection: frame.projection,
       });
-      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, layerOrder, selectable: shape.selectable });
+      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, fillColor: shape.fillColor, inspection: shape.inspection, layerOrder, selectable: shape.selectable });
       desired[Math.min(vectorSlot(shape.order), desired.length - 1)]!.add(feature);
     });
     vectorSources.forEach((source, index) => {
       const features = desired[index]!;
       for (const feature of source.getFeatures()) if (!features.has(feature)) source.removeFeature(feature);
       for (const feature of features) if (!source.hasFeature(feature)) source.addFeature(feature);
+      source.changed();
     });
     target.value.style.cursor = isDrawingOnMap() ? 'crosshair' : '';
     dirty = false;
     updateLabels(frame.projection);
     updateHighlight();
     updatePolygonPreview();
+    refreshInspection();
   }
   const fitView = (requireSize = false) => {
     // A requested initial view (longitude/latitude centre and zoom) replaces fitting, once; later the user controls the view.
@@ -1087,7 +1141,7 @@ onBeforeUnmount(() => {
 <template>
   <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" @pointerleave="clearHover" @pointercancel="clearHover" />
   <Teleport to="body">
-    <div v-if="samples.length" ref="tooltip" class="viewer-tooltip raster-tooltip" :class="tooltipCaret && `caret-${tooltipCaret.side}`" role="tooltip"
+    <div v-if="samples.length || recordSamples.length" ref="tooltip" class="viewer-tooltip raster-tooltip" :class="tooltipCaret && `caret-${tooltipCaret.side}`" role="tooltip"
       :style="{ ...tooltipPosition, '--caret-x': tooltipCaret ? `${tooltipCaret.x}px` : undefined }">
       <div v-for="(entry, index) in samples" :key="`${entry.raster.id}:${index}`" class="raster-tooltip-entry">
         <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
@@ -1096,6 +1150,15 @@ onBeforeUnmount(() => {
         <span class="raster-tooltip-value">{{ formatRasterSample(entry).primary }}<span v-if="formatRasterSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRasterSample(entry).qualifier }})</span></span>
         <span v-if="formatRasterSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRasterSample(entry).uncertaintyDetail }}</span>
         <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.raster.frame.variable.attrs.units) }}</span>
+      </div>
+      <div v-for="(entry, index) in recordSamples" :key="`record:${entry.id}:${index}`" class="raster-tooltip-entry">
+        <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: entry.inspection.iconColor ?? layerColor(entry.id, true, props.colors) }" aria-hidden="true" /><span>{{ entry.inspection.title }}</span></strong>
+        <strong v-if="entry.inspection.variable" class="raster-tooltip-variable">{{ entry.inspection.variable }}</strong>
+        <span v-if="entry.inspection.subtitle" class="raster-tooltip-asset">{{ entry.inspection.subtitle }}</span>
+        <span v-if="entry.inspection.note" class="raster-tooltip-asset">{{ entry.inspection.note }}</span>
+        <span class="raster-tooltip-value">{{ formatRecordSample(entry).primary }}<span v-if="formatRecordSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRecordSample(entry).qualifier }})</span></span>
+        <span v-if="formatRecordSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRecordSample(entry).uncertaintyDetail }}</span>
+        <span v-for="(compValue, compName) in entry.inspection.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.inspection.units) }}</span>
       </div>
     </div>
   </Teleport>

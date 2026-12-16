@@ -129,6 +129,29 @@ class RasterTileSource extends CpuFallbackDataTileSource {
 
 export interface RasterDisplay { id: string; frame: NetCDFFrame; maximum: number; minimum?: number; sourceTitle?: string }
 
+export interface LegendScaleDisplay {
+  readonly id?: string;
+  readonly title: string;
+  readonly note?: string;
+  readonly units?: string;
+  readonly maximum: number;
+  readonly minimum?: number;
+}
+
+/** Maps a finite data value to `[r, g, b]` (`0..255`) using the viewer's divergent or sequential color scale and clipping endpoints. */
+export function rasterScaleColor(value: number, maximum: number, minimum?: number): readonly number[] | undefined {
+  if (!Number.isFinite(value) || !Number.isFinite(maximum) || (minimum === undefined ? maximum <= 0 : !Number.isFinite(minimum) || minimum >= maximum)) {
+    return undefined;
+  }
+  return minimum !== undefined
+    ? sequentialPalette[Math.round(Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum))) * 1024)]!
+    : value <= -maximum
+      ? rasterColors.clipBelow
+      : value >= maximum
+        ? rasterColors.clipAbove
+        : palette[Math.round((value / maximum + 1) * 512)]!;
+}
+
 const overviewFrames = new WeakMap<NetCDFFrame, Map<number, NetCDFFrame>>();
 
 export function rasterOverviewFrame(frame: NetCDFFrame, level: number): NetCDFFrame {
@@ -404,9 +427,8 @@ export async function rasterTilePixels(frame: NetCDFFrame, tileX: number, tileY:
     const offset = (sourceX - chunk.origin[axes.x]!) * strides[axes.x]! + (sourceY - chunk.origin[axes.y]!) * strides[axes.y]!
       + (axes.time < 0 ? 0 : (frame.timeIndex - chunk.origin[axes.time]!) * strides[axes.time]!);
     const value = chunk.values[offset]!;
-    if (!Number.isFinite(value)) continue;
-    const color = minimum !== undefined ? sequentialPalette[Math.round(Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum))) * 1024)]!
-      : value <= -maximum ? rasterColors.clipBelow : value >= maximum ? rasterColors.clipAbove : palette[Math.round((value / maximum + 1) * 512)]!;
+    const color = rasterScaleColor(value, maximum, minimum);
+    if (!color) continue;
     const pixel = (row * tileWidth + column) * 4;
     data[pixel] = color[0]!; data[pixel + 1] = color[1]!; data[pixel + 2] = color[2]!; data[pixel + 3] = 255;
   }

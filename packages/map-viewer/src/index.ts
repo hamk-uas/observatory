@@ -14,6 +14,8 @@ export * from './viewer/variable-semantics';
 export * from './viewer/geometry';
 export * from './viewer/custom-polygon';
 export * from './viewer/useLayerViewer';
+export { rasterScaleColor, type LegendScaleDisplay } from './viewer/raster-tiles';
+export type { MapRecordInspection, RecordInspectionSample } from './viewer/useRasterInspection';
 export * from './viewer/source-adapters';
 export * from './viewer/series-client';
 export type * from './viewer/series-protocol';

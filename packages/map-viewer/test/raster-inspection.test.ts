@@ -242,3 +242,55 @@ it('probes the multiscale overview level matching the current map zoom and refre
   await vi.advanceTimersByTimeAsync(2);
   expect(inspection.samples.value[0]).toMatchObject({ value: 1850, uncertainty: 8 });
 });
+
+it('inspects vector records with attached inspection data even when no rasters are present', async () => {
+  const active = new Interaction();
+  let currentValue = -1.42;
+  const map = {
+    getEventPixel: (event: MouseEvent) => [event.clientX, event.clientY],
+    getInteractions: () => ({ getArray: () => [active] }),
+  } as unknown as Map;
+
+  let inspection!: ReturnType<typeof useRasterInspection>;
+  const wrapper = mount(defineComponent({
+    setup() {
+      const target = ref<HTMLElement>();
+      inspection = useRasterInspection(
+        target,
+        () => map,
+        () => [],
+        () => undefined,
+        vi.fn(),
+        pixel => pixel[0]! < 100
+          ? [{ id: 'region-01', inspection: { title: 'Uusimaa', variable: 'Net biome emissions', subtitle: '2024 · RCP4.5 · BaseHarv', value: currentValue, units: 'Mt / year' } }]
+          : [],
+        () => true,
+      );
+      return { target };
+    },
+    template: '<div ref="target" />',
+  }), { attachTo: document.body });
+  wrappers.push(wrapper);
+  const element = wrapper.element as HTMLElement;
+  element.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON() {} });
+  const move = (x: number) => {
+    const event = new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: x, clientY: 60 });
+    Object.defineProperties(event, { pointerType: { value: 'mouse' }, pointerId: { value: 1 }, isPrimary: { value: true } });
+    element.dispatchEvent(event);
+  };
+  move(40);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(inspection.samples.value).toEqual([]);
+  expect(inspection.recordSamples.value).toEqual([
+    { id: 'region-01', inspection: { title: 'Uusimaa', variable: 'Net biome emissions', subtitle: '2024 · RCP4.5 · BaseHarv', value: -1.42, units: 'Mt / year' } },
+  ]);
+
+  currentValue = -2.15;
+  inspection.refresh();
+  await vi.advanceTimersByTimeAsync(2);
+  expect(inspection.recordSamples.value[0]?.inspection.value).toBe(-2.15);
+
+  move(200);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(inspection.recordSamples.value).toEqual([]);
+});
