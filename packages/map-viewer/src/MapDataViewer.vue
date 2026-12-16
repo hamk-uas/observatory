@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
-import { Pencil } from '@lucide/vue';
+import { Pencil, RotateCcw } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
-import type { OverlayItem } from './viewer/overlay-layout';
+import { defaultOverlayLabels, type OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
 import { isChartUnitCompatible, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, isTrendOperation, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
@@ -35,7 +35,7 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; columnLayers?: readonly string[]; chartGroups?: readonly (readonly string[])[]; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; context?: ViewerContext; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; columnLayers?: readonly string[]; chartGroups?: readonly (readonly string[])[]; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; context?: ViewerContext; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; settingsTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'update:columnLayers': [ids: string[]]; 'update:chartGroups': [groups: string[][]]; 'open-catalog': [event: MouseEvent] }>();
 // The viewer context: that of the given feature source, else the `context` prop, else one provided by an ancestor.
 const context = props.source?.context ?? props.context ?? useViewerContext();
@@ -52,16 +52,21 @@ const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.var
 const editing = ref(!layers.value.length);
 const editButton = ref<HTMLElement | null>(null);
 const viewerLayersRef = ref<InstanceType<typeof ViewerLayers>>();
+const overlayLayoutRef = ref<InstanceType<typeof MapOverlayLayout>>();
 const editable = computed(() => !props.editControls || editing.value);
 watch(() => layers.value.length, length => { if (!length) editing.value = true; });
 /** Switches to edit mode (when edit controls are shown), e.g. after the host added layers from its catalog. */
 function startEditing() { if (props.editControls) editing.value = true; }
+function resetLayout(event?: Event) {
+  overlayLayoutRef.value?.resetLayout();
+  (event?.currentTarget as HTMLElement | null)?.closest<HTMLElement>('[popover]')?.hidePopover?.();
+}
 async function editLayerComputation(layerId: string) {
   startEditing();
   await Promise.resolve();
   viewerLayersRef.value?.inspectLayer(layerId);
 }
-defineExpose({ startEditing });
+defineExpose({ startEditing, resetLayout });
 const hiddenLayers = ref<string[]>([]);
 const highlightedKeys = ref<string[]>([]);
 const polygonDraft = shallowRef<{ mode: CustomPolygonMode; preview: CustomPolygonPreview }>();
@@ -582,13 +587,13 @@ function publishLayers(next: ViewerLayer[]) {
 </script>
 
 <template>
-  <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
+  <MapOverlayLayout ref="overlayLayoutRef" class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
     <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" :draw-mode="polygonDraft?.mode" :polygon-preview="polygonDraft?.preview"><CatalogMap :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :standard-uncertainty-label="labels.chart.standardUncertaintyLabel" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" :draw-mode="polygonDraft?.mode" :polygon-preview="polygonDraft?.preview" @draw-rectangle="drawnRectangle = $event" @draw-point="onDrawPoint" @draw-move-point="onDrawMovePoint" @draw-hover="hoverPoint = $event" @draw-hover-target="mapHoverTarget = $event" @draw-edge-click="onDrawEdgeClick" @loading="tilesLoading = $event" @raster-error="tileError = $event" @over-budget="overBudget = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /><p v-if="zoomInNotice" class="map-zoom-in" role="status">{{ zoomInNotice }}</p></template>
     <template #layers><div class="layer-controls"><ViewerLayers ref="viewerLayersRef" :editable="editable" :can-edit="Boolean(editControls && !editable)" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :uncertainty="uncertaintyInputs" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :download-label="labels.downloadLayer" :series-download-labels="labels.seriesDownload" :downloadable="downloadableLayers" :downloading="downloadingLayers" :show-label="labels.showLayer" :hide-label="labels.hideLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" :drawn-rectangle="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @highlight="highlightedKeys = $event" @polygon-draft="updatePolygonDraft" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @request-edit="startEditing()" @expanded="layersExpanded = $event" @download="downloadComputedRaster" @download-series="downloadSeriesLayer" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><div v-for="[errId, errMsg] in layerComputationErrors" :key="`comp-err-${errId}`" class="computation-error-alert" role="alert"><span>{{ errMsg }}</span><button v-if="editable || editControls" type="button" class="edit-error-layer" @click="editLayerComputation(errId)"><Pencil :size="14" aria-hidden="true" />{{ labels.layerInfo.editComputation ?? 'Edit computation' }}</button></div><p v-for="error in nonLayerErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
-    <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport>    <div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
+    <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport><Teleport v-if="settingsTarget" :to="settingsTarget" defer><button class="reset-layout-button" type="button" @click="resetLayout($event)"><RotateCcw :size="16" aria-hidden="true" /><span>{{ labels.overlay.resetLayout ?? defaultOverlayLabels.resetLayout }}</span></button></Teleport>    <div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">
           <SourceNotices :notices="sourceNotices" :labels="noticeLabels" @dismiss="dismissNotices" />
         </div></template>
     <template #time>
@@ -613,6 +618,8 @@ function publishLayers(next: ViewerLayer[]) {
 .header-edit-layers { --control-active: #d1f5a7; display: grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
 .header-edit-layers:hover { background: rgb(255 255 255 / 12%); }
 .header-edit-layers:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.reset-layout-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; width: 100%; min-height: 2.25rem; padding: 0.4rem 0.75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.reset-layout-button:hover { border-color: var(--text-muted); background: color-mix(in srgb, var(--text) 6%, var(--surface)); }
 .observatory-viewer :deep(.overlay-middle > .overlay-region:has(.viewer-layers)) { max-width: min(65%, 24rem); }
 .time-control { min-width: 0; width: 100%; }
 .time-control.is-expanded :deep(.selector-toggle) { position: absolute; top: 0; left: 0; min-height: 26px; z-index: 5; }

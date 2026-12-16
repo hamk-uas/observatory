@@ -97,6 +97,7 @@ it('combines the map tick and chart handles on one axis without coupling their s
     expect(wrapper.findAll('.chart-handle-icon .lucide-chart-no-axes-column-increasing')).toHaveLength(2);
     expect(wrapper.find('.map-handle-icon .lucide-map').exists()).toBe(true);
     expect(wrapper.findAll('.handle-date input')).toHaveLength(2);
+    expect(wrapper.findAll('.handle-date.map-editable-field .editable-pen')).toHaveLength(2);
     expect(wrapper.get('.range-fill').findComponent(BlurHalo).props('source')).toBe(wrapper.get('.range-fill-shape').element);
     for (const handle of wrapper.findAll('.chart-handle-icon')) {
       expect(handle.findComponent(BlurHalo).props('source')).toBe(handle.get('.chart-handle-shape').element);

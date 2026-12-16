@@ -18,6 +18,7 @@ const translated: Record<string, (locale: Locale) => unknown> = {
   notices: locale => viewerNoticeLabels[locale],
   sampling: locale => samplingLabels[locale],
   seriesDownload: locale => seriesDownloadLabels[locale],
+  overlay: locale => explorerMessages[locale].overlay,
   workspace: locale => explorerMessages[locale].workspace,
   embedded: locale => explorerMessages[locale].embedded,
 };

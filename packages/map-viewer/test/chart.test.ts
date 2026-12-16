@@ -1008,3 +1008,95 @@ it('labels differing, subset-combined, and all-series descriptions under the leg
   }
 });
 
+it('clicks anywhere on dense long-axis plots to select map time and drags the dashed map-time marker without panning', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  // 2000 daily observations across a narrow 240px plot: visibleCounts > area.width so frame.columns is empty.
+  const day = 86_400_000;
+  const start = Date.UTC(2018, 0, 1);
+  const count = 2000;
+  const times = Float64Array.from({ length: count }, (_, i) => start + i * day);
+  const values = Float64Array.from({ length: count }, (_, i) => Math.sin(i / 50));
+  const bounds = [start, start + count * day] as const;
+  const series = [layer('dense')];
+  const wrapper = mount(TimeSeriesChart, {
+    props: { client, variable: series[0]!.definition, series, bounds, range: bounds, mapTime: start + 500 * day },
+  });
+  try {
+    await flushPromises();
+    const frame = renderChart(charts[0]!.spec!, [{ id: 'dense', color: '#2166ac', scale: 'mol', segments: [{ time: times, values }] }]);
+    expect(frame.columns).toHaveLength(0);
+    charts[0]!.listener!(frame);
+    await flushPromises();
+
+    // Clicking in the plot selects the clicked instant even when frame.columns is empty.
+    const hit = wrapper.get('.hit').element;
+    const clickX = frame.plot.left + frame.plot.width * 0.6;
+    hit.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: clickX }));
+    hit.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: clickX }));
+    hit.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: clickX }));
+    await flushPromises();
+    const clickedTimes = wrapper.emitted<[number]>('selectTime') ?? [];
+    expect(clickedTimes).toHaveLength(1);
+    expect(clickedTimes[0]![0]).toBeCloseTo(bounds[0] + (bounds[1] - bounds[0]) * 0.6, -2);
+    expect(wrapper.emitted('update:range')).toBeUndefined();
+
+    // Dragging the map-time marker moves map time continuously without panning the chart range.
+    const markerHit = wrapper.get('.map-time-hit').element;
+    const dragStart = frame.plot.left + frame.plot.width * 0.25;
+    const dragEnd = frame.plot.left + frame.plot.width * 0.8;
+    const ptr = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: frame.plot.top + 20 });
+      Object.defineProperty(ev, 'pointerId', { value: 7 });
+      return ev;
+    };
+    markerHit.dispatchEvent(ptr('pointerdown', dragStart));
+    wrapper.get('.plot-overlay').element.dispatchEvent(ptr('pointermove', dragEnd));
+    wrapper.get('.plot-overlay').element.dispatchEvent(ptr('pointerup', dragEnd));
+    await flushPromises();
+    expect(wrapper.emitted('update:range')).toBeUndefined();
+    expect(wrapper.emitted<[number]>('selectTime')!.at(-1)![0]).toBeCloseTo(bounds[0] + (bounds[1] - bounds[0]) * 0.8, -2);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('toggles chart full-screen overlay mode with dynamic plot height and exits on Escape', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts, render } = fakeClient();
+  const bounds = [0, 10000] as const;
+  const series = [layer('first')];
+  const wrapper = mount(TimeSeriesChart, { attachTo: document.body, props: { client, variable: series[0]!.definition, series, bounds, range: bounds } });
+  try {
+    await flushPromises();
+    render();
+    await flushPromises();
+    const hostEl = wrapper.get('.plot').element as HTMLDivElement;
+    vi.spyOn(hostEl, 'clientHeight', 'get').mockReturnValue(640);
+    const fsBtn = wrapper.get('.chart-fullscreen');
+    expect(fsBtn.attributes('aria-label')).toBe('Full screen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('false');
+    expect(charts[0]!.spec!.height).toBe(260);
+
+    // Collapse first, then enter full screen: automatically expands and updates plot height.
+    await wrapper.get('.chart-toggle').trigger('click');
+    expect(wrapper.get('.chart-toggle').attributes('aria-expanded')).toBe('false');
+    await fsBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.classes()).toContain('is-fullscreen');
+    expect(wrapper.get('.chart-toggle').attributes('aria-expanded')).toBe('true');
+    expect(fsBtn.attributes('aria-label')).toBe('Exit full screen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('true');
+    expect(charts[0]!.spec!.height).toBe(640);
+
+    // Escape exits full screen and restores normal plot height.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.classes()).not.toContain('is-fullscreen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('false');
+    expect(charts[0]!.spec!.height).toBe(260);
+  } finally {
+    wrapper.unmount();
+  }
+});
+

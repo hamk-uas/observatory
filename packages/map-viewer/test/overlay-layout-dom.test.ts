@@ -903,61 +903,101 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
   } finally { wrapper.unmount(); }
 });
 
-it('shows the grip of a titled control only while its title is hovered, and of an untitled control for the whole item', async () => {
+it('drags controls from their titles with an inline hover grip, preserves title clicks, and resets layout to defaults', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rangeRect = Range.prototype.getBoundingClientRect;
-  Range.prototype.getBoundingClientRect = () => new DOMRect(10, 20, 60, 16);
-  const wrapper = mount(MapOverlayLayout, { props: { items: [
-    { id: 'titled', label: 'Titled', region: 'top', alignment: 'start' },
-    { id: 'plain', label: 'Plain', region: 'bottom', alignment: 'center' },
-  ] }, slots: { titled: '<section><span class="title" data-overlay-title>Title</span><div class="body">Body</div></section>', plain: '<div class="plain">Plain</div>' } });
-  const grip = (id: string) => wrapper.get(`[data-overlay-id="${id}"] .overlay-grip`);
-  // Far from the (jsdom-zero) boxes, so the pointer is outside the grip's keep-alive zone unless a test moves it in.
-  const over = (selector: string) => {
-    const event = new MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 500 });
-    Object.defineProperty(event, 'pointerType', { value: 'mouse' });
-    wrapper.get(selector).element.dispatchEvent(event);
+  const toggled = vi.fn();
+  const wrapper = mount(MapOverlayLayout, {
+    attachTo: document.body,
+    props: {
+      resizable: true,
+      items: [
+        { id: 'selector', label: 'Layers', region: 'right', alignment: 'start' },
+        { id: 'plain', label: 'Attribution', region: 'bottom', alignment: 'end' },
+        { id: 'chart', label: 'Flux', region: 'charts', alignment: 'center', kind: 'chart' },
+      ],
+    },
+    slots: {
+      selector: { components: { MapSelector }, template: '<MapSelector label="Layers" value="2"><div>Body</div></MapSelector>' },
+      plain: { setup: () => ({ toggled }), template: '<button class="plain-btn" type="button" @click="toggled">i</button>' },
+      chart: '<div><button class="chart-hdr" data-overlay-drag-handle type="button">Flux</button><div class="chart-body">Plot</div></div>',
+    },
+  });
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  const mouse = (type: string, x: number, y: number, id = 1) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperties(event, { pointerType: { value: 'mouse' }, pointerId: { value: id }, isPrimary: { value: true } });
+    return event;
   };
   try {
     await flushPromises();
-    (wrapper.get('.title').element as HTMLElement).getClientRects = () => [new DOMRect(10, 20, 60, 16)] as unknown as DOMRectList;
-    (wrapper.get('.title').element as HTMLElement).getBoundingClientRect = () => new DOMRect(10, 20, 60, 16);
-    over('.body');
+    const toggle = wrapper.get('.selector-toggle');
+    // Inline six-dotted grip appears at the start of the title only while hovered, without popping up .overlay-grip.
+    expect(toggle.find('.title-grip').exists()).toBe(false);
+    expect(wrapper.get('[data-overlay-id="selector"] .overlay-grip').attributes('data-visible')).toBe('false');
+    toggle.element.dispatchEvent(mouse('pointerenter', 20, 20));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('false');
-    over('.title');
+    expect(toggle.find('.title-grip').exists()).toBe(true);
+    expect(wrapper.get('[data-overlay-id="selector"] .overlay-grip').attributes('data-visible')).toBe('false');
+    toggle.element.dispatchEvent(mouse('pointerleave', 20, 20));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('true');
-    // Positioned just above the end of the title text.
-    expect((grip('titled').element as HTMLElement).style.left).toBe('52px');
-    over('.body');
-    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(toggle.find('.title-grip').exists()).toBe(false);
+
+    // A short click (< 4px travel) on the title still toggles MapSelector rather than starting a move.
+    toggle.element.dispatchEvent(mouse('pointerdown', 20, 20, 2));
+    window.dispatchEvent(mouse('pointerup', 21, 21, 2));
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+
+    // Dragging (>= 4px travel) from the title moves the control and suppresses the button click.
+    toggle.element.dispatchEvent(mouse('pointerdown', 20, 20, 3));
+    window.dispatchEvent(mouse('pointermove', 30, 30, 3));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('false');
-    // Moving over the grip's own icon (its events bubble to the item) keeps it; so does the padded zone around it.
-    over('.title');
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.element.querySelector('[data-drop-region="left"]') });
+    window.dispatchEvent(mouse('pointermove', 40, 40, 3));
+    window.dispatchEvent(mouse('pointerup', 40, 40, 3));
     await flushPromises();
-    const icon = grip('titled').element.querySelector('svg')!;
-    const iconOver = new MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 500 });
-    Object.defineProperty(iconOver, 'pointerType', { value: 'mouse' });
-    icon.dispatchEvent(iconOver);
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(grip('titled').attributes('data-visible')).toBe('true');
-    const move = (x: number, y: number) => {
-      const event = new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y });
-      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
-      document.dispatchEvent(event);
-    };
-    move(80, 10);
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(grip('titled').attributes('data-visible')).toBe('true');
-    move(400, 300);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('.overlay-left [data-overlay-id="selector"]').exists()).toBe(true);
+
+    // Dragging from a control's body (outside its title) does not move the control.
+    wrapper.get('.chart-body').element.dispatchEvent(mouse('pointerdown', 10, 10, 4));
+    window.dispatchEvent(mouse('pointermove', 60, 60, 4));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('false');
-    over('.plain');
+    expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
+    window.dispatchEvent(mouse('pointerup', 60, 60, 4));
+
+    // Untitled controls can be clicked (< 4px) or dragged (>= 4px) directly.
+    const plainBtn = wrapper.get('.plain-btn');
+    plainBtn.element.dispatchEvent(mouse('pointerdown', 10, 10, 5));
+    window.dispatchEvent(mouse('pointerup', 10, 10, 5));
+    await plainBtn.trigger('click');
+    expect(toggled).toHaveBeenCalledOnce();
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.element.querySelector('[data-drop-region="top"]') });
+    plainBtn.element.dispatchEvent(mouse('pointerdown', 10, 10, 6));
+    window.dispatchEvent(mouse('pointermove', 25, 25, 6));
     await flushPromises();
-    expect(grip('plain').attributes('data-visible')).toBe('true');
-  } finally { wrapper.unmount(); Range.prototype.getBoundingClientRect = rangeRect; }
+    window.dispatchEvent(mouse('pointermove', 30, 30, 6));
+    window.dispatchEvent(mouse('pointerup', 30, 30, 6));
+    await flushPromises();
+    expect(wrapper.find('.overlay-top [data-overlay-id="plain"]').exists()).toBe(true);
+
+    // Resize map height and verify resetLayout restores all placements, order, and map height.
+    const resizer = wrapper.get('.map-resizer');
+    resizer.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientY: 500 }));
+    resizer.element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 420 }));
+    await resizer.trigger('pointerup');
+    expect(wrapper.attributes('style')).not.toContain('--map-height: 100svh');
+
+    (wrapper.vm as InstanceType<typeof MapOverlayLayout>).resetLayout();
+    await flushPromises();
+    expect(wrapper.find('.overlay-right [data-overlay-id="selector"]').exists()).toBe(true);
+    expect(wrapper.find('.overlay-bottom [data-overlay-id="plain"]').exists()).toBe(true);
+    expect(wrapper.attributes('style')).toContain('--map-height: 100svh');
+  } finally {
+    wrapper.unmount();
+    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
 });

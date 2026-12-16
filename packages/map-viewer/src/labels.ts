@@ -224,7 +224,8 @@ export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Sho
 
 /** Texts of a time-series chart. `{heading}`, `{samples}`, `{date}`, `{assumptions}`, and `{variables}` are replaced. */
 export interface ChartLabels {
-  resetZoom: string; download: string; summary: string; today: string; mapTime: string; outsideRange: string;
+  resetZoom: string; download: string; enterFullscreen?: string; exitFullscreen?: string;
+  summary: string; today: string; mapTime: string; outsideRange: string;
   noUnit: string; unknownUnit: string;
   allSeries?: string;
   dragSeriesHint?: string;
@@ -246,7 +247,8 @@ export interface ChartLabels {
   uncertaintyPartial?: string;
 }
 export const defaultChartLabels: ChartLabels = {
-  resetZoom: 'Reset zoom', download: 'Download loaded samples', summary: '{heading}, {samples} samples, UTC',
+  resetZoom: 'Reset zoom', download: 'Download loaded samples', enterFullscreen: 'Full screen', exitFullscreen: 'Exit full screen',
+  summary: '{heading}, {samples} samples, UTC',
   today: 'Today: {date}', mapTime: 'Map time: {date} UTC', outsideRange: '(outside chart range)',
   noUnit: 'Unit not specified', unknownUnit: 'Unknown unit',
   allSeries: 'All series',

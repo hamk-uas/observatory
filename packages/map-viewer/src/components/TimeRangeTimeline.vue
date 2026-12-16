@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { ChartNoAxesColumnIncreasing, Map as MapIcon, Play } from '@lucide/vue';
+import { ChartNoAxesColumnIncreasing, Map as MapIcon, Pencil, Play } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { autoDateSeparators, clampRange, formatDate, parseDate, timelinePointGroups, type TimeRange } from '../time-range';
 import { useBoundaryFeedback } from '../boundary-feedback';
 import { defaultMapFrameLabels, type MapFrameLabels } from '../labels';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
+import './map-controls.css';
 
 const props = withDefaults(defineProps<{ bounds: TimeRange; showChartRange?: boolean; locale?: string; fromLabel?: string; throughLabel?: string; invalidDateLabel?: string; mapBounds?: TimeRange; mapTimes?: readonly number[]; mapTimeLayers?: readonly { id: string; color: string; times: readonly number[]; selected?: number }[]; mapTimeLabel?: string; mapPreviousDisabled?: boolean; mapNextDisabled?: boolean; minimumSpan?: number; frameLabels?: MapFrameLabels }>(),
   { showChartRange: true, locale: 'en', fromLabel: 'From', throughLabel: 'Through', invalidDateLabel: 'Enter a valid date.', frameLabels: () => defaultMapFrameLabels });
@@ -69,8 +70,8 @@ const availabilityPaths = computed(() => availabilityLayers.value.map((layer, in
 const selectedPaths = computed(() => availabilityLayers.value.flatMap((layer, index, all) => 'selected' in layer && layer.selected !== undefined ? [{ id: layer.id, color: layer.color, d: dotPath([layer.selected], laneY(index, all.length)) }] : []).filter(path => path.d).reverse());
 const hasAvailability = computed(() => availabilityPaths.value.some(path => path.d));
 const closeHandles = computed(() => {
-  const starts = positions.value.map(position => Math.max(0, Math.min(trackWidth.value - 100, position * trackWidth.value / 100 - 50)));
-  return starts[1]! - starts[0]! < 100;
+  const starts = positions.value.map(position => Math.max(0, Math.min(trackWidth.value - 114, position * trackWidth.value / 100 - 57)));
+  return starts[1]! - starts[0]! < 114;
 });
 const tickCount = computed(() => span.value >= 4 * 365 * day ? 5 : 3);
 const tickDate = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone: 'UTC',
@@ -184,9 +185,10 @@ onBeforeUnmount(() => resize?.disconnect());
           <div class="range-line" /><div v-if="showChartRange" class="range-fill" :style="{ left: `${positions[0]}%`, right: `${100 - positions[1]!}%` }"><BlurHalo :source="rangeFillShape" /><span ref="rangeFillShape" class="range-fill-shape" /></div>
           <div v-if="hasMap && hasAvailability" class="raster-availability" aria-hidden="true"><BlurHalo :source="availabilityShape" /><svg ref="availabilityShape" :viewBox="`0 0 ${trackWidth} 12`" preserveAspectRatio="none" @click.stop="selectAvailableTime"><path v-for="path in availabilityPaths" :key="path.id" :d="path.d" fill="none" :stroke="path.color ?? 'currentColor'" stroke-width="10" stroke-linecap="round" /><template v-for="path in selectedPaths" :key="`selected-${path.id}`"><path class="selected-dot-ring" :d="path.d" fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round" /><path class="selected-dot" :d="path.d" fill="none" :stroke="path.color" stroke-width="10" stroke-linecap="round" /></template></svg></div>
           <template v-for="(label, index) in showChartRange ? [fromLabel, throughLabel] : []" :key="index">
-            <label class="handle-date" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ '--date-width': `${Math.max(10, text[index]!.length)}ch`, left: `clamp(0px, calc(${positions[index]}% - (var(--date-width) + 8px) / 2), calc(100% - var(--date-width) - 8px))` }">
+            <label class="handle-date map-editable-field" :class="index === 0 ? 'date-start' : 'date-end'" :style="{ '--date-width': `${Math.max(10, text[index]!.length)}ch`, left: `clamp(0px, calc(${positions[index]}% - (var(--date-width) + 22px) / 2), calc(100% - var(--date-width) - 22px))` }">
               <input type="text" inputmode="numeric" data-selector-escape :value="text[index]" :aria-label="`${label} (UTC)`" :title="`${label} (UTC)`" :aria-invalid="invalid[index]" :aria-describedby="invalid[index] ? `${id}-${index}` : undefined"
                 :placeholder="formatDate(Date.UTC(2020, 10, 22), locale)" @input="typing(index, $event)" @blur="commit(index)" @keydown.enter.prevent="commit(index)" @keydown.esc.prevent="display" />
+              <Pencil class="editable-pen" :size="11" aria-hidden="true" />
               <span v-if="invalid[index]" :id="`${id}-${index}`" role="alert">{{ invalidDateLabel }}</span>
             </label>
             <input class="range-handle" :class="index === 0 ? 'range-start' : 'range-end'" type="range"
@@ -246,11 +248,10 @@ onBeforeUnmount(() => resize?.disconnect());
 .close-handles .range-end { top: calc(var(--axis-top) - 8px); }
 .close-handles .icon-start { top: calc(var(--axis-top) - 26px); }
 .close-handles .icon-end { top: calc(var(--axis-top) - 6px); }
-.handle-date { position: absolute; top: 0; width: calc(var(--date-width) + 8px); font-size: 0.8125rem; z-index: 4; }
+.handle-date { position: absolute; top: 0; justify-content: center; width: calc(var(--date-width) + 22px); font-size: 0.8125rem; z-index: 4; }
 .close-handles .date-end { top: 28px; }
-.handle-date input { width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; }
-.handle-date input { color: var(--control-active); background: transparent; border: 0; border-radius: 0; }
-.handle-date input:hover, .handle-date input:focus { box-shadow: inset 0 -1px currentColor; }
+.handle-date input { flex: 1; width: 100%; min-width: 0; box-sizing: border-box; padding: 0.2rem 0; font: inherit; font-size: 0.8125rem; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: center; color: inherit; background: transparent; border: 0; border-radius: 0; }
+.handle-date input:focus-visible { outline: none; }
 .handle-date [role='alert'] { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 14rem; margin-top: 0.25rem; padding: 0.25rem 0.5rem; color: var(--text, #1c2520); background: var(--surface-raised, #fff); border: 1px solid var(--border, currentColor); border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.75rem; line-height: 1.3; text-align: center; white-space: normal; z-index: 5; }
 .map-time-tick { position: absolute; top: calc(var(--map-top) + 26px); width: 2px; height: 32px; pointer-events: none; }
 .map-tick-shape { display: block; position: relative; width: 100%; height: 100%; background: var(--control-active); }

@@ -28,6 +28,29 @@
 .close-button:focus-visible, .map-control .close-button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .map-control legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.8125rem; font-weight: 700; }
 
+/* Inline borderless editable fields over map controls (timeline dates, legend min/max bounds): shared highlight color + pen indicator. */
+.map-editable-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--control-active);
+  cursor: text;
+}
+.map-editable-field .editable-pen {
+  flex: none;
+  color: currentColor;
+  opacity: 0.85;
+  pointer-events: none;
+}
+.map-editable-field:hover,
+.map-editable-field:focus-within {
+  box-shadow: inset 0 -1px currentColor;
+}
+.map-editable-field:hover .editable-pen,
+.map-editable-field:focus-within .editable-pen {
+  opacity: 1;
+}
+
 /* Floating readouts shared by map inspection and chart hover. */
 .viewer-tooltip { position: fixed; z-index: 30; pointer-events: none; display: grid; gap: 0.2rem; box-sizing: border-box; width: max-content; max-width: min(20rem, calc(100vw - 16px)); padding: 0.55rem 0.7rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 4px; background: rgb(20 24 28 / 94%); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 

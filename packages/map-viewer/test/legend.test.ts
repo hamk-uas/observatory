@@ -9,6 +9,7 @@ const raster = { id: 'a', maximum: 15, frame: { asset: { metadata: {} }, variabl
 it('edits the color scale maximum in place of a separate Scale control', async () => {
   const wrapper = mount(RasterLegend, { props: { raster, locale: 'en' } });
   expect(wrapper.find('details, .scale-settings').exists()).toBe(false);
+  expect(wrapper.findAll('.map-editable-field .editable-pen')).toHaveLength(1);
   const input = wrapper.get('input.legend-maximum');
   expect((input.element as HTMLInputElement).value).toBe('15');
   await input.setValue('30');
@@ -42,6 +43,7 @@ it('shows a colored map icon per layer the legend concerns at the start of the t
 
 it('edits sequential minimum and maximum independently and rejects reversed or empty bounds', async () => {
   const wrapper = mount(RasterLegend, { props: { raster: { ...raster, minimum: -2, maximum: 10 }, locale: 'en' } });
+  expect(wrapper.findAll('.map-editable-field .editable-pen')).toHaveLength(2);
   const minimum = wrapper.get('input[aria-label="Minimum value"]');
   const maximum = wrapper.get('input[aria-label="Maximum value"]');
   expect(wrapper.findAll('.legend-scale span')[2]?.text()).toBe('4');

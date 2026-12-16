@@ -172,7 +172,10 @@ semantic tokens before adding CSS; do not fork shared controls in an instance.
 - **Map surfaces are different from pages:** white overlay ink and pale-green
   active controls must remain legible over imagery. Reuse
   [map-controls.css](packages/map-viewer/src/components/map-controls.css),
-  `MapSelector`, legends, notices, the shared tooltip and BlurHalo. Floating
+  `MapSelector`, legends, notices, the shared tooltip and BlurHalo. Inline
+  borderless editable values over map controls (such as timeline dates and
+  raster legend min/max bounds) use `.map-editable-field` (`--control-active`
+  highlight color plus a compact `Pencil` indicator). Floating
   panels use `.map-floating-panel.map-control-surface` (tinted glass, normal
   readable text, `.close-button` X) with `data-selector-escape` and
   `data-overlay-drag-ignore` so Escape closes only the panel and drags do not
