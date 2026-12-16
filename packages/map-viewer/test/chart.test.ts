@@ -1100,3 +1100,57 @@ it('toggles chart full-screen overlay mode with dynamic plot height and exits on
   }
 });
 
+it('highlights hovered legend series in the plot and forces attachment download on CSV export', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const bounds = [0, 20] as const;
+  const times = Float64Array.from([0, 10, 20]);
+  const series = [layer('a', 'ppbv'), layer('b', 'ppbv')];
+  const wrapper = mount(TimeSeriesChart, {
+    attachTo: document.body,
+    props: { client, variable: series[0]!.definition, series, draggableSeries: ['a', 'b'], bounds, range: bounds },
+  });
+  let capturedBlob: Blob | undefined;
+  let capturedAttached = false;
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const revokeSpy = vi.fn();
+  URL.createObjectURL = vi.fn((blob: Blob) => { capturedBlob = blob; return 'blob:chart-csv'; });
+  URL.revokeObjectURL = revokeSpy;
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    capturedAttached = document.body.contains(this);
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.find('.legend-grip, .title-grip').exists()).toBe(false);
+    charts[0]!.listener!(renderChart(charts[0]!.spec!, [
+      { id: 'a', color: '#2166ac', scale: 'ppbv', segments: [{ time: times, values: [1, 2, 3], uncertainty: [0.1, 0.1, 0.1] }] },
+      { id: 'b', color: '#b2182b', scale: 'ppbv', segments: [{ time: times, values: [4, 5, 6] }] },
+    ]));
+    await flushPromises();
+
+    const itemA = wrapper.get('[data-legend-layer-id="a"]');
+    await itemA.trigger('pointerenter');
+    await flushPromises();
+    expect(wrapper.get('g[data-series-layer="a"]').classes()).toContain('is-series-highlighted');
+    expect(wrapper.get('path.series-uncertainty-band[data-series-layer="a"]').classes()).toContain('is-series-highlighted');
+    expect(wrapper.get('g[data-series-layer="b"]').classes()).toContain('is-series-dimmed');
+
+    await itemA.trigger('pointerleave');
+    await flushPromises();
+    expect(wrapper.get('g[data-series-layer="a"]').classes()).not.toContain('is-series-highlighted');
+    expect(wrapper.get('g[data-series-layer="b"]').classes()).not.toContain('is-series-dimmed');
+
+    await wrapper.get('[aria-label="Download loaded samples"]').trigger('click');
+    await flushPromises();
+    expect(capturedBlob?.type).toBe('application/octet-stream');
+    expect(capturedAttached).toBe(true);
+    expect(revokeSpy).not.toHaveBeenCalled();
+  } finally {
+    clickSpy.mockRestore();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    wrapper.unmount();
+  }
+});
+

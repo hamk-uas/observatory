@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue';
-import { GripVertical, Map as MapIcon, Pencil } from '@lucide/vue';
+import { Map as MapIcon, Pencil } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { dimmedColor, rasterColor, rasterColors, sequentialRasterColor, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { formatUnit } from '../units';
@@ -12,9 +12,7 @@ const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDispl
 const legend = ref<HTMLElement | null>(null);
 const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number]; reset: [] }>();
 const overlayHandle = inject(overlayItemHandleKey, undefined);
-const titleHovered = ref(false);
 const canDrag = computed(() => !!overlayHandle?.draggable.value);
-const showTitleGrip = computed(() => canDrag.value && (titleHovered.value || !!overlayHandle?.moving.value));
 const sequential = computed(() => props.raster.minimum !== undefined);
 const minimum = computed(() => props.raster.minimum ?? -props.raster.maximum);
 // Legend colours are dimmed like the map under its overlay (Spinal Tap's 11 down to 10, see mapDimming), so they match it exactly.
@@ -46,7 +44,7 @@ function change(event: Event, lower = false) {
 </script>
 <template>
   <div ref="legend" class="raster-legend map-control"><BlurHalo :source="legend" />
-    <div class="legend-caption map-control-hit"><span class="legend-variable" :class="{ 'is-draggable': canDrag, 'is-moving': !!overlayHandle?.moving.value }" data-overlay-title data-overlay-drag-handle @pointerenter="$event.pointerType !== 'touch' && (titleHovered = true)" @pointerleave="titleHovered = false"><GripVertical v-if="showTitleGrip" class="title-grip" :size="12" aria-hidden="true" /><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" :title="labels.reset" :aria-label="labels.reset" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
+    <div class="legend-caption map-control-hit"><span class="legend-variable" :class="{ 'is-draggable': canDrag, 'is-moving': !!overlayHandle?.moving.value }" data-overlay-title data-overlay-drag-handle><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" :title="labels.reset" :aria-label="labels.reset" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
     <div class="legend-scale"><div class="legend-bar map-control-hit" :style="{ background: gradient }" /><div class="legend-cap above map-control-hit" :style="{ background: capAbove }" /><div class="legend-cap below map-control-hit" :style="{ background: capBelow }" />
       <span v-for="(position, index) in positions" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><label v-if="editable && position === 1" class="legend-bound map-editable-field"><Pencil class="editable-pen" :size="11" aria-hidden="true" /><input class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? labels.maximum : labels.maximumAbsolute" :title="sequential ? labels.maximum : labels.maximumAbsolute" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label><label v-else-if="editable && position === 0 && sequential" class="legend-bound map-editable-field"><Pencil class="editable-pen" :size="11" aria-hidden="true" /><input class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" :aria-label="labels.minimum" :title="labels.minimum" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label><template v-else>{{ tickLabels[index] }}</template></span>
     </div>
@@ -57,7 +55,6 @@ function change(event: Event, lower = false) {
 .legend-caption { flex: none; display: grid; gap: 0.2rem; text-align: right; overflow-wrap: anywhere; margin-bottom: 1rem; }
 .legend-variable.is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; }
 .legend-variable.is-moving { cursor: grabbing; }
-.title-grip { margin-right: 0.2rem; vertical-align: -0.15em; opacity: 0.75; }
 /* The reset icon is the chart's reset-zoom magnifier with vertical arrows, matching the vertical scale. */
 .legend-unit-row { display: flex; align-items: center; justify-content: flex-end; gap: 0.35rem; }
 .legend-reset { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; margin: -0.35rem 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }

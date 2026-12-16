@@ -8,6 +8,7 @@ import { defaultOverlayLabels, type OverlayItem } from './viewer/overlay-layout'
 import { useLayerViewer } from './viewer/useLayerViewer';
 import { isChartUnitCompatible, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, isTrendOperation, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
+import { triggerBlobDownload } from './download';
 import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import { provideUncertaintyFormat, provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
 import type { UncertaintyDisplayFormat } from '@observatory/data/number-format';
@@ -502,12 +503,7 @@ async function downloadSeriesLayer(id: string, scope: 'current' | 'full') {
   try {
     const { csv, filename } = await viewer.exportSeriesCSV(id, scope, controller.signal);
     if (controller.signal.aborted) return;
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    triggerBlobDownload([csv], filename);
   } catch (error) {
     if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
       tileError.value = error instanceof Error ? error.message : String(error);
@@ -533,12 +529,7 @@ async function downloadComputedRaster(id: string) {
       if (!feature) throw new Error('No geometry available to download.');
       const exported = { ...feature, properties: { ...(feature.properties ?? {}), name: title } };
       const slug = title.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'geometry';
-      const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: 'application/geo+json' }));
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `${slug}.geojson`;
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      triggerBlobDownload([JSON.stringify(exported, null, 2)], `${slug}.geojson`);
     } catch (error) {
       tileError.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -561,12 +552,7 @@ async function downloadComputedRaster(id: string) {
         && group.assets.some(asset => asset.href === sourceAssetHref(frame))));
     const buffer = await exportFrameGeoTIFF(frame, { name, signal: controller.signal });
     if (controller.signal.aborted) return;
-    const url = URL.createObjectURL(new Blob([buffer], { type: 'image/tiff' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = geoTIFFFilename(name, frame, annual);
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    triggerBlobDownload([buffer], geoTIFFFilename(name, frame, annual), 'image/tiff');
   } catch (error) {
     if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
       tileError.value = error instanceof Error ? error.message : String(error);
@@ -606,7 +592,7 @@ function publishLayers(next: ViewerLayer[]) {
     </template>
     <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" :scale-changed="isScaleChanged(legend.id)" :labels="labels.legend" @scale="setColorScale(legend.id, { maximum: $event })" @minimum="setColorScale(legend.id, { minimum: $event })" @reset="resetColorScaleControl(legend.id)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><div class="chart-slot-host"><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :chart-id="chart.id" :chart-title="chart.title" :chart-descriptions="chart.descriptions" :draggable-series="draggableChartSeries(chart)" :drop-state="chartDropState(chart)" :drawing-mode="chartDrawingMode(chart.id)" :drawing-labels="labels.drawing" :labels="labels.chart" @update:drawing-mode="updateChartDrawingMode(chart.id, $event)" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" :notice="chartComputationNotice(chart)" @select-time="selectChartTime" @aggregation-step="updateChartAggregation(chart.layers, $event)" @minimum-span="chartMinimumSpans[chart.id] = $event" @legend-drag-start="onLegendDragStart(chart.id, $event)" @legend-drag-hover="onLegendDragHover" @legend-drag-end="onLegendDragEnd" :info-label="labels.layerInfo.open"><template #info="{ layer, close }"><LayerInfoPanel :editable="editable" :can-edit="Boolean(editControls && !editable)" :row="chartTrackInfoRow(chart, layer)" :title="chartTrackInfoTitle(chart, layer)" :layers="layers" :inputs="infoTitles" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :labels="labels.layerInfo" :compute-labels="labels.addLayer" @close="close" @save="next => { updateLayers(next); close(); }" @request-edit="startEditing()" /></template></TimeSeriesChart><div v-if="activeLegendDrag?.sourceChartId === chart.id && chart.layers.length > 1" class="chart-split-dropzone" :class="{ 'is-active': activeLegendDrag.hover?.kind === 'new' }" :data-chart-drop-new="chart.id" data-overlay-drag-ignore>{{ labels.chart.moveToNewChart ?? defaultViewerLabels.chart.moveToNewChart }}</div></div></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><div class="chart-slot-host"><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :chart-id="chart.id" :chart-title="chart.title" :chart-descriptions="chart.descriptions" :draggable-series="draggableChartSeries(chart)" :drop-state="chartDropState(chart)" :drawing-mode="chartDrawingMode(chart.id)" :drawing-labels="labels.drawing" :labels="labels.chart" @update:drawing-mode="updateChartDrawingMode(chart.id, $event)" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" :notice="chartComputationNotice(chart)" @select-time="selectChartTime" @aggregation-step="updateChartAggregation(chart.layers, $event)" @minimum-span="chartMinimumSpans[chart.id] = $event" @legend-drag-start="onLegendDragStart(chart.id, $event)" @legend-drag-hover="onLegendDragHover" @legend-drag-end="onLegendDragEnd" :info-label="labels.layerInfo.open"><template #info="{ layer, anchorEl, close }"><LayerInfoPanel :editable="editable" :can-edit="Boolean(editControls && !editable)" :anchor-el="anchorEl" :row="chartTrackInfoRow(chart, layer)" :title="chartTrackInfoTitle(chart, layer)" :layers="layers" :inputs="infoTitles" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :labels="labels.layerInfo" :compute-labels="labels.addLayer" @close="close" @save="next => { updateLayers(next); close(); }" @request-edit="startEditing()" /></template></TimeSeriesChart><div v-if="activeLegendDrag?.sourceChartId === chart.id && chart.layers.length > 1" class="chart-split-dropzone" :class="{ 'is-active': activeLegendDrag.hover?.kind === 'new' }" :data-chart-drop-new="chart.id" data-overlay-drag-ignore>{{ labels.chart.moveToNewChart ?? defaultViewerLabels.chart.moveToNewChart }}</div></div></template>
   </MapOverlayLayout>
 </template>
 

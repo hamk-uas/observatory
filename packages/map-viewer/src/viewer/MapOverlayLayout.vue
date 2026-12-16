@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
-import { GripVertical } from '@lucide/vue';
 import { HALO_ATTRIBUTE } from '@observatory/blur-halo';
 import { allowedOverlayRegions, centeredGroupSpacing, chartColumnExtension, columnExtension, defaultOverlayLabels, dropAlignment, findOverlayInsertion, overlayAlignments, OverlayItemProvider, reorderOverlayIds, resolveOverlayCrossAlignment, roiPadding, samePadding, type OverlayInsertion, type OverlayItem, type OverlayLabels, type OverlayPlacement, type OverlayRegion } from './overlay-layout';
 import '../components/map-controls.css';
@@ -45,10 +44,6 @@ const insertion = ref<OverlayInsertion>();
 const insertionMarker = ref<{ left: string; top: string; width: string; height: string }>();
 const resizing = ref(false);
 const announcement = ref('');
-const visibleGrip = ref<string>();
-let gripElement: HTMLElement | undefined;
-let gripAnchor: HTMLElement | undefined;
-let hideGripTimer: ReturnType<typeof setTimeout> | undefined;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
 let touchOrigin: { id: number; x: number; y: number; element: HTMLElement; item: OverlayItem } | undefined;
 let titleDrag: { id: number; x: number; y: number; element: HTMLElement; item: OverlayItem; started: boolean } | undefined;
@@ -101,7 +96,6 @@ function centerMaxWidth(region: 'top' | 'bottom') {
 }
 function measure() {
   if (disposed) return;
-  positionGrip();
   const map = viewport.value?.getBoundingClientRect();
   const region = roi.value?.getBoundingClientRect();
   if (!map || !region) return;
@@ -215,7 +209,7 @@ function measure() {
     window.innerHeight - viewerTop.value - footer));
   const panelGap = rootSize / 2;
   const panelTop = Math.max(0, document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0) + panelGap;
-  for (const panel of board.value?.querySelectorAll<HTMLElement>('.has-floating-content .map-floating-panel') ?? []) {
+  for (const panel of board.value?.querySelectorAll<HTMLElement>('.has-floating-content .map-floating-panel:not(.layer-info-panel)') ?? []) {
     const bounds = panel.getBoundingClientRect();
     const opensUp = panel.closest('.overlay-bottom, :is(.overlay-left, .overlay-right) > .align-end');
     // A panel inside a scrolling lane (e.g. a chart's information panel) is clipped by it, so it ends at the lane's visible bottom.
@@ -243,7 +237,7 @@ function observeLayout(onlyIfChanged = false) {
   const elements = [viewport.value, board.value, roi.value, below.value,
     document.querySelector('.site-header'), document.querySelector('.site-footer'),
     ...Object.values(itemElements),
-    ...Array.from(board.value?.querySelectorAll('.overlay-group, .overlay-item, .overlay-region, .map-floating-panel') ?? [])]
+    ...Array.from(board.value?.querySelectorAll('.overlay-group, .overlay-item, .overlay-region, .map-floating-panel:not(.layer-info-panel)') ?? [])]
     .filter((element): element is Element => !!element);
   if (onlyIfChanged && elements.length === observed.length && elements.every((element, index) => element === observed[index])) return;
   observed = elements;
@@ -255,57 +249,12 @@ function updateWide(event: MediaQueryListEvent) { wide.value = event.matches; }
 function updateDesktop(event: MediaQueryListEvent) { desktop.value = event.matches; }
 watch([() => props.items, wide, placements], async () => { await nextTick(); observeLayout(); }, { deep: true });
 
-function positionGrip() {
-  if (!gripElement || !gripAnchor) return;
-  const bounds = titleBounds(gripAnchor) ?? gripAnchor.getBoundingClientRect();
-  gripElement.style.left = `${Math.max(4, Math.min(window.innerWidth - 40, bounds.right - 18))}px`;
-  gripElement.style.top = `${Math.max(4, bounds.top - 38)}px`;
+function setDocumentGrabbing(active: boolean) {
+  document.documentElement.classList.toggle('observatory-grabbing', active);
 }
-// The grip sits just above the end of the control's title text (marked data-overlay-title), so it stays next to
-// the title rather than at the corner of a wide box; controls without a title fall back to the box corner.
-function titleBounds(anchor: HTMLElement) {
-  const title = Array.from(anchor.querySelectorAll<HTMLElement>('[data-overlay-title]')).find(element => element.getClientRects().length);
-  if (!title) return undefined;
-  const range = document.createRange();
-  range.selectNodeContents(title);
-  const text = range.getBoundingClientRect();
-  return text.width || text.height ? text : title.getBoundingClientRect();
-}
-function showGrip(item: OverlayItem, element: HTMLElement) {
-  clearTimeout(hideGripTimer);
-  const anchor = element.closest<HTMLElement>('.overlay-item');
-  const grip = anchor?.querySelector<HTMLElement>('.overlay-grip');
-  if (!grip || !anchor) return;
-  if (gripElement !== grip) hideGrip();
-  visibleGrip.value = item.id;
-  gripElement = grip;
-  gripAnchor = anchor;
-  positionGrip();
-  if (grip.showPopover && !grip.hasAttribute('popover')) {
-    grip.setAttribute('popover', 'manual');
-    grip.showPopover();
-  }
-}
-function hideGrip() {
-  clearTimeout(hideGripTimer);
-  if (gripElement?.hasAttribute('popover')) {
-    gripElement.hidePopover?.();
-    gripElement.removeAttribute('popover');
-  }
-  visibleGrip.value = undefined;
-  gripElement = undefined;
-  gripAnchor = undefined;
-}
-function deferHideGrip() {
-  clearTimeout(hideGripTimer);
-  hideGripTimer = setTimeout(() => {
-    if (!moving.value && document.activeElement !== gripElement) hideGrip();
-  }, 180);
-}
-function keepGripVisible() { clearTimeout(hideGripTimer); }
 function isTitleDragTarget(item: OverlayItem, itemEl: HTMLElement, target: Element | null) {
   if (item.fixed || !target) return false;
-  if (target.closest('.overlay-grip, input, textarea, select, [contenteditable="true"], [data-overlay-drag-ignore]')) return false;
+  if (target.closest('input, textarea, select, [contenteditable="true"], [data-overlay-drag-ignore]')) return false;
   const handles = Array.from(itemEl.querySelectorAll<HTMLElement>('[data-overlay-drag-handle], [data-overlay-title]'))
     .filter(el => el.isConnected && getComputedStyle(el).display !== 'none');
   return handles.length ? handles.some(handle => handle.contains(target)) : true;
@@ -368,7 +317,6 @@ function holdToMove(item: OverlayItem, event: PointerEvent) {
     touchDragging = true;
     suppressClickUntil = Number.POSITIVE_INFINITY;
     suppressClickItem = item.id;
-    showGrip(item, element);
     startMove(item);
     element.setPointerCapture?.(event.pointerId);
   }, 550);
@@ -397,8 +345,9 @@ function preventHeldClick(item: OverlayItem, event: MouseEvent) {
 }
 function startMove(item: OverlayItem, event?: PointerEvent) {
   if (item.fixed) return;
-  pointerDragging = !!event || touchDragging;
+  pointerDragging = pointerDragging || !!event || touchDragging;
   moving.value = item.id;
+  if (!touchDragging) setDocumentGrabbing(true);
   candidate.value = { ...placement(item) };
   insertion.value = undefined;
   insertionMarker.value = undefined;
@@ -436,8 +385,6 @@ function trackMove(event: PointerEvent) {
 }
 function finishMove(cancel = false) {
   const id = moving.value;
-  const wasPointerDrag = pointerDragging;
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   if (!cancel && id && candidate.value && dropRegions.value.includes(candidate.value.region)) {
     placements.value = { ...placements.value, [id]: { ...candidate.value } };
     if (insertion.value) itemOrder.value = reorderOverlayIds(orderedIds.value, id, insertion.value);
@@ -448,37 +395,12 @@ function finishMove(cancel = false) {
   insertion.value = undefined;
   insertionMarker.value = undefined;
   pointerDragging = false;
+  setDocumentGrabbing(false);
   if (touchDragging) {
     touchDragging = false;
     suppressClickUntil = Date.now() + 500;
     suppressClickItem = id;
   }
-  if (wasPointerDrag) hideGrip();
-  if (id && !wasPointerDrag && active?.classList.contains('overlay-grip')) void nextTick(() => active.focus({ preventScroll: true }));
-}
-function moveKey(item: OverlayItem, event: KeyboardEvent) {
-  if (event.key === 'Escape') { event.preventDefault(); finishMove(true); return; }
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault();
-    if (moving.value === item.id) finishMove();
-    else startMove(item);
-    return;
-  }
-  if (moving.value !== item.id || !candidate.value) return;
-  insertion.value = undefined;
-  insertionMarker.value = undefined;
-  const regions = allowedOverlayRegions(item);
-  const regionIndex = regions.indexOf(candidate.value.region);
-  const alignmentIndex = overlayAlignments.indexOf(candidate.value.alignment);
-  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-    candidate.value = { ...candidate.value, region: regions[(regionIndex + (event.key === 'ArrowDown' ? 1 : regions.length - 1)) % regions.length]! };
-  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    candidate.value = { ...candidate.value, alignment: overlayAlignments[(alignmentIndex + (event.key === 'ArrowRight' ? 1 : 2)) % 3]! };
-  } else if (event.key === 'Home' || event.key === 'End') {
-    candidate.value = { ...candidate.value, alignment: event.key === 'Home' ? 'start' : 'end' };
-  } else return;
-  event.preventDefault();
-  announcement.value = describePlacement(candidate.value);
 }
 function startResize(event: PointerEvent) {
   resizing.value = true;
@@ -532,7 +454,7 @@ onBeforeUnmount(() => {
   disposed = true;
   clearTitleDrag();
   cancelHold();
-  hideGrip();
+  setDocumentGrabbing(false);
   cancelAnimationFrame(frame);
   observer?.disconnect();
   mutationObserver?.disconnect();
@@ -590,17 +512,8 @@ onBeforeUnmount(() => {
           :style="{ alignSelf: resolveOverlayCrossAlignment(placement(item).region), order: item.order ?? orderedIds.indexOf(item.id),
             minWidth: item.minWidth ? `min(100%, ${item.minWidth})` : undefined,
             maxWidth: item.maxWidth ? `min(100%, ${item.maxWidth})` : undefined, maxHeight: item.maxHeight, minHeight: item.minHeight }"
-          @pointerdown="startTitleDrag(item, $event)"
-          @pointerdown.capture="holdToMove(item, $event)" @pointermove="trackTouch" @pointerup="endTouch()" @pointercancel="endTouch(true)"
+          @pointerdown.capture="startTitleDrag(item, $event); holdToMove(item, $event)" @pointermove="trackTouch" @pointerup="endTouch()" @pointercancel="endTouch(true)"
           @click.capture="preventHeldClick(item, $event)" @contextmenu="(touchOrigin || touchDragging) && $event.preventDefault()">
-          <button v-if="!item.fixed" type="button" class="overlay-grip map-control" :aria-label="`${labels.move} ${item.label}`" :title="`${labels.move} ${item.label}`" :aria-description="labels.keyboard" :aria-pressed="moving === item.id"
-            :data-visible="visibleGrip === item.id"
-            @focus="showGrip(item, $event.currentTarget as HTMLElement)" @blur="deferHideGrip"
-            @pointerenter="keepGripVisible" @pointerleave="deferHideGrip"
-            @pointerdown.stop="event => { if (event.pointerType !== 'touch') { event.preventDefault(); startMove(item, event); } }"
-            @pointermove="$event.pointerType !== 'touch' && trackMove($event)" @pointerup="$event.pointerType !== 'touch' && finishMove()" @pointercancel="finishMove(true)" @keydown="moveKey(item, $event)">
-            <GripVertical :size="16" aria-hidden="true" />
-          </button>
           <OverlayItemProvider :draggable="!item.fixed" :moving="moving === item.id">
             <slot :name="item.id" />
           </OverlayItemProvider>
@@ -668,10 +581,7 @@ onBeforeUnmount(() => {
 .overlay-item:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)) { z-index: 10; }
 .overlay-item:has(.has-floating-content, .ol-attribution:not(.ol-collapsed)):focus-within { z-index: 11; }
 .overlay-middle .overlay-item.item-grow { flex: 0 0 auto; }
-.overlay-grip { position: fixed; inset: auto; z-index: 20; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin: 0; padding: 0; overflow: visible; border: 1px solid rgb(255 255 255 / 35%); border-radius: 50%; background: rgb(2 6 21 / 92%); box-shadow: 0 3px 10px rgb(0 0 0 / 35%); cursor: grab; touch-action: none; opacity: 0; pointer-events: none; }
-.overlay-grip[data-visible="true"] { opacity: 1; pointer-events: auto; }
-.overlay-grip::backdrop { background: transparent; pointer-events: none; }
-.overlay-grip:active { cursor: grabbing; }
+.overlay-layout.is-moving, .overlay-layout.is-moving * { cursor: grabbing !important; }
 .overlay-below { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 1rem; background: #020615; }
 .overlay-below.has-content { margin-top: calc(-1 * var(--section-peek)); padding: 0 0.75rem 1rem; background: linear-gradient(to bottom, transparent var(--section-peek), #020615 var(--section-peek)); }
 .overlay-below > .overlay-item { width: 100%; }

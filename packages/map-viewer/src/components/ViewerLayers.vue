@@ -26,7 +26,7 @@ const creatingPolygon = ref<CustomPolygonMode>();
 const editingGeometry = ref<GeometryLayer>();
 const addButton = ref<HTMLButtonElement>();
 const inspecting = ref<string>();
-let infoButton: HTMLButtonElement | undefined;
+const infoAnchor = ref<HTMLButtonElement>();
 const downloadMenuRowId = ref<string>();
 const downloadMenuTop = ref('3.25rem');
 const downloadMenuRef = ref<HTMLElement>();
@@ -80,12 +80,12 @@ watch(downloadMenuRowId, openId => {
     document.removeEventListener('keydown', onDocumentKeyDown, true);
   }
 });
-function closeInfo() { inspecting.value = undefined; infoButton?.focus(); }
+function closeInfo() { inspecting.value = undefined; infoAnchor.value?.focus(); }
 function showInfo(row: LayerRow, event: MouseEvent) {
   adding.value = false;
   clearPolygonDraft();
   closeDownloadMenu();
-  infoButton = event.currentTarget as HTMLButtonElement;
+  infoAnchor.value = event.currentTarget as HTMLButtonElement;
   inspecting.value = inspecting.value === row.id ? undefined : row.id;
 }
 function saveInfo(layers: ViewerLayer[]) { if (props.editable) emit('update:layers', layers); closeInfo(); }
@@ -245,11 +245,13 @@ function start(row: LayerRow, event: PointerEvent) {
 }
 function track(event: PointerEvent) {
   if (!origin || event.pointerId !== origin.pointer || Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4) return;
+  document.documentElement.classList.add('observatory-grabbing');
   hovered.value = undefined;
-  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-layer-id]');
+  const row = document.elementFromPoint?.(event.clientX, event.clientY)?.closest<HTMLElement>('[data-layer-id]');
   if (row && origin.element.parentElement?.contains(row)) target.value = row.dataset.layerId;
 }
 function finish(cancel = false) {
+  document.documentElement.classList.remove('observatory-grabbing');
   if (props.editable && !cancel && moving.value && target.value && moving.value !== target.value) emit('update:layers', reorderLayerRows(rows.value, moving.value, target.value));
   moving.value = undefined; target.value = undefined; origin = undefined;
 }
@@ -305,7 +307,7 @@ function remove(row: LayerRow) {
       <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :computed-metadata="computedMetadata" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
       <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
-    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="canEdit" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
+    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="canEdit" :anchor-el="infoAnchor" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
     <div v-if="downloadMenuRow" ref="downloadMenuRef" class="map-floating-panel map-control-surface series-download-menu" role="menu" :aria-label="`${seriesDownloadLabels.open}: ${names(downloadMenuRow)}`" :style="{ top: downloadMenuTop }" data-selector-escape data-overlay-drag-ignore>
       <div class="series-download-header">
         <strong>{{ names(downloadMenuRow) }}</strong>
@@ -328,7 +330,7 @@ function remove(row: LayerRow) {
 .viewer-layers.is-expanded { width: max-content; min-width: 12rem; }
 .viewer-layers :deep(.selector-toggle) { flex: none; grid-template-columns: auto 20px; }
 .viewer-layers :deep(.selector-heading) { justify-content: space-between; }
-.viewer-layers :deep(.add-layer-panel), .viewer-layers :deep(.custom-polygon-dialog), .viewer-layers :deep(.layer-info-panel) { top: 3.25rem; bottom: auto; }
+.viewer-layers :deep(.add-layer-panel), .viewer-layers :deep(.custom-polygon-dialog) { top: 3.25rem; bottom: auto; }
 .add-layer { display: flex; align-items: center; gap: 0.4rem; flex: none; min-height: 2.25rem; padding: 0.35rem 0.5rem; border: 1px dashed color-mix(in srgb, currentColor 45%, transparent); border-radius: 4px; background: transparent; color: inherit; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .layer-computed { display: inline; vertical-align: -0.15em; color: var(--text-muted); }
 .add-layer:hover, .add-layer[aria-expanded="true"] { color: var(--control-active); border-color: currentColor; }

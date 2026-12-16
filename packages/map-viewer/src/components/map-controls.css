@@ -51,6 +51,16 @@
   opacity: 1;
 }
 
+/* Enforces closed-hand cursor across the entire document while any map overlay, legend item, or floating panel is dragged. */
+:root.observatory-grabbing,
+:root.observatory-grabbing * {
+  cursor: grabbing !important;
+}
+
+.overlay-item:not([data-fixed]):not(:has([data-overlay-title], [data-overlay-drag-handle])) .ol-attribution.map-control.ol-collapsed button {
+  cursor: grab;
+}
+
 /* Floating readouts shared by map inspection and chart hover. */
 .viewer-tooltip { position: fixed; z-index: 30; pointer-events: none; display: grid; gap: 0.2rem; box-sizing: border-box; width: max-content; max-width: min(20rem, calc(100vw - 16px)); padding: 0.55rem 0.7rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 4px; background: rgb(20 24 28 / 94%); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useId, watch } from 'vue';
-import { Pencil, X } from '@lucide/vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { Maximize2, Minimize2, Pencil, X } from '@lucide/vue';
 // Default theme variables (e.g. --accent), so the panel is tinted even where the host defines only some of them.
 import '../theme.css';
 import './map-controls.css';
@@ -14,10 +14,176 @@ import { computationExpression, computationGraphNodes, layerDependsOn, layerRigh
 import { formatNumber, formatQuantity, formatScalarValue, formatUncertainty, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { defaultLayerInfoLabels, formatLabel, type AddLayerLabels, type LayerInfoLabels } from '../labels';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; anchorEl?: HTMLElement | null; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
 const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': [] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
+const fullscreenButton = ref<HTMLButtonElement>();
+const fullscreen = ref(false);
+const dragging = ref(false);
+const resizing = ref<string>();
+const posLeft = ref(16);
+const posTop = ref(64);
+const customWidth = ref<number>();
+const customHeight = ref<number>();
+const resizeDirections = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
+type ResizeDirection = typeof resizeDirections[number];
+const MIN_WIDTH = 260;
+const MIN_HEIGHT = 160;
+const DEFAULT_WIDTH = 432;
+const fullscreenLabel = computed(() => fullscreen.value
+  ? (props.labels.exitFullscreen ?? defaultLayerInfoLabels.exitFullscreen!)
+  : (props.labels.enterFullscreen ?? defaultLayerInfoLabels.enterFullscreen!));
+const panelStyle = computed<Record<string, string>>(() => {
+  if (fullscreen.value) return {};
+  const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1024;
+  const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 768;
+  const width = customWidth.value ?? Math.min(DEFAULT_WIDTH, Math.max(MIN_WIDTH, vw - 16));
+  return {
+    left: `${posLeft.value}px`,
+    top: `${posTop.value}px`,
+    width: `${Math.min(vw, width)}px`,
+    ...(customHeight.value !== undefined
+      ? { height: `${Math.min(vh, customHeight.value)}px`, maxHeight: `${vh}px` }
+      : { maxHeight: `${Math.max(MIN_HEIGHT, vh - posTop.value - 8)}px` }),
+  };
+});
+let dragState: { pointerId: number; startX: number; startY: number; originLeft: number; originTop: number } | undefined;
+let resizeState: { pointerId: number; dir: ResizeDirection; startX: number; startY: number; startLeft: number; startTop: number; startWidth: number; startHeight: number } | undefined;
+
+function setPopover(open: boolean) {
+  const el = panel.value;
+  if (!el) return;
+  if (open) {
+    if (el.showPopover && !el.hasAttribute('popover')) {
+      el.setAttribute('popover', 'manual');
+      el.showPopover();
+    }
+  } else if (el.hasAttribute('popover')) {
+    el.hidePopover?.();
+    el.removeAttribute('popover');
+  }
+}
+function computeInitialPosition() {
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  const margin = 8;
+  const headerBottom = Math.max(0, document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0);
+  const minTop = headerBottom + margin;
+  const width = Math.min(DEFAULT_WIDTH, Math.max(MIN_WIDTH, vw - 2 * margin));
+  const anchorRect = props.anchorEl?.getBoundingClientRect() ?? panel.value?.parentElement?.getBoundingClientRect();
+  if (anchorRect && (anchorRect.width > 0 || anchorRect.height > 0)) {
+    const left = Math.max(margin, Math.min(vw - width - margin, anchorRect.right - width));
+    const below = vh - anchorRect.bottom - margin;
+    const above = anchorRect.top - minTop;
+    const top = below < 220 && above > below
+      ? Math.max(minTop, anchorRect.top - Math.min(360, above))
+      : Math.min(Math.max(minTop, vh - MIN_HEIGHT - margin), Math.max(minTop, anchorRect.bottom + 6));
+    posLeft.value = Math.round(left);
+    posTop.value = Math.round(top);
+  } else {
+    posLeft.value = Math.max(margin, vw - width - 16);
+    posTop.value = Math.round(minTop);
+  }
+}
+function clearWindowInteractions() {
+  dragState = undefined;
+  resizeState = undefined;
+  dragging.value = false;
+  resizing.value = undefined;
+  document.documentElement.classList.remove('observatory-grabbing');
+  window.removeEventListener('pointermove', onWindowPointerMove);
+  window.removeEventListener('pointerup', onWindowPointerUp);
+  window.removeEventListener('pointercancel', onWindowPointerUp);
+}
+function startDrag(event: PointerEvent) {
+  if (fullscreen.value || event.button !== 0 || (event.target as Element | null)?.closest('button')) return;
+  if (event.pointerType !== 'touch') event.preventDefault();
+  clearWindowInteractions();
+  dragState = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    originLeft: posLeft.value,
+    originTop: posTop.value,
+  };
+  dragging.value = true;
+  if (event.pointerType !== 'touch') document.documentElement.classList.add('observatory-grabbing');
+  window.addEventListener('pointermove', onWindowPointerMove);
+  window.addEventListener('pointerup', onWindowPointerUp);
+  window.addEventListener('pointercancel', onWindowPointerUp);
+}
+function startResize(dir: ResizeDirection, event: PointerEvent) {
+  if (fullscreen.value || event.button !== 0) return;
+  clearWindowInteractions();
+  const vw = window.innerWidth || 1024;
+  const box = panel.value?.getBoundingClientRect();
+  const startWidth = box && box.width > 0 ? box.width : (customWidth.value ?? Math.min(DEFAULT_WIDTH, Math.max(MIN_WIDTH, vw - 16)));
+  const startHeight = box && box.height > 0 ? box.height : (customHeight.value ?? 320);
+  resizeState = {
+    pointerId: event.pointerId,
+    dir,
+    startX: event.clientX,
+    startY: event.clientY,
+    startLeft: posLeft.value,
+    startTop: posTop.value,
+    startWidth,
+    startHeight,
+  };
+  resizing.value = dir;
+  window.addEventListener('pointermove', onWindowPointerMove);
+  window.addEventListener('pointerup', onWindowPointerUp);
+  window.addEventListener('pointercancel', onWindowPointerUp);
+}
+function onWindowPointerMove(event: PointerEvent) {
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  if (dragState && event.pointerId === dragState.pointerId) {
+    const rectWidth = panel.value?.offsetWidth || customWidth.value || DEFAULT_WIDTH;
+    const dx = event.clientX - dragState.startX;
+    const dy = event.clientY - dragState.startY;
+    posLeft.value = Math.round(Math.max(Math.min(0, vw - rectWidth), Math.min(Math.max(0, vw - Math.min(rectWidth, 96)), dragState.originLeft + dx)));
+    posTop.value = Math.round(Math.max(0, Math.min(Math.max(0, vh - 44), dragState.originTop + dy)));
+    return;
+  }
+  if (resizeState && event.pointerId === resizeState.pointerId) {
+    const dx = event.clientX - resizeState.startX;
+    const dy = event.clientY - resizeState.startY;
+    const { dir, startLeft, startTop, startWidth, startHeight } = resizeState;
+    if (dir.includes('e')) {
+      customWidth.value = Math.round(Math.min(vw - startLeft, Math.max(MIN_WIDTH, startWidth + dx)));
+    } else if (dir.includes('w')) {
+      const nextWidth = Math.round(Math.min(startLeft + startWidth, Math.max(MIN_WIDTH, startWidth - dx)));
+      posLeft.value = Math.round(startLeft + (startWidth - nextWidth));
+      customWidth.value = nextWidth;
+    }
+    if (dir.includes('s')) {
+      customHeight.value = Math.round(Math.min(vh - startTop, Math.max(MIN_HEIGHT, startHeight + dy)));
+    } else if (dir.includes('n')) {
+      const nextHeight = Math.round(Math.min(startTop + startHeight, Math.max(MIN_HEIGHT, startHeight - dy)));
+      posTop.value = Math.round(startTop + (startHeight - nextHeight));
+      customHeight.value = nextHeight;
+    }
+  }
+}
+function onWindowPointerUp(event: PointerEvent) {
+  if ((dragState && event.pointerId === dragState.pointerId) || (resizeState && event.pointerId === resizeState.pointerId)) {
+    clearWindowInteractions();
+  }
+}
+function toggleFullscreen() {
+  clearWindowInteractions();
+  fullscreen.value = !fullscreen.value;
+  void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
+}
+function onEscape() {
+  if (fullscreen.value) {
+    fullscreen.value = false;
+    void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
+    return;
+  }
+  emit('close');
+}
 const viewerContext = useViewerContext();
 const layer = computed(() => props.row.layers.find(isComputeLayer));
 const geometryLayer = computed(() => props.row.layers.find(isGeometryLayer));
@@ -242,12 +408,33 @@ const fitSummaryRows = computed(() => {
   return rows;
 });
 function save() { if (props.editable && !error.value) emit('save', [...candidate.value]); }
-onMounted(() => panel.value?.focus({ preventScroll: true }));
+onMounted(() => {
+  computeInitialPosition();
+  setPopover(true);
+  panel.value?.focus({ preventScroll: true });
+});
+onBeforeUnmount(() => {
+  clearWindowInteractions();
+  setPopover(false);
+});
 </script>
 
 <template>
-  <section ref="panel" class="layer-info-panel map-floating-panel map-control-surface" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="emit('close')">
-    <header><h2 :id="`${id}-title`">{{ labels.title }}: {{ title }}</h2><button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button></header>
+  <section ref="panel" class="layer-info-panel map-floating-panel map-control-surface" :class="{ 'is-fullscreen': fullscreen, 'is-dragging': dragging, 'is-resizing': !!resizing }" :style="panelStyle" role="dialog" :aria-labelledby="`${id}-title`" tabindex="-1" data-selector-escape data-overlay-drag-ignore @keydown.esc.stop.prevent="onEscape">
+    <template v-if="!fullscreen">
+      <span v-for="dir in resizeDirections" :key="dir" class="resize-handle" :class="`resize-${dir}`" :data-resize="dir" aria-hidden="true" @pointerdown.stop.prevent="startResize(dir, $event)" />
+    </template>
+    <header class="panel-header" :class="{ 'is-draggable': !fullscreen }" @pointerdown="startDrag">
+      <h2 :id="`${id}-title`">{{ labels.title }}: {{ title }}</h2>
+      <div class="header-actions">
+        <button ref="fullscreenButton" class="control-button close-button panel-fullscreen" type="button" :aria-pressed="fullscreen" :title="fullscreenLabel" :aria-label="fullscreenLabel" @click="toggleFullscreen">
+          <Minimize2 v-if="fullscreen" :size="16" aria-hidden="true" />
+          <Maximize2 v-else :size="16" aria-hidden="true" />
+        </button>
+        <button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
+      </div>
+    </header>
+    <div class="panel-body">
     <p v-if="showEvenOddNotice" class="geometry-notice" role="status">{{ labels.geojsonEvenOddNotice }}</p>
     <div v-if="!editable && canEdit" class="geometry-actions">
       <button class="geometry-action edit-computation-button" type="button" @click="isCustomGeometry && geometryLayer ? (emit('request-edit'), emit('edit-geometry', geometryLayer.id)) : emit('request-edit')"><Pencil :size="14" aria-hidden="true" />{{ editActionLabel }}</button>
@@ -339,16 +526,30 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
     <template v-else>
       <div class="layer-rights"><RightsSources :sources="sources" :labels="labels" /></div>
     </template>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.layer-info-panel { --control-active: var(--accent); left: auto; right: 0; box-sizing: border-box; width: min(27rem, calc(100vw - 1rem)); max-height: min(36rem, var(--map-floating-max-height, calc(100svh - 1rem))); overflow: auto; padding: 0.75rem; color: var(--text); font-size: 0.8125rem; line-height: 1.4; background: color-mix(in srgb, var(--accent) 14%, var(--surface-glass)); cursor: auto; user-select: text; touch-action: auto; }
-:global(.overlay-left) .layer-info-panel { left: 0; right: auto; }
+.layer-info-panel { --control-active: var(--accent); position: fixed; inset: auto; z-index: 26; display: flex; flex-direction: column; margin: 0; translate: none; box-sizing: border-box; min-width: min(16.25rem, calc(100vw - 1rem)); min-height: 10rem; overflow: hidden; padding: 0; color: var(--text); font-size: 0.8125rem; line-height: 1.4; background: color-mix(in srgb, var(--accent) 14%, var(--surface-raised)); cursor: auto; user-select: text; touch-action: auto; }
+.layer-info-panel::backdrop { background: transparent; pointer-events: none; }
+.layer-info-panel.is-fullscreen { inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; border: 0; box-shadow: none; background: var(--surface-raised); }
 .layer-info-panel:focus { outline: none; }
-header { display: flex; align-items: flex-start; gap: 0.5rem; }
-/* The same plain close X as other floating text boxes (thematic description, custom-view disclaimer), wherever the panel is placed. */
-.panel-close { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; margin: -0.375rem -0.375rem 0 0; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; cursor: pointer; }
+.panel-header { display: flex; align-items: flex-start; gap: 0.5rem; flex: none; padding: 0.75rem 0.75rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.panel-header.is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; touch-action: none; }
+.layer-info-panel.is-dragging .panel-header { cursor: grabbing; }
+.header-actions { display: inline-flex; align-items: center; gap: 0.15rem; flex: none; margin: -0.375rem -0.375rem 0 0; }
+.panel-fullscreen, .panel-close { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; cursor: pointer; }
+.panel-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0.5rem 0.75rem 0.75rem; }
+.resize-handle { position: absolute; z-index: 3; touch-action: none; }
+.resize-n { top: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.resize-s { bottom: 0; left: 10px; right: 10px; height: 6px; cursor: ns-resize; }
+.resize-e { right: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.resize-w { left: 0; top: 10px; bottom: 10px; width: 6px; cursor: ew-resize; }
+.resize-ne { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; z-index: 4; }
+.resize-nw { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; z-index: 4; }
+.resize-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; z-index: 4; }
+.resize-sw { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; z-index: 4; }
 h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
 h3 { font-size: 0.85rem; margin: 0.75rem 0 0.4rem; }
 p { margin: 0.4rem 0; }
