@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
-import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, GripVertical, Info, Map as MapIcon } from '@lucide/vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
+import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Info, Map as MapIcon, Maximize2, Minimize2 } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer, ChartLegendMoveTarget } from '../viewer/layers';
+import { overlayItemHandleKey } from '../viewer/overlay-layout';
+import { triggerBlobDownload } from '../download';
 import type { SeriesClient } from '../viewer/series-client';
 import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ColumnColors, ProbeResult } from '../viewer/series-protocol';
 import type { CorrelationAssumption } from '@observatory/data/uncertainty';
@@ -30,13 +32,24 @@ const drawingMode = defineModel<ChartDrawingMode>('drawingMode', { default: 'ste
 const drawingLabel = computed(() => (props.drawingLabels ?? defaultChartDrawingLabels)[drawingMode.value === 'columns' ? 'showSteppedLine' : 'showColumns']);
 const displayedColumns = computed(() => frame.value?.drawingMode === 'columns');
 const expanded = ref(true);
+const fullscreen = ref(false);
+const sectionRef = ref<HTMLElement>();
+const fullscreenButton = ref<HTMLButtonElement>();
+const overlayHandle = inject(overlayItemHandleKey, undefined);
+const canDragChart = computed(() => !fullscreen.value && !!overlayHandle?.draggable.value);
+const fullscreenLabel = computed(() => fullscreen.value
+  ? (props.labels.exitFullscreen ?? defaultChartLabels.exitFullscreen!)
+  : (props.labels.enterFullscreen ?? defaultChartLabels.enterFullscreen!));
 const contentId = useId();
 const host = ref<HTMLDivElement>();
 const width = ref(0);
+const height = ref(HEIGHT);
 const frame = shallowRef<ChartFrame>();
 const renderPending = ref(false);
 const probe = shallowRef<ProbeResult>();
 const panning = ref(false);
+const draggingMapTime = ref(false);
+let mapTimeDragPointer: number | undefined;
 const { pulses: boundaryPulses, check: checkBoundary, reset: resetBoundary } = useBoundaryFeedback();
 const theme = window.matchMedia('(prefers-color-scheme: dark)');
 const dark = ref(theme.matches);
@@ -236,13 +249,14 @@ const contentSpec = computed<Omit<ChartSpec, 'width' | 'height' | 'range'>>(() =
   scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || props.labels.unknownUnit })) }));
 const contentKey = computed(() => JSON.stringify(contentSpec.value));
 const plotWidth = computed(() => Math.max(240, width.value));
+const plotHeight = computed(() => fullscreen.value ? Math.max(220, height.value) : HEIGHT);
 // Unchanged charts are not re-rendered when sibling layers change. Only content changes show the loading dots; zooming
 // and panning keep showing the latest frame until the next one arrives.
 let lastContent = '';
-watch([contentKey, plotWidth, () => range.value[0], () => range.value[1]], ([content, currentWidth, start, end]) => {
+watch([contentKey, plotWidth, plotHeight, () => range.value[0], () => range.value[1]], ([content, currentWidth, currentHeight, start, end]) => {
   if (content !== lastContent) { lastContent = content; renderPending.value = true; }
   probeRevision++; probe.value = undefined;
-  chart.update({ width: currentWidth, height: HEIGHT, range: [start, end], ...contentSpec.value });
+  chart.update({ width: currentWidth, height: currentHeight, range: [start, end], ...contentSpec.value });
 }, { immediate: true });
 // The zoom limit follows the displayed samples, so it is re-estimated when the series or aggregation change.
 watch(() => JSON.stringify([contentSpec.value.layers.map(layer => [layer.source, layer.variable]), contentSpec.value.aggregationStep]), () => { finestSpacing.value = Infinity; });
@@ -301,9 +315,54 @@ function selectColumn(time: number) {
   emit('selectTime', time);
   if (props.rasterYears !== undefined) emit('selectYear', target.year);
 }
+function selectInstant(instant: number) {
+  const year = new Date(instant).getUTCFullYear();
+  if (props.rasterYears !== undefined && !props.rasterYears.includes(year)) return;
+  cursorTime.value = instant;
+  emit('selectTime', instant);
+  if (props.rasterYears !== undefined) emit('selectYear', year);
+}
 function clickColumn(time: number) {
   if (!dragged) selectColumn(time);
   dragged = false;
+  pressedColumn = undefined;
+}
+function clickPlot(event: MouseEvent) {
+  if (dragged) { dragged = false; pressedColumn = undefined; return; }
+  if (pressedColumn !== undefined) {
+    const time = pressedColumn;
+    pressedColumn = undefined;
+    selectColumn(time);
+    return;
+  }
+  if (!frame.value || !host.value) return;
+  const { plot } = frame.value;
+  const localX = event.clientX - host.value.getBoundingClientRect().left;
+  const targetEl = event.target as Element | null;
+  const onPlotHit = targetEl?.classList?.contains('hit') || targetEl?.classList?.contains('annual-target');
+  if (!onPlotHit && (localX < plot.left || localX > plot.left + plot.width)) return;
+  if (columnTargets.value.length) {
+    let nearest: typeof columnTargets.value[number] | undefined;
+    let bestDist = Infinity;
+    for (const candidate of columnTargets.value) {
+      const dist = Math.max(candidate.x - localX, 0, localX - (candidate.x + candidate.width));
+      const tolerance = candidate.width < 4 ? 2 : 0;
+      if (dist <= tolerance && dist < bestDist) {
+        nearest = candidate;
+        bestDist = dist;
+      }
+    }
+    if (nearest) {
+      selectColumn(nearest.time);
+      return;
+    }
+  }
+  if (active.value?.time !== undefined && Math.abs(xOf(active.value.time) - localX) <= 6) {
+    selectInstant(active.value.time);
+    return;
+  }
+  const instant = timeOf(event.clientX);
+  if (instant !== undefined) selectInstant(instant);
 }
 function navigateColumn(event: KeyboardEvent, time: number) {
   const available = columnTargets.value.filter(target => !target.disabled);
@@ -341,7 +400,7 @@ function timeOf(clientX: number): number | undefined {
   if (!frame.value || !host.value) return;
   const { plot, range: shown } = frame.value;
   const offset = (clientX - host.value.getBoundingClientRect().left - plot.left) / plot.width;
-  return shown[0] + Math.min(1, Math.max(0, offset)) * (shown[1] - shown[0]);
+  return Math.round(shown[0] + Math.min(1, Math.max(0, offset)) * (shown[1] - shown[0]));
 }
 function resetZoom() {
   range.value = props.bounds;
@@ -350,50 +409,48 @@ function resetZoom() {
 // so the range cannot collapse towards zero, from which zooming back out takes many gestures.
 // Hosts receive it (minimumSpan event) so other range controls, such as the Time control's handles, stop there too.
 // Each legend item has its own ⓘ button opening the host's information panel (info slot) for that specific series.
-// It floats freely above the page (teleported), anchored below or above the clicked legend item's ⓘ button.
 const inspectedTrackId = ref<string>();
 const inspectedTrack = computed(() => tracks.value.find(track => track.id === inspectedTrackId.value));
 watch(inspectedTrack, track => { if (!track) inspectedTrackId.value = undefined; });
 const infoOpen = computed(() => inspectedTrackId.value !== undefined && !!inspectedTrack.value);
-let activeInfoButton: HTMLButtonElement | undefined;
-const infoPosition = shallowRef<{ up: boolean; style: Record<string, string> }>({ up: false, style: {} });
-let infoFrame = 0;
-function placeInfo() {
-  const button = activeInfoButton?.getBoundingClientRect();
-  if (!button) return;
-  const margin = 8;
-  const panelWidth = Math.min(27 * 16, window.innerWidth - 2 * margin);
-  const below = window.innerHeight - button.bottom - margin, above = button.top - margin;
-  const up = below < 240 && above > below;
-  infoPosition.value = { up, style: {
-    left: `${Math.min(window.innerWidth - margin, Math.max(button.right, panelWidth + margin))}px`,
-    top: `${up ? button.top : button.bottom}px`,
-    '--map-floating-max-height': `${Math.max(160, (up ? above : below) - 4)}px`,
-  } };
-}
-function scheduleInfo() { if (!infoFrame) infoFrame = requestAnimationFrame(() => { infoFrame = 0; placeInfo(); }); }
-watch(infoOpen, open => {
-  if (open) { placeInfo(); window.addEventListener('scroll', scheduleInfo, true); window.addEventListener('resize', scheduleInfo); }
-  else { window.removeEventListener('scroll', scheduleInfo, true); window.removeEventListener('resize', scheduleInfo); }
-});
-onBeforeUnmount(() => { cancelAnimationFrame(infoFrame); window.removeEventListener('scroll', scheduleInfo, true); window.removeEventListener('resize', scheduleInfo); });
+const infoAnchor = shallowRef<HTMLButtonElement>();
 function toggleTrackInfo(trackId: string, event: MouseEvent) {
   if (inspectedTrackId.value === trackId) {
     inspectedTrackId.value = undefined;
     return;
   }
-  activeInfoButton = event.currentTarget as HTMLButtonElement;
+  infoAnchor.value = event.currentTarget as HTMLButtonElement;
   inspectedTrackId.value = trackId;
-  placeInfo();
 }
-function closeInfo() { inspectedTrackId.value = undefined; activeInfoButton?.focus(); }
+function closeInfo() { inspectedTrackId.value = undefined; infoAnchor.value?.focus(); }
 const trackInfoLabel = (track: ChartLayer) => {
   const base = props.infoLabel ?? 'Layer information';
   return tracks.value.length > 1 ? `${base}: ${trackDisplayLabel(track)}` : base;
 };
 
-// Legend item pointer drag-and-drop between charts of the same unit (and out to a separate chart).
+// Hovering a legend item highlights its rendered series in the plot (and dims sibling series in multi-series charts).
+const hoveredLegendId = ref<string>();
 const draggingLegendId = ref<string>();
+const highlightedSeriesId = computed(() => draggingLegendId.value ?? hoveredLegendId.value);
+function syncPlotHighlight() {
+  const root = host.value;
+  if (!root) return;
+  const targetId = highlightedSeriesId.value;
+  const multi = tracks.value.length > 1;
+  for (const el of root.querySelectorAll<SVGElement>('[data-series-layer]')) {
+    const id = el.getAttribute('data-series-layer');
+    el.classList.toggle('is-series-highlighted', targetId !== undefined && id === targetId);
+    el.classList.toggle('is-series-dimmed', targetId !== undefined && multi && id !== targetId);
+  }
+}
+watch([highlightedSeriesId, frame, () => tracks.value.length], () => { void nextTick(syncPlotHighlight); }, { flush: 'post' });
+function onLegendFocusOut(trackId: string, event: FocusEvent) {
+  const item = event.currentTarget as HTMLElement | null;
+  if (item && event.relatedTarget instanceof Node && item.contains(event.relatedTarget)) return;
+  if (hoveredLegendId.value === trackId) hoveredLegendId.value = undefined;
+}
+
+// Legend item pointer drag-and-drop between charts of the same unit (and out to a separate chart).
 const legendHoverTarget = shallowRef<ChartLegendMoveTarget>();
 let legendDragOrigin: { pointerId: number; x: number; y: number; layerId: string; element: HTMLElement; started: boolean } | undefined;
 const isSeriesDraggable = (layerId: string) => props.draggableSeries?.includes(layerId) ?? false;
@@ -425,6 +482,7 @@ function moveLegendDrag(event: PointerEvent) {
     if (Math.hypot(event.clientX - legendDragOrigin.x, event.clientY - legendDragOrigin.y) < 4) return;
     legendDragOrigin.started = true;
     draggingLegendId.value = legendDragOrigin.layerId;
+    document.documentElement.classList.add('observatory-grabbing');
     emit('legend-drag-start', legendDragOrigin.layerId);
   }
   const nextTarget = resolveLegendDropTarget(event.clientX, event.clientY);
@@ -439,7 +497,10 @@ function finishLegendDrag(event: PointerEvent, cancel = false) {
   legendDragOrigin = undefined;
   draggingLegendId.value = undefined;
   legendHoverTarget.value = undefined;
-  if (started) emit('legend-drag-end', finalTarget);
+  if (started) {
+    document.documentElement.classList.remove('observatory-grabbing');
+    emit('legend-drag-end', finalTarget);
+  }
 }
 function keyLegendItem(event: KeyboardEvent) {
   if (event.key === 'Escape' && legendDragOrigin?.started) {
@@ -449,6 +510,7 @@ function keyLegendItem(event: KeyboardEvent) {
     legendDragOrigin = undefined;
     draggingLegendId.value = undefined;
     legendHoverTarget.value = undefined;
+    document.documentElement.classList.remove('observatory-grabbing');
     emit('legend-drag-end', undefined);
   }
 }
@@ -573,6 +635,15 @@ function pinchEnd(event: Event) {
   pinch = undefined;
 }
 function pointerMove(event: PointerEvent) {
+  if (draggingMapTime.value && event.pointerId === mapTimeDragPointer) {
+    const instant = timeOf(event.clientX);
+    if (instant !== undefined) {
+      cursorTime.value = instant;
+      readoutAnchor.value = { x: event.clientX, y: event.clientY };
+      selectInstant(instant);
+    }
+    return;
+  }
   if (pointers.has(event.pointerId) && gesture) {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const current = pointerGeometry();
@@ -593,10 +664,19 @@ function pointerMove(event: PointerEvent) {
   pointerFrame ||= requestAnimationFrame(() => { pointerFrame = 0; cursorTime.value = timeOf(pointerX); readoutAnchor.value = { x: pointerX, y: pointerY }; });
 }
 function pointerLeave() {
-  if (!pointers.size) clearCursor();
+  if (!pointers.size && !draggingMapTime.value) clearCursor();
 }
 function pointerDown(event: PointerEvent) {
-  if (event.button !== 0 || !frame.value || pointers.size >= 2) return;
+  if (event.button !== 0 || !frame.value || pointers.size >= 2 || draggingMapTime.value) return;
+  if (!pointers.size && (event.target as Element | null)?.closest?.('[data-map-time-marker]')) {
+    dragged = true;
+    pressedColumn = undefined;
+    resetBoundary();
+    mapTimeDragPointer = event.pointerId;
+    draggingMapTime.value = true;
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    return;
+  }
   if (!pointers.size) {
     dragged = false;
     resetBoundary();
@@ -609,6 +689,13 @@ function pointerDown(event: PointerEvent) {
   (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
 }
 function pointerUp(event: PointerEvent) {
+  if (draggingMapTime.value && event.pointerId === mapTimeDragPointer) {
+    const element = event.currentTarget as Element;
+    if (element.hasPointerCapture?.(event.pointerId)) element.releasePointerCapture(event.pointerId);
+    draggingMapTime.value = false;
+    mapTimeDragPointer = undefined;
+    return;
+  }
   if (!pointers.delete(event.pointerId)) return;
   const element = event.currentTarget as Element;
   if (element.hasPointerCapture?.(event.pointerId)) element.releasePointerCapture(event.pointerId);
@@ -617,6 +704,11 @@ function pointerUp(event: PointerEvent) {
 }
 
 function pointerCancel(event: PointerEvent) {
+  if (draggingMapTime.value && event.pointerId === mapTimeDragPointer) {
+    clearCursor();
+    pointerUp(event);
+    return;
+  }
   if (!pointers.has(event.pointerId)) return;
   dragged = true;
   clearCursor();
@@ -644,26 +736,90 @@ chart.onFrame(value => { renderPending.value = false; probeRevision++; probe.val
 chart.onWorking?.(() => { renderPending.value = true; });
 watch(cursorTime, refreshProbe);
 
+function measureHost(element: HTMLDivElement) {
+  if (element.clientWidth > 0) width.value = element.clientWidth;
+  if (fullscreen.value) {
+    height.value = element.clientHeight > 0 ? element.clientHeight : Math.max(HEIGHT, window.innerHeight - 180);
+  }
+}
 watch(host, element => {
   resize?.disconnect();
   if (!element) return;
-  if (element.clientWidth > 0) width.value = element.clientWidth;
-  resize = new ResizeObserver(() => { if (element.clientWidth > 0) width.value = element.clientWidth; });
+  measureHost(element);
+  resize = new ResizeObserver(() => measureHost(element));
   resize.observe(element);
 }, { flush: 'post' });
+let previousBodyOverflow = '';
+function onFullscreenKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !fullscreen.value || infoOpen.value) return;
+  event.stopPropagation();
+  event.preventDefault();
+  fullscreen.value = false;
+  void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
+}
+function setFullscreenPopover(open: boolean) {
+  const el = sectionRef.value;
+  if (!el) return;
+  if (open) {
+    if (el.showPopover && !el.hasAttribute('popover')) {
+      el.setAttribute('popover', 'manual');
+      el.showPopover();
+    }
+  } else if (el.hasAttribute('popover')) {
+    el.hidePopover?.();
+    el.removeAttribute('popover');
+  }
+}
+function toggleFullscreen() {
+  if (!fullscreen.value) {
+    expanded.value = true;
+    fullscreen.value = true;
+  } else {
+    fullscreen.value = false;
+  }
+  void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
+}
+watch(fullscreen, async activeFullscreen => {
+  if (activeFullscreen) {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    setFullscreenPopover(true);
+    window.addEventListener('keydown', onFullscreenKeydown, true);
+    await nextTick();
+    if (host.value) measureHost(host.value);
+  } else {
+    setFullscreenPopover(false);
+    document.body.style.overflow = previousBodyOverflow;
+    window.removeEventListener('keydown', onFullscreenKeydown, true);
+    height.value = HEIGHT;
+    await nextTick();
+    if (host.value) measureHost(host.value);
+  }
+});
 theme.addEventListener('change', onTheme);
-onBeforeUnmount(() => { disposed = true; clearInterval(nowTimer); theme.removeEventListener('change', onTheme); resize?.disconnect(); cancelAnimationFrame(pointerFrame); chart.dispose(); });
+onBeforeUnmount(() => {
+  disposed = true;
+  if (legendDragOrigin?.started) document.documentElement.classList.remove('observatory-grabbing');
+  if (fullscreen.value) {
+    setFullscreenPopover(false);
+    document.body.style.overflow = previousBodyOverflow;
+    window.removeEventListener('keydown', onFullscreenKeydown, true);
+  }
+  clearInterval(nowTimer);
+  theme.removeEventListener('change', onTheme);
+  resize?.disconnect();
+  cancelAnimationFrame(pointerFrame);
+  chart.dispose();
+});
 
 async function download() {
-  const url = URL.createObjectURL(new Blob([await chart.exportCSV()], { type: 'text/csv;charset=utf-8' }));
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${props.variable.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`; anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  triggerBlobDownload([await chart.exportCSV()], `${props.variable.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`);
 }
 </script>
 
 <template>
-  <section class="series-chart" :class="{ 'is-drop-compatible': dropState === 'compatible', 'is-drop-active': dropState === 'active', 'is-drop-incompatible': dropState === 'incompatible' }" :data-chart-id="chartId" :data-drop-state="dropState" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
-    <header><div><h2 :title="title"><button class="chart-toggle" type="button" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading" data-overlay-title>{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
+  <section ref="sectionRef" class="series-chart" :class="{ 'is-fullscreen': fullscreen, 'is-drop-compatible': dropState === 'compatible', 'is-drop-active': dropState === 'active', 'is-drop-incompatible': dropState === 'incompatible' }" :data-chart-id="chartId" :data-drop-state="dropState" :aria-label="title" :aria-busy="renderPending || loading || frame?.pending || undefined" :data-range-start="range[0]" :data-range-end="range[1]" :data-cursor-time="cursorTime">
+    <header><div><h2 :title="title"><button class="chart-toggle" :class="{ 'is-draggable': canDragChart, 'is-moving': !!overlayHandle?.moving.value }" type="button" data-overlay-drag-handle :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded"><ChartNoAxesColumnIncreasing :size="16" aria-hidden="true" /><span class="chart-heading" data-overlay-title>{{ heading }}&#8288;<ChevronRight class="chart-chevron" :size="18" :class="{ expanded }" aria-hidden="true" /></span></button></h2><span v-show="expanded">{{ unit }}</span></div>
       <div class="chart-actions">
         <button class="drawing-mode" type="button" :title="drawingLabel" :aria-label="drawingLabel" :data-drawing-mode="drawingMode" @click="drawingMode = drawingMode === 'columns' ? 'stepped-line' : 'columns'">
           <ChartNoAxesColumnIncreasing v-if="drawingMode === 'columns'" :size="18" aria-hidden="true" />
@@ -736,10 +892,14 @@ async function download() {
           </svg>
         </button>
         <button type="button" :title="labels.download" :aria-label="labels.download" :disabled="!samples || renderPending" @click="download"><Download :size="18" /></button>
+        <button ref="fullscreenButton" class="chart-fullscreen" type="button" :aria-pressed="fullscreen" :title="fullscreenLabel" :aria-label="fullscreenLabel" @click="toggleFullscreen">
+          <Minimize2 v-if="fullscreen" :size="18" aria-hidden="true" />
+          <Maximize2 v-else :size="18" aria-hidden="true" />
+        </button>
       </div>
     </header>
-    <Teleport to="body">
-      <div v-if="infoOpen" class="chart-info" :class="{ 'opens-up': infoPosition.up }" :style="infoPosition.style"><slot name="info" :layer="inspectedTrack" :close="closeInfo" /></div>
+    <Teleport to="body" :disabled="fullscreen">
+      <div v-if="infoOpen" class="chart-info"><slot name="info" :layer="inspectedTrack" :anchor-el="infoAnchor" :close="closeInfo" /></div>
     </Teleport>
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
@@ -751,10 +911,10 @@ async function download() {
       <RangeBoundaryFeedback v-if="frame" :pulses="boundaryPulses"
         :style="{ left: `${frame.plot.left}px`, top: `${frame.plot.top}px`, width: `${frame.plot.width}px`, height: `${frame.plot.height}px` }" />
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
-      <svg v-if="frame" class="plot-overlay" :class="{ panning }" :aria-hidden="columnTargets.length ? undefined : true"
+      <svg v-if="frame" class="plot-overlay" :class="{ panning, 'dragging-map-time': draggingMapTime }" :aria-hidden="columnTargets.length ? undefined : true"
         @wheel="wheel" @gesturestart="pinchStart" @gesturechange="pinchChange" @gestureend="pinchEnd" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp"
         @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @dblclick="resetZoom"
-        @click.self="pressedColumn !== undefined && clickColumn(pressedColumn)">
+        @click="clickPlot">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
           <template v-if="columnSelected(column)">
             <rect v-if="displayedColumns" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
@@ -777,11 +937,15 @@ async function download() {
         </g>
         <line v-if="cursorX !== undefined" class="cursor" :x1="cursorX" :x2="cursorX" :y1="frame.plot.top" :y2="frame.plot.top + frame.plot.height" />
         <template v-if="cursorX !== undefined && active"><template v-for="(layer, index) in active.series" :key="layer.id"><circle v-if="layer.y !== undefined" class="cursor-point" :cx="cursorX" :cy="layer.y" r="3.5" :fill="pointColor(tracks[index]!, layer.value)" /></template></template>
-        <rect class="hit" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" />
+        <rect class="hit" :class="{ selectable: mapTime !== undefined }" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" />
         <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined"
           :aria-pressed="target.selected" :tabindex="target.disabled ? -1 : 0"
           :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
-          @click="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="focusColumn(target.time, $event)" @blur="readoutAnchor = undefined" />
+          @click.stop="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="focusColumn(target.time, $event)" @blur="readoutAnchor = undefined" />
+        <rect v-if="mapTimeX !== undefined" class="map-time-hit" data-map-time-marker
+          :x="Math.max(frame.plot.left, Math.min(frame.plot.left + frame.plot.width - 20, mapTimeX - 10))" :y="frame.plot.top" width="20" :height="frame.plot.height">
+          <title>{{ formatLabel(labels.mapTime, { date: date.format(mapTime!) }) }}{{ mapTimeOutside ? ` ${labels.outsideRange}` : '' }}</title>
+        </rect>
       </svg>
       <LoadingDots v-if="renderPending || loading || frame?.pending" class="loading" :label="loadingLabel" :style="loadingPosition" />
     </div>
@@ -789,14 +953,17 @@ async function download() {
       <li v-for="track in tracks" :key="track.id"
         :data-legend-layer-id="track.id"
         data-overlay-drag-ignore
-        :class="{ 'is-draggable': isSeriesDraggable(track.id), 'is-dragging': draggingLegendId === track.id }"
+        :class="{ 'is-draggable': isSeriesDraggable(track.id), 'is-dragging': draggingLegendId === track.id, 'is-hovered': highlightedSeriesId === track.id }"
         :title="isSeriesDraggable(track.id) ? (labels.dragSeriesHint ?? defaultChartLabels.dragSeriesHint) : undefined"
+        @pointerenter="hoveredLegendId = track.id"
+        @pointerleave="hoveredLegendId === track.id && (hoveredLegendId = undefined)"
+        @focusin="hoveredLegendId = track.id"
+        @focusout="onLegendFocusOut(track.id, $event)"
         @pointerdown.stop="startLegendDrag(track, $event)"
         @pointermove.stop="moveLegendDrag"
         @pointerup.stop="finishLegendDrag($event)"
         @pointercancel.stop="finishLegendDrag($event, true)"
         @keydown="keyLegendItem">
-        <GripVertical v-if="isSeriesDraggable(track.id)" class="legend-grip" :size="12" aria-hidden="true" />
         <template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template>
         <span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" />
         <span class="legend-label">{{ trackDisplayLabel(track) }}<template v-if="tracks.length > 1"> ({{ trackUnit(track) || labels.noUnit }})</template></span>
@@ -804,7 +971,7 @@ async function download() {
       </li>
     </ul>
     <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
-    <Teleport to="body">
+    <Teleport to="body" :disabled="fullscreen">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
         <template v-for="(series, index) in active.series" :key="series.id">
@@ -815,13 +982,16 @@ async function download() {
         </template>
       </div>
     </Teleport>
-    <DescriptionText :sources="descriptionResolution.flatSources" :groups="descriptionResolution.groups" :more="more" :less="less" :full="fullDescription" />
+    <DescriptionText :sources="descriptionResolution.flatSources" :groups="descriptionResolution.groups" :more="more" :less="less" :full="fullDescription || fullscreen" />
     </div>
   </section>
 </template>
 
 <style scoped>
 .series-chart { container-type: inline-size; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); box-shadow: 0 2px 6px rgb(0 0 0 / 25%), 0 8px 24px rgb(0 0 0 / 35%); padding: 1rem 0.75rem; box-sizing: border-box; }
+.series-chart.is-fullscreen { position: fixed; inset: 0; z-index: 22; display: flex; flex-direction: column; width: 100vw; height: 100dvh; max-width: none; margin: 0; border: 0; border-radius: 0; padding: 1.25rem 1.5rem; overflow-y: auto; box-shadow: none; }
+.series-chart.is-fullscreen .chart-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.series-chart.is-fullscreen .plot { flex: 1 1 260px; height: auto; min-height: 220px; }
 header { position: relative; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; padding: 0 0.25rem; }
 
 header > div:first-child { min-width: 0; }
@@ -836,11 +1006,10 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 .series-chart.is-drop-active { border-style: solid; border-color: var(--accent, var(--text)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--text)) 35%, transparent), 0 2px 6px rgb(0 0 0 / 25%); }
 .series-chart.is-drop-incompatible { opacity: 0.55; }
 .series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 0.85rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
-.series-legend li { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; padding: 0.1rem 0.25rem; border-radius: 4px; }
+.series-legend li { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; padding: 0.1rem 0.25rem; border-radius: 4px; transition: background 120ms ease; }
+.series-legend li:hover, .series-legend li.is-hovered { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .series-legend li.is-draggable { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
-.series-legend li.is-draggable:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .series-legend li.is-dragging { opacity: 0.5; cursor: grabbing; }
-.legend-grip { flex: none; color: var(--text-muted); opacity: 0.7; }
 .legend-label { min-width: 0; }
 .series-legend .legend-info-button { width: 1.45rem; height: 1.45rem; border: 0; border-radius: 4px; color: var(--text-muted); flex: none; }
 .series-legend .legend-info-button:hover, .series-legend .legend-info-button[aria-expanded="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
@@ -848,13 +1017,12 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 button, .aggregation-control { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
 .aggregation-method { flex: none; box-sizing: border-box; min-width: 0; max-width: 8rem; height: 2.25rem; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
-.chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: 100%; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: calc(100% + 0.5rem); padding: 0.1rem 0.25rem; margin: -0.1rem -0.25rem; border: 0; border-radius: 4px; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.chart-toggle.is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; }
+.chart-toggle.is-draggable:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.chart-toggle.is-moving { cursor: grabbing; }
 .chart-toggle svg { flex: none; }
-/* Free-floating information panel (teleported): a zero-size anchor at the ⓘ button's corner; the panel hangs from it. */
 .chart-info { position: fixed; z-index: 25; width: 0; height: 0; }
-.chart-info :deep(.map-floating-panel) { left: auto; right: 0; top: 0.25rem; bottom: auto; translate: none; }
-.chart-info.opens-up :deep(.map-floating-panel) { top: auto; bottom: 0.25rem; }
-/* Tinted and nearly opaque, so the chart or map behind it does not show through. */
 .chart-info :deep(.map-control-surface) { background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised)); }
 /* A host-supplied disclaimer (e.g. for values computed on the fly), always shown above the plot. */
 .chart-notice { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0.5rem 0.25rem 0.25rem; padding: 0.5rem 0.65rem; border-left: 3px solid var(--warning-border, currentColor); border-radius: 4px; background: var(--warning-bg, transparent); color: var(--text); font-size: 0.8125rem; font-weight: 600; line-height: 1.4; }
@@ -871,10 +1039,19 @@ header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 /* Vertical swipes scroll the page (the browser then cancels the pointer); horizontal drags and pinches pan/zoom time. */
 .plot-overlay { width: 100%; height: 100%; touch-action: pan-y; user-select: none; }
 .plot :deep(.grid) { stroke: var(--border); stroke-width: 1; }
+.plot :deep([data-series-layer]) { transition: opacity 120ms ease; }
+.plot :deep([data-series-layer].is-series-dimmed) { opacity: 0.22; }
+.plot :deep([data-series-layer].is-series-highlighted .series) { stroke-width: 2.6; }
+.plot :deep([data-series-layer].is-series-highlighted .series-column) { fill-opacity: 1; }
+.plot :deep(path.series-uncertainty-band.is-series-highlighted) { fill-opacity: 0.34; }
+.plot :deep(path.series-error-bars.is-series-highlighted) { stroke-width: 1.85; stroke-opacity: 1; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
 .hit { fill: transparent; cursor: grab; }
+.hit.selectable { cursor: pointer; }
 .annual-target { fill: transparent; cursor: pointer; outline: none; }
+.map-time-hit { fill: transparent; cursor: ew-resize; }
 .plot-overlay.panning, .plot-overlay.panning .hit, .plot-overlay.panning .annual-target { cursor: grabbing; }
+.plot-overlay.dragging-map-time, .plot-overlay.dragging-map-time .hit, .plot-overlay.dragging-map-time .annual-target, .plot-overlay.dragging-map-time .map-time-hit { cursor: ew-resize; }
 .annual-target:hover, .annual-target:focus-visible { fill: color-mix(in srgb, var(--text) 7%, transparent); }
 .annual-target[aria-disabled='true'] { cursor: default; }
 .selected-column { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }

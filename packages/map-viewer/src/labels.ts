@@ -163,7 +163,7 @@ export interface ChartAggregationLabels {
 export interface LayerInfoLabels {
   providers?: string; providerRoles?: Readonly<Record<string, string>>; collection?: string;
   open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
-  catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
+  catalog: string; document: string; computation: string; save: string; close: string; enterFullscreen?: string; exitFullscreen?: string; loading: string; invalid: string;
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string; skipFit?: string;
   editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; multiscaleLevelMissing?: string; geojsonEvenOddNotice?: string;
   technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; multiscales?: string; multiscaleLevel?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
@@ -178,7 +178,7 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   metadataHint: 'Declarations supplied by each source, not a combined license or permission to reuse.',
   missing: 'No rights metadata was supplied.', noLicense: 'No license was supplied.',
   catalog: 'View in STAC catalog', document: 'Source document', computation: 'Computation',
-  save: 'Apply changes', close: 'Close', loading: 'Loading source metadata...', invalid: 'Select valid input layers.',
+  save: 'Apply changes', close: 'Close', enterFullscreen: 'Full screen', exitFullscreen: 'Exit full screen', loading: 'Loading source metadata...', invalid: 'Select valid input layers.',
   unit: 'Unit override', automaticUnit: 'Automatic',
   keepListed: 'Keep listed in viewing mode even when hidden',
   hideFootprint: 'Hide bounding box / geometry',
@@ -232,7 +232,8 @@ export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Sho
 
 /** Texts of a time-series chart. `{heading}`, `{samples}`, `{date}`, `{assumptions}`, and `{variables}` are replaced. */
 export interface ChartLabels {
-  resetZoom: string; download: string; summary: string; today: string; mapTime: string; outsideRange: string;
+  resetZoom: string; download: string; enterFullscreen?: string; exitFullscreen?: string;
+  summary: string; today: string; mapTime: string; outsideRange: string;
   noUnit: string; unknownUnit: string;
   allSeries?: string;
   dragSeriesHint?: string;
@@ -254,7 +255,8 @@ export interface ChartLabels {
   uncertaintyPartial?: string;
 }
 export const defaultChartLabels: ChartLabels = {
-  resetZoom: 'Reset zoom', download: 'Download loaded samples', summary: '{heading}, {samples} samples, UTC',
+  resetZoom: 'Reset zoom', download: 'Download loaded samples', enterFullscreen: 'Full screen', exitFullscreen: 'Exit full screen',
+  summary: '{heading}, {samples} samples, UTC',
   today: 'Today: {date}', mapTime: 'Map time: {date} UTC', outsideRange: '(outside chart range)',
   noUnit: 'Unit not specified', unknownUnit: 'Unknown unit',
   allSeries: 'All series',

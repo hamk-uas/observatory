@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, useId } from 'vue';
+import { computed, inject, ref, useId } from 'vue';
 import { ChevronRight } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
+import { overlayItemHandleKey } from '../viewer/overlay-layout';
 import './map-controls.css';
 
 defineProps<{ label: string; value: string; floating?: boolean }>();
@@ -9,6 +10,8 @@ const expanded = defineModel<boolean>('expanded', { default: false });
 const contentId = useId();
 const toggle = ref<HTMLButtonElement>();
 const body = ref<HTMLElement | null>(null);
+const overlayHandle = inject(overlayItemHandleKey, undefined);
+const canDrag = computed(() => !!overlayHandle?.draggable.value);
 
 function close() {
   expanded.value = false;
@@ -28,7 +31,7 @@ function escape(event: KeyboardEvent) {
     <BlurHalo :source="body" />
     <div ref="body" class="selector-body">
       <div class="selector-heading">
-        <button ref="toggle" type="button" class="selector-toggle" :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">
+        <button ref="toggle" type="button" class="selector-toggle" :class="{ 'is-draggable': canDrag, 'is-moving': !!overlayHandle?.moving.value }" data-overlay-drag-handle :aria-expanded="expanded" :aria-controls="contentId" @click="expanded = !expanded">
         <span class="selector-caption" data-overlay-title>{{ label }}</span>
         <span v-if="!expanded || floating" class="selector-value">{{ value }}</span>
         <ChevronRight class="selector-chevron" :class="{ expanded }" :size="20" aria-hidden="true" />
@@ -48,6 +51,8 @@ function escape(event: KeyboardEvent) {
 .selector-heading { display: flex; align-items: center; gap: 0.75rem; }
 .selector-heading .selector-toggle { flex: 1; }
 .selector-toggle { display: grid; grid-template-columns: minmax(0, 1fr) 20px; column-gap: 0.35rem; min-height: 3rem; max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.selector-toggle.is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; }
+.selector-toggle.is-moving { cursor: grabbing; }
 .selector-caption { font-size: 0.75rem; font-weight: 600; }
 .selector-value { grid-column: 1; font-size: 0.875rem; font-weight: 700; line-height: 1.35; color: var(--control-active); overflow-wrap: anywhere; }
 .selector-chevron { grid-column: 2; grid-row: 1 / 3; align-self: center; }

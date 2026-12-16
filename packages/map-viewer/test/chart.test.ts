@@ -1008,3 +1008,149 @@ it('labels differing, subset-combined, and all-series descriptions under the leg
   }
 });
 
+it('clicks anywhere on dense long-axis plots to select map time and drags the dashed map-time marker without panning', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  // 2000 daily observations across a narrow 240px plot: visibleCounts > area.width so frame.columns is empty.
+  const day = 86_400_000;
+  const start = Date.UTC(2018, 0, 1);
+  const count = 2000;
+  const times = Float64Array.from({ length: count }, (_, i) => start + i * day);
+  const values = Float64Array.from({ length: count }, (_, i) => Math.sin(i / 50));
+  const bounds = [start, start + count * day] as const;
+  const series = [layer('dense')];
+  const wrapper = mount(TimeSeriesChart, {
+    props: { client, variable: series[0]!.definition, series, bounds, range: bounds, mapTime: start + 500 * day },
+  });
+  try {
+    await flushPromises();
+    const frame = renderChart(charts[0]!.spec!, [{ id: 'dense', color: '#2166ac', scale: 'mol', segments: [{ time: times, values }] }]);
+    expect(frame.columns).toHaveLength(0);
+    charts[0]!.listener!(frame);
+    await flushPromises();
+
+    // Clicking in the plot selects the clicked instant even when frame.columns is empty.
+    const hit = wrapper.get('.hit').element;
+    const clickX = frame.plot.left + frame.plot.width * 0.6;
+    hit.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: clickX }));
+    hit.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: clickX }));
+    hit.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: clickX }));
+    await flushPromises();
+    const clickedTimes = wrapper.emitted<[number]>('selectTime') ?? [];
+    expect(clickedTimes).toHaveLength(1);
+    expect(clickedTimes[0]![0]).toBeCloseTo(bounds[0] + (bounds[1] - bounds[0]) * 0.6, -2);
+    expect(wrapper.emitted('update:range')).toBeUndefined();
+
+    // Dragging the map-time marker moves map time continuously without panning the chart range.
+    const markerHit = wrapper.get('.map-time-hit').element;
+    const dragStart = frame.plot.left + frame.plot.width * 0.25;
+    const dragEnd = frame.plot.left + frame.plot.width * 0.8;
+    const ptr = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: frame.plot.top + 20 });
+      Object.defineProperty(ev, 'pointerId', { value: 7 });
+      return ev;
+    };
+    markerHit.dispatchEvent(ptr('pointerdown', dragStart));
+    wrapper.get('.plot-overlay').element.dispatchEvent(ptr('pointermove', dragEnd));
+    wrapper.get('.plot-overlay').element.dispatchEvent(ptr('pointerup', dragEnd));
+    await flushPromises();
+    expect(wrapper.emitted('update:range')).toBeUndefined();
+    expect(wrapper.emitted<[number]>('selectTime')!.at(-1)![0]).toBeCloseTo(bounds[0] + (bounds[1] - bounds[0]) * 0.8, -2);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('toggles chart full-screen overlay mode with dynamic plot height and exits on Escape', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts, render } = fakeClient();
+  const bounds = [0, 10000] as const;
+  const series = [layer('first')];
+  const wrapper = mount(TimeSeriesChart, { attachTo: document.body, props: { client, variable: series[0]!.definition, series, bounds, range: bounds } });
+  try {
+    await flushPromises();
+    render();
+    await flushPromises();
+    const hostEl = wrapper.get('.plot').element as HTMLDivElement;
+    vi.spyOn(hostEl, 'clientHeight', 'get').mockReturnValue(640);
+    const fsBtn = wrapper.get('.chart-fullscreen');
+    expect(fsBtn.attributes('aria-label')).toBe('Full screen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('false');
+    expect(charts[0]!.spec!.height).toBe(260);
+
+    // Collapse first, then enter full screen: automatically expands and updates plot height.
+    await wrapper.get('.chart-toggle').trigger('click');
+    expect(wrapper.get('.chart-toggle').attributes('aria-expanded')).toBe('false');
+    await fsBtn.trigger('click');
+    await flushPromises();
+    expect(wrapper.classes()).toContain('is-fullscreen');
+    expect(wrapper.get('.chart-toggle').attributes('aria-expanded')).toBe('true');
+    expect(fsBtn.attributes('aria-label')).toBe('Exit full screen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('true');
+    expect(charts[0]!.spec!.height).toBe(640);
+
+    // Escape exits full screen and restores normal plot height.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(wrapper.classes()).not.toContain('is-fullscreen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('false');
+    expect(charts[0]!.spec!.height).toBe(260);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('highlights hovered legend series in the plot and forces attachment download on CSV export', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { client, charts } = fakeClient();
+  const bounds = [0, 20] as const;
+  const times = Float64Array.from([0, 10, 20]);
+  const series = [layer('a', 'ppbv'), layer('b', 'ppbv')];
+  const wrapper = mount(TimeSeriesChart, {
+    attachTo: document.body,
+    props: { client, variable: series[0]!.definition, series, draggableSeries: ['a', 'b'], bounds, range: bounds },
+  });
+  let capturedBlob: Blob | undefined;
+  let capturedAttached = false;
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const revokeSpy = vi.fn();
+  URL.createObjectURL = vi.fn((blob: Blob) => { capturedBlob = blob; return 'blob:chart-csv'; });
+  URL.revokeObjectURL = revokeSpy;
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    capturedAttached = document.body.contains(this);
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.find('.legend-grip, .title-grip').exists()).toBe(false);
+    charts[0]!.listener!(renderChart(charts[0]!.spec!, [
+      { id: 'a', color: '#2166ac', scale: 'ppbv', segments: [{ time: times, values: [1, 2, 3], uncertainty: [0.1, 0.1, 0.1] }] },
+      { id: 'b', color: '#b2182b', scale: 'ppbv', segments: [{ time: times, values: [4, 5, 6] }] },
+    ]));
+    await flushPromises();
+
+    const itemA = wrapper.get('[data-legend-layer-id="a"]');
+    await itemA.trigger('pointerenter');
+    await flushPromises();
+    expect(wrapper.get('g[data-series-layer="a"]').classes()).toContain('is-series-highlighted');
+    expect(wrapper.get('path.series-uncertainty-band[data-series-layer="a"]').classes()).toContain('is-series-highlighted');
+    expect(wrapper.get('g[data-series-layer="b"]').classes()).toContain('is-series-dimmed');
+
+    await itemA.trigger('pointerleave');
+    await flushPromises();
+    expect(wrapper.get('g[data-series-layer="a"]').classes()).not.toContain('is-series-highlighted');
+    expect(wrapper.get('g[data-series-layer="b"]').classes()).not.toContain('is-series-dimmed');
+
+    await wrapper.get('[aria-label="Download loaded samples"]').trigger('click');
+    await flushPromises();
+    expect(capturedBlob?.type).toBe('application/octet-stream');
+    expect(capturedAttached).toBe(true);
+    expect(revokeSpy).not.toHaveBeenCalled();
+  } finally {
+    clickSpy.mockRestore();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    wrapper.unmount();
+  }
+});
+

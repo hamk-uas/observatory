@@ -1,3 +1,5 @@
+import { computed, defineComponent, provide, type ComputedRef, type InjectionKey } from 'vue';
+
 export const overlayRegions = ['top', 'left', 'charts', 'charts-right', 'right', 'bottom', 'below'] as const;
 export const overlayAlignments = ['start', 'center', 'end'] as const;
 export type OverlayRegion = typeof overlayRegions[number];
@@ -106,15 +108,39 @@ export function reorderOverlayIds(ids: string[], movingId: string, insertion: Ov
   return reordered;
 }
 
+export interface OverlayItemHandleContext {
+  readonly draggable: ComputedRef<boolean>;
+  readonly moving: ComputedRef<boolean>;
+}
+export const overlayItemHandleKey: InjectionKey<OverlayItemHandleContext> =
+  Symbol.for('@observatory/map-viewer/overlay-item-handle') as InjectionKey<OverlayItemHandleContext>;
+
+export const OverlayItemProvider = defineComponent({
+  name: 'OverlayItemProvider',
+  props: {
+    draggable: { type: Boolean, required: true },
+    moving: { type: Boolean, required: true },
+  },
+  setup(props, { slots }) {
+    provide(overlayItemHandleKey, {
+      draggable: computed(() => props.draggable),
+      moving: computed(() => props.moving),
+    });
+    return () => slots.default?.();
+  },
+});
+
 export interface OverlayLabels {
   move: string;
   keyboard: string;
+  resetLayout?: string;
   regions: Record<OverlayRegion, string>;
   alignments: Record<OverlayAlignment, string>;
 }
 export const defaultOverlayLabels: OverlayLabels = {
   move: 'Move',
   keyboard: 'Enter or Space starts and confirms a move. Up and Down choose a region; Left and Right choose alignment. Home and End choose start and end. Escape cancels.',
+  resetLayout: 'Reset layout',
   regions: { top: 'Top', left: 'Left', charts: 'Left charts', 'charts-right': 'Right charts', right: 'Right', bottom: 'Bottom', below: 'Below map' },
   alignments: { start: 'Start', center: 'Center', end: 'End' },
 };

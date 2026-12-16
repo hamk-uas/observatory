@@ -577,22 +577,24 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const uncertaintyOverlay: string[] = [];
   const lines = layers.map((layer, layerIndex) => {
     const scale = scales.find(candidate => candidate.key === layer.scale);
+    const escapedId = escapeMarkup(layer.id);
     if (scale && showUncertainty) {
       if (uncertaintyMode === 'band') {
         const band = uncertaintyBandPath(layer, range, area, scale, coverageFactor);
-        if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
+        if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" data-series-layer="${escapedId}" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
       } else {
         const bars = uncertaintyErrorBarsPath(layer, range, area, scale, coverageFactor);
         const stroke = drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
-        if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
+        if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" data-series-layer="${escapedId}" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
       }
     }
     const partition = layer.prepared!.partition;
     const opacity = 1 / Math.max(1, layers.length);
+    let body = '';
     if (scale && partition && visibleCounts[layerIndex]! <= area.width) {
       const ky = area.height / (scale.max - scale.min);
       const zero = bottom + scale.min * ky;
-      return layer.segments.map((segment, segmentIndex) => {
+      body = layer.segments.map((segment, segmentIndex) => {
         const { time, values, bounds } = segment;
         if (!bounds) throw new Error('A bar series must provide integration bounds for every segment');
         const [from, to] = boundedSlice(bounds, range, layer.prepared!.monotonicBounds[segmentIndex]!);
@@ -611,9 +613,10 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
         }
         return bars.join('');
       }).join('') || (drawingMode === 'stepped-line' ? pathMarkup(layer, linePath(layer, range, area, scale, true)) : '');
+    } else if (scale) {
+      body = drawingMode === 'columns' ? denseColumns(layer, spec, area, scale, opacity) : pathMarkup(layer, linePath(layer, range, area, scale, true));
     }
-    if (!scale) return '';
-    return drawingMode === 'columns' ? denseColumns(layer, spec, area, scale, opacity) : pathMarkup(layer, linePath(layer, range, area, scale, true));
+    return body ? `<g data-series-layer="${escapedId}">${body}</g>` : '';
   });
   const gridPath = grid.join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`

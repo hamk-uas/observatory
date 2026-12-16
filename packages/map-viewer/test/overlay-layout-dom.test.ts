@@ -273,6 +273,43 @@ it.each([
   } finally { wrapper.unmount(); }
 });
 
+let dragPointerSeq = 100;
+async function dockItemByDrag(
+  wrapper: ReturnType<typeof mount>,
+  id: string,
+  dropSelector: string,
+  alignment: 'start' | 'center' | 'end' = 'center',
+  cancel: false | 'pointer' | 'escape' = false,
+) {
+  const pid = ++dragPointerSeq;
+  const hitDesc = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  const offset = alignment === 'start' ? 10 : alignment === 'end' ? 90 : 50;
+  const x = 900 + offset;
+  const y = 900 + offset;
+  const ptr = (type: string, cx: number, cy: number) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy });
+    Object.defineProperties(ev, { pointerType: { value: 'mouse' }, pointerId: { value: pid }, isPrimary: { value: true } });
+    return ev;
+  };
+  try {
+    const itemEl = wrapper.get(`[data-overlay-id="${id}"]`).element;
+    itemEl.dispatchEvent(ptr('pointerdown', 900, 900));
+    window.dispatchEvent(ptr('pointermove', 908, 908));
+    await flushPromises();
+    const targetEl = wrapper.find(dropSelector).exists() ? wrapper.get(dropSelector).element : null;
+    if (targetEl) vi.spyOn(targetEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(900, 900, 100, 100));
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => targetEl });
+    window.dispatchEvent(ptr('pointermove', x, y));
+    await flushPromises();
+    if (cancel === 'escape') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    window.dispatchEvent(ptr(cancel === 'pointer' ? 'pointercancel' : 'pointerup', x, y));
+    await flushPromises();
+  } finally {
+    if (hitDesc) Object.defineProperty(document, 'elementFromPoint', hitDesc);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+}
+
 it.each(['charts', 'charts-right'] as const)('shares height across %s groups without forcing split charts below the map', async region => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   let notifyResize = () => {};
@@ -292,10 +329,7 @@ it.each(['charts', 'charts-right'] as const)('shares height across %s groups wit
     for (const item of wrapper.findAll('.overlay-item')) vi.spyOn(item.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 400));
     notifyResize();
     await flushPromises();
-    const grip = wrapper.get('[data-overlay-id="second"] .overlay-grip');
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'End' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'second', `[data-drop-region="${region}"]`, 'end');
     notifyResize();
     await flushPromises();
     expect(wrapper.classes()).toContain('chart-overlay');
@@ -456,14 +490,22 @@ it.each([
   const order = () => wrapper.findAll('.overlay-item').sort((first, second) => Number((first.element as HTMLElement).style.order) - Number((second.element as HTMLElement).style.order))
     .map(item => item.attributes('data-overlay-id'));
   const drag = async (id: string, after: boolean, cancel: false | 'pointer' | 'escape' = false) => {
-    const grip = wrapper.find(`[data-overlay-id="${id}"] .overlay-grip`);
-    await grip.trigger('pointerdown');
-    grip.element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: horizontal ? (after ? 195 : 105) : 140, clientY: horizontal ? 220 : (after ? 235 : 205) }));
+    const pid = ++dragPointerSeq;
+    const ptr = (type: string, x: number, y: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+      Object.defineProperties(ev, { pointerType: { value: 'mouse' }, pointerId: { value: pid }, isPrimary: { value: true } });
+      return ev;
+    };
+    const itemEl = wrapper.find(`[data-overlay-id="${id}"]`).element;
+    itemEl.dispatchEvent(ptr('pointerdown', 0, 0));
+    window.dispatchEvent(ptr('pointermove', horizontal ? (after ? 195 : 105) : 140, horizontal ? 220 : (after ? 235 : 205)));
     await flushPromises();
+    expect(document.documentElement.classList.contains('observatory-grabbing')).toBe(true);
     expect(wrapper.find('.overlay-insertion-marker').exists()).toBe(true);
     if (cancel === 'escape') await wrapper.find('input').trigger('keydown', { key: 'Escape' });
-    await grip.trigger(cancel === 'pointer' ? 'pointercancel' : 'pointerup');
+    window.dispatchEvent(ptr(cancel === 'pointer' ? 'pointercancel' : 'pointerup', 140, 220));
     await flushPromises();
+    expect(document.documentElement.classList.contains('observatory-grabbing')).toBe(false);
   };
   try {
     await flushPromises();
@@ -487,28 +529,32 @@ it.each([
   } finally { wrapper.unmount(); }
 });
 
-it.each(['pointerup', 'pointercancel'])('dismisses the floating handle after mouse %s without restoring its focus', async endEvent => {
+it.each(['pointerup', 'pointercancel'] as const)('maintains closed-hand grabbing cursor while dragging and clears it on %s', async endEvent => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const wrapper = mount(MapOverlayLayout, { attachTo: document.body, props: { items: [
     { id: 'time', label: 'Time', region: 'bottom', alignment: 'center' },
   ] }, slots: { time: '<button>Time</button>' } });
   const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  const ptr = (type: string, x: number, y: number) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperties(ev, { pointerType: { value: 'mouse' }, pointerId: { value: 42 }, isPrimary: { value: true } });
+    return ev;
+  };
   try {
     await flushPromises();
-    const grip = wrapper.find('.overlay-grip');
-    (grip.element as HTMLElement).focus();
+    expect(wrapper.find('.overlay-grip').exists()).toBe(false);
+    wrapper.get('[data-overlay-id="time"] button').element.dispatchEvent(ptr('pointerdown', 10, 10));
+    window.dispatchEvent(ptr('pointermove', 20, 20));
     await flushPromises();
-    expect(grip.attributes('data-visible')).toBe('true');
-    const focus = vi.spyOn(grip.element as HTMLElement, 'focus');
-    await grip.trigger('pointerdown');
+    expect(wrapper.classes()).toContain('is-moving');
+    expect(document.documentElement.classList.contains('observatory-grabbing')).toBe(true);
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.find('[data-drop-region="right"]').element });
-    await grip.trigger('pointermove');
-    await grip.trigger(endEvent);
+    window.dispatchEvent(ptr('pointermove', 30, 30));
+    window.dispatchEvent(ptr(endEvent, 30, 30));
     await flushPromises();
     expect(wrapper.find(`.overlay-${endEvent === 'pointerup' ? 'right' : 'bottom'} [data-overlay-id="time"]`).exists()).toBe(true);
-    expect(grip.attributes('data-visible')).toBe('false');
-    expect(focus).not.toHaveBeenCalled();
+    expect(document.documentElement.classList.contains('observatory-grabbing')).toBe(false);
     expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
   } finally {
     wrapper.unmount();
@@ -517,7 +563,7 @@ it.each(['pointerup', 'pointercancel'])('dismisses the floating handle after mou
   }
 });
 
-it.each(['control', 'chart'] as const)('rejects forbidden %s destinations and limits keyboard navigation', async kind => {
+it.each(['control', 'chart'] as const)('rejects forbidden %s destinations during drag', async kind => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   const forbidden = kind === 'chart' ? 'top' : 'charts';
@@ -525,26 +571,30 @@ it.each(['control', 'chart'] as const)('rejects forbidden %s destinations and li
   const wrapper = mount(MapOverlayLayout, { props: { items: [
     { id: 'item', label: 'Item', kind, region: forbidden, alignment: 'center' },
   ] }, slots: { item: '<button class="content">Content</button>' } });
+  const ptr = (type: string, x: number, y: number, id = 50) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperties(ev, { pointerType: { value: 'mouse' }, pointerId: { value: id }, isPrimary: { value: true } });
+    return ev;
+  };
   try {
     await flushPromises();
     const content = wrapper.find('.content').element;
     expect(wrapper.find(`.overlay-${home} .content`).element).toBe(content);
     expect(wrapper.find('.overlay-item').attributes('style')).toContain(`align-self: ${kind === 'chart' ? 'auto' : 'flex-start'}`);
-    const grip = wrapper.find('.overlay-grip');
-    await grip.trigger('keydown', { key: 'Enter' });
+    content.dispatchEvent(ptr('pointerdown', 0, 0, 50));
+    window.dispatchEvent(ptr('pointermove', 10, 10, 50));
+    await flushPromises();
     expect([...new Set(wrapper.findAll('[data-drop-region]').map(region => region.attributes('data-drop-region')))]).toEqual(allowedOverlayRegions({ kind }));
     const forbiddenTarget = document.createElement('div');
     forbiddenTarget.dataset.dropRegion = forbidden;
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: vi.fn(() => forbiddenTarget) });
-    await grip.trigger('pointermove');
+    window.dispatchEvent(ptr('pointermove', 20, 20, 50));
+    await flushPromises();
     expect(wrapper.find('.is-candidate').exists()).toBe(false);
-    await grip.trigger('pointerup');
+    window.dispatchEvent(ptr('pointerup', 20, 20, 50));
+    await flushPromises();
     expect(wrapper.find(`.overlay-${home} .content`).element).toBe(content);
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'End' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'item', kind === 'chart' ? '.overlay-below-drop' : '[data-drop-region="right"]', 'end');
     expect(wrapper.find(kind === 'chart' ? '.overlay-below .content' : '.overlay-right .align-end .content').element).toBe(content);
     expect(wrapper.find('.overlay-item').attributes('style')).toContain(`align-self: ${kind === 'chart' ? 'auto' : 'flex-end'}`);
   } finally {
@@ -562,7 +612,6 @@ it('moves charts to either side of the ROI without remounting through responsive
     { id: 'first', label: 'First', region: 'charts', alignment: 'center', kind: 'chart' },
     { id: 'second', label: 'Second', region: 'charts-right', alignment: 'center', kind: 'chart' },
   ] }, slots: { first: '<input value="first">', second: '<input value="second">' } });
-  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
   try {
     await flushPromises();
     const inputs = wrapper.findAll('input').map(input => input.element);
@@ -571,17 +620,9 @@ it('moves charts to either side of the ROI without remounting through responsive
     expect(roi.compareDocumentPosition(wrapper.find('.overlay-charts-right').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(wrapper.find('.overlay-charts .align-center input').element).toBe(inputs[0]);
     expect(wrapper.find('.overlay-charts-right .align-center input').element).toBe(inputs[1]);
-    const grip = wrapper.find('[data-overlay-id="first"] .overlay-grip');
-    await grip.trigger('pointerdown');
-    expect(wrapper.findAll('[data-drop-region]').map(region => region.attributes('data-drop-region'))).toEqual(['charts', 'charts-right', 'below', 'below']);
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.find('[data-drop-region="charts-right"]').element });
-    await grip.trigger('pointermove');
-    await grip.trigger('pointerup');
-    await flushPromises();
+    await dockItemByDrag(wrapper, 'first', '[data-drop-region="charts-right"]', 'center');
     expect(new Set(wrapper.findAll('.overlay-charts-right .align-center input').map(input => input.element))).toEqual(new Set(inputs));
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowUp' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'first', '[data-drop-region="charts"]', 'center');
     expect(wrapper.find('.overlay-charts .align-center input').element).toBe(inputs[0]);
     updateWide({ matches: false });
     await flushPromises();
@@ -592,8 +633,6 @@ it('moves charts to either side of the ROI without remounting through responsive
     expect(wrapper.find('.overlay-charts input').element).toBe(inputs[0]);
   } finally {
     wrapper.unmount();
-    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
-    else Reflect.deleteProperty(document, 'elementFromPoint');
   }
 });
 
@@ -606,16 +645,10 @@ it('docks charts below the map explicitly and restores overlays without losing c
     { id: 'chart', label: 'Chart', kind: 'chart', region: 'charts', alignment: 'center', maxWidth: '64rem' },
     { id: 'other', label: 'Other', kind: 'chart', region: 'charts-right', alignment: 'center' },
   ] }, slots: { chart: '<input value="retained">', other: '<button>Other chart</button>' } });
-  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
   try {
     await flushPromises();
     const input = wrapper.get('input').element;
-    const grip = wrapper.get('[data-overlay-id="chart"] .overlay-grip');
-    await grip.trigger('pointerdown');
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.get('.overlay-below-drop').element });
-    await grip.trigger('pointermove');
-    await grip.trigger('pointerup');
-    await flushPromises();
+    await dockItemByDrag(wrapper, 'chart', '.overlay-below-drop');
     expect(wrapper.get('.overlay-below.has-content input').element).toBe(input);
     expect(wrapper.find('.map-fade').exists()).toBe(true);
     expect(wrapper.find('.overlay-charts-right button').exists()).toBe(true);
@@ -624,30 +657,18 @@ it('docks charts below the map explicitly and restores overlays without losing c
       await flushPromises();
       expect(wrapper.get('.overlay-below input').element).toBe(input);
     }
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'Escape' });
+    await dockItemByDrag(wrapper, 'chart', '[data-drop-region="charts"]', 'center', 'escape');
     expect(wrapper.get('.overlay-below input').element).toBe(input);
-    await grip.trigger('pointerdown');
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.get('[data-drop-region="charts-right"]').element });
-    await grip.trigger('pointermove');
-    await grip.trigger('pointerup');
-    await flushPromises();
+    await dockItemByDrag(wrapper, 'chart', '[data-drop-region="charts-right"]');
     expect(wrapper.get('.overlay-charts-right input').element).toBe(input);
     expect(wrapper.find('.overlay-below.has-content').exists()).toBe(false);
     expect(wrapper.find('.map-fade').exists()).toBe(false);
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'chart', '.overlay-below-drop');
     expect(wrapper.get('.overlay-below input').element).toBe(input);
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'chart', '[data-drop-region="charts"]');
     expect(wrapper.get('.overlay-charts input').element).toBe(input);
   } finally {
     wrapper.unmount();
-    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
-    else Reflect.deleteProperty(document, 'elementFromPoint');
   }
 });
 
@@ -665,10 +686,7 @@ it('propagates control minimum widths to row groups through docking and configur
     const input = wrapper.get('input').element;
     expect(groupMinimum('.overlay-top > .align-start')).toBe('min(100%, 24rem)');
     expect(groupMinimum('[data-overlay-id="first"]')).toBe('min(100%, 20rem)');
-    const grip = wrapper.get('[data-overlay-id="first"] .overlay-grip');
-    await grip.trigger('keydown', { key: 'Enter' });
-    for (let step = 0; step < 3; step++) await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'first', '[data-drop-region="bottom"]', 'start');
     expect(groupMinimum('.overlay-top > .align-start')).toBe('min(100%, 24rem)');
     expect(groupMinimum('.overlay-bottom > .align-start')).toBe('min(100%, 20rem)');
     expect(wrapper.get('.overlay-bottom input').element).toBe(input);
@@ -697,11 +715,7 @@ it('applies control-owned maximum sizes to flex items and updates them without r
     expect(element.style.maxWidth).toBe('min(100%, 48rem)');
     expect(element.style.maxHeight).toBe('20rem');
     expect((wrapper.get('[data-overlay-id="natural"]').element as HTMLElement).style.maxWidth).toBe('');
-    const grip = wrapper.get('[data-overlay-id="bounded"] .overlay-grip');
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'End' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'bounded', '[data-drop-region="top"]', 'end');
     expect(wrapper.get('.overlay-top > .align-end input').element).toBe(input);
     expect(element.style.maxWidth).toBe('min(100%, 48rem)');
     await wrapper.setProps({ items: items.map(item => item.id === 'bounded' ? { ...item, maxWidth: '32rem', maxHeight: '12rem' } : item) });
@@ -741,7 +755,7 @@ it('retains independently configured chart widths when moving below the map', as
   } finally { wrapper.unmount(); }
 });
 
-it('keeps touch handles hidden until a hold, preserves taps and scrolling, and cancels pending holds', async () => {
+it('starts touch drag after a hold without rendering drag handles, preserves taps and scrolling, and cancels pending holds', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -755,10 +769,9 @@ it('keeps touch handles hidden until a hold, preserves taps and scrolling, and c
     wrapper.find('.control').element.dispatchEvent(event);
     return event;
   };
-  const visible = () => wrapper.findAll('.overlay-grip[data-visible="true"]');
   try {
     await flushPromises();
-    expect(visible()).toHaveLength(0);
+    expect(wrapper.find('.overlay-grip').exists()).toBe(false);
     expect(pointer('pointerdown').defaultPrevented).toBe(false);
     await vi.advanceTimersByTimeAsync(200);
     pointer('pointerup');
@@ -766,7 +779,7 @@ it('keeps touch handles hidden until a hold, preserves taps and scrolling, and c
     wrapper.find('.control').element.dispatchEvent(tap);
     expect(tap.defaultPrevented).toBe(false);
     await vi.advanceTimersByTimeAsync(600);
-    expect(visible()).toHaveLength(0);
+    expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
     pointer('pointerdown');
     pointer('pointermove', 40);
     await vi.advanceTimersByTimeAsync(600);
@@ -776,9 +789,8 @@ it('keeps touch handles hidden until a hold, preserves taps and scrolling, and c
     expect(scroll.defaultPrevented).toBe(false);
     pointer('pointerdown');
     await vi.advanceTimersByTimeAsync(549);
-    expect(visible()).toHaveLength(0);
+    expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(visible()).toHaveLength(1);
     expect(wrapper.find('.overlay-drop-surface').exists()).toBe(true);
     const drag = new Event('touchmove', { cancelable: true });
     window.dispatchEvent(drag);
@@ -788,12 +800,11 @@ it('keeps touch handles hidden until a hold, preserves taps and scrolling, and c
     const click = new MouseEvent('click', { bubbles: true, cancelable: true });
     wrapper.find('.control').element.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
-    expect(visible()).toHaveLength(0);
     expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
     pointer('pointerdown');
     pointer('pointercancel');
     await vi.advanceTimersByTimeAsync(600);
-    expect(visible()).toHaveLength(0);
+    expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
     pointer('pointerdown');
     wrapper.unmount();
     await vi.advanceTimersByTimeAsync(600);
@@ -869,15 +880,9 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
       vi.stubGlobal('innerHeight', 1500);
     }
     const input = wrapper.find('input').element;
-    const grip = wrapper.find('[data-overlay-id="first"] .overlay-grip');
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'End' });
-    await grip.trigger('keydown', { key: 'Enter' });
+    await dockItemByDrag(wrapper, 'first', '[data-drop-region="left"]', 'end');
     expect(wrapper.find('.overlay-left .align-end input').element).toBe(input);
-    await grip.trigger('keydown', { key: 'Enter' });
-    await grip.trigger('keydown', { key: 'ArrowDown' });
-    await grip.trigger('keydown', { key: 'Escape' });
+    await dockItemByDrag(wrapper, 'first', '[data-drop-region="right"]', 'start', 'escape');
     expect(wrapper.find('.overlay-left input').element).toBe(input);
     await wrapper.setProps({ items: [
       ...wrapper.props('items'), { id: 'later', label: 'Later control', region: 'left', alignment: 'end' },
@@ -903,61 +908,96 @@ it('measures resized ROI, docks multiple items without remounting, cancels moves
   } finally { wrapper.unmount(); }
 });
 
-it('shows the grip of a titled control only while its title is hovered, and of an untitled control for the whole item', async () => {
+it('drags controls from their titles without drag handles, preserves title clicks, and resets layout to defaults', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  const rangeRect = Range.prototype.getBoundingClientRect;
-  Range.prototype.getBoundingClientRect = () => new DOMRect(10, 20, 60, 16);
-  const wrapper = mount(MapOverlayLayout, { props: { items: [
-    { id: 'titled', label: 'Titled', region: 'top', alignment: 'start' },
-    { id: 'plain', label: 'Plain', region: 'bottom', alignment: 'center' },
-  ] }, slots: { titled: '<section><span class="title" data-overlay-title>Title</span><div class="body">Body</div></section>', plain: '<div class="plain">Plain</div>' } });
-  const grip = (id: string) => wrapper.get(`[data-overlay-id="${id}"] .overlay-grip`);
-  // Far from the (jsdom-zero) boxes, so the pointer is outside the grip's keep-alive zone unless a test moves it in.
-  const over = (selector: string) => {
-    const event = new MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 500 });
-    Object.defineProperty(event, 'pointerType', { value: 'mouse' });
-    wrapper.get(selector).element.dispatchEvent(event);
+  const toggled = vi.fn();
+  const wrapper = mount(MapOverlayLayout, {
+    attachTo: document.body,
+    props: {
+      resizable: true,
+      items: [
+        { id: 'selector', label: 'Layers', region: 'right', alignment: 'start' },
+        { id: 'plain', label: 'Attribution', region: 'bottom', alignment: 'end' },
+        { id: 'chart', label: 'Flux', region: 'charts', alignment: 'center', kind: 'chart' },
+      ],
+    },
+    slots: {
+      selector: { components: { MapSelector }, template: '<MapSelector label="Layers" value="2"><div>Body</div></MapSelector>' },
+      plain: { setup: () => ({ toggled }), template: '<button class="plain-btn" type="button" @click="toggled">i</button>' },
+      chart: '<div><button class="chart-hdr" data-overlay-drag-handle type="button">Flux</button><div class="chart-body">Plot</div></div>',
+    },
+  });
+  const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  const mouse = (type: string, x: number, y: number, id = 1) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperties(event, { pointerType: { value: 'mouse' }, pointerId: { value: id }, isPrimary: { value: true } });
+    return event;
   };
   try {
     await flushPromises();
-    (wrapper.get('.title').element as HTMLElement).getClientRects = () => [new DOMRect(10, 20, 60, 16)] as unknown as DOMRectList;
-    (wrapper.get('.title').element as HTMLElement).getBoundingClientRect = () => new DOMRect(10, 20, 60, 16);
-    over('.body');
+    const toggle = wrapper.get('.selector-toggle');
+    expect(toggle.classes()).toContain('is-draggable');
+    expect(wrapper.find('.overlay-grip, .title-grip, .legend-grip').exists()).toBe(false);
+    toggle.element.dispatchEvent(mouse('pointerenter', 20, 20));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('false');
-    over('.title');
+    expect(wrapper.find('.overlay-grip, .title-grip, .legend-grip').exists()).toBe(false);
+
+    // A short click (< 4px travel) on the title still toggles MapSelector rather than starting a move.
+    toggle.element.dispatchEvent(mouse('pointerdown', 20, 20, 2));
+    window.dispatchEvent(mouse('pointerup', 21, 21, 2));
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+
+    // Dragging (>= 4px travel) from the title moves the control and suppresses the button click.
+    toggle.element.dispatchEvent(mouse('pointerdown', 20, 20, 3));
+    window.dispatchEvent(mouse('pointermove', 30, 30, 3));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('true');
-    // Positioned just above the end of the title text.
-    expect((grip('titled').element as HTMLElement).style.left).toBe('52px');
-    over('.body');
-    await new Promise(resolve => setTimeout(resolve, 200));
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.element.querySelector('[data-drop-region="left"]') });
+    window.dispatchEvent(mouse('pointermove', 40, 40, 3));
+    window.dispatchEvent(mouse('pointerup', 40, 40, 3));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('false');
-    // Moving over the grip's own icon (its events bubble to the item) keeps it; so does the padded zone around it.
-    over('.title');
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.find('.overlay-left [data-overlay-id="selector"]').exists()).toBe(true);
+
+    // Dragging from a control's body (outside its title) does not move the control.
+    wrapper.get('.chart-body').element.dispatchEvent(mouse('pointerdown', 10, 10, 4));
+    window.dispatchEvent(mouse('pointermove', 60, 60, 4));
     await flushPromises();
-    const icon = grip('titled').element.querySelector('svg')!;
-    const iconOver = new MouseEvent('pointerover', { bubbles: true, clientX: 500, clientY: 500 });
-    Object.defineProperty(iconOver, 'pointerType', { value: 'mouse' });
-    icon.dispatchEvent(iconOver);
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(grip('titled').attributes('data-visible')).toBe('true');
-    const move = (x: number, y: number) => {
-      const event = new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y });
-      Object.defineProperty(event, 'pointerType', { value: 'mouse' });
-      document.dispatchEvent(event);
-    };
-    move(80, 10);
-    await new Promise(resolve => setTimeout(resolve, 200));
-    expect(grip('titled').attributes('data-visible')).toBe('true');
-    move(400, 300);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(wrapper.find('.overlay-drop-surface').exists()).toBe(false);
+    window.dispatchEvent(mouse('pointerup', 60, 60, 4));
+
+    // Untitled controls can be clicked (< 4px) or dragged (>= 4px) directly.
+    const plainBtn = wrapper.get('.plain-btn');
+    plainBtn.element.dispatchEvent(mouse('pointerdown', 10, 10, 5));
+    window.dispatchEvent(mouse('pointerup', 10, 10, 5));
+    await plainBtn.trigger('click');
+    expect(toggled).toHaveBeenCalledOnce();
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => wrapper.element.querySelector('[data-drop-region="top"]') });
+    plainBtn.element.dispatchEvent(mouse('pointerdown', 10, 10, 6));
+    window.dispatchEvent(mouse('pointermove', 25, 25, 6));
     await flushPromises();
-    expect(grip('titled').attributes('data-visible')).toBe('false');
-    over('.plain');
+    window.dispatchEvent(mouse('pointermove', 30, 30, 6));
+    window.dispatchEvent(mouse('pointerup', 30, 30, 6));
     await flushPromises();
-    expect(grip('plain').attributes('data-visible')).toBe('true');
-  } finally { wrapper.unmount(); Range.prototype.getBoundingClientRect = rangeRect; }
+    expect(wrapper.find('.overlay-top [data-overlay-id="plain"]').exists()).toBe(true);
+
+    // Resize map height and verify resetLayout restores all placements, order, and map height.
+    const resizer = wrapper.get('.map-resizer');
+    resizer.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientY: 500 }));
+    resizer.element.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 420 }));
+    await resizer.trigger('pointerup');
+    expect(wrapper.attributes('style')).not.toContain('--map-height: 100svh');
+
+    (wrapper.vm as InstanceType<typeof MapOverlayLayout>).resetLayout();
+    await flushPromises();
+    expect(wrapper.find('.overlay-right [data-overlay-id="selector"]').exists()).toBe(true);
+    expect(wrapper.find('.overlay-bottom [data-overlay-id="plain"]').exists()).toBe(true);
+    expect(wrapper.attributes('style')).toContain('--map-height: 100svh');
+  } finally {
+    wrapper.unmount();
+    if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
 });

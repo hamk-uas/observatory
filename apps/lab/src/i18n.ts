@@ -6,6 +6,7 @@ export { formatLocale, locale } from '@observatory/explorer/i18n';
 const labMessages = {
   en: {
     siteName: '⚗️ Observatory lab', mainNav: 'Main', languageNav: 'Language', languageName: 'English',
+    settings: { label: 'Settings', close: 'Close', resetLayout: 'Reset layout' },
     nav: { bestPractices: 'Best practices', api: 'API docs', catalog: 'STAC Browser', viewer: 'Data viewer', schemaExplorer: 'Schema Explorer' },
     uncertaintyFormat: {
       label: 'Uncertainty display format (temporary test)',
@@ -20,6 +21,7 @@ const labMessages = {
   },
   fi: {
     siteName: '⚗️ Observatory lab', mainNav: 'Päävalikko', languageNav: 'Kieli', languageName: 'Suomi',
+    settings: { label: 'Asetukset', close: 'Sulje', resetLayout: 'Palauta asettelu' },
     nav: { bestPractices: 'Hyvät käytännöt', api: 'API-dokumentaatio', catalog: 'STAC-selain', viewer: 'Datanäkymä', schemaExplorer: 'Skeemaselain' },
     uncertaintyFormat: {
       label: 'Epävarmuuden esitysmuoto (tilapäinen testi)',
@@ -34,6 +36,7 @@ const labMessages = {
   },
   sv: {
     siteName: '⚗️ Observatory lab', mainNav: 'Huvudmeny', languageNav: 'Språk', languageName: 'Svenska',
+    settings: { label: 'Inställningar', close: 'Stäng', resetLayout: 'Återställ layout' },
     nav: { bestPractices: 'God praxis', api: 'API-dokumentation', catalog: 'STAC-bläddrare', viewer: 'Datavy', schemaExplorer: 'Schemautforskare' },
     uncertaintyFormat: {
       label: 'Visningsformat för osäkerhet (tillfälligt test)',

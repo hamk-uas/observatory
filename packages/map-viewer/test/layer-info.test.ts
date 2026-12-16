@@ -517,3 +517,69 @@ it('propagates and displays CRS, array dimensions, and runtime/storage dtypes ac
     computePanel.unmount();
   }
 });
+
+it('drags, resizes, and toggles full screen on LayerInfoPanel with Escape restoring window before closing', async () => {
+  vi.stubGlobal('innerWidth', 1200);
+  vi.stubGlobal('innerHeight', 800);
+  const wrapper = mount(LayerInfoPanel, {
+    attachTo: document.body,
+    props: {
+      row: { id: 'a', raster: true, geometry: false, layers: [layers[0]!] },
+      title: 'Flux',
+      layers,
+      inputs,
+      details,
+      labels: defaultViewerLabels.layerInfo,
+      computeLabels: defaultViewerLabels.addLayer,
+      editable: false,
+    },
+  });
+  const ptr = (type: string, x: number, y: number, id = 11) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+    Object.defineProperties(ev, { pointerType: { value: 'mouse' }, pointerId: { value: id }, isPrimary: { value: true } });
+    return ev;
+  };
+  try {
+    await flushPromises();
+    const panelEl = wrapper.element as HTMLElement;
+    const initialLeft = parseFloat(panelEl.style.left);
+    const initialTop = parseFloat(panelEl.style.top);
+
+    // Drag header freely across screen and verify closed-hand grabbing class.
+    wrapper.get('.panel-header').element.dispatchEvent(ptr('pointerdown', 300, 100, 11));
+    expect(document.documentElement.classList.contains('observatory-grabbing')).toBe(true);
+    window.dispatchEvent(ptr('pointermove', 120, 240, 11));
+    await flushPromises();
+    expect(parseFloat(panelEl.style.left)).toBe(initialLeft - 180);
+    expect(parseFloat(panelEl.style.top)).toBe(initialTop + 140);
+    window.dispatchEvent(ptr('pointerup', 120, 240, 11));
+    expect(document.documentElement.classList.contains('observatory-grabbing')).toBe(false);
+
+    // Resize from bottom-right corner.
+    vi.spyOn(panelEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(parseFloat(panelEl.style.left), parseFloat(panelEl.style.top), 432, 300));
+    wrapper.get('[data-resize="se"]').element.dispatchEvent(ptr('pointerdown', 500, 400, 12));
+    window.dispatchEvent(ptr('pointermove', 620, 480, 12));
+    window.dispatchEvent(ptr('pointerup', 620, 480, 12));
+    await flushPromises();
+    expect(panelEl.style.width).toBe('552px');
+    expect(panelEl.style.height).toBe('380px');
+
+    // Toggle full screen: first Escape exits full screen, second Escape closes panel.
+    const fsBtn = wrapper.get('.panel-fullscreen');
+    expect(fsBtn.attributes('aria-label')).toBe('Full screen');
+    await fsBtn.trigger('click');
+    expect(wrapper.classes()).toContain('is-fullscreen');
+    expect(fsBtn.attributes('aria-label')).toBe('Exit full screen');
+    expect(fsBtn.attributes('aria-pressed')).toBe('true');
+
+    await wrapper.trigger('keydown', { key: 'Escape' });
+    expect(wrapper.classes()).not.toContain('is-fullscreen');
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(panelEl.style.width).toBe('552px');
+
+    await wrapper.trigger('keydown', { key: 'Escape' });
+    expect(wrapper.emitted('close')).toHaveLength(1);
+  } finally {
+    wrapper.unmount();
+  }
+});

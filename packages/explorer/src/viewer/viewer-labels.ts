@@ -224,7 +224,7 @@ export const layerInfoLabels = {
     fitDevianceRmse: 'Devianssi / RMSE',
     unit: 'Yksikön korvaus', automaticUnit: 'Automaattinen', unitHint: 'Muuttaa vain yksikkötietoa; lukuarvoja ei muunneta. Jätä tyhjäksi, jos yksikkö lasketaan automaattisesti.',
     metadataHint: 'Lähteiden ilmoittamat tiedot, ei yhdistetty lisenssi tai käyttölupa.', missing: 'Oikeustietoja ei ole ilmoitettu.', noLicense: 'Lisenssiä ei ole ilmoitettu.',
-    catalog: 'Näytä STAC-katalogissa', document: 'Lähdedokumentti', computation: 'Laskenta', save: 'Ota muutokset käyttöön', close: 'Sulje', loading: 'Ladataan lähteen tietoja...', invalid: 'Valitse kelvolliset lähtötasot.' },
+    catalog: 'Näytä STAC-katalogissa', document: 'Lähdedokumentti', computation: 'Laskenta', save: 'Ota muutokset käyttöön', close: 'Sulje', enterFullscreen: 'Koko näyttö', exitFullscreen: 'Poistu koko näytöstä', loading: 'Ladataan lähteen tietoja...', invalid: 'Valitse kelvolliset lähtötasot.' },
   sv: { open: 'Lagerinformation', title: 'Lagerinformation', sources: 'Ursprungliga källor och rättigheter',
     providers: 'Dataleverantörer', providerRoles: { producer: 'Producent', licensor: 'Licensgivare', processor: 'Bearbetare', host: 'Värd' }, collection: 'Samling',
     keepListed: 'Visa lagret i listan i visningsläge även när det är dolt',
@@ -262,7 +262,7 @@ export const layerInfoLabels = {
     fitDevianceRmse: 'Devians / RMSE',
     unit: 'Ersätt enhet', automaticUnit: 'Automatisk', unitHint: 'Ändrar endast enhetsmetadata; numeriska värden konverteras inte. Lämna tomt för automatisk beräkning.',
     metadataHint: 'Uppgifter från varje källa, inte en gemensam licens eller ett tillstånd att återanvända.', missing: 'Inga rättighetsuppgifter har angetts.', noLicense: 'Ingen licens har angetts.',
-    catalog: 'Visa i STAC-katalogen', document: 'Källdokument', computation: 'Beräkning', save: 'Tillämpa ändringar', close: 'Stäng', loading: 'Läser källinformation...', invalid: 'Välj giltiga indatalager.' },
+    catalog: 'Visa i STAC-katalogen', document: 'Källdokument', computation: 'Beräkning', save: 'Tillämpa ändringar', close: 'Stäng', enterFullscreen: 'Helskärm', exitFullscreen: 'Avsluta helskärm', loading: 'Läser källinformation...', invalid: 'Välj giltiga indatalager.' },
 } satisfies Record<Locale, typeof defaultViewerLabels.layerInfo>;
 export const rasterLegendLabels = {
   en: defaultViewerLabels.legend,

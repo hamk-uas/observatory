@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { Map as MapIcon } from '@lucide/vue';
+import { computed, inject, ref } from 'vue';
+import { Map as MapIcon, Pencil } from '@lucide/vue';
 import { BlurHalo } from '@observatory/blur-halo/vue';
 import { dimmedColor, rasterColor, rasterColors, sequentialRasterColor, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { formatUnit } from '../units';
 import { formatScaleTicks } from '@observatory/data/number-format';
 import { defaultRasterLegendLabels, type RasterLegendLabels } from '../labels';
+import { overlayItemHandleKey } from '../viewer/overlay-layout';
+import './map-controls.css';
 const props = withDefaults(defineProps<{ editable?: boolean; raster: RasterDisplay; locale: string; layerColors?: readonly string[]; scaleChanged?: boolean; labels?: RasterLegendLabels }>(), { editable: true, labels: () => defaultRasterLegendLabels });
 const legend = ref<HTMLElement | null>(null);
 const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number]; reset: [] }>();
+const overlayHandle = inject(overlayItemHandleKey, undefined);
+const canDrag = computed(() => !!overlayHandle?.draggable.value);
 const sequential = computed(() => props.raster.minimum !== undefined);
 const minimum = computed(() => props.raster.minimum ?? -props.raster.maximum);
 // Legend colours are dimmed like the map under its overlay (Spinal Tap's 11 down to 10, see mapDimming), so they match it exactly.
@@ -40,15 +44,17 @@ function change(event: Event, lower = false) {
 </script>
 <template>
   <div ref="legend" class="raster-legend map-control"><BlurHalo :source="legend" />
-    <div class="legend-caption map-control-hit"><span class="legend-variable" data-overlay-title><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" :title="labels.reset" :aria-label="labels.reset" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
+    <div class="legend-caption map-control-hit"><span class="legend-variable" :class="{ 'is-draggable': canDrag, 'is-moving': !!overlayHandle?.moving.value }" data-overlay-title data-overlay-drag-handle><span v-if="layerColors?.length" class="legend-layers" aria-hidden="true"><MapIcon v-for="(color, index) in layerColors" :key="index" :size="16" :style="{ color }" /></span>{{ rasterVariableLabel(raster.frame) }}</span><span class="legend-unit-row"><button v-if="editable" type="button" class="legend-reset map-control-hit" :title="labels.reset" :aria-label="labels.reset" :disabled="!scaleChanged" @click="emit('reset')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M10 6v8m-2-6 2-2 2 2m-4 4 2 2 2-2" /></svg></button><span>{{ formatUnit(raster.frame.variable.attrs.units) }}</span></span></div>
     <div class="legend-scale"><div class="legend-bar map-control-hit" :style="{ background: gradient }" /><div class="legend-cap above map-control-hit" :style="{ background: capAbove }" /><div class="legend-cap below map-control-hit" :style="{ background: capBelow }" />
-      <span v-for="(position, index) in positions" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><input v-if="editable && position === 1" class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? labels.maximum : labels.maximumAbsolute" :title="sequential ? labels.maximum : labels.maximumAbsolute" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><input v-else-if="editable && position === 0 && sequential" class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" :aria-label="labels.minimum" :title="labels.minimum" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /><template v-else>{{ tickLabels[index] }}</template></span>
+      <span v-for="(position, index) in positions" :key="position" class="map-control-hit" :style="{ top: `${(1 - position) * 100}%` }"><label v-if="editable && position === 1" class="legend-bound map-editable-field"><Pencil class="editable-pen" :size="11" aria-hidden="true" /><input class="legend-maximum" type="number" :value="raster.maximum" :min="sequential ? undefined : 0" step="any" :aria-label="sequential ? labels.maximum : labels.maximumAbsolute" :title="sequential ? labels.maximum : labels.maximumAbsolute" @change="change($event)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label><label v-else-if="editable && position === 0 && sequential" class="legend-bound map-editable-field"><Pencil class="editable-pen" :size="11" aria-hidden="true" /><input class="legend-maximum legend-minimum" type="number" :value="minimum" step="any" :aria-label="labels.minimum" :title="labels.minimum" @change="change($event, true)" @input="($event.target as HTMLInputElement).setCustomValidity('')" @keydown.enter="($event.target as HTMLInputElement).blur()" /></label><template v-else>{{ tickLabels[index] }}</template></span>
     </div>
   </div>
 </template>
 <style scoped>
 .raster-legend { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; width: max-content; max-width: min(100%, 19rem); align-self: flex-end; font-size: 0.75rem; }
 .legend-caption { flex: none; display: grid; gap: 0.2rem; text-align: right; overflow-wrap: anywhere; margin-bottom: 1rem; }
+.legend-variable.is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; }
+.legend-variable.is-moving { cursor: grabbing; }
 /* The reset icon is the chart's reset-zoom magnifier with vertical arrows, matching the vertical scale. */
 .legend-unit-row { display: flex; align-items: center; justify-content: flex-end; gap: 0.35rem; }
 .legend-reset { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; margin: -0.35rem 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
@@ -61,9 +67,9 @@ function change(event: Event, lower = false) {
 .legend-cap { position: absolute; right: 0; width: 1rem; height: 0.375rem; }
 .above { top: -0.5rem; clip-path: polygon(50% 0,100% 100%,0 100%); }
 .below { bottom: -0.5rem; clip-path: polygon(0 0,100% 0,50% 100%); }
-.legend-maximum { box-sizing: content-box; field-sizing: content; min-width: 2ch; max-width: 9rem; padding: 0.2rem 0; margin: -0.2rem 0; font: inherit; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: right; color: var(--control-active); background: transparent; border: 0; border-radius: 0; appearance: textfield; -moz-appearance: textfield; }
+.legend-bound { padding: 0.1rem 0; margin: -0.1rem 0; }
+.legend-maximum { box-sizing: content-box; field-sizing: content; min-width: 2ch; max-width: 9rem; padding: 0.1rem 0; margin: 0; font: inherit; line-height: 1.5; font-variant-numeric: tabular-nums; text-align: right; color: inherit; background: transparent; border: 0; border-radius: 0; appearance: textfield; -moz-appearance: textfield; }
 .legend-maximum::-webkit-inner-spin-button, .legend-maximum::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.legend-maximum:hover, .legend-maximum:focus { box-shadow: inset 0 -1px currentColor; }
 .legend-maximum:focus-visible { outline: none; }
 @media (max-width: 36rem) {
   .raster-legend { max-width: min(100%, 9rem); }
@@ -77,5 +83,6 @@ function change(event: Event, lower = false) {
 :global(.overlay-left .raster-legend .legend-unit-row), :global(.overlay-align-start .raster-legend .legend-unit-row) { flex-direction: row-reverse; justify-content: flex-end; }
 :global(.overlay-left .raster-legend .legend-bar), :global(.overlay-left .raster-legend .legend-cap), :global(.overlay-align-start .raster-legend .legend-bar), :global(.overlay-align-start .raster-legend .legend-cap) { left: 0; right: auto; }
 :global(.overlay-left .raster-legend .legend-scale span), :global(.overlay-align-start .raster-legend .legend-scale span) { left: 1.6rem; right: auto; }
+:global(.overlay-left .raster-legend .legend-bound), :global(.overlay-align-start .raster-legend .legend-bound) { flex-direction: row-reverse; }
 :global(.overlay-left .raster-legend .legend-maximum), :global(.overlay-align-start .raster-legend .legend-maximum) { text-align: left; }
 </style>
