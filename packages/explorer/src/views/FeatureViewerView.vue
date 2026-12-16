@@ -20,7 +20,7 @@ const router = useRouter();
 const explorer = useExplorer();
 const { messages, config, featureSource } = explorer;
 const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
-const { query, active, workspace } = useWorkspaceRoute('viewer');
+const { query, active, workspace, initialEditing } = useWorkspaceRoute('viewer');
 const previousTitle = document.title;
 onMounted(() => { document.title = { en: 'Data viewer', fi: 'Datanäkymä', sv: 'Datavy' }[locale]; });
 const parsed = computed<ViewerQuery & { error: string }>(previous => {
@@ -104,7 +104,7 @@ function choose(layers: ViewerLayer[]) {
     return { ...layer, id, compute: op.kind === 'multiply' ? { ...op, left: input(op.left), right: input(op.right) }
       : op.kind === 'mask' ? { ...op, input: input(op.input), geometry: input(op.geometry) } : { ...op, input: input(op.input) } };
   });
-  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'noFit', 'colorMin', 'colorMax', 'columns', 'charts'].includes(key)));
+  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'edit', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'noFit', 'colorMin', 'colorMax', 'columns', 'charts'].includes(key)));
   const referenced = new Set(next.filter(isDataLayer).map(layer => layer.featureId));
   const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
   const columnLayers = parsed.value.columnLayers?.filter(id => next.some(layer => layer.id === id));
@@ -162,7 +162,7 @@ provide(catalogNavigationKey, path => {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls edit-target="#viewer-edit-slot" settings-target="#viewer-settings-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :chart-groups="parsed.chartGroups ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @update:chart-groups="chooseCharts" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls :initial-editing="initialEditing" edit-target="#viewer-edit-slot" settings-target="#viewer-settings-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :chart-groups="parsed.chartGroups ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @update:chart-groups="chooseCharts" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

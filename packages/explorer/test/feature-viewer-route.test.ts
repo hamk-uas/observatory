@@ -13,7 +13,7 @@ vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: {
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
-vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'columnLayers', 'projection', 'editControls', 'catalogLink'],
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'columnLayers', 'projection', 'editControls', 'initialEditing', 'catalogLink'],
   inject: { navigateCatalog: { from: catalogNavigationKey as symbol, default: undefined } }, methods: { startEditing }, template: '<div />' } }));
 const startEditing = vi.hoisted(() => vi.fn());
 const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
@@ -310,3 +310,28 @@ it('opens catalog links from layer and chart information in the paired catalog t
     expect(tab.focus).toHaveBeenCalledTimes(2);
   } finally { wrapper.unmount(); }
 });
+
+it('consumes a one-shot edit=true query parameter to open populated views in edit mode and strips it from the URL', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/viewer/?edit=true&a=observations.station&b=a.NEE#chart');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    expect(viewer.props('initialEditing')).toBe(true);
+    expect(router.currentRoute.value.query).toEqual({ a: 'observations.station', b: 'a.NEE' });
+    expect(router.currentRoute.value.hash).toBe('#chart');
+
+    startEditing.mockClear();
+    await router.push('/viewer/?edit=false&a=observations.station&b=a.NEE');
+    await flushPromises();
+    expect(startEditing).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.query).toEqual({ a: 'observations.station', b: 'a.NEE' });
+
+    await router.push('/viewer/?edit=true&a=observations.station&b=a.NEE');
+    await flushPromises();
+    expect(startEditing).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.query).toEqual({ a: 'observations.station', b: 'a.NEE' });
+  } finally { wrapper.unmount(); }
+});
+

@@ -116,7 +116,9 @@ the views. README, Best practices and API pages are English.
   See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
 - Viewer URLs encode catalog registrations, escaped catalog IDs, layers,
   computations and presentation overrides (`noOutline=`, `noLabels=`, `noFit=`,
-  `columns=`, `charts=`, `colorMin`/`colorMax`).
+  `columns=`, `charts=`, `colorMin`/`colorMax`), plus an optional one-shot
+  `edit=true` handoff stripped on arrival so edit mode never persists into
+  shared links.
   Use the existing query/site helpers; do not concatenate an
   alternative grammar or leak local workspace IDs into share links.
   1D time-series charts group automatically by semantic variable identity

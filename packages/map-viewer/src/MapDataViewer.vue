@@ -37,7 +37,7 @@ import type { ViewOptions } from 'ol/View';
 import type { DefaultsOptions } from 'ol/interaction/defaults';
 import './theme.css';
 
-const props = withDefaults(defineProps<{ editControls?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; columnLayers?: readonly string[]; chartGroups?: readonly (readonly string[])[]; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; context?: ViewerContext; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; settingsTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
+const props = withDefaults(defineProps<{ editControls?: boolean; initialEditing?: boolean; href?: string; collectionHref?: string; variables?: readonly string[]; features?: readonly ViewerFeature[]; layers?: readonly ViewerLayer[]; columnLayers?: readonly string[]; chartGroups?: readonly (readonly string[])[]; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels?: Partial<ViewerLabels>; resolveHref?: HrefResolver; source?: FeatureSource; context?: ViewerContext; loading?: boolean; projection?: string; roi?: string; initialView?: { center: [number, number]; zoom: number }; catalogHref?: string; aggregationLevels?: readonly ChartAggregationLevel[]; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; editTarget?: string; settingsTarget?: string; catalogLink?: CatalogLink }>(), { locale: 'en', resolveHref: (href: string) => href });
 const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [names: string[]]; 'update:layers': [layers: ViewerLayer[]]; 'update:columnLayers': [ids: string[]]; 'update:chartGroups': [groups: string[][]]; 'open-catalog': [event: MouseEvent] }>();
 // The viewer context: that of the given feature source, else the `context` prop, else one provided by an ancestor.
 const context = props.source?.context ?? props.context ?? useViewerContext();
@@ -51,7 +51,7 @@ const CatalogMap = defineAsyncComponent(() => import('./components/CatalogMap.vu
 const sources = computed<readonly ViewerFeature[]>(() => props.features ?? (props.href ? [{ id: 'source', href: props.href, collectionHref: props.collectionHref }] : []));
 const legacyVariables = ref<string[]>([]);
 const layers = computed<readonly ViewerLayer[]>(() => props.layers ?? (props.variables ?? legacyVariables.value).map(variable => ({ id: variable, featureId: 'source', variable })));
-const editing = ref(!layers.value.length);
+const editing = ref(Boolean(props.editControls && props.initialEditing) || !layers.value.length);
 const editButton = ref<HTMLElement | null>(null);
 const viewerLayersRef = ref<InstanceType<typeof ViewerLayers>>();
 const overlayLayoutRef = ref<InstanceType<typeof MapOverlayLayout>>();

@@ -17,5 +17,5 @@ export { parseLayerQuery, serializeLayerQuery, nextViewerAlias, type LayerRefere
 export { encodeNodePath, parseNodePath } from './catalog/node-path';
 export { createFeaturePathResolver } from './viewer/resolve-feature-path';
 export type { RegistrationContext } from './catalog/registrations';
-export { useDataWorkspace, useWorkspaceRoute } from './viewer/data-workspace';
+export { isEditQuery, useDataWorkspace, useWorkspaceRoute } from './viewer/data-workspace';
 export { useCatalogLink } from './viewer/catalog-link';

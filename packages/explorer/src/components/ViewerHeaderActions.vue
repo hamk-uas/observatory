@@ -21,6 +21,7 @@ const status = ref('');
 const shareUrl = computed(() => {
   const url = new URL(router.resolve(route.fullPath).href, window.location.href);
   url.searchParams.delete('workspace');
+  url.searchParams.delete('edit');
   return url.href;
 });
 watch(() => route.fullPath, () => { status.value = ''; });

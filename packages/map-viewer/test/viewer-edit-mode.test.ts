@@ -292,3 +292,20 @@ it('unlocks computation editing in place from Layer Info and error alerts to fil
   } finally { wrapper.unmount(); }
 });
 
+it('opens populated views directly in edit mode when initialEditing is enabled, and excludes hidden layers on exit', async () => {
+  const wrapper = mount(MapDataViewer, { props: { features: [], layers, editControls: true, initialEditing: true }, global });
+  try {
+    await flushPromises();
+    const pen = wrapper.get('[data-overlay-id="edit-layers"] .edit-layers');
+    expect(pen.attributes('aria-pressed')).toBe('true');
+    expect(wrapper.find('.add-layer').exists()).toBe(true);
+    expect(wrapper.find('[data-layer-id="g"]').exists()).toBe(true);
+    expect(wrapper.find('.layer-variable.is-hidden').text()).toBe('flux');
+    await pen.trigger('click');
+    expect(pen.attributes('aria-pressed')).toBe('false');
+    expect(wrapper.find('.add-layer').exists()).toBe(false);
+    expect(wrapper.find('[data-layer-id="g"]').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+

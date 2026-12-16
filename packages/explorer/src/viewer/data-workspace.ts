@@ -52,10 +52,20 @@ export function createDataWorkspace(explorer: RegistrationContext) {
     }
     // The first layers in the URL are topmost, so new ones go in front.
     const layers = [...added, ...updatedLayers];
-    const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'noFit', 'columns'].includes(key)));
+    const extra = Object.fromEntries(Object.entries(viewer.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['edit', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'noFit', 'columns'].includes(key)));
     viewer.value = { ...extra, ...registrations, ...serializeLayerQuery({ features, layers, columnLayers: current.columnLayers }) };
   }
   return { catalog, viewer, selection, add, tabs, peerConnected, additions };
+}
+
+/** True when a viewer route query carries the one-shot `edit` handoff (`?edit=true`, `?edit=1`, or `?edit`). */
+export function isEditQuery(query: LocationQuery | Readonly<Record<string, unknown>>): boolean {
+  if (!Object.hasOwn(query, 'edit') || query.edit === undefined) return false;
+  const raw = Array.isArray(query.edit) ? query.edit[0] : query.edit;
+  if (raw === null) return true;
+  if (typeof raw !== 'string') return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '' || normalized === 'true' || normalized === '1';
 }
 
 const workspaces = new WeakMap<Router, ReturnType<typeof createDataWorkspace>>();
@@ -73,15 +83,21 @@ export function useWorkspaceRoute(kind: 'catalog' | 'viewer') {
   const workspace = useDataWorkspace();
   const explorer = useExplorer();
   const active = computed(() => route.name === kind || route.path.replace(/\/$/, '').endsWith(`/${kind}`));
+  const initialEditing = kind === 'viewer' && active.value && isEditQuery(route.query);
   watch(() => route.fullPath, () => {
     if (!active.value) return;
-    workspace[kind].value = { ...route.query };
+    const hasEdit = kind === 'viewer' && Object.hasOwn(route.query, 'edit');
+    const shouldEdit = hasEdit && isEditQuery(route.query);
+    const { edit: _edit, ...cleanQuery } = route.query;
+    workspace[kind].value = hasEdit ? cleanQuery : { ...route.query };
+    if (shouldEdit) workspace.additions.value++;
     // Older links name published built-in catalogs as `builtin(<name>)`; the address shows their STAC URL instead.
-    const canonical = canonicalRegistrationQuery(route.query, explorer);
-    if (canonical) void router.replace({ query: canonical });
+    // One-shot `edit` handoffs are also stripped on arrival so edit mode stays local UI state rather than shared URL state.
+    const replacement = canonicalRegistrationQuery(workspace[kind].value, explorer) ?? (hasEdit ? cleanQuery : undefined);
+    if (replacement) void router.replace({ query: replacement, hash: route.hash });
   }, { immediate: true, flush: 'sync' });
   const tabs = createWorkspaceTabs(workspace, router, kind, explorer);
   workspace.tabs.value = tabs;
   onScopeDispose(() => { tabs.close(); if (workspace.tabs.value === tabs) workspace.tabs.value = undefined; });
-  return { query: workspace[kind], active, workspace };
+  return { query: workspace[kind], active, workspace, initialEditing };
 }
