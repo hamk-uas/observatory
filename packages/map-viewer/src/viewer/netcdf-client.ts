@@ -6,12 +6,37 @@ export interface RasterMetadataRewrite {
   /** Metadata being rewritten; legacy rewrites without a target describe STAC. */
   target?: 'STAC' | 'Zarr';
 }
+export interface RasterMultiscaleLevel {
+  /** Zero-based pyramid level index from finest (`0`) to coarsest (`levels.length - 1`). */
+  readonly level: number;
+  /** Source level identifier when present (for example Zarr multiscales `asset` path `"0"`..`"3"`). */
+  readonly id?: string;
+  /** Spatial grid shape `[height, width]` (`[y, x]`). */
+  readonly shape: readonly [number, number];
+  /** Cell size `[dy, dx]` in CRS units (positive finite numbers). */
+  readonly resolution: readonly [number, number];
+  /** Relative aggregation/decimation factor `[scaleY, scaleX]` against level `0` when known. */
+  readonly scale?: readonly [number, number];
+  /** CRS code of the grid (e.g. `'EPSG:4326'`, `'EPSG:3067'`). */
+  readonly crs?: string;
+  /** Resampling or aggregation method declared in metadata (e.g. `'average'`). */
+  readonly resamplingMethod?: string;
+}
+
 export interface NetCDFInfo {
   variables: NetCDFVariable[];
   coords: NdCoordinate[];
   projection?: string;
   /** Custom PROJ.4 / WKT1 definitions keyed by CRS identifier (e.g. from CF `grid_mapping` variables). */
   proj4Defs?: Readonly<Record<string, string>>;
+  /** Signed `[dx, dy]` cell step in CRS units when known from affine grid metadata (allows single-cell overview axes). */
+  gridStep?: readonly [number, number];
+  /** Source multiscale level identifier (e.g. Zarr group path `"0"`..`"3"`). */
+  levelId?: string;
+  /** Relative `[scaleY, scaleX]` factor of this level relative to level `0`. */
+  scale?: readonly [number, number];
+  /** Declared multiscale resampling/aggregation method of this level. */
+  resamplingMethod?: string;
   overviews?: NetCDFInfo[];
   rewrites?: RasterMetadataRewrite[];
 }

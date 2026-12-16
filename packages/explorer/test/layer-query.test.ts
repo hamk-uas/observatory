@@ -445,6 +445,41 @@ it('round-trips layer uncertainty bindings and spatial-reduction correlation ass
   }
 });
 
+it('round-trips multiscale level selections for mask, area, spatial reductions and multiply in URLs', () => {
+  const query = {
+    a: 'arctic-tropomi-ch4.arctic-tropomi-ch4-l3-lpcodec-multiscales',
+    b: 'a.data%3A%3ACH4_column_volume_mixing_ratio_dry_air',
+    g: 'builtin(finland_administrative)',
+    m: 'mask(b,g,level=0).Finest%20Finland',
+    ar: 'area(b,level=2)',
+    p: 'multiply(b,ar,leftLevel=2)',
+    sa: 'weighted-mean(b,independent,level=3).Arctic%208x8',
+    sb: 'mean(b,level=1)',
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.layers).toEqual([
+    { id: 'b', featureId: 'a', variable: 'data::CH4_column_volume_mixing_ratio_dry_air' },
+    { id: 'g', geometry: 'builtin(finland_administrative)' },
+    { id: 'm', name: 'Finest Finland', compute: { kind: 'mask', input: 'b', geometry: 'g', multiscaleLevel: 0 } },
+    { id: 'ar', compute: { kind: 'area', input: 'b', multiscaleLevel: 2 } },
+    { id: 'p', compute: { kind: 'multiply', left: 'b', right: 'ar', leftMultiscaleLevel: 2 } },
+    { id: 'sa', name: 'Arctic 8x8', compute: { kind: 'weighted-mean', input: 'b', spatialCorrelation: 'independent', multiscaleLevel: 3 } },
+    { id: 'sb', compute: { kind: 'mean', input: 'b', multiscaleLevel: 1 } },
+  ]);
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+
+  for (const bad of [
+    { ...query, m: 'mask(b,g,level=-1)' },
+    { ...query, m: 'mask(b,g,level=01)' },
+    { ...query, m: 'mask(b,g,other=1)' },
+    { ...query, ar: 'area(b,level=1.5)' },
+    { ...query, p: 'multiply(b,ar,leftLevel=1,leftLevel=2)' },
+    { ...query, sa: 'weighted-mean(b,level=2,independent)' },
+  ]) {
+    expect(() => parseLayerQuery(bad)).toThrow();
+  }
+});
+
 
 it('allocates one-letter then two-letter aliases and preserves an empty layer list', () => {
   expect(nextViewerAlias('abcdefghijklmnopqrstuvwxyz')).toBe('aa');

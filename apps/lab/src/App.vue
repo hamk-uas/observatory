@@ -16,8 +16,8 @@ provideUncertaintyFormat(uncertaintyFormat);
 const apiHref = computed(() => `${deploymentBase(window.location.pathname)}api/`);
 const schemaExplorerParams = new URLSearchParams([
   ['ext', 'https://sklvarjo.github.io/observatory-stac-extension/schema.json'],
-  ['example', 'Arctic TROPOMI CH4 Item|https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/stac/arctic-tropomi-ch4-l3-2021/arctic-tropomi-ch4-l3-2021.json'],
-  ['example', 'Arctic TROPOMI CH4 Zarr store|https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_2021.zarr'],
+  ['example', 'Arctic TROPOMI CH4 Item (LPCodec multiscales)|https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/stac/arctic-tropomi-ch4-l3-lpcodec-multiscales/arctic-tropomi-ch4-l3-lpcodec-multiscales.json'],
+  ['example', 'Arctic TROPOMI CH4 Zarr pyramid|https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/arctic_tropomi_ch4_l3_lpcodec_multiscales.zarr'],
   ['example', 'HIKET CO₂ flux netCDF|https://lake.fmi.fi/hiket-data/fmi/co2-flux-land-finland-jsbach-himmeli/CO2_FLUX_LAND_FINLAND_MOD_2015_HOUR_JSBACH-HIMMELI_FMI_V01.nc'],
 ]);
 const schemaExplorerHref = `https://hamk-uas.github.io/stac-schema-explorer/?${schemaExplorerParams.toString().replaceAll('%2F', '/').replaceAll('%3A', ':').replaceAll('%7C', '|')}`;

@@ -139,6 +139,66 @@ describe('Zarr spatial and proj conventions', () => {
     expect(Array.from((await file.readChunk('rgb[band=0]', [0, 0])).values)).toEqual([0, 2, 4, 6, 8, 10, 12, 14]);
   });
 
+  it('preserves per-level attributes, scale factors, resampling method and companion uncertainty arrays on Zarr multiscales', async () => {
+    const pyramid = {
+      'spatial:dimensions': ['latitude', 'longitude'],
+      'proj:code': 'EPSG:4326',
+      multiscales: {
+        resampling_method: 'average',
+        layout: [
+          { asset: '0', transform: { scale: [1, 1], translation: [0, 0] }, 'spatial:shape': [4, 8], 'spatial:transform': [0.05, 0, 24, 0, 0.05, 60] },
+          { asset: '1', derived_from: '0', transform: { scale: [2, 2], translation: [0, 0] }, resampling_method: 'average', 'spatial:shape': [2, 4], 'spatial:transform': [0.1, 0, 24, 0, 0.1, 60] },
+        ],
+      },
+    };
+    const files = new Map<string, Uint8Array>();
+    const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+    const consolidated: Record<string, unknown> = {
+      0: { zarr_format: 3, node_type: 'group', attributes: {} },
+      1: { zarr_format: 3, node_type: 'group', attributes: {} },
+    };
+    const addArray = (path: string, shape: number[], chunks: number[], values: Float64Array, dims: string[], attributes: Record<string, unknown>) => {
+      const meta = {
+        zarr_format: 3, node_type: 'array', shape, data_type: 'float64', fill_value: 'NaN',
+        chunk_grid: { name: 'regular', configuration: { chunk_shape: chunks } },
+        chunk_key_encoding: { name: 'default', configuration: { separator: '/' } },
+        codecs: [{ name: 'bytes', configuration: { endian: 'little' } }],
+        dimension_names: dims, attributes,
+      };
+      consolidated[path] = meta;
+      files.set(`${path}/zarr.json`, json(meta));
+      files.set(`${path}/c/${shape.map(() => 0).join('/')}`, new Uint8Array(values.buffer));
+    };
+    addArray('0/time', [2], [2], Float64Array.from([0, 1]), ['time'], { standard_name: 'time', units: 'days since 2024-07-01' });
+    addArray('0/ch4', [2, 4, 8], [1, 4, 8], new Float64Array(64).fill(1860), ['time', 'latitude', 'longitude'],
+      { units: 'ppbv', uncertainty_variables: 'ch4_unc', cell_methods: 'area: mean (1x1)' });
+    addArray('0/ch4_unc', [2, 4, 8], [1, 4, 8], new Float64Array(64).fill(8), ['time', 'latitude', 'longitude'],
+      { units: 'ppbv', standard_name: 'dry_atmosphere_mole_fraction_of_methane standard_error' });
+    addArray('1/ch4', [2, 2, 4], [2, 2, 4], new Float64Array(16).fill(1862), ['time', 'latitude', 'longitude'],
+      { units: 'ppbv', uncertainty_variables: 'ch4_unc', cell_methods: 'area: mean (2x2)' });
+    addArray('1/ch4_unc', [2, 2, 4], [2, 2, 4], new Float64Array(16).fill(4), ['time', 'latitude', 'longitude'],
+      { units: 'ppbv', standard_name: 'dry_atmosphere_mole_fraction_of_methane standard_error' });
+    files.set('zarr.json', json({
+      zarr_format: 3, node_type: 'group', attributes: pyramid,
+      consolidated_metadata: { kind: 'inline', must_understand: false, metadata: consolidated },
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
+      const value = files.get(decodeURIComponent(new URL(request.url).pathname).replace(/^\/store\//, ''));
+      return value ? new Response(value.slice().buffer) : new Response('', { status: 404 });
+    }));
+
+    const file = await openZarrRaster('https://example.org/store', { variables: ['ch4'] });
+    expect(file.info.levelId).toBe('0');
+    expect(file.info.scale).toEqual([1, 1]);
+    expect(file.info.resamplingMethod).toBe('average');
+    expect(file.info.variables.map(v => v.name)).toEqual(['ch4', 'ch4_unc']);
+    expect(file.info.overviews).toHaveLength(1);
+    expect(file.info.overviews![0]!).toMatchObject({ levelId: '1', scale: [2, 2], resamplingMethod: 'average' });
+    expect(file.info.overviews![0]!.variables.find(v => v.name === 'ch4')?.attrs.cell_methods).toBe('area: mean (2x2)');
+    expect(Array.from((await file.readChunk('ch4_unc', [0, 0, 0], 1)).values)).toEqual(new Array(16).fill(4));
+    file.dispose();
+  });
+
   it('reopens channel and pyramid variables from cached metadata', async () => {
     store({ '': conventions }, {
       emb: { shape: [3, 2, 3], values: Float64Array.from({ length: 18 }, (_, index) => index), dims: ['band', 'y', 'x'] },

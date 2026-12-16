@@ -7,7 +7,7 @@ import './map-controls.css';
 import { parseUnit } from '@observatory/data/units';
 import ComputeInputs from './ComputeInputs.vue';
 import RightsSources from './RightsSources.vue';
-import { isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, validateDlmTrendOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { formatMultiscaleLevelLabel, isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSpatialReductionOperation, matchingMultiscalePyramids, validateDlmTrendOperation, validateLinearTrendOperation, validComputeSelection, validateLayerGraph, type ComputeInputOption, type ComputeOperation, type LayerRow, type ViewerLayer } from '../viewer/layers';
 import { parseGeometryDefinition } from '../viewer/geometry';
 import { useUncertaintyFormat, useViewerContext } from '../viewer/context';
 import { computationExpression, computationGraphNodes, layerDependsOn, layerRights, propagateGraphTechnicalMetadata, type LayerDetails, type LayerTechnicalDetails, type LayerTechnicalMetadata } from '../viewer/layer-info';
@@ -87,6 +87,24 @@ const missingSpatialCorrelation = computed(() => {
   const op = layer.value?.compute;
   if (!op || !isSpatialReductionOperation(op) || op.spatialCorrelation) return false;
   return !!props.inputs.find(input => input.id === op.input)?.needsSpatialCorrelation;
+});
+const missingMultiscaleLevel = computed(() => {
+  const op = layer.value?.compute;
+  if (!op) return false;
+  if (op.kind === 'mask' || op.kind === 'area' || isSpatialReductionOperation(op)) {
+    if (op.multiscaleLevel !== undefined) return false;
+    return (props.inputs.find(input => input.id === op.input)?.multiscaleLevels?.length ?? 0) > 1;
+  }
+  if (op.kind === 'multiply') {
+    const leftLevels = props.inputs.find(input => input.id === op.left)?.multiscaleLevels;
+    const rightLevels = props.inputs.find(input => input.id === op.right)?.multiscaleLevels;
+    if (op.leftMultiscaleLevel === undefined && op.rightMultiscaleLevel === undefined && matchingMultiscalePyramids(leftLevels, rightLevels)) {
+      return false;
+    }
+    return ((leftLevels?.length ?? 0) > 1 && op.leftMultiscaleLevel === undefined)
+      || ((rightLevels?.length ?? 0) > 1 && op.rightMultiscaleLevel === undefined);
+  }
+  return false;
 });
 const editActionLabel = computed(() => layer.value
   ? (props.labels.editComputation ?? defaultLayerInfoLabels.editComputation)
@@ -262,6 +280,8 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
         <dl class="technical-metadata">
           <template v-if="crsParts(meta).length"><dt>{{ labels.crs ?? defaultLayerInfoLabels.crs }}</dt><dd><template v-for="(part, idx) in crsParts(meta)" :key="idx"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></dd></template>
           <template v-if="dimensionParts(meta).length"><dt>{{ labels.dimensions ?? defaultLayerInfoLabels.dimensions }}</dt><dd class="tabular"><template v-for="(entry, idx) in dimensionParts(meta)" :key="`${entry.dim}-${idx}`"><template v-if="idx > 0">, </template><code>{{ entry.dim }}</code><template v-if="entry.size !== undefined"> ({{ entry.size }})</template></template></dd></template>
+          <template v-if="meta.multiscales?.length"><dt>{{ labels.multiscales ?? defaultLayerInfoLabels.multiscales }}</dt><dd class="tabular">{{ meta.multiscales.map(entry => formatMultiscaleLevelLabel(entry, locale)).join('; ') }}</dd></template>
+          <template v-else-if="meta.selectedMultiscaleLevels?.length"><dt>{{ labels.multiscaleLevel ?? defaultLayerInfoLabels.multiscaleLevel }}</dt><dd class="tabular">{{ meta.selectedMultiscaleLevels.map(entry => formatMultiscaleLevelLabel(entry, locale)).join('; ') }}</dd></template>
           <template v-if="dtypeParts(meta).length"><dt>{{ labels.dtype ?? defaultLayerInfoLabels.dtype }}</dt><dd><template v-for="(part, idx) in dtypeParts(meta)" :key="idx"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></dd></template>
         </dl>
       </div>
@@ -269,6 +289,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
     <template v-if="layer && !editable">
       <h3>{{ labels.computation }}</h3>
       <code class="expression">{{ expression }}</code>
+      <p v-if="missingMultiscaleLevel" class="geometry-notice" role="status">{{ labels.multiscaleLevelMissing ?? defaultLayerInfoLabels.multiscaleLevelMissing }}</p>
       <p v-if="missingSpatialCorrelation" class="geometry-notice" role="status">{{ labels.spatialCorrelationMissing ?? defaultLayerInfoLabels.spatialCorrelationMissing }}</p>
       <p v-if="layer.compute.kind === 'area'">{{ computeLabels.areaHint }}</p>
       <p v-if="layer.compute.kind === 'convert'">{{ computeLabels.conversionHint }}</p>
@@ -317,7 +338,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
             <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}<span v-if="item.qualifier" class="uncertainty-qualifier"> ({{ item.qualifier }})</span><span v-if="item.detail" class="uncertainty-qualifier"> ({{ item.detail }})</span></dd></template>
           </dl>
         </div>
-        <ComputeInputs v-model="computation" :layers="inputs" :computed-metadata="computedMetadata" :labels="computeLabels" />
+        <ComputeInputs v-model="computation" :layers="inputs" :computed-metadata="computedMetadata" :labels="computeLabels" :locale="locale" />
         <p>{{ computeLabels.computePending }}</p>
         <label class="name">{{ computeLabels.name }}<input v-model="name" type="text" /></label>
         <label class="name unit-override">{{ labels.unit }}<input v-model="unit" type="text" :placeholder="labels.automaticUnit" :aria-describedby="`${id}-unit-hint`" /></label>

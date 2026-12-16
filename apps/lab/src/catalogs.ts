@@ -9,7 +9,7 @@ export const labCatalogs: readonly BuiltinCatalog[] = [
     name: 'arctic-tropomi-ch4',
     title: 'Arctic TROPOMI CH4 Level 3',
     href: 'https://cardsmirror.blob.core.windows.net/arctic-tropomi-ch4-l3/stac/collection.json',
-    description: 'Daily Sentinel-5P TROPOMI methane (XCH4) over 50–90°N as a self-describing Zarr v3 store, following the Observatory STAC and Zarr conventions.',
+    description: 'Daily Sentinel-5P TROPOMI methane (XCH4) over 50–90°N (2018–2026) as lossless Zstandard, single-scale LPCodec and 4-level spatial multiscale LPCodec Zarr v3 stores.',
   },
   {
     name: 'blue-marble',

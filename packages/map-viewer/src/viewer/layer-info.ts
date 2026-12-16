@@ -1,7 +1,7 @@
 import type { DataCollection, DataComponent, DataFeature } from '@observatory/data';
 import { getSTACDocumentPathSchemaInfo, type STACFieldScope, type STACSchemaInfo, type STACValuePathSegment } from '@observatory/data/metadata';
 import { resolveHref } from '../markdown';
-import { computeInputs, isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSeriesLayer, isSpatialReduction, isSpatialReductionOperation, isTrendOperation, type ViewerLayer } from './layers';
+import { computeInputs, isComputeLayer, isDlmTrendOperation, isGeometryLayer, isLinearTrendOperation, isSeriesLayer, isSpatialReduction, isSpatialReductionOperation, isTrendOperation, matchingMultiscalePyramids, type RasterMultiscaleLevel, type ViewerLayer } from './layers';
 import type { RasterAsset } from './netcdf-source';
 import { isRecord as record } from '@observatory/data/utils';
 
@@ -123,8 +123,15 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   const next = new Set(visited).add(id);
   const inputs = computeInputs(layer.compute).map(input => computationExpression(input, layers, titles, next));
   if (layer.compute.kind === 'convert') inputs.push(`1 ${layer.compute.fromUnit} = ${layer.compute.toValue} ${layer.compute.toUnit}`);
-  else if (isSpatialReductionOperation(layer.compute) && layer.compute.spatialCorrelation) inputs.push(layer.compute.spatialCorrelation);
-  else if (isLinearTrendOperation(layer.compute)) {
+  else if (isSpatialReductionOperation(layer.compute)) {
+    if (layer.compute.spatialCorrelation) inputs.push(layer.compute.spatialCorrelation);
+    if (layer.compute.multiscaleLevel !== undefined) inputs.push(`level=${layer.compute.multiscaleLevel}`);
+  } else if (layer.compute.kind === 'mask' || layer.compute.kind === 'area') {
+    if (layer.compute.multiscaleLevel !== undefined) inputs.push(`level=${layer.compute.multiscaleLevel}`);
+  } else if (layer.compute.kind === 'multiply') {
+    if (layer.compute.leftMultiscaleLevel !== undefined) inputs.push(`leftLevel=${layer.compute.leftMultiscaleLevel}`);
+    if (layer.compute.rightMultiscaleLevel !== undefined) inputs.push(`rightLevel=${layer.compute.rightMultiscaleLevel}`);
+  } else if (isLinearTrendOperation(layer.compute)) {
     const op = layer.compute;
     if (op.startDate || op.endDate) inputs.push(`${op.startDate ?? ''}..${op.endDate ?? ''}`);
     if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${op.fixedObsStd}`);
@@ -163,6 +170,10 @@ export interface LayerTechnicalMetadata {
   readonly shape?: readonly (number | undefined)[];
   readonly dtype?: string;
   readonly storageDtype?: string;
+  /** Multiscale pyramid levels when this node itself exposes multiple spatial scales. */
+  readonly multiscales?: readonly RasterMultiscaleLevel[];
+  /** Specific multiscale level(s) selected by this computation node when pinning multiscale input(s). */
+  readonly selectedMultiscaleLevels?: readonly RasterMultiscaleLevel[];
 }
 
 export type LayerTechnicalDetails = Readonly<Record<string, LayerTechnicalMetadata>>;
@@ -173,6 +184,22 @@ function isSpatialDimName(dim: string, index: number, dims: readonly string[]): 
   if (SPATIAL_DIM_PATTERN.test(dim)) return true;
   if (dims.some(d => SPATIAL_DIM_PATTERN.test(d))) return false;
   return dims.length >= 2 && index >= dims.length - 2;
+}
+
+function applySelectedMultiscaleShape(
+  dims: readonly string[] | undefined,
+  baseShape: readonly (number | undefined)[] | undefined,
+  selected: RasterMultiscaleLevel | undefined,
+): readonly (number | undefined)[] | undefined {
+  if (!selected || !dims || !baseShape || baseShape.length !== dims.length) return baseShape;
+  const spatialIndices = dims.map((dim, idx) => isSpatialDimName(dim, idx, dims) ? idx : -1).filter(idx => idx >= 0);
+  if (spatialIndices.length !== 2) return baseShape;
+  const [firstIdx, secondIdx] = spatialIndices as [number, number];
+  const firstIsX = /^(?:x|lon|longitude|easting)$/i.test(dims[firstIdx]!);
+  const next = [...baseShape];
+  next[firstIdx] = firstIsX ? selected.shape[1] : selected.shape[0];
+  next[secondIdx] = firstIsX ? selected.shape[0] : selected.shape[1];
+  return next;
 }
 
 function runtimeSeriesOverrides(attrs: Readonly<Record<string, unknown>> | undefined) {
@@ -226,55 +253,74 @@ export function propagateGraphTechnicalMetadata(
 
     if (op.kind === 'mask') {
       const input = resolve(op.input);
+      const chosen = op.multiscaleLevel !== undefined ? input?.multiscales?.[op.multiscaleLevel] : undefined;
+      const dims = live?.dims ?? input?.dims;
+      const shape = live?.shape ?? applySelectedMultiscaleShape(dims, input?.shape, chosen);
       meta = {
         id,
         title: nodeTitle,
         kind: 'compute-raster',
         operation: 'mask',
-        crs: live?.crs ?? input?.crs,
-        dims: live?.dims ?? input?.dims,
-        shape: live?.shape ?? input?.shape,
+        crs: live?.crs ?? chosen?.crs ?? input?.crs,
+        dims,
+        shape,
         dtype: live?.dtype ?? input?.dtype ?? 'float64',
+        ...(chosen ? { selectedMultiscaleLevels: [chosen] } : {}),
       };
     } else if (op.kind === 'area') {
       const input = resolve(op.input);
+      const chosen = op.multiscaleLevel !== undefined ? input?.multiscales?.[op.multiscaleLevel] : undefined;
       const dims = live?.dims ?? input?.dims;
-      const shape = live?.shape ?? (dims && input?.shape && input.shape.length === dims.length
-        ? input.shape.map((size, idx) => isSpatialDimName(dims[idx]!, idx, dims) ? size : 1)
+      const sourceShape = applySelectedMultiscaleShape(dims, input?.shape, chosen);
+      const shape = live?.shape ?? (dims && sourceShape && sourceShape.length === dims.length
+        ? sourceShape.map((size, idx) => isSpatialDimName(dims[idx]!, idx, dims) ? size : 1)
         : undefined);
       meta = {
         id,
         title: nodeTitle,
         kind: 'compute-raster',
         operation: 'area',
-        crs: live?.crs ?? input?.crs,
+        crs: live?.crs ?? chosen?.crs ?? input?.crs,
         ...(dims ? { dims } : {}),
         ...(shape ? { shape } : {}),
         dtype: 'float64',
+        ...(chosen ? { selectedMultiscaleLevels: [chosen] } : {}),
       };
     } else if (op.kind === 'multiply') {
       const left = resolve(op.left);
       const right = resolve(op.right);
+      const chosenLeft = op.leftMultiscaleLevel !== undefined ? left?.multiscales?.[op.leftMultiscaleLevel] : undefined;
+      const chosenRight = op.rightMultiscaleLevel !== undefined ? right?.multiscales?.[op.rightMultiscaleLevel] : undefined;
       const dims = live?.dims ?? left?.dims ?? right?.dims;
-      const shape = live?.shape ?? (left?.shape && right?.shape && left.shape.length === right.shape.length
-        ? left.shape.map((l, idx) => {
-          const r = right.shape![idx];
+      const leftShape = applySelectedMultiscaleShape(left?.dims ?? dims, left?.shape, chosenLeft);
+      const rightShape = applySelectedMultiscaleShape(right?.dims ?? dims, right?.shape, chosenRight);
+      const shape = live?.shape ?? (leftShape && rightShape && leftShape.length === rightShape.length
+        ? leftShape.map((l, idx) => {
+          const r = rightShape[idx];
           return l !== undefined && r !== undefined ? Math.max(l, r) : (l ?? r);
         })
-        : (left?.shape ?? right?.shape));
+        : (leftShape ?? rightShape));
+      const keptPyramids = op.leftMultiscaleLevel === undefined && op.rightMultiscaleLevel === undefined
+        && matchingMultiscalePyramids(left?.multiscales, right?.multiscales)
+        ? (live?.multiscales ?? left?.multiscales)
+        : undefined;
+      const chosenList = [chosenLeft, chosenRight].filter((item): item is RasterMultiscaleLevel => !!item);
       meta = {
         id,
         title: nodeTitle,
         kind: 'compute-raster',
         operation: 'multiply',
-        crs: live?.crs ?? left?.crs ?? right?.crs,
+        crs: live?.crs ?? chosenLeft?.crs ?? left?.crs ?? chosenRight?.crs ?? right?.crs,
         ...(dims ? { dims } : {}),
         ...(shape ? { shape } : {}),
         dtype: 'float64',
+        ...(keptPyramids ? { multiscales: keptPyramids } : {}),
+        ...(chosenList.length ? { selectedMultiscaleLevels: chosenList } : {}),
       };
     } else if (op.kind === 'convert') {
       const input = resolve(op.input);
       const series = isSeriesLayer(layer, layers);
+      const multiscales = !series ? (live?.multiscales ?? input?.multiscales) : undefined;
       meta = {
         id,
         title: nodeTitle,
@@ -284,9 +330,11 @@ export function propagateGraphTechnicalMetadata(
         dims: runtime.dims ?? live?.dims ?? input?.dims,
         shape: runtime.shape ?? live?.shape ?? input?.shape,
         dtype: 'float64',
+        ...(multiscales ? { multiscales } : {}),
       };
-    } else if (isSpatialReduction(op.kind) && 'input' in op) {
+    } else if (isSpatialReductionOperation(op)) {
       const input = resolve(op.input);
+      const chosen = op.multiscaleLevel !== undefined ? input?.multiscales?.[op.multiscaleLevel] : undefined;
       const inDims = input?.dims;
       const nonSpatialIndices = inDims
         ? inDims.map((_, idx) => idx).filter(idx => !isSpatialDimName(inDims[idx]!, idx, inDims))
@@ -300,10 +348,11 @@ export function propagateGraphTechnicalMetadata(
         title: nodeTitle,
         kind: 'compute-series',
         operation: op.kind,
-        crs: runtime.crs ?? input?.crs,
+        crs: runtime.crs ?? chosen?.crs ?? input?.crs,
         dims,
         ...(shape ? { shape } : {}),
         dtype: runtime.dtype ?? 'float64',
+        ...(chosen ? { selectedMultiscaleLevels: [chosen] } : {}),
       };
     } else if (isTrendOperation(op)) {
       const input = resolve(op.input);

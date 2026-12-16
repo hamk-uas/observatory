@@ -91,9 +91,16 @@ the views. README, Best practices and API pages are English.
   optimizer modifications in Observatory or the vendored `dlm-js` tarball.
 - Computation is an explicit graph: spatial sums do not implicitly apply area
   weights, masks do not imply regridding, and conversions require compatible
-  declared units. Keep CRS, dimensions/shape, runtime/storage `dtype`, temporal
-  bounds, missingness, quality and source rights across the graph and surface
-  them in layer/computation information.
+  declared units. Keep CRS, dimensions/shape, runtime/storage `dtype`, multiscale
+  pyramid levels, temporal bounds, missingness, quality and source rights across
+  the graph and surface them in layer/computation information.
+  Spatial multiscale rasters (Zarr `multiscales` and COG overviews) render and
+  inspect at the multiscale level appropriate for the map's zoom, and stay
+  multiscale across scale-preserving raster operations (`convert` and matching
+  `multiply`); operations whose selection or values must not change with map zoom
+  (`mask`, spatial `sum`/`mean`/`weighted-sum`/`weighted-mean` into 1D chart
+  series, `area`, and non-matching `multiply`) require an explicit multiscale
+  level selection (`level=`, `leftLevel=`, `rightLevel=`) with **no default**.
   Graph execution is incremental per node by structural signature (`SpatialComputation.update`
   and `createSeriesGraphRunner` in `packages/map-viewer/src/viewer/series-graph.ts`):
   adding, removing, hiding or renaming layers must not abort or recompute unaffected

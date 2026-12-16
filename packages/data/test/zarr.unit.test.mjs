@@ -306,6 +306,38 @@ test('readZarrMultiscales lists levels from coarsest to finest with layout or gr
   ]);
 });
 
+test('readZarrMultiscales preserves relative scale, resampling method and level-declared dimensions/registration', async () => {
+  const rootMeta = {
+    zarr_format: 3, node_type: 'group',
+    attributes: {
+      multiscales: {
+        resampling_method: 'average',
+        layout: [
+          { asset: '0', transform: { scale: [1, 1], translation: [0, 0] }, 'spatial:transform': [0.05, 0, -180, 0, 0.05, 50], 'spatial:shape': [800, 7200] },
+          { asset: '1', derived_from: '0', transform: { scale: [2, 2], translation: [0, 0] }, resampling_method: 'average', 'spatial:transform': [0.1, 0, -180, 0, 0.1, 50], 'spatial:shape': [400, 3600] },
+        ],
+      },
+    },
+    consolidated_metadata: {
+      kind: 'inline', must_understand: false,
+      metadata: {
+        '0': { zarr_format: 3, node_type: 'group', attributes: { 'proj:code': 'EPSG:4326', 'spatial:dimensions': ['latitude', 'longitude'], 'spatial:registration': 'pixel' } },
+        '1': { zarr_format: 3, node_type: 'group', attributes: { 'proj:code': 'EPSG:4326', 'spatial:dimensions': ['latitude', 'longitude'], 'spatial:registration': 'pixel' } },
+      },
+    },
+  };
+  stubFetch(async input => new Request(input).url === `${storeUrl}/zarr.json`
+    ? new Response(JSON.stringify(rootMeta)) : new Response('', { status: 404 }));
+  const multiscales = await readZarrMultiscales(await openZarrStore(storeUrl));
+  assert.equal(multiscales.crs, 'EPSG:4326');
+  assert.deepEqual(multiscales.dimensions, ['latitude', 'longitude']);
+  assert.equal(multiscales.registration, 'pixel');
+  assert.deepEqual(multiscales.levels, [
+    { path: '1', transform: [0.1, 0, -180, 0, 0.1, 50], shape: [400, 3600], scale: [2, 2], resamplingMethod: 'average' },
+    { path: '0', transform: [0.05, 0, -180, 0, 0.05, 50], shape: [800, 7200], scale: [1, 1], resamplingMethod: 'average' },
+  ]);
+});
+
 test('readZarrMultiscales rejects a group without a multiscales layout', async () => {
   stubFetch(serve({ layout: false }).fetch);
   await assert.rejects(readZarrMultiscales(await openZarrStore(storeUrl)), /no multiscales layout/);

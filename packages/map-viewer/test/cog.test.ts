@@ -6,7 +6,7 @@ import TileState from 'ol/TileState';
 import { openCOGRaster } from '../src/viewer/cog-source';
 import { CpuFallbackDataTileSource, hasWebGLReprojection, setWebGLReprojectionForTest } from '../src/viewer/cpu-reproj';
 import { inspectNetCDFFeature, rasterAssets, rasterAxes } from '../src/viewer/netcdf-source';
-import { createRasterProbe, createRasterTileSource, rasterColors, rasterOverviewFrame } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterTileSource, rasterColors, rasterOverviewFrame, rasterOverviewLevelForView } from '../src/viewer/raster-tiles';
 import type { NetCDFInfo } from '../src/viewer/netcdf-client';
 import '../src/catalog/spatial';
 
@@ -359,4 +359,49 @@ it('uses WebGL reprojection when a complete WebGL framebuffer is available and C
   expect(sampleAt(-175, 0)).toEqual([200, 10, 20, 255]);
   cpuSource.dispose();
 });
+
+it('selects the multiscale overview level matching the view zoom in both native EPSG:4326 and reprojected EPSG:3857', async () => {
+  const { transform } = await import('ol/proj');
+  const makeLevelInfo = (res: number, height: number, width: number): NetCDFInfo => ({
+    projection: 'EPSG:4326',
+    gridStep: [res, res],
+    coords: [
+      { name: 'latitude', dim: 'latitude', values: Float64Array.from({ length: height }, (_, i) => 50 + (i + 0.5) * res), attrs: { standard_name: 'latitude', units: 'degrees_north' } },
+      { name: 'longitude', dim: 'longitude', values: Float64Array.from({ length: width }, (_, i) => -180 + (i + 0.5) * res), attrs: { standard_name: 'longitude', units: 'degrees_east' } },
+    ],
+    variables: [{ name: 'ch4', dims: ['latitude', 'longitude'], shape: [height, width], chunks: [Math.min(height, 400), Math.min(width, 600)], nativeChunks: true, attrs: { units: 'ppbv' } }],
+  });
+  const base = makeLevelInfo(0.05, 800, 7200);
+  const info: NetCDFInfo = {
+    ...base,
+    overviews: [
+      makeLevelInfo(0.1, 400, 3600),
+      makeLevelInfo(0.2, 200, 1800),
+      makeLevelInfo(0.4, 100, 900),
+    ],
+  };
+  const frame = {
+    info,
+    variable: info.variables[0]!,
+    axes: { x: 1, y: 0, time: -1 },
+    timeIndex: 0,
+    times: [],
+    asset: { href: 'https://example.org/ms.zarr', key: 'data', start: 0, end: 1, metadata: {} },
+    selection: 'data::ch4',
+    client: { chunk: vi.fn(), open: vi.fn(), dispose: vi.fn() },
+  } as unknown as Parameters<typeof rasterOverviewLevelForView>[0];
+
+  // Native EPSG:4326: coarse zoom -> level 3 (0.4°), medium -> level 1 (0.1°), fine -> level 0 (0.05°).
+  expect(rasterOverviewLevelForView(frame, [25, 65], 'EPSG:4326', 0.45)).toBe(3);
+  expect(rasterOverviewLevelForView(frame, [25, 65], 'EPSG:4326', 0.21)).toBe(2);
+  expect(rasterOverviewLevelForView(frame, [25, 65], 'EPSG:4326', 0.1)).toBe(1);
+  expect(rasterOverviewLevelForView(frame, [25, 65], 'EPSG:4326', 0.03)).toBe(0);
+
+  // Reprojected EPSG:3857 at 65°N: world zoom (z=0) uses coarsest level 3, hemisphere zoom (z=1, stretched 2.5× in Web Mercator latitude) uses level 1, zoomed-in view uses finest level 0.
+  const pt3857 = transform([25, 65], 'EPSG:4326', 'EPSG:3857');
+  expect(rasterOverviewLevelForView(frame, pt3857, 'EPSG:3857', 78_000)).toBe(3);
+  expect(rasterOverviewLevelForView(frame, pt3857, 'EPSG:3857', 40_000)).toBe(1);
+  expect(rasterOverviewLevelForView(frame, pt3857, 'EPSG:3857', 500)).toBe(0);
+});
+
 

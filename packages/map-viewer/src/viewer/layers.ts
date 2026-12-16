@@ -1,6 +1,8 @@
-import type { DataFeature } from '@observatory/data';
+import { isWGS84GeographicCRS, type DataFeature } from '@observatory/data';
+import { formatNumber, formatScalarValue } from '@observatory/data/number-format';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { assertCorrelationAssumption, isCorrelationAssumption, type CorrelationAssumption } from '@observatory/data/uncertainty';
+import type { RasterMultiscaleLevel } from './netcdf-client';
 import { validateUnitConversion, type UnitConversion } from './unit-conversion';
 import {
   isDlmSeasonalProcessGrouping, isDlmTrendComponent, isTrendObsNoiseMode,
@@ -17,7 +19,7 @@ export {
   isDlmSeasonalProcessGrouping, isDlmTrendComponent, isTrendObsNoiseMode,
   type DlmSeasonalProcessGrouping, type DlmTrendComponent, type TrendObsNoiseMode,
 };
-export type { CorrelationAssumption };
+export type { CorrelationAssumption, RasterMultiscaleLevel };
 export type UncertaintyBindingRole = 'standard_error' | 'random' | 'systematic';
 export interface LayerUncertaintyBinding {
   readonly variable: string;
@@ -58,7 +60,13 @@ export type SpatialReductionKind = 'sum' | 'mean' | 'weighted-sum' | 'weighted-m
 export function isSpatialReduction(kind: ComputeOperation['kind']): kind is SpatialReductionKind {
   return kind === 'sum' || kind === 'mean' || kind === 'weighted-sum' || kind === 'weighted-mean';
 }
-export type SpatialReductionOperation = { kind: SpatialReductionKind; input: string; spatialCorrelation?: CorrelationAssumption };
+export type SpatialReductionOperation = {
+  kind: SpatialReductionKind;
+  input: string;
+  spatialCorrelation?: CorrelationAssumption;
+  /** Selected multiscale pyramid level (`0` = finest .. `levels.length - 1` = coarsest) when `input` is multiscale. */
+  multiscaleLevel?: number;
+};
 export interface LinearTrendOperation {
   kind: 'linear-trend';
   input: string;
@@ -104,10 +112,10 @@ export interface DlmTrendOperation {
   fixedArCoefficients?: number | readonly (number | null)[];
 }
 export type ComputeOperation =
-  | { kind: 'mask'; input: string; geometry: string }
-  | { kind: 'multiply'; left: string; right: string }
+  | { kind: 'mask'; input: string; geometry: string; multiscaleLevel?: number }
+  | { kind: 'multiply'; left: string; right: string; leftMultiscaleLevel?: number; rightMultiscaleLevel?: number }
   | SpatialReductionOperation
-  | { kind: 'area'; input: string }
+  | { kind: 'area'; input: string; multiscaleLevel?: number }
   | ({ kind: 'convert'; input: string } & UnitConversion)
   | LinearTrendOperation
   | DlmTrendOperation;
@@ -280,7 +288,68 @@ export interface ComputeInputOption {
   pending?: boolean;
   hasUncertainty?: boolean;
   needsSpatialCorrelation?: boolean;
+  multiscaleLevels?: readonly RasterMultiscaleLevel[];
 }
+
+export function assertMultiscaleLevelIndex(value: unknown, context: string): asserts value is number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid ${context}: expected a non-negative integer multiscale level`);
+  }
+}
+
+/** True when two multiscale level lists describe matching pyramid grids at every level. */
+export function matchingMultiscalePyramids(
+  left: readonly RasterMultiscaleLevel[] | undefined,
+  right: readonly RasterMultiscaleLevel[] | undefined,
+): boolean {
+  if (!left || !right || left.length < 2 || left.length !== right.length) return false;
+  return left.every((l, idx) => {
+    const r = right[idx]!;
+    return (l.crs ?? 'EPSG:4326') === (r.crs ?? 'EPSG:4326')
+      && l.shape[0] === r.shape[0]
+      && l.shape[1] === r.shape[1]
+      && Math.abs(l.resolution[0] - r.resolution[0]) <= 1e-9 * Math.max(1, l.resolution[0])
+      && Math.abs(l.resolution[1] - r.resolution[1]) <= 1e-9 * Math.max(1, l.resolution[1]);
+  });
+}
+
+function validMultiscaleChoice(
+  level: number | undefined,
+  input: Pick<ComputeInputOption, 'multiscaleLevels' | 'pending'>,
+  required: boolean,
+): boolean {
+  const levels = input.multiscaleLevels;
+  if (levels && levels.length > 1) {
+    if (level === undefined) return !required;
+    return Number.isSafeInteger(level) && level >= 0 && level < levels.length;
+  }
+  if (input.pending) {
+    return level === undefined || (Number.isSafeInteger(level) && level >= 0);
+  }
+  return level === undefined;
+}
+
+export function formatMultiscaleLevelLabel(entry: RasterMultiscaleLevel, locale = 'en'): string {
+  const idPart = entry.id !== undefined ? `'${entry.id}'` : String(entry.level);
+  const scalePart = entry.scale
+    && entry.scale.every(s => Number.isFinite(s) && s > 0)
+    && (Math.abs(entry.scale[0] - Math.round(entry.scale[0])) < 1e-6 && Math.abs(entry.scale[1] - Math.round(entry.scale[1])) < 1e-6)
+    ? `${Math.round(entry.scale[0])}×${Math.round(entry.scale[1])}`
+    : undefined;
+  const crs = entry.crs ?? 'EPSG:4326';
+  const geographic = isWGS84GeographicCRS(crs) || crs === 'EPSG:4258';
+  const unitSuffix = geographic ? '°' : /^EPSG:/i.test(crs) ? ' m' : '';
+  const [dy, dx] = entry.resolution;
+  const sameRes = Math.abs(dy - dx) <= 1e-9 * Math.max(dy, dx);
+  const resText = sameRes
+    ? `${formatScalarValue(dx, locale, 4)}${unitSuffix}`
+    : `${formatScalarValue(dy, locale, 4)}${unitSuffix} × ${formatScalarValue(dx, locale, 4)}${unitSuffix}`;
+  const shapeText = `${formatNumber(entry.shape[0], locale)} × ${formatNumber(entry.shape[1], locale)}`;
+  return scalePart
+    ? `${idPart} — ${scalePart}, ${resText} (${shapeText})`
+    : `${idPart} — ${resText} (${shapeText})`;
+}
+
 export function validComputeSelection(operation: ComputeOperation, inputs: readonly ComputeInputOption[]): boolean {
   if (isLinearTrendOperation(operation)) {
     try { validateLinearTrendOperation(operation); }
@@ -297,11 +366,27 @@ export function validComputeSelection(operation: ComputeOperation, inputs: reado
     const selected = inputs.find(input => input.id === operation.input && input.kind === 'raster');
     if (!selected) return false;
     if (selected.needsSpatialCorrelation && operation.spatialCorrelation === undefined) return false;
-    return true;
+    return validMultiscaleChoice(operation.multiscaleLevel, selected, true);
   }
-  return computeInputs(operation).every((id, index) => inputs.some(input => input.id === id
-    && (operation.kind === 'convert' ? input.kind === 'raster' || (input.kind === 'series' && input.computed)
-      : input.kind === (operation.kind === 'mask' && index === 1 ? 'geometry' : 'raster'))));
+  if (operation.kind === 'mask') {
+    const selected = inputs.find(input => input.id === operation.input && input.kind === 'raster');
+    const geometry = inputs.find(input => input.id === operation.geometry && input.kind === 'geometry');
+    return !!selected && !!geometry && validMultiscaleChoice(operation.multiscaleLevel, selected, true);
+  }
+  if (operation.kind === 'area') {
+    const selected = inputs.find(input => input.id === operation.input && input.kind === 'raster');
+    return !!selected && validMultiscaleChoice(operation.multiscaleLevel, selected, true);
+  }
+  if (operation.kind === 'multiply') {
+    const left = inputs.find(input => input.id === operation.left && input.kind === 'raster');
+    const right = inputs.find(input => input.id === operation.right && input.kind === 'raster');
+    if (!left || !right) return false;
+    const pyramidsMatch = matchingMultiscalePyramids(left.multiscaleLevels, right.multiscaleLevels);
+    const requireLevels = !pyramidsMatch || operation.leftMultiscaleLevel !== undefined || operation.rightMultiscaleLevel !== undefined;
+    return validMultiscaleChoice(operation.leftMultiscaleLevel, left, requireLevels)
+      && validMultiscaleChoice(operation.rightMultiscaleLevel, right, requireLevels);
+  }
+  return inputs.some(input => input.id === operation.input && (input.kind === 'raster' || (input.kind === 'series' && input.computed)));
 }
 export type ViewerLayer = DataLayer | GeometryLayer | ComputeLayer;
 export function isComputeLayer(layer: ViewerLayer): layer is ComputeLayer { return 'compute' in layer; }
@@ -396,6 +481,39 @@ export function layerUncertaintyInfo(
   }
   return layerUncertaintyInfo(op.input, layers, resolveVariable, next);
 }
+
+/**
+ * Resolves the spatial multiscale levels of `id` when `id` remains a multiscale pyramid on the map and in the graph
+ * (data layers with multiscale overviews, raster unit conversions, and products of matching multiscale pyramids).
+ * Operations that fix a single grid (`mask`, `area`, pinned `multiply`) or reduce to 1D series return `undefined`.
+ */
+export function layerMultiscaleLevels(
+  id: string,
+  layers: readonly ViewerLayer[],
+  resolveDataMultiscales: (layer: DataLayer) => readonly RasterMultiscaleLevel[] | undefined,
+  visited = new Set<string>(),
+): readonly RasterMultiscaleLevel[] | undefined {
+  if (visited.has(id)) return undefined;
+  const next = new Set(visited).add(id);
+  const layer = layers.find(candidate => candidate.id === id);
+  if (!layer || isGeometryLayer(layer)) return undefined;
+  if (isDataLayer(layer)) {
+    const levels = resolveDataMultiscales(layer);
+    return levels && levels.length > 1 ? levels : undefined;
+  }
+  const op = layer.compute;
+  if (op.kind === 'convert') {
+    if (isSeriesLayer(layer, layers)) return undefined;
+    return layerMultiscaleLevels(op.input, layers, resolveDataMultiscales, next);
+  }
+  if (op.kind === 'multiply') {
+    if (op.leftMultiscaleLevel !== undefined || op.rightMultiscaleLevel !== undefined) return undefined;
+    const left = layerMultiscaleLevels(op.left, layers, resolveDataMultiscales, next);
+    const right = layerMultiscaleLevels(op.right, layers, resolveDataMultiscales, next);
+    return matchingMultiscalePyramids(left, right) ? left : undefined;
+  }
+  return undefined;
+}
 /** Validates the complete DAG, including currently hidden nodes. */
 export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
   const nodes = new Map(layers.map(layer => [layer.id, layer]));
@@ -421,7 +539,15 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
     if (isComputeLayer(layer)) {
       const operation = layer.compute;
       if (!['mask', 'multiply', 'sum', 'mean', 'weighted-sum', 'weighted-mean', 'area', 'convert', 'linear-trend', 'dlm-trend'].includes(operation.kind)) throw new Error(`Unknown computation operation: ${id}`);
-      if (isSpatialReductionOperation(operation) && operation.spatialCorrelation !== undefined) assertCorrelationAssumption(operation.spatialCorrelation, `spatialCorrelation on layer ${id}`);
+      if (isSpatialReductionOperation(operation)) {
+        if (operation.spatialCorrelation !== undefined) assertCorrelationAssumption(operation.spatialCorrelation, `spatialCorrelation on layer ${id}`);
+        if (operation.multiscaleLevel !== undefined) assertMultiscaleLevelIndex(operation.multiscaleLevel, `multiscaleLevel on layer ${id}`);
+      } else if ((operation.kind === 'mask' || operation.kind === 'area') && operation.multiscaleLevel !== undefined) {
+        assertMultiscaleLevelIndex(operation.multiscaleLevel, `multiscaleLevel on layer ${id}`);
+      } else if (operation.kind === 'multiply') {
+        if (operation.leftMultiscaleLevel !== undefined) assertMultiscaleLevelIndex(operation.leftMultiscaleLevel, `leftMultiscaleLevel on layer ${id}`);
+        if (operation.rightMultiscaleLevel !== undefined) assertMultiscaleLevelIndex(operation.rightMultiscaleLevel, `rightMultiscaleLevel on layer ${id}`);
+      }
       const inputs = computeInputs(operation).map(visit);
       if (operation.kind === 'convert') validateUnitConversion(operation);
       if (isTrendOperation(operation)) {

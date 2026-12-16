@@ -6,7 +6,7 @@ import { createViewerContext } from '../src/viewer/context';
 import { isSeriesLayer, validateLayerGraph, type ViewerLayer } from '../src/viewer/layers';
 import type { NetCDFFrame, NetCDFSource } from '../src/viewer/netcdf-source';
 import type { RasterSourceAdapter } from '../src/viewer/source-adapters';
-import { createRasterProbe, createRasterUncertaintyProbe, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterUncertaintyProbe, rasterOverviewFrame, rasterVariableLabel, type RasterDisplay } from '../src/viewer/raster-tiles';
 import { SeriesEngine } from '../src/viewer/series-engine';
 import type { SeriesResponse } from '../src/viewer/series-protocol';
 import { readFile } from 'node:fs/promises';
@@ -1769,3 +1769,148 @@ it('batches companion uncertainty chunk reads in the same microtask as data read
     expect(parts.slice(4).map(p => p.uncertainty!.slots[0]!.values[0])).toEqual([4, 4, 4, 4]);
   } finally { unshardedGraph.dispose(); }
 });
+
+it('propagates multiscale overviews across convert/multiply, requires explicit multiscaleLevel for mask/series/area, and fuses masked reductions at the chosen level', async () => {
+  clearSharedComputationCaches();
+  const times = [10, 20];
+  const timeAxis = createTimeAxis(times);
+  // 2-level pyramid: level 0 = 4×4 (0.05° over [24..24.2, 60..60.2]), level 1 = 2×2 (0.10° over [24..24.2, 60..60.2], time chunk 2).
+  const makeLevel = (level: number, height: number, width: number, step: number, tChunk: number) => {
+    const ch4 = {
+      name: 'ch4',
+      dims: ['time', 'lat', 'lon'],
+      shape: [2, height, width],
+      chunks: [tChunk, height, width],
+      nativeChunks: true,
+      attrs: { units: 'ppbv', ancillary_variables: 'ch4_unc' },
+    };
+    const ch4Unc = {
+      name: 'ch4_unc',
+      dims: ['time', 'lat', 'lon'],
+      shape: [2, height, width],
+      chunks: [tChunk, height, width],
+      nativeChunks: true,
+      attrs: { units: 'ppbv', standard_name: 'dry_atmosphere_mole_fraction_of_methane standard_error' },
+    };
+    return {
+      projection: 'EPSG:4326',
+      levelId: String(level),
+      scale: [4 / height, 4 / width] as const,
+      gridStep: [step, step] as const,
+      variables: [ch4, ch4Unc],
+      coords: [
+        { name: 'time', dim: 'time', values: timeAxis.values, attrs: { axis: 'T' } },
+        { name: 'lat', dim: 'lat', values: Float64Array.from({ length: height }, (_, i) => 60 + (i + 0.5) * step), attrs: { standard_name: 'latitude', units: 'degrees_north' } },
+        { name: 'lon', dim: 'lon', values: Float64Array.from({ length: width }, (_, i) => 24 + (i + 0.5) * step), attrs: { standard_name: 'longitude', units: 'degrees_east' } },
+      ],
+    };
+  };
+  const level0 = makeLevel(0, 4, 4, 0.05, 1);
+  const level1 = makeLevel(1, 2, 2, 0.10, 2);
+  const info = { ...level0, overviews: [level1] };
+
+  const client = {
+    open: vi.fn(async () => info),
+    dispose: vi.fn(),
+    chunk: vi.fn(async (_href: string, name: string, indices: number[], level = 0) => {
+      if (level === 0) {
+        const t = indices[0]!;
+        const val = name === 'ch4' ? 1800 + t * 10 : 8;
+        return { values: new Float64Array(16).fill(val), shape: [1, 4, 4], origin: [t, 0, 0] };
+      }
+      if (level === 1) {
+        // Coarse level 1 has distinct values (1900, 1920) and halved uncertainty (4) in a 2-step time chunk [2, 2, 2].
+        const vals = name === 'ch4'
+          ? Float64Array.from([...new Array(4).fill(1900), ...new Array(4).fill(1920)])
+          : new Float64Array(8).fill(4);
+        return { values: vals, shape: [2, 2, 2], origin: [0, 0, 0] };
+      }
+      throw new Error(`Unexpected level ${level}`);
+    }),
+  };
+  const asset = { key: 'data', href: 'https://example.org/ms.zarr', start: 5, end: 25, metadata: {}, timeAxis, times };
+  const variables = level0.variables.map(v => ({ name: `data::${v.name}`, metadata: { 'viewer:time-dependent': true } }));
+  const source: NetCDFSource = {
+    groups: [{ id: 'data', label: 'Data', assets: [asset], variables }],
+    variables, client, open: client.open, rewrittenAssets: {}, rewrites: [], compatibility: false, resolveSelection: v => v,
+    frame: async (sel, instant) => {
+      const v = sel.endsWith('ch4_unc') ? level0.variables[1]! : level0.variables[0]!;
+      return { asset, info, variable: v, axes: { x: 2, y: 1, time: 0 }, times, timeAxis, timeIndex: instant >= 15 ? 1 : 0, selection: `data::${v.name}`, client };
+    },
+  };
+  const geometries = {
+    eastHalf: {
+      title: 'East half',
+      // Selects lon in [24.10..24.20] (2 of 4 columns at level 0, 1 of 2 columns at level 1).
+      load: () => ({ type: 'Polygon' as const, coordinates: [[[24.10, 59.95], [24.25, 59.95], [24.25, 60.25], [24.10, 60.25], [24.10, 59.95]]] }),
+    },
+  };
+  const ctxGeometries = createViewerContext({ geometries }).geometries;
+
+  // 1. `convert` and matching-pyramid `multiply` preserve multiscale overviews and level-specific uncertainty probes.
+  const passGraph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::ch4' },
+    { id: 'conv', compute: { kind: 'convert', input: 'a', fromUnit: 'ppbv', toValue: '0.001', toUnit: 'ppmv' } },
+    { id: 'prod', compute: { kind: 'multiply', left: 'a', right: 'conv' } },
+  ], new Map([['a', { source, variable: 'data::ch4', sourceTitle: 'CH4' }]]), { geometries: ctxGeometries });
+  try {
+    const convFrame = (await passGraph.frame('conv', 10))!;
+    expect(convFrame.info.overviews).toHaveLength(1);
+    const convLv1 = rasterOverviewFrame(convFrame, 1);
+    expect(await createRasterProbe(convLv1)([24.05, 60.05])).toBeCloseTo(1.9, 10);
+    expect((await createRasterUncertaintyProbe(convLv1)!([24.05, 60.05]))?.uncertainty).toBeCloseTo(0.004, 10);
+
+    const prodFrame = (await passGraph.frame('prod', 10))!;
+    expect(prodFrame.info.overviews).toHaveLength(1);
+    const prodLv1 = rasterOverviewFrame(prodFrame, 1);
+    expect(await createRasterProbe(prodLv1)([24.05, 60.05])).toBeCloseTo(1900 * 1.9, 6);
+  } finally { passGraph.dispose(); }
+
+  // 2. Omitting multiscaleLevel on `mask`, `area`, or spatial reduction over a multiscale raster rejects explicitly.
+  const missingLevelGraph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::ch4' },
+    { id: 'g', geometry: 'builtin(eastHalf)' },
+    { id: 'mBad', compute: { kind: 'mask', input: 'a', geometry: 'g' } },
+    { id: 'aBad', compute: { kind: 'area', input: 'a' } },
+    { id: 'rBad', compute: { kind: 'mean', input: 'a', spatialCorrelation: 'independent' } },
+  ], new Map([['a', { source, variable: 'data::ch4', sourceTitle: 'CH4' }]]), { geometries: ctxGeometries });
+  try {
+    await expect(missingLevelGraph.frame('mBad', 10)).rejects.toThrow(/requires selecting a multiscale level/);
+    await expect(missingLevelGraph.frame('aBad', 10)).rejects.toThrow(/requires selecting a multiscale level/);
+    await expect((async () => { for await (const _ of missingLevelGraph.series('rBad', [5, 25], new AbortController().signal)) { /* empty */ } })())
+      .rejects.toThrow(/requires selecting a multiscale level/);
+  } finally { missingLevelGraph.dispose(); }
+
+  // 3. Explicit `multiscaleLevel: 1` on `mask` fixes a single-scale 2×2 grid, and downstream `mean` fuses directly at level 1 without needing another level choice.
+  client.chunk.mockClear();
+  const chosenGraph = new SpatialComputation([
+    { id: 'a', featureId: 'f', variable: 'data::ch4' },
+    { id: 'g', geometry: 'builtin(eastHalf)' },
+    { id: 'm1', compute: { kind: 'mask', input: 'a', geometry: 'g', multiscaleLevel: 1 } },
+    { id: 's1', compute: { kind: 'mean', input: 'm1', spatialCorrelation: 'independent' } },
+    { id: 'direct1', compute: { kind: 'mean', input: 'a', spatialCorrelation: 'independent', multiscaleLevel: 1 } },
+  ], new Map([['a', { source, variable: 'data::ch4', sourceTitle: 'CH4' }]]), { geometries: ctxGeometries });
+  try {
+    const maskedFrame = (await chosenGraph.frame('m1', 10))!;
+    expect(maskedFrame.info.overviews).toBeUndefined();
+    expect(maskedFrame.variable.shape).toEqual([2, 2, 2]);
+    // West column (24.05) is masked out; east column (24.15) retains level-1 value 1900.
+    expect(await createRasterProbe(maskedFrame)([24.05, 60.05])).toBeUndefined();
+    expect(await createRasterProbe(maskedFrame)([24.15, 60.05])).toBe(1900);
+
+    client.chunk.mockClear();
+    const maskedSeries = [];
+    for await (const part of chosenGraph.series('s1', [5, 25], new AbortController().signal)) maskedSeries.push(part);
+    // Level 1 never touched level 0 chunks! East half has 2 valid cells (2 rows × 1 col) with u = 4 -> independent mean u = 4 / sqrt(2).
+    expect(client.chunk.mock.calls.every(call => call[3] === 1)).toBe(true);
+    expect(Array.from(maskedSeries[0]!.values)).toEqual([1900, 1920]);
+    expect(maskedSeries[0]!.uncertainty!.slots[0]!.values[0]).toBeCloseTo(4 / Math.SQRT2, 10);
+
+    const directSeries = [];
+    for await (const part of chosenGraph.series('direct1', [5, 25], new AbortController().signal)) directSeries.push(part);
+    // Unmasked level 1 has 4 valid cells (2×2) with u = 4 -> independent mean u = 4 / sqrt(4) = 2.
+    expect(Array.from(directSeries[0]!.values)).toEqual([1900, 1920]);
+    expect(directSeries[0]!.uncertainty!.slots[0]!.values[0]).toBeCloseTo(2, 10);
+  } finally { chosenGraph.dispose(); }
+});
+

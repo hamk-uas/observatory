@@ -2,7 +2,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref 
 import type Map from 'ol/Map';
 import type Interaction from 'ol/interaction/Interaction';
 import { transform } from 'ol/proj';
-import { createRasterProbe, createRasterUncertaintyProbe, type RasterDisplay } from './raster-tiles';
+import { createRasterProbe, createRasterUncertaintyProbe, rasterOverviewFrame, rasterOverviewLevelForView, type RasterDisplay } from './raster-tiles';
 
 export interface RasterSample {
   raster: RasterDisplay;
@@ -91,19 +91,27 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     const request = revision;
     running = true;
     try {
-      const coordinate = transform(map.getCoordinateFromPixel(map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent)), map.getView().getProjection(), 'EPSG:4326');
+      const view = map.getView();
+      const viewProj = view.getProjection();
+      const viewRes = typeof view.getResolution === 'function' ? view.getResolution() : undefined;
+      const mapCoord = map.getCoordinateFromPixel(map.getEventPixel({ clientX: current.x, clientY: current.y } as MouseEvent));
+      const coordinate = transform(mapCoord, viewProj, 'EPSG:4326');
       const list = rasters() ?? [];
       const results = await Promise.all(list.map(async raster => {
-        let read = probes.get(raster.frame);
-        if (!read) { read = createRasterProbe(raster.frame); probes.set(raster.frame, read); }
-        let readUnc = uncertaintyProbes.get(raster.frame);
-        if (readUnc === undefined && !uncertaintyProbes.has(raster.frame)) {
-          readUnc = createRasterUncertaintyProbe(raster.frame);
-          uncertaintyProbes.set(raster.frame, readUnc);
+        const level = raster.frame.info?.overviews?.length && viewRes !== undefined
+          ? rasterOverviewLevelForView(raster.frame, mapCoord, viewProj, viewRes)
+          : 0;
+        const activeFrame = level ? rasterOverviewFrame(raster.frame, level) : raster.frame;
+        let read = probes.get(activeFrame);
+        if (!read) { read = createRasterProbe(activeFrame); probes.set(activeFrame, read); }
+        let readUnc = uncertaintyProbes.get(activeFrame);
+        if (readUnc === undefined && !uncertaintyProbes.has(activeFrame)) {
+          readUnc = createRasterUncertaintyProbe(activeFrame);
+          uncertaintyProbes.set(activeFrame, readUnc);
         }
         const [value, unc] = await Promise.all([read(coordinate), readUnc ? readUnc(coordinate) : Promise.resolve(undefined)]);
         return value === undefined ? undefined : {
-          raster,
+          raster: level ? { ...raster, frame: activeFrame } : raster,
           value,
           ...(unc !== undefined ? { uncertainty: unc.uncertainty, ...(unc.components ? { uncertaintyComponents: unc.components } : {}) } : {}),
         } satisfies RasterSample;
@@ -228,5 +236,5 @@ export function useRasterInspection(target: Ref<HTMLElement | undefined>, getMap
     window.removeEventListener('resize', reset);
     window.removeEventListener('scroll', reset, true);
   });
-  return { tooltip, samples, position, caret, hide, consumeDismissal };
+  return { tooltip, samples, position, caret, hide, consumeDismissal, refresh: () => { if (point) { revision++; schedule(); } } };
 }

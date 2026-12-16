@@ -58,11 +58,17 @@ export async function openCOGRaster(href: string, missing: readonly number[] = [
         { name: 'x', dim: 'x', values: Float64Array.from({ length: width }, (_, i) => x! + (i + 0.5) * stepX), attrs: xAttrs },
         { name: 'y', dim: 'y', values: Float64Array.from({ length: height }, (_, i) => y! + (i + 0.5) * stepY), attrs: yAttrs },
       ];
-      levels.push({ projection, coords, variables: [{ name: 'band_1', dims: ['y', 'x'], shape: [height, width],
-        chunks: [image.getTileHeight(), image.getTileWidth()], nativeChunks: true,
-        dtype, ...(storageDtype ? { storageDtype } : {}), crs: projection,
-        attrs: { crs: projection, ...(typeof metadata?.UNITTYPE === 'string' ? { units: metadata.UNITTYPE } : {}),
-          ...(typeof metadata?.DESCRIPTION === 'string' ? { long_name: metadata.DESCRIPTION } : {}) } }] });
+      levels.push({
+        projection,
+        coords,
+        gridStep: [stepX, dy! * base.getHeight() / height],
+        ...(count > 1 ? { levelId: String(index), scale: [base.getHeight() / height, base.getWidth() / width] as const } : {}),
+        variables: [{ name: 'band_1', dims: ['y', 'x'], shape: [height, width],
+          chunks: [image.getTileHeight(), image.getTileWidth()], nativeChunks: true,
+          dtype, ...(storageDtype ? { storageDtype } : {}), crs: projection,
+          attrs: { crs: projection, ...(typeof metadata?.UNITTYPE === 'string' ? { units: metadata.UNITTYPE } : {}),
+            ...(typeof metadata?.DESCRIPTION === 'string' ? { long_name: metadata.DESCRIPTION } : {}) } }],
+      });
       images.push(image);
       packings.push(levelPacking);
     }

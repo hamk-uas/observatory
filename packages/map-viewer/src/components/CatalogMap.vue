@@ -76,7 +76,7 @@ const shapes = computed(() => [
 ].map(shape => ({ ...shape, geometryKey: shape.sourceProjection === 'EPSG:4326' ? mapGeometryKey(shape.geometry) : `${shape.sourceProjection}|${mapGeometryKey(shape.geometry)}` })));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
-const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
+const { tooltip, samples, position: tooltipPosition, caret: tooltipCaret, hide: hideTooltip, consumeDismissal, refresh: refreshInspection } = useRasterInspection(target, () => map, () => props.rasters, () => props.padding, message => emit('raster-error', message));
 const activeUncertaintyFormat = useUncertaintyFormat(() => props.uncertaintyFormat);
 const uncertaintyLineLabel = computed(() => props.standardUncertaintyLabel ?? defaultChartLabels.standardUncertaintyLabel!);
 function formatRasterSample(entry: (typeof samples.value)[number]): FormattedQuantity {
@@ -145,7 +145,7 @@ function applyReadBudget() {
 function bindView() {
   unByKey(viewKeys);
   const view = map?.getView();
-  viewKeys = view ? [view.on('change:resolution', applyReadBudget), view.on('change:center', applyReadBudget)] : [];
+  viewKeys = view ? [view.on('change:resolution', () => { applyReadBudget(); refreshInspection(); }), view.on('change:center', applyReadBudget)] : [];
 }
 function reportRasterLoading() {
   emit('loading', activeRasters.some(layer => {

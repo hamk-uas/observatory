@@ -313,3 +313,116 @@ it('supports linear-trend forecasting, fixed scalar obsStd, process grouping, an
   } finally { panel.unmount(); }
 });
 
+it('requires multiscale level selection for mask/series/area/mismatched multiply, allows multiscale convert/matching multiply, and offers multiscale GeoTIFF export choices', async () => {
+  const msLevels = [
+    { level: 0, id: '0', shape: [800, 7200] as const, resolution: [0.05, 0.05] as const, scale: [1, 1] as const, crs: 'EPSG:4326' },
+    { level: 1, id: '1', shape: [400, 3600] as const, resolution: [0.1, 0.1] as const, scale: [2, 2] as const, crs: 'EPSG:4326' },
+    { level: 2, id: '2', shape: [200, 1800] as const, resolution: [0.2, 0.2] as const, scale: [4, 4] as const, crs: 'EPSG:4326' },
+  ];
+  const panel = mount(AddLayerPanel, { props: { builtins: [], labels: defaultViewerLabels.addLayer, layers: [
+    { id: 'ms', title: 'CH4 multiscales', kind: 'raster', multiscaleLevels: msLevels, hasUncertainty: true, needsSpatialCorrelation: true },
+    { id: 'ms2', title: 'CH4 copy', kind: 'raster', multiscaleLevels: msLevels },
+    { id: 'single', title: 'Masked CH4', kind: 'raster' },
+    { id: 'g', title: 'Finland', kind: 'geometry' },
+  ] } });
+  try {
+    await panel.vm.$nextTick();
+    // Default operation is `mask` with `ms` selected -> requires `[data-multiscale-level]` with no default.
+    const maskLevelSelect = panel.get<HTMLSelectElement>('[data-multiscale-level]');
+    expect(maskLevelSelect.element.value).toBe('');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    expect(maskLevelSelect.findAll('option').map(o => o.text())).toEqual([
+      'Choose multiscale level…',
+      "'0' — 1×1, 0.05° (800 × 7\u202f200)",
+      "'1' — 2×2, 0.1° (400 × 3\u202f600)",
+      "'2' — 4×4, 0.2° (200 × 1\u202f800)",
+    ]);
+    await maskLevelSelect.setValue('2');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![0]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'mask', input: 'ms', geometry: 'g', multiscaleLevel: 2 },
+    }]);
+
+    // Switching input to single-scale `single` hides the selector and clears `multiscaleLevel`.
+    await panel.findAll('[role="combobox"]')[0]!.trigger('click');
+    await panel.get('[data-value="single"]').trigger('click');
+    expect(panel.find('[data-multiscale-level]').exists()).toBe(false);
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![1]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'mask', input: 'single', geometry: 'g' },
+    }]);
+
+    // Spatial reduction over multiscale `ms` requires both multiscaleLevel and spatialCorrelation.
+    await panel.findAll('[role="combobox"]')[0]!.trigger('click');
+    await panel.get('[data-value="ms"]').trigger('click');
+    await panel.get('select').setValue('weighted-mean');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('[data-multiscale-level]').setValue('1');
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('[data-spatial-correlation]').setValue('independent');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![2]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'weighted-mean', input: 'ms', spatialCorrelation: 'independent', multiscaleLevel: 1 },
+    }]);
+
+    // `convert` on multiscale `ms` passes multiscales through without asking for a level.
+    await panel.get('select').setValue('convert');
+    expect(panel.find('[data-multiscale-level]').exists()).toBe(false);
+    await panel.get('[data-conversion="fromUnit"]').setValue('ppbv');
+    await panel.get('[data-conversion="toValue"]').setValue('0.001');
+    await panel.get('[data-conversion="toUnit"]').setValue('ppmv');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![3]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'convert', input: 'ms', fromUnit: 'ppbv', toValue: '0.001', toUnit: 'ppmv' },
+    }]);
+
+    // `multiply` of matching pyramids (`ms` × `ms2`) passes multiscales through; `ms` × `single` requires `leftMultiscaleLevel`.
+    await panel.get('select').setValue('multiply');
+    expect(panel.find('[data-left-multiscale-level]').exists()).toBe(false);
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.findAll('[role="combobox"]')[1]!.trigger('click');
+    await panel.findAll('[data-value="single"]').at(-1)!.trigger('click');
+    expect(panel.get('[data-left-multiscale-level]').exists()).toBe(true);
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('[data-left-multiscale-level]').setValue('2');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![4]).toEqual([{
+      name: 'Computed layer',
+      compute: { kind: 'multiply', left: 'ms', right: 'single', leftMultiscaleLevel: 2 },
+    }]);
+  } finally { panel.unmount(); }
+
+  // Multiscale computed raster offers a GeoTIFF multiscale level picker menu in ViewerLayers.
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const layersHost = mount(ViewerLayers, { props: {
+    layers: [
+      { id: 'ms', featureId: 'f', variable: 'ch4' },
+      { id: 'conv', compute: { kind: 'convert', input: 'ms', fromUnit: 'ppbv', toValue: '0.001', toUnit: 'ppmv' }, name: 'CH4 ppmv' },
+    ],
+    rasters: ['ms', 'conv'],
+    multiscales: { ms: msLevels, conv: msLevels },
+    downloadable: ['conv'],
+    sources: [],
+    label: 'Layers',
+    removeLabel: 'Remove',
+    addLabels: defaultViewerLabels.addLayer,
+  } });
+  try {
+    await layersHost.get('[data-layer-id="conv"] .download-multiscale-layer').trigger('click');
+    const menuOptions = layersHost.findAll('[data-download-level]');
+    expect(menuOptions).toHaveLength(3);
+    await menuOptions[2]!.trigger('click');
+    expect(layersHost.emitted('download')![0]).toEqual(['conv', 2]);
+  } finally { layersHost.unmount(); }
+});
+
+

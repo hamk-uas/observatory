@@ -8,6 +8,7 @@ import type { OverlayItem } from './viewer/overlay-layout';
 import { useLayerViewer } from './viewer/useLayerViewer';
 import { isChartUnitCompatible, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, isTrendOperation, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
+import { rasterOverviewFrame } from './viewer/raster-tiles';
 import { createFeatureSource, hasRasterAssets, type FeatureSource, type HrefResolver } from './viewer/feature-source';
 import { provideUncertaintyFormat, provideViewerContext, useViewerContext, type ViewerContext } from './viewer/context';
 import type { UncertaintyDisplayFormat } from '@observatory/data/number-format';
@@ -114,7 +115,7 @@ function updateChartAggregation(chartLayers: readonly { id: string; source: stri
 const localChartGroups = ref<string[][]>([]);
 const chartGroups = computed(() => props.chartGroups ?? localChartGroups.value);
 const viewer = useLayerViewer(() => sources.value, () => layers.value, props.resolveHref, featureSource, () => hiddenLayers.value, undefined, () => computedAggregation, () => chartGroups.value);
-const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, allRasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, geometries, geometryLoading, uncertaintyInputs } = viewer;
+const { series, sessions, charts, chartLayers, visibleLayers, mapRecords, timeRange, timeBounds, cursorTime, rasters, allRasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, geometries, geometryLoading, uncertaintyInputs, multiscaleInputs } = viewer;
 const localColumnLayers = ref<string[]>([]);
 const columnLayers = computed(() => props.columnLayers ?? localColumnLayers.value);
 const chartMembers = (id: string) => viewer.allCharts.value.find(chart => chart.id === id)?.layers ?? [];
@@ -373,6 +374,7 @@ const infoTitles = computed(() => layerInfoTitles(layers.value, geometries.value
     pending: pendingLayerIds.value.includes(item.id),
     hasUncertainty: uncertaintyInputs.value[item.id]?.hasUncertainty,
     needsSpatialCorrelation: uncertaintyInputs.value[item.id]?.needsSpatialCorrelation,
+    multiscaleLevels: multiscaleInputs.value[item.id],
   };
 }));
 // Each legend item's ⓘ button opens LayerInfoPanel for that specific series layer (allowing editing in edit mode).
@@ -512,7 +514,7 @@ async function downloadSeriesLayer(id: string, scope: 'current' | 'full') {
     downloadingLayers.value = downloadingLayers.value.filter(item => item !== id);
   }
 }
-async function downloadComputedRaster(id: string) {
+async function downloadComputedRaster(id: string, multiscaleLevel?: number) {
   if (downloadingLayers.value.includes(id)) return;
   const layer = layers.value.find(candidate => candidate.id === id);
   if (!layer) return;
@@ -547,10 +549,15 @@ async function downloadComputedRaster(id: string) {
   downloadingLayers.value = [...downloadingLayers.value, id];
   tileError.value = '';
   try {
-    const frame = rasters.value.find(raster => raster.id === id)?.frame ?? await viewer.rasterFrame(id);
+    const rawFrame = rasters.value.find(raster => raster.id === id)?.frame ?? await viewer.rasterFrame(id);
     if (controller.signal.aborted) return;
-    if (!frame) throw new Error('No raster data available for the currently viewed time.');
-    const name = layer.name ?? (layerVariableName(layer, layers.value) || layer.id);
+    if (!rawFrame) throw new Error('No raster data available for the currently viewed time.');
+    if ((rawFrame.info.overviews?.length ?? 0) > 0 && multiscaleLevel === undefined) {
+      throw new Error('Choose a multiscale level to export as GeoTIFF.');
+    }
+    const frame = multiscaleLevel ? rasterOverviewFrame(rawFrame, multiscaleLevel) : rawFrame;
+    const baseName = layer.name ?? (layerVariableName(layer, layers.value) || layer.id);
+    const name = multiscaleLevel !== undefined ? `${baseName}_level${frame.info.levelId ?? multiscaleLevel}` : baseName;
     const annual = rasterLayers.value.some(candidate => candidate.id === id
       && candidate.source.groups.some(group => annualGroups.value.has(group)
         && group.assets.some(asset => asset.href === sourceAssetHref(frame))));
@@ -585,7 +592,7 @@ function publishLayers(next: ViewerLayer[]) {
   <MapOverlayLayout class="observatory-viewer" :items="overlays" resizable :resize-label="labels.resize" :labels="labels.overlay" @padding="mapPadding = $event">
     <template #map><slot name="map" :layers="visibleLayers" :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :series="chartLayers" :colors="layerColors" :range="timeRange" :padding="mapPadding" :projection="projection" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" :draw-mode="polygonDraft?.mode" :polygon-preview="polygonDraft?.preview"><CatalogMap :records="mapRecords" :highlighted-keys="highlightedKeys" :rasters="rasters" :colors="layerColors" :projection="projection" :view-options="viewOptions" :interaction-options="interactionOptions" :locale="locale" :standard-uncertainty-label="labels.chart.standardUncertaintyLabel" :label="labels.layers" interactive :padding="mapPadding" :fit-extent="roiExtent" :fit-ready="fitReady" :initial-view="initialView" :attribution-target="attributionTarget" :draw-mode="polygonDraft?.mode" :polygon-preview="polygonDraft?.preview" @draw-rectangle="drawnRectangle = $event" @draw-point="onDrawPoint" @draw-move-point="onDrawMovePoint" @draw-hover="hoverPoint = $event" @draw-hover-target="mapHoverTarget = $event" @draw-edge-click="onDrawEdgeClick" @loading="tilesLoading = $event" @raster-error="tileError = $event" @over-budget="overBudget = $event" /></slot></template>
     <template #map-status><LoadingDots v-if="mapLoading" class="map-loading" :label="labels.loading" /><p v-if="zoomInNotice" class="map-zoom-in" role="status">{{ zoomInNotice }}</p></template>
-    <template #layers><div class="layer-controls"><ViewerLayers ref="viewerLayersRef" :editable="editable" :can-edit="Boolean(editControls && !editable)" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :uncertainty="uncertaintyInputs" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :download-label="labels.downloadLayer" :series-download-labels="labels.seriesDownload" :downloadable="downloadableLayers" :downloading="downloadingLayers" :show-label="labels.showLayer" :hide-label="labels.hideLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" :drawn-rectangle="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @highlight="highlightedKeys = $event" @polygon-draft="updatePolygonDraft" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @request-edit="startEditing()" @expanded="layersExpanded = $event" @download="downloadComputedRaster" @download-series="downloadSeriesLayer" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><div v-for="[errId, errMsg] in layerComputationErrors" :key="`comp-err-${errId}`" class="computation-error-alert" role="alert"><span>{{ errMsg }}</span><button v-if="editable || editControls" type="button" class="edit-error-layer" @click="editLayerComputation(errId)"><Pencil :size="14" aria-hidden="true" />{{ labels.layerInfo.editComputation ?? 'Edit computation' }}</button></div><p v-for="error in nonLayerErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
+    <template #layers><div class="layer-controls"><ViewerLayers ref="viewerLayersRef" :editable="editable" :can-edit="Boolean(editControls && !editable)" :hidden="hiddenLayers" :layers="layers" :rasters="rasterLayerIds" :pending="pendingLayerIds" :colors="layerColors" :sources="sourceLabels" :geometries="geometryLabels" :uncertainty="uncertaintyInputs" :multiscales="multiscaleInputs" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :info-labels="labels.layerInfo" :label="labels.layers" :remove-label="labels.removeLayer" :download-label="labels.downloadLayer" :series-download-labels="labels.seriesDownload" :downloadable="downloadableLayers" :downloading="downloadingLayers" :show-label="labels.showLayer" :hide-label="labels.hideLayer" :add-labels="labels.addLayer" :builtins="builtinLayers" :catalog-href="catalogHref" :drawn-rectangle="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @highlight="highlightedKeys = $event" @polygon-draft="updatePolygonDraft" @update:hidden="updateHidden" @update:layers="updateLayers" @open-catalog="emit('open-catalog', $event)" @request-edit="startEditing()" @expanded="layersExpanded = $event" @download="downloadComputedRaster" @download-series="downloadSeriesLayer" /><p v-if="tileError" role="alert">{{ tileError }}</p><p v-for="(error, id) in rasterErrors" :key="id" role="alert">{{ error }}</p><div v-for="[errId, errMsg] in layerComputationErrors" :key="`comp-err-${errId}`" class="computation-error-alert" role="alert"><span>{{ errMsg }}</span><button v-if="editable || editControls" type="button" class="edit-error-layer" @click="editLayerComputation(errId)"><Pencil :size="14" aria-hidden="true" />{{ labels.layerInfo.editComputation ?? 'Edit computation' }}</button></div><p v-for="error in nonLayerErrors" :key="error" role="alert">{{ error }}</p><template v-for="session in sessions" :key="session.href"><p v-if="session.state.error" role="alert">{{ session.state.error }}</p></template></div></template>
     <template #edit-layers><div class="edit-control map-control"><BlurHalo :source="editButton" /><button ref="editButton" class="edit-layers control-button" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="20" aria-hidden="true" /></button></div></template>
     <template #custom-view><CustomViewNotice :labels="labels.customView" :initially-open="noticeOpenInitially" /></template>
     <template #map-overlay><Teleport v-if="editControls && editTarget" :to="editTarget" defer><button class="edit-layers header-edit-layers" type="button" :aria-label="labels.editLayers" :title="labels.editLayers" :aria-pressed="editing" @click="editing = !editing"><Pencil :size="18" aria-hidden="true" /></button></Teleport>    <div v-if="showNotices" class="map-messages" :class="{ 'with-custom-view': customView }">

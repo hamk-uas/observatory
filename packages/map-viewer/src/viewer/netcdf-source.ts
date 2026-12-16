@@ -7,9 +7,11 @@ import { createTimeAxis, decodeCFTime, readTemporalMetadata, readVariableTempora
 import { discoverVariableUncertainties, type UncertaintyState } from '@observatory/data/uncertainty';
 import { MetadataRewriteSession } from '@observatory/data/metadata';
 import { ensureProjection } from '../catalog/spatial';
-import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite, type RasterOpenOptions } from './netcdf-client';
+import { createNetCDFClient, type NetCDFClient, type NetCDFInfo, type RasterMetadataRewrite, type RasterMultiscaleLevel, type RasterOpenOptions } from './netcdf-client';
 import { rasterSourceAdaptersFor, type NativeMetadataPolicy, type RasterGroupAssignment, type RasterInspectionContext, type RasterSourceAdapter } from './source-adapters';
 import { asRecord as record } from '@observatory/data/utils';
+
+export type { RasterMultiscaleLevel };
 
 export type MetadataRewrite = RasterMetadataRewrite;
 /** A raster data asset of a feature: its href, catalog coverage (ms, end exclusive) and effective metadata, plus native times once opened. */
@@ -170,6 +172,57 @@ export function rasterAxes(info: NetCDFInfo, variable: NetCDFVariable, dimension
   const x = axis('x'); const y = axis('y'); const time = axis('time');
   if (x < 0 || y < 0 || variable.shape.some((size, index) => index !== x && index !== y && index !== time && size !== 1)) return undefined;
   return { x, y, time };
+}
+
+function axisStepMagnitude(values: Float64Array, fallback?: number): number | undefined {
+  if (values.length >= 2) {
+    const step = Math.abs((values[values.length - 1]! - values[0]!) / (values.length - 1));
+    return Number.isFinite(step) && step > 0 ? step : undefined;
+  }
+  if (fallback !== undefined && Number.isFinite(Math.abs(fallback)) && Math.abs(fallback) > 0) return Math.abs(fallback);
+  return undefined;
+}
+
+export function extractMultiscaleLevels(
+  info: NetCDFInfo,
+  variable: NetCDFVariable,
+  dimensions?: Record<string, unknown>,
+  fallbackCrs?: string,
+): RasterMultiscaleLevel[] | undefined {
+  if (!info.overviews?.length) return undefined;
+  const baseAxes = rasterAxes(info, variable, dimensions);
+  if (!baseAxes) return undefined;
+  const baseHeight = variable.shape[baseAxes.y]!;
+  const baseWidth = variable.shape[baseAxes.x]!;
+  const out: RasterMultiscaleLevel[] = [];
+  for (let level = 0; level <= info.overviews.length; level++) {
+    const lvlInfo = level === 0 ? info : info.overviews[level - 1]!;
+    const lvlVar = level === 0 ? variable : lvlInfo.variables.find(v => v.name === variable.name);
+    if (!lvlVar) return undefined;
+    const axes = rasterAxes(lvlInfo, lvlVar, dimensions);
+    if (!axes) return undefined;
+    const lon = lvlInfo.coords.find(c => c.dim === lvlVar.dims[axes.x])?.values;
+    const lat = lvlInfo.coords.find(c => c.dim === lvlVar.dims[axes.y])?.values;
+    if (!lon || !lat) return undefined;
+    const dx = axisStepMagnitude(lon, lvlInfo.gridStep?.[0]);
+    const dy = axisStepMagnitude(lat, lvlInfo.gridStep?.[1]);
+    if (!dx || !dy) return undefined;
+    const height = lvlVar.shape[axes.y]!;
+    const width = lvlVar.shape[axes.x]!;
+    const crs = lvlVar.crs ?? lvlInfo.projection ?? fallbackCrs ?? 'EPSG:4326';
+    const rawScale = lvlInfo.scale ?? (height > 0 && width > 0 ? [baseHeight / height, baseWidth / width] as const : undefined);
+    const scale = rawScale && rawScale.every(s => Number.isFinite(s) && s > 0) ? [rawScale[0], rawScale[1]] as const : undefined;
+    out.push({
+      level,
+      ...(lvlInfo.levelId ? { id: lvlInfo.levelId } : {}),
+      shape: [height, width],
+      resolution: [dy, dx],
+      ...(scale ? { scale } : {}),
+      crs,
+      ...(lvlInfo.resamplingMethod ? { resamplingMethod: lvlInfo.resamplingMethod } : {}),
+    });
+  }
+  return out.length > 1 ? out : undefined;
 }
 
 export function cubeMetadata(info: NetCDFInfo) {
@@ -420,16 +473,21 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           asset.metadata = { ...asset.metadata, ...record(after.assets[asset.key]) };
         }
         if (group) {
+          const dimsMeta = record(asset.metadata['cube:dimensions']);
           for (const cv of [...group.variables, ...(group.companions ?? [])]) {
             const varName = cv.name.slice(group.id.length + 2);
             const nv = info.variables.find(v => v.name === varName);
             if (!nv || !cv.metadata) continue;
             const mutable = cv.metadata as Record<string, unknown>;
-            mutable['viewer:crs'] = nv.crs ?? info.projection ?? 'EPSG:4326';
+            const resolvedCrs = nv.crs ?? info.projection ?? 'EPSG:4326';
+            mutable['viewer:crs'] = resolvedCrs;
             mutable['viewer:dims'] = [...nv.dims];
             mutable['viewer:shape'] = [...nv.shape];
             if (nv.dtype) mutable['viewer:dtype'] = nv.dtype;
             if (nv.storageDtype) mutable['viewer:storage-dtype'] = nv.storageDtype;
+            const multiscales = extractMultiscaleLevels(info, nv, dimsMeta, resolvedCrs);
+            if (multiscales) mutable['viewer:multiscales'] = multiscales;
+            else delete mutable['viewer:multiscales'];
           }
         }
         return info;
@@ -498,6 +556,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       const declaredDims = Array.isArray(definition.dimensions) ? definition.dimensions.map(String) : undefined;
       const resolvedCrs = nativeVar?.crs ?? native?.projection ?? stacCrs?.crs ?? 'EPSG:4326';
       const resolvedDims = nativeVar ? [...nativeVar.dims] : declaredDims;
+      const multiscales = native && nativeVar ? extractMultiscaleLevels(native, nativeVar, dimensions, resolvedCrs) : undefined;
       return {
         name: `${group.id}::${name}`,
         metadata: {
@@ -510,6 +569,7 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
           ...(nativeVar ? { 'viewer:shape': [...nativeVar.shape] } : {}),
           ...(nativeVar?.dtype ? { 'viewer:dtype': nativeVar.dtype } : {}),
           ...(nativeVar?.storageDtype ? { 'viewer:storage-dtype': nativeVar.storageDtype } : {}),
+          ...(multiscales ? { 'viewer:multiscales': multiscales } : {}),
           ...Object.assign({}, ...adapters.map(adapter => adapter.variableMetadata?.(name, definition, { feature, group }))),
           'viewer:time-dependent': Array.isArray(definition.dimensions) && definition.dimensions.some(dim => record(dimensions[String(dim)])?.type === 'temporal'),
         },
@@ -603,6 +663,14 @@ export type NetCDFFrame = NonNullable<Awaited<ReturnType<Awaited<ReturnType<type
   footprint?: number[] | null;
   /** Lazy chunk-level propagated uncertainty state aligned with `client.chunk`. */
   uncertaintyChunk?: (
+    indices: readonly number[],
+    signal: AbortSignal,
+    preloadedData?: { readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }
+      | Promise<{ readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }>,
+  ) => Promise<UncertaintyState | undefined>;
+  /** Lazy overview-level propagated uncertainty state for multiscale rasters (`level >= 0`). */
+  uncertaintyChunkAtLevel?: (
+    level: number,
     indices: readonly number[],
     signal: AbortSignal,
     preloadedData?: { readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }

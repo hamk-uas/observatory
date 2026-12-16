@@ -3,7 +3,7 @@ import { createFeatureSource, type FeatureSource, type HrefResolver } from './fe
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { formatTemporalSeriesCSV } from './series-engine';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isPluginSeriesLayer, isSeriesLayer, isTrendOperation, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isPluginSeriesLayer, isSeriesLayer, isTrendOperation, layerMultiscaleLevels, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type RasterMultiscaleLevel, type ViewerFeature, type ViewerLayer } from './layers';
 import { resolveLayerSemantics, resolveVariableSemantics, type ResolvedDataLayerVariable } from './variable-semantics';
 import { attachDataFrameUncertainty, SpatialComputation } from './spatial-computation';
 import { createSeriesGraphRunner, type SeriesTransform } from './series-graph';
@@ -177,6 +177,18 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       return state.variables.find(v => v.name === varName);
     };
     return Object.fromEntries(currentLayers.map(layer => [layer.id, layerUncertaintyInfo(layer.id, currentLayers, resolveVar)]));
+  });
+  const multiscaleInputs = computed<Record<string, readonly RasterMultiscaleLevel[] | undefined>>(() => {
+    const currentLayers = layers();
+    const resolveLevels = (dataLayer: Extract<ViewerLayer, { featureId: string }>) => {
+      const entry = features().find(f => f.id === dataLayer.featureId);
+      const state = sessions.value.find(s => s.href === entry?.href)?.state;
+      if (!state) return undefined;
+      const varName = state.raster?.resolveSelection(dataLayer.variable) ?? dataLayer.variable;
+      const raw = state.variables.find(v => v.name === varName)?.metadata?.['viewer:multiscales'];
+      return Array.isArray(raw) ? raw as readonly RasterMultiscaleLevel[] : undefined;
+    };
+    return Object.fromEntries(currentLayers.map(layer => [layer.id, layerMultiscaleLevels(layer.id, currentLayers, resolveLevels)]));
   });
   const seriesDependenciesReady = (id: string, visited = new Set<string>()): boolean => {
     void spatialGraphRevision.value;
@@ -750,5 +762,5 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     };
   };
   onScopeDispose(() => { rasterGeneration++; seriesGraph.dispose(); computation.value?.dispose(); sessions.value.forEach(session => session.scope.stop()); series.dispose(); });
-  return { series, sessions, charts, allCharts, chartLayers, allChartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, allRasters: rasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, canReadRaster, rasterFrame, canReadSeries, exportSeriesCSV };
+  return { series, sessions, charts, allCharts, chartLayers, allChartLayers, visibleLayers, mapRecords, globalFeatures, timeRange, timeBounds, cursorTime, rasters: rasterDisplays, allRasters: rasters, computedMetadata, rasterLayers, mapTime, rasterBounds, rasterErrors, rasterLoading, colorMaximum, colorMinimum, colorDefaults, colorScaleBase, resetColorScale, hasMapTime, stepMapTime, geometries, geometryLoading, computationErrors, computationLoading, invalidComputationInputs, uncertaintyInputs, multiscaleInputs, canReadRaster, rasterFrame, canReadSeries, exportSeriesCSV };
 }

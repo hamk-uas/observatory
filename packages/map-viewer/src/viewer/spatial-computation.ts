@@ -14,7 +14,7 @@ import type { GeometryLibrary } from './geometry';
 import { defaultViewerContext } from './context';
 import { computeInputs, isComputeLayer, isDataLayer, isGeometryLayer, isSpatialReduction, isSpatialReductionOperation, validateLayerGraph, type ComputeLayer, type DataLayer, type ViewerLayer, type SpatialReductionKind } from './layers';
 import { isAnnualRasterGroup, sourceAssetHref, type NetCDFFrame, type NetCDFSource } from './netcdf-source';
-import { rasterLayout, rasterVariableLabel } from './raster-tiles';
+import { rasterLayout, rasterOverviewFrame, rasterVariableLabel } from './raster-tiles';
 import { computedUnit } from './computed-unit';
 import { rasterCellAreas } from './raster-cell-area';
 import { rasterizePolygonMask } from './mask-raster';
@@ -544,7 +544,7 @@ export class SpatialComputation {
    * Factors a reduction input into one data layer times grid-only weights (masks and cell areas), or
    * `undefined` when it is not of that form. Such inputs are reduced without materialising intermediates.
    */
-  #fusion(id: string): { data?: string; statics: FusedStatic[] } | undefined {
+  #fusion(id: string): { data?: string; dataLevel?: number; statics: FusedStatic[] } | undefined {
     const layer = this.#layers.get(id);
     if (!layer) return undefined;
     if (isDataLayer(layer)) return { data: id, statics: [] };
@@ -552,12 +552,28 @@ export class SpatialComputation {
     const op = layer.compute;
     if (op.kind === 'mask') {
       const inner = this.#fusion(op.input), geometry = this.#layers.get(op.geometry);
-      return inner && geometry && isGeometryLayer(geometry) ? { data: inner.data, statics: [...inner.statics, { kind: 'mask', masks: [geometry.geometry] }] } : undefined;
+      if (!inner || !geometry || !isGeometryLayer(geometry)) return undefined;
+      if (op.multiscaleLevel !== undefined && inner.dataLevel !== undefined) return undefined;
+      const dataLevel = op.multiscaleLevel ?? inner.dataLevel;
+      return {
+        data: inner.data,
+        ...(dataLevel !== undefined ? { dataLevel } : {}),
+        statics: [...inner.statics, { kind: 'mask', masks: [geometry.geometry] }],
+      };
     }
     if (op.kind === 'area') return { statics: [{ kind: 'area', masks: [...new Set(this.#masks(id))].sort() }] };
     if (op.kind === 'multiply') {
       const left = this.#fusion(op.left), right = this.#fusion(op.right);
-      return left && right && !(left.data && right.data) ? { data: left.data ?? right.data, statics: [...left.statics, ...right.statics] } : undefined;
+      if (!left || !right || (left.data && right.data)) return undefined;
+      const dataSide = left.data ? left : right.data ? right : undefined;
+      const sideOverride = left.data ? op.leftMultiscaleLevel : right.data ? op.rightMultiscaleLevel : undefined;
+      if (sideOverride !== undefined && dataSide?.dataLevel !== undefined) return undefined;
+      const dataLevel = sideOverride ?? dataSide?.dataLevel;
+      return {
+        data: dataSide?.data,
+        ...(dataLevel !== undefined ? { dataLevel } : {}),
+        statics: [...left.statics, ...right.statics],
+      };
     }
     return undefined;
   }
@@ -726,9 +742,9 @@ export class SpatialComputation {
         }
         attrs['viewer:color-range'] = colorRange;
       }
-      const cachedClient = { ...frame.client, chunk: (href: string, name: string, indices: number[]) =>
-        this.#cached(JSON.stringify(['source', href, name, indices]), async () => {
-          const chunk = await frame.client.chunk(href, name, indices);
+      const cachedClient = { ...frame.client, chunk: (href: string, name: string, indices: number[], level?: number) =>
+        this.#cached(JSON.stringify(['source', href, name, level ?? 0, indices]), async () => {
+          const chunk = await frame.client.chunk(href, name, indices, level);
           work.sourceReads++; work.sourceBytes += chunk.values.byteLength;
           return chunk;
         }) };
@@ -741,10 +757,81 @@ export class SpatialComputation {
     }
     if (!isComputeLayer(layer) || isSpatialReduction(layer.compute.kind)) throw new Error(`Layer ${id} is not a raster`);
     const op = layer.compute;
-    const left = await this.frame(op.kind === 'multiply' ? op.left : op.input, instant);
-    if (!left) return undefined;
-    const right = op.kind === 'multiply' ? await this.frame(op.right, instant) : undefined;
-    if (op.kind === 'multiply' && !right) return undefined;
+    const baseLeft = await this.frame(op.kind === 'multiply' ? op.left : op.input, instant);
+    if (!baseLeft) return undefined;
+    const baseRight = op.kind === 'multiply' ? await this.frame(op.right, instant) : undefined;
+    if (op.kind === 'multiply' && !baseRight) return undefined;
+
+    const leftLevels = 1 + (baseLeft.info.overviews?.length ?? 0);
+    if (op.kind === 'convert') {
+      if (leftLevels === 1) return this.#computeSingleScaleFrame(id, layer, baseLeft, undefined);
+      const baseComputed = await this.#computeSingleScaleFrame(id, layer, { ...baseLeft, info: { ...baseLeft.info, overviews: undefined }, uncertaintyChunkAtLevel: undefined }, undefined);
+      const overviewFrames = await Promise.all(Array.from({ length: leftLevels - 1 }, (_, idx) => {
+        const ov = rasterOverviewFrame(baseLeft, idx + 1);
+        return this.#computeSingleScaleFrame(id, layer, { ...ov, info: { ...ov.info, overviews: undefined }, uncertaintyChunkAtLevel: undefined }, undefined);
+      }));
+      return this.#composeMultiscaleFrame(baseComputed, overviewFrames);
+    }
+
+    if (op.kind === 'multiply') {
+      const rightLevels = 1 + (baseRight!.info.overviews?.length ?? 0);
+      if (op.leftMultiscaleLevel === undefined && op.rightMultiscaleLevel === undefined && leftLevels > 1 && rightLevels > 1 && leftLevels === rightLevels) {
+        const levelPairs = Array.from({ length: leftLevels }, (_, lvl) => {
+          const l = lvl === 0 ? baseLeft : rasterOverviewFrame(baseLeft, lvl);
+          const r = lvl === 0 ? baseRight! : rasterOverviewFrame(baseRight!, lvl);
+          return [
+            { ...l, info: { ...l.info, overviews: undefined }, uncertaintyChunkAtLevel: undefined },
+            { ...r, info: { ...r.info, overviews: undefined }, uncertaintyChunkAtLevel: undefined },
+          ] as const;
+        });
+        let gridsMatch = true;
+        for (const [l, r] of levelPairs) {
+          try { assertMatchingGrids(l, r); }
+          catch { gridsMatch = false; break; }
+        }
+        if (gridsMatch) {
+          const computedLevels = await Promise.all(levelPairs.map(([l, r]) => this.#computeSingleScaleFrame(id, layer, l, r)));
+          return this.#composeMultiscaleFrame(computedLevels[0]!, computedLevels.slice(1));
+        }
+      }
+      const left = selectFixedScaleFrame(baseLeft, op.left, op.leftMultiscaleLevel, 'Element-wise multiplication');
+      const right = selectFixedScaleFrame(baseRight!, op.right, op.rightMultiscaleLevel, 'Element-wise multiplication');
+      return this.#computeSingleScaleFrame(id, layer, left, right);
+    }
+
+    if (op.kind !== 'mask' && op.kind !== 'area') throw new Error(`Layer ${id} is not a raster`);
+    const opLabel = op.kind === 'mask' ? 'Polygon masking' : 'Cell area computation';
+    const left = selectFixedScaleFrame(baseLeft, op.input, op.multiscaleLevel, opLabel);
+    return this.#computeSingleScaleFrame(id, layer, left, undefined);
+  }
+
+  #composeMultiscaleFrame(baseComputed: NetCDFFrame, overviewFrames: readonly NetCDFFrame[]): NetCDFFrame {
+    return {
+      ...baseComputed,
+      info: {
+        ...baseComputed.info,
+        overviews: overviewFrames.map(ov => ov.info),
+      },
+      ...(baseComputed.uncertaintyChunk ? {
+        uncertaintyChunkAtLevel: (lvl, indices, signal, preloaded) => {
+          const target = lvl === 0 ? baseComputed : overviewFrames[lvl - 1];
+          if (!target) return Promise.reject(new Error(`Unknown raster overview: ${lvl}`));
+          return target.uncertaintyChunk ? target.uncertaintyChunk(indices, signal, preloaded) : Promise.resolve(undefined);
+        },
+      } : {}),
+      client: {
+        ...baseComputed.client,
+        chunk: (h, n, indices, lvl = 0) => {
+          const target = lvl === 0 ? baseComputed : overviewFrames[lvl - 1];
+          if (!target) return Promise.reject(new Error(`Unknown raster overview: ${lvl}`));
+          return target.client.chunk(h, n, indices);
+        },
+      },
+    };
+  }
+
+  async #computeSingleScaleFrame(id: string, layer: ComputeLayer, left: NetCDFFrame, right: NetCDFFrame | undefined): Promise<NetCDFFrame> {
+    const op = layer.compute;
     if (right) assertMatchingGrids(left, right);
     const geometry = op.kind === 'mask' ? this.#layers.get(op.geometry) : undefined;
     const cellAreas = op.kind === 'area' ? await this.#areaGrid(left) : undefined;
@@ -801,7 +888,8 @@ export class SpatialComputation {
       return right && axis >= 0 && left.variable.shape[axis] === 1 ? right.info.coords.find(other => other.dim === coord.dim) ?? coord : coord;
     });
     const identity = (frame: NetCDFFrame) => frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href]
-      : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, frame.uncertaintyKey] : [frame.asset.href, frame.variable.name];
+      : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, spatialGridKey(frame), frame.uncertaintyKey]
+      : [frame.asset.href, frame.variable.name, spatialGridKey(frame)];
     const geometryDefinition = geometry && isGeometryLayer(geometry) ? geometry.geometry : undefined;
     const href = JSON.stringify(['compute', op.kind, op.kind === 'convert' ? [op.fromUnit, op.toValue, op.toUnit] : [], layer.unit ?? null,
       geometryDefinition ? [geometryDefinition, this.#geometries.revision(geometryDefinition)] : null, identity(left), right ? identity(right) : null]);
@@ -1061,7 +1149,9 @@ export class SpatialComputation {
     const { source, variable } = this.source(input);
     const groups = source.groups.filter(group => group.variables.some(value => value.name === variable));
     const seen = new Set<string>();
-    const fused = this.#fusion(input);
+    const requestedLevel = isSpatialReductionOperation(layer.compute) ? layer.compute.multiscaleLevel : undefined;
+    let fused = this.#fusion(input);
+    if (fused && requestedLevel !== undefined && fused.dataLevel !== undefined) fused = undefined;
     if (fused && weighted && !mean) fused.statics.push({ kind: 'area', masks: [] });
     for (const asset of groups.flatMap(group => group.assets)) {
       signal.throwIfAborted();
@@ -1074,10 +1164,17 @@ export class SpatialComputation {
         ? native.bounds.start[i]! < range[1] && native.bounds.end[i]! > range[0] : time >= range[0] && time < range[1]);
       if (first === -1) continue;
       const instant = times && first !== undefined ? times[first]! : Math.max(range[0], Number.isFinite(asset.start) ? asset.start : range[0]);
-      const frame = await this.frame(input, instant);
-      const dataFrame = fused?.data ? await this.frame(fused.data, instant) : undefined;
+      const baseFrame = await this.frame(input, instant);
+      const rawDataFrame = fused?.data ? await this.frame(fused.data, instant) : undefined;
       // The instant lies inside this asset's coverage, so a missing frame means the input disagrees with its own metadata.
-      if (!frame || (fused?.data && !dataFrame)) throw new Error(`${id}: no raster frame covers ${new Date(instant).toISOString()} although the asset declares it`);
+      if (!baseFrame || (fused?.data && !rawDataFrame)) throw new Error(`${id}: no raster frame covers ${new Date(instant).toISOString()} although the asset declares it`);
+      const frame = selectFixedScaleFrame(baseFrame, input, requestedLevel, 'Spatial reduction');
+      const fusedDataLevel = requestedLevel ?? fused?.dataLevel;
+      const dataFrame = fused?.data && rawDataFrame
+        ? ((rawDataFrame.info.overviews?.length ?? 0) > 0
+          ? selectFixedScaleFrame(rawDataFrame, fused.data, fusedDataLevel, 'Spatial reduction')
+          : rawDataFrame)
+        : undefined;
       const axis = frame.timeAxis ?? createTimeAxis([frame.asset.start]);
       const annual = groups.some(group => isAnnualRasterGroup(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
       const nominal = annual ? Float64Array.from(axis.values, time => Date.UTC(new Date(time).getUTCFullYear(), 0, 1)) : axis.nominalValues;
@@ -1102,8 +1199,9 @@ export class SpatialComputation {
         correlationValidated = true;
       }
       let fallbackValidationPromise: Promise<void> | undefined;
-      const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href]
-        : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, frame.uncertaintyKey] : [frame.asset.href, frame.variable.name];
+      const identity = frame.asset.href.startsWith(computedHrefPrefix) ? [frame.asset.href, spatialGridKey(frame)]
+        : frame.uncertaintyKey !== undefined ? [frame.asset.href, frame.variable.name, spatialGridKey(frame), frame.uncertaintyKey]
+        : [frame.asset.href, frame.variable.name, spatialGridKey(frame)];
       const reductionIdentity = dataFrame ? [mean ? 'mean' : 'sum', dataFrame.asset.href, dataFrame.variable.name,
         spatialGridKey(frame), frame.variable.dims, frame.variable.shape, frame.variable.chunks, staticFactorKey(fused!.statics, this.#geometries), mean && weighted,
         ...(dataFrame.uncertaintyChunk ? [[dataFrame.uncertaintyKey, spatialCorrelation ?? null]] : [])]
@@ -1334,6 +1432,33 @@ export function resolveDataUncertaintyComponents(layer: DataLayer, frame: NetCDF
   return discovered.get(frame.variable.name) ?? [];
 }
 
+function selectFixedScaleFrame(
+  base: NetCDFFrame,
+  inputId: string,
+  selectedLevel: number | undefined,
+  operationLabel: string,
+): NetCDFFrame {
+  const totalLevels = 1 + (base.info.overviews?.length ?? 0);
+  if (totalLevels > 1) {
+    if (selectedLevel === undefined) {
+      throw new Error(`${operationLabel} requires selecting a multiscale level (0–${totalLevels - 1}) for multiscale raster "${inputId}".`);
+    }
+    if (!Number.isSafeInteger(selectedLevel) || selectedLevel < 0 || selectedLevel >= totalLevels) {
+      throw new Error(`Multiscale level ${selectedLevel} is out of range for "${inputId}" (available levels: 0–${totalLevels - 1}).`);
+    }
+    const levelFrame = selectedLevel === 0 ? base : rasterOverviewFrame(base, selectedLevel);
+    return {
+      ...levelFrame,
+      info: { ...levelFrame.info, overviews: undefined },
+      uncertaintyChunkAtLevel: undefined,
+    };
+  }
+  if (selectedLevel !== undefined) {
+    throw new Error(`Layer "${inputId}" is not a multiscale raster; omit multiscaleLevel.`);
+  }
+  return base;
+}
+
 /**
  * Attaches `uncertaintyChunk` and `uncertaintyKey` to a data layer's `NetCDFFrame` when uncertainty components are
  * declared in metadata or explicitly bound on `layer`. Returns `frame` unchanged when no uncertainty applies.
@@ -1350,11 +1475,11 @@ export function attachDataFrameUncertainty(
   let lastChunk: ReturnType<typeof frame.client.chunk> | undefined;
   const client = options.memoizeChunk === false ? frame.client : {
     ...frame.client,
-    chunk: (href: string, name: string, indices: number[]) => {
-      const key = JSON.stringify([href, name, indices]);
+    chunk: (href: string, name: string, indices: number[], level?: number) => {
+      const key = JSON.stringify([href, name, indices, level ?? 0]);
       if (!lastChunk || lastKey !== key) {
         lastKey = key;
-        const req = frame.client.chunk(href, name, indices);
+        const req = frame.client.chunk(href, name, indices, level);
         lastChunk = req;
         req.catch(() => { if (lastChunk === req) lastChunk = undefined; });
       }
@@ -1365,25 +1490,33 @@ export function attachDataFrameUncertainty(
     name: c.label ?? c.variable,
     correlation: { ...c.correlation },
   }));
-  const uncertaintyChunk = async (
+  const computeAtLevel = async (
+    level: number,
     indices: readonly number[],
     signal: AbortSignal,
     preloadedData?: { readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }
       | Promise<{ readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }>,
   ): Promise<UncertaintyState> => {
-    const origin = indices.map((index, axis) => index * frame.variable.chunks[axis]!);
-    const shape = frame.variable.shape.map((size, axis) => Math.min(frame.variable.chunks[axis]!, size - origin[axis]!));
+    const targetInfo = level === 0 ? frame.info : frame.info.overviews?.[level - 1];
+    const targetDataVar = level === 0 ? frame.variable : targetInfo?.variables.find(v => v.name === frame.variable.name);
+    if (!targetInfo || !targetDataVar) throw new Error(`Unknown raster overview: ${level}`);
+    const levelClient = level === 0 ? client : {
+      ...client,
+      chunk: (href: string, name: string, idx: number[]) => client.chunk(href, name, idx, level),
+    };
+    const origin = indices.map((index, axis) => index * targetDataVar.chunks[axis]!);
+    const shape = targetDataVar.shape.map((size, axis) => Math.min(targetDataVar.chunks[axis]!, size - origin[axis]!));
     const compVars = uncComps.map(comp => {
-      const compVar = frame.info.variables.find(v => v.name === comp.variable);
+      const compVar = targetInfo.variables.find(v => v.name === comp.variable);
       if (!compVar) throw new Error(`${frame.asset.key} lacks uncertainty variable ${comp.variable}`);
       return compVar;
     });
     const dataPromise = preloadedData !== undefined
       ? Promise.resolve(preloadedData)
-      : client.chunk(frame.asset.href, frame.variable.name, [...indices]);
+      : levelClient.chunk(frame.asset.href, targetDataVar.name, [...indices]);
     const [dataChunk, ...compBlocks] = await Promise.all([
       dataPromise,
-      ...compVars.map(compVar => readBlock({ ...frame, variable: compVar, client }, origin, shape, signal)),
+      ...compVars.map(compVar => readBlock({ ...frame, info: targetInfo, variable: compVar, client: levelClient }, origin, shape, signal)),
     ]);
     signal.throwIfAborted();
     const slots = uncComps.map((comp, idx) => createUncertaintySlot({
@@ -1393,10 +1526,23 @@ export function attachDataFrameUncertainty(
       rawValues: compBlocks[idx]!.values,
       dataValues: dataChunk.values,
       dataUnit: frame.variable.attrs.units,
-      uncertaintyUnit: compVars[idx]!.attrs.units,
+      uncertaintyUnit: compVars[idx]!.attrs.units ?? frame.info.variables.find(v => v.name === comp.variable)?.attrs.units,
     }));
     return { characterisation: 'characterised', slots };
   };
+  const uncertaintyChunk = (
+    indices: readonly number[],
+    signal: AbortSignal,
+    preloadedData?: { readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }
+      | Promise<{ readonly values: ArrayLike<number>; readonly origin: readonly number[]; readonly shape: readonly number[] }>,
+  ): Promise<UncertaintyState> => computeAtLevel(0, indices, signal, preloadedData);
   const uncertaintyKey = uncComps.map(c => [c.variable, c.role, c.representation, c.coverageFactor, c.correlation]);
-  return { ...frame, client, uncertaintyChunk, uncertaintyDescriptors, uncertaintyKey };
+  return {
+    ...frame,
+    client,
+    uncertaintyChunk,
+    ...(frame.info.overviews?.length ? { uncertaintyChunkAtLevel: computeAtLevel } : {}),
+    uncertaintyDescriptors,
+    uncertaintyKey,
+  };
 }

@@ -19,7 +19,24 @@ const aliasPattern = /^[a-z]{1,2}$/;
 const geometryPattern = /^[A-Za-z_]\w*\(/;
 const nonNegativeNumberPattern = /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const signedNumberPattern = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const canonicalNonNegativeIntPattern = /^(?:0|[1-9]\d*)$/;
 const encodePart = (value: string) => encodeURIComponent(value).replaceAll('.', '%2E').replaceAll('(', '%28').replaceAll(')', '%29');
+
+function parseMultiscaleLevelToken(token: string, expectedKey: string, entryId: string): number {
+  const eq = token.indexOf('=');
+  if (eq < 1 || eq === token.length - 1) throw new Error(`Invalid computation in viewer entry: ${idText(entryId)}`);
+  const key = token.slice(0, eq);
+  const val = decodeURIComponent(token.slice(eq + 1));
+  if (key !== expectedKey || !canonicalNonNegativeIntPattern.test(val)) {
+    throw new Error(`Invalid ${expectedKey} in viewer entry: ${idText(entryId)}`);
+  }
+  const parsed = Number(val);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`Invalid ${expectedKey} in viewer entry: ${idText(entryId)}`);
+  }
+  return parsed;
+}
+const idText = (entryId: string) => entryId;
 
 function parseColonFixedVector(raw: string, allowNegative: boolean, entryId: string, paramName: string): number | (number | null)[] {
   const numPattern = allowNegative ? signedNumberPattern : nonNegativeNumberPattern;
@@ -202,29 +219,91 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
         continue;
       }
       if (isSpatialReduction(kind as ComputeOperation['kind'])) {
-        if ((inputs.length !== 1 && inputs.length !== 2) || !aliasPattern.test(inputs[0]!)) {
+        if (inputs.length < 1 || inputs.length > 3 || !aliasPattern.test(inputs[0]!)) {
           throw new Error(`Invalid computation in viewer entry: ${id}`);
         }
         let spatialCorrelation: CorrelationAssumption | undefined;
-        if (inputs.length === 2) {
-          const decoded = decodeURIComponent(inputs[1]!);
+        let multiscaleLevel: number | undefined;
+        let nextIdx = 1;
+        if (nextIdx < inputs.length && !inputs[nextIdx]!.includes('=')) {
+          const decoded = decodeURIComponent(inputs[nextIdx]!);
           if (!isCorrelationAssumption(decoded)) throw new Error(`Invalid spatial correlation in viewer entry: ${id}`);
           spatialCorrelation = decoded;
+          nextIdx++;
+        }
+        if (nextIdx < inputs.length) {
+          multiscaleLevel = parseMultiscaleLevelToken(inputs[nextIdx]!, 'level', id);
+          nextIdx++;
+        }
+        if (nextIdx < inputs.length) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
         }
         const compute: ComputeOperation = {
           kind: kind as Extract<ComputeOperation['kind'], 'sum' | 'mean' | 'weighted-sum' | 'weighted-mean'>,
           input: inputs[0]!,
           ...(spatialCorrelation ? { spatialCorrelation } : {}),
+          ...(multiscaleLevel !== undefined ? { multiscaleLevel } : {}),
         };
         layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
         continue;
       }
-      if (inputs.length !== (kind === 'convert' ? 4 : kind === 'mask' || kind === 'multiply' ? 2 : 1)
-        || !(kind === 'convert' ? inputs.slice(0, 1) : inputs).every(input => aliasPattern.test(input))) throw new Error(`Invalid computation in viewer entry: ${id}`);
-      const compute: ComputeOperation = kind === 'mask' ? { kind, input: inputs[0]!, geometry: inputs[1]! }
-        : kind === 'multiply' ? { kind, left: inputs[0]!, right: inputs[1]! }
-        : kind === 'convert' ? { kind, input: inputs[0]!, fromUnit: decodeURIComponent(inputs[1]!), toValue: decodeURIComponent(inputs[2]!), toUnit: decodeURIComponent(inputs[3]!) }
-        : { kind: 'area', input: inputs[0]! };
+      if (kind === 'mask') {
+        if ((inputs.length !== 2 && inputs.length !== 3) || !aliasPattern.test(inputs[0]!) || !aliasPattern.test(inputs[1]!)) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        const multiscaleLevel = inputs.length === 3 ? parseMultiscaleLevelToken(inputs[2]!, 'level', id) : undefined;
+        const compute: ComputeOperation = {
+          kind: 'mask',
+          input: inputs[0]!,
+          geometry: inputs[1]!,
+          ...(multiscaleLevel !== undefined ? { multiscaleLevel } : {}),
+        };
+        layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+        continue;
+      }
+      if (kind === 'area') {
+        if ((inputs.length !== 1 && inputs.length !== 2) || !aliasPattern.test(inputs[0]!)) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        const multiscaleLevel = inputs.length === 2 ? parseMultiscaleLevelToken(inputs[1]!, 'level', id) : undefined;
+        const compute: ComputeOperation = {
+          kind: 'area',
+          input: inputs[0]!,
+          ...(multiscaleLevel !== undefined ? { multiscaleLevel } : {}),
+        };
+        layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+        continue;
+      }
+      if (kind === 'multiply') {
+        if (inputs.length < 2 || inputs.length > 4 || !aliasPattern.test(inputs[0]!) || !aliasPattern.test(inputs[1]!)) {
+          throw new Error(`Invalid computation in viewer entry: ${id}`);
+        }
+        let leftMultiscaleLevel: number | undefined;
+        let rightMultiscaleLevel: number | undefined;
+        const seenKeys = new Set<string>();
+        for (let idx = 2; idx < inputs.length; idx++) {
+          const token = inputs[idx]!;
+          const eq = token.indexOf('=');
+          if (eq < 1) throw new Error(`Invalid computation in viewer entry: ${id}`);
+          const paramKey = token.slice(0, eq);
+          if (seenKeys.has(paramKey)) throw new Error(`Duplicate multiply parameter "${paramKey}" in viewer entry: ${id}`);
+          seenKeys.add(paramKey);
+          if (paramKey === 'leftLevel') leftMultiscaleLevel = parseMultiscaleLevelToken(token, 'leftLevel', id);
+          else if (paramKey === 'rightLevel') rightMultiscaleLevel = parseMultiscaleLevelToken(token, 'rightLevel', id);
+          else throw new Error(`Unknown multiply parameter "${paramKey}" in viewer entry: ${id}`);
+        }
+        const compute: ComputeOperation = {
+          kind: 'multiply',
+          left: inputs[0]!,
+          right: inputs[1]!,
+          ...(leftMultiscaleLevel !== undefined ? { leftMultiscaleLevel } : {}),
+          ...(rightMultiscaleLevel !== undefined ? { rightMultiscaleLevel } : {}),
+        };
+        layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
+        continue;
+      }
+      if (inputs.length !== 4 || !aliasPattern.test(inputs[0]!)) throw new Error(`Invalid computation in viewer entry: ${id}`);
+      const compute: ComputeOperation = { kind: 'convert', input: inputs[0]!, fromUnit: decodeURIComponent(inputs[1]!), toValue: decodeURIComponent(inputs[2]!), toUnit: decodeURIComponent(inputs[3]!) };
       layers.push({ id, compute, ...(name ? { name: decodeURIComponent(name) } : {}) });
       continue;
     }
@@ -387,10 +466,24 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
         if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${encodePart(String(op.fixedObsStd))}`);
         if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}`);
       } else {
-        inputs = op.kind === 'multiply' ? [op.left, op.right] : op.kind === 'mask' ? [op.input, op.geometry]
-          : op.kind === 'convert' ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)]
-          : isSpatialReductionOperation(op) && op.spatialCorrelation ? [op.input, op.spatialCorrelation]
-          : [op.input];
+        inputs = op.kind === 'multiply'
+          ? [
+            op.left,
+            op.right,
+            ...(op.leftMultiscaleLevel !== undefined ? [`leftLevel=${op.leftMultiscaleLevel}`] : []),
+            ...(op.rightMultiscaleLevel !== undefined ? [`rightLevel=${op.rightMultiscaleLevel}`] : []),
+          ]
+          : op.kind === 'mask'
+            ? [op.input, op.geometry, ...(op.multiscaleLevel !== undefined ? [`level=${op.multiscaleLevel}`] : [])]
+            : op.kind === 'convert'
+              ? [op.input, encodePart(op.fromUnit), encodePart(op.toValue), encodePart(op.toUnit)]
+              : isSpatialReductionOperation(op)
+                ? [
+                  op.input,
+                  ...(op.spatialCorrelation ? [op.spatialCorrelation] : []),
+                  ...(op.multiscaleLevel !== undefined ? [`level=${op.multiscaleLevel}`] : []),
+                ]
+                : [op.input, ...(op.multiscaleLevel !== undefined ? [`level=${op.multiscaleLevel}`] : [])];
       }
       query[layer.id] = `${op.kind}(${inputs.join(',')})${layer.name ? `.${encodePart(layer.name)}` : ''}`;
     } else query[layer.id] = isGeometryLayer(layer) ? layer.geometry + (layer.name ? `.${encodePart(layer.name)}` : '') : `${layer.featureId}.${encodePart(layer.variable)}`;

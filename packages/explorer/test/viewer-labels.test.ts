@@ -56,6 +56,8 @@ describe('viewer texts', () => {
       'trendObsNoise', 'trendObsNoiseAuto', 'trendObsNoiseInput', 'trendObsNoiseResiduals',
       'trendObsNoiseFixed', 'trendFixedObsStd',
       'linearTrendHint', 'invalidTrendRange',
+      'multiscaleLevel', 'leftMultiscaleLevel', 'rightMultiscaleLevel',
+      'multiscaleChoose', 'multiscaleLevelHint',
     ] as const;
     for (const key of trendKeys) {
       expect(addLayerLabels.fi[key], `fi.${key}`).not.toBe(addLayerLabels.en[key]);

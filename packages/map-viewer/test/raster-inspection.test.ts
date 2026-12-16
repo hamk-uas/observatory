@@ -3,10 +3,15 @@ import { defineComponent, ref, shallowRef } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type Map from 'ol/Map';
 import Interaction from 'ol/interaction/Interaction';
-import { createRasterProbe, createRasterUncertaintyProbe, type RasterDisplay } from '../src/viewer/raster-tiles';
+import { createRasterProbe, createRasterUncertaintyProbe, rasterOverviewFrame, rasterOverviewLevelForView, type RasterDisplay } from '../src/viewer/raster-tiles';
 import { useRasterInspection } from '../src/viewer/useRasterInspection';
 
-vi.mock('../src/viewer/raster-tiles', () => ({ createRasterProbe: vi.fn(), createRasterUncertaintyProbe: vi.fn() }));
+vi.mock('../src/viewer/raster-tiles', () => ({
+  createRasterProbe: vi.fn(),
+  createRasterUncertaintyProbe: vi.fn(),
+  rasterOverviewFrame: vi.fn((frame: unknown, level: number) => ({ ...(frame as object), level })),
+  rasterOverviewLevelForView: vi.fn(() => 0),
+}));
 const display = (id: string) => ({ id, frame: {}, maximum: 1 }) as RasterDisplay;
 const wrappers: ReturnType<typeof mount>[] = [];
 function setup() {
@@ -178,4 +183,62 @@ it('includes standard uncertainty and multi-component breakdown when hovering ra
     { raster: multi, value: 1870, uncertainty: 5, uncertaintyComponents: { u_ran: 4, u_sys: 3 } },
     { raster: plain, value: 42 },
   ]);
+});
+
+it('probes the multiscale overview level matching the current map zoom and refreshes when zoom changes', async () => {
+  let resolution = 0.4;
+  const active = new Interaction();
+  const levelFrames = new Map<number, unknown>();
+  vi.mocked(rasterOverviewFrame).mockImplementation((frame: unknown, level: number) => {
+    if (!level) return frame as never;
+    let ov = levelFrames.get(level);
+    if (!ov) levelFrames.set(level, ov = { ...(frame as object), level });
+    return ov as never;
+  });
+  vi.mocked(rasterOverviewLevelForView).mockImplementation((_frame, _coord, _proj, res) => res >= 0.3 ? 3 : res >= 0.08 ? 1 : 0);
+  vi.mocked(createRasterProbe).mockImplementation(frame => async () => {
+    const lvl = (frame as { level?: number }).level ?? 0;
+    return 1850 + lvl;
+  });
+  vi.mocked(createRasterUncertaintyProbe).mockImplementation(frame => async () => {
+    const lvl = (frame as { level?: number }).level ?? 0;
+    return { uncertainty: 8 / 2 ** lvl };
+  });
+
+  const msRaster = {
+    id: 'ch4',
+    frame: { info: { overviews: [{}, {}, {}] } },
+    maximum: 2100,
+  } as unknown as RasterDisplay;
+  const rasters = shallowRef([msRaster]);
+  const map = {
+    getEventPixel: (event: MouseEvent) => [event.clientX, event.clientY],
+    getCoordinateFromPixel: (pixel: number[]) => pixel,
+    getView: () => ({ getProjection: () => 'EPSG:4326', getResolution: () => resolution }),
+    getInteractions: () => ({ getArray: () => [active] }),
+  } as unknown as Map;
+
+  let inspection!: ReturnType<typeof useRasterInspection>;
+  const wrapper = mount(defineComponent({
+    setup() {
+      const target = ref<HTMLElement>();
+      inspection = useRasterInspection(target, () => map, () => rasters.value, () => undefined, vi.fn());
+      return { target };
+    },
+    template: '<div ref="target" />',
+  }), { attachTo: document.body });
+  wrappers.push(wrapper);
+  const element = wrapper.element as HTMLElement;
+  element.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON() {} });
+  const moveEvent = new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: 25, clientY: 65 });
+  Object.defineProperties(moveEvent, { pointerType: { value: 'mouse' }, pointerId: { value: 1 }, isPrimary: { value: true } });
+  element.dispatchEvent(moveEvent);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(inspection.samples.value[0]).toMatchObject({ value: 1853, uncertainty: 1 });
+
+  // Zooming in updates the resolution; refresh() re-probes at the finer multiscale level.
+  resolution = 0.04;
+  inspection.refresh();
+  await vi.advanceTimersByTimeAsync(2);
+  expect(inspection.samples.value[0]).toMatchObject({ value: 1850, uncertainty: 8 });
 });

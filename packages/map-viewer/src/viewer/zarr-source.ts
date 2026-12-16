@@ -331,8 +331,9 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
     groupAttributes = metadata.attributes;
   }
   const coords: NdCoordinate[] = [];
+  const registration = multiscales?.registration ?? (groupAttributes['spatial:registration'] === 'node' ? 'node' : 'pixel');
   const grids: ZarrGrid[] = levels.length
-    ? levels.map(level => ({ crs: multiscales!.crs, dimensions: multiscales!.dimensions, transform: level.transform, shape: level.shape, registration: groupAttributes['spatial:registration'] === 'node' ? 'node' : 'pixel' }))
+    ? levels.map(level => ({ crs: multiscales!.crs, dimensions: multiscales!.dimensions, transform: level.transform, shape: level.shape, registration }))
     : [readZarrGrid(groupAttributes)].filter((grid): grid is ZarrGrid => !!grid);
   const gridProj = grids[0] ? gridProjection(grids[0]) : undefined;
   if (options.dateRows) {
@@ -452,6 +453,7 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
   const overviews: NetCDFInfo[] = [];
   for (const [level, grid] of grids.entries()) {
     if (!level) continue;
+    const levelEntry = levels[level];
     const levelCoords = [...coords.filter(coord => !grid.dimensions.includes(coord.dim)), ...gridCoordinates(grid, isGeographicZarrGrid(grid, projection ?? 'EPSG:4326'))];
     const levelVariables = await Promise.all(variables.map(async variable => {
       const layout = layouts.get(variable.name)!;
@@ -462,9 +464,18 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
       const window = readWindow(array, spatialAxes(parentDims));
       const levelShards = await store.shards(layout.paths[level]!);
       const group = readGroup(array, window, levelShards);
-      const { readGroup: _base, shards: _baseShards, ...rest } = variable;
+      const levelStorageDtype = h5DTypeToStorageDType(array.dtype);
+      const rawLevelAttrs = attributes(array.attrs);
+      const levelDtype = cfRuntimeDType(levelStorageDtype, rawLevelAttrs);
+      const levelAttrs = layout.channel && typeof variable.attrs.long_name === 'string'
+        ? { ...variable.attrs, ...rawLevelAttrs, long_name: variable.attrs.long_name }
+        : { ...variable.attrs, ...rawLevelAttrs };
+      const { readGroup: _base, shards: _baseShards, storageDtype: _baseStorage, ...rest } = variable;
       return {
         ...rest,
+        dtype: levelDtype,
+        ...(levelStorageDtype ? { storageDtype: levelStorageDtype } : {}),
+        attrs: levelAttrs,
         shape: array.shape.filter(keep),
         chunks: window.filter(keep),
         readBytes: windowBytes(array, window),
@@ -472,9 +483,30 @@ async function openZarrSession(href: string, options: RasterOpenOptions, control
         ...(levelShards ? { shards: levelShards.filter(keep) } : {}),
       };
     }));
-    overviews.push({ variables: levelVariables, coords: levelCoords, ...(projection ? { projection } : {}), ...(proj4Defs ? { proj4Defs } : {}) });
+    overviews.push({
+      variables: levelVariables,
+      coords: levelCoords,
+      ...(projection ? { projection } : {}),
+      ...(proj4Defs ? { proj4Defs } : {}),
+      gridStep: [grid.transform[0], grid.transform[4]],
+      ...(levelEntry?.path ? { levelId: levelEntry.path } : {}),
+      ...(levelEntry?.scale ? { scale: levelEntry.scale } : {}),
+      ...(levelEntry?.resamplingMethod ? { resamplingMethod: levelEntry.resamplingMethod } : {}),
+    });
   }
-  const info: NetCDFInfo = { variables, coords, ...(projection ? { projection } : {}), ...(proj4Defs ? { proj4Defs } : {}), ...(overviews.length ? { overviews } : {}), ...(rewrites.length ? { rewrites } : {}) };
+  const baseLevelEntry = levels[0];
+  const info: NetCDFInfo = {
+    variables,
+    coords,
+    ...(projection ? { projection } : {}),
+    ...(proj4Defs ? { proj4Defs } : {}),
+    ...(grids[0] ? { gridStep: [grids[0].transform[0], grids[0].transform[4]] as const } : {}),
+    ...(baseLevelEntry?.path ? { levelId: baseLevelEntry.path } : {}),
+    ...(baseLevelEntry?.scale ? { scale: baseLevelEntry.scale } : {}),
+    ...(baseLevelEntry?.resamplingMethod ? { resamplingMethod: baseLevelEntry.resamplingMethod } : {}),
+    ...(overviews.length ? { overviews } : {}),
+    ...(rewrites.length ? { rewrites } : {}),
+  };
   return raster(info, async (name, level) => {
     const layout = layouts.get(name);
     if (!layout) throw new Error(`Unknown Zarr variable: ${name}`);

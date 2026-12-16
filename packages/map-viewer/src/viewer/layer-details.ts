@@ -7,6 +7,7 @@ import { featureRights, propagateGraphTechnicalMetadata, rightsFields, type Laye
 import { resolveHref as safeHref } from '../markdown';
 import { featureCollection } from './collection-metadata';
 import type { RasterDisplay } from './raster-tiles';
+import { extractMultiscaleLevels, type RasterMultiscaleLevel } from './netcdf-source';
 import { frameProjection } from './spatial-computation';
 import { spatialGeometries } from '../catalog/spatial';
 import { asRecord as record } from '@observatory/data/utils';
@@ -116,16 +117,19 @@ export function buildLayerTechnicalDetails(
     const display = rasters.find(raster => raster.id === layer.id);
     if (display) {
       const { frame } = display;
+      const crs = frameProjection(frame);
+      const multiscales = extractMultiscaleLevels(frame.info, frame.variable, record(frame.asset.metadata['cube:dimensions']), crs);
       base[layer.id] = {
         id: layer.id,
         title,
         kind: isComputeLayer(layer) ? 'compute-raster' : 'raster',
         ...(isComputeLayer(layer) ? { operation: layer.compute.kind } : {}),
-        crs: frameProjection(frame),
+        crs,
         dims: [...frame.variable.dims],
         shape: [...frame.variable.shape],
         ...(frame.variable.dtype ? { dtype: frame.variable.dtype } : {}),
         ...(!isComputeLayer(layer) && frame.variable.storageDtype ? { storageDtype: frame.variable.storageDtype } : {}),
+        ...(multiscales ? { multiscales } : {}),
       };
       continue;
     }
@@ -145,6 +149,10 @@ export function buildLayerTechnicalDetails(
       const shape = numberList(meta?.['viewer:shape']);
       const dtype = typeof meta?.['viewer:dtype'] === 'string' ? meta['viewer:dtype'] : undefined;
       const storageDtype = typeof meta?.['viewer:storage-dtype'] === 'string' ? meta['viewer:storage-dtype'] : undefined;
+      const rawMultiscales = meta?.['viewer:multiscales'];
+      const multiscales = Array.isArray(rawMultiscales) && rawMultiscales.length > 1
+        ? rawMultiscales as readonly RasterMultiscaleLevel[]
+        : undefined;
       base[layer.id] = {
         id: layer.id,
         title,
@@ -154,6 +162,7 @@ export function buildLayerTechnicalDetails(
         ...(shape ? { shape } : {}),
         ...(dtype ? { dtype } : {}),
         ...(storageDtype ? { storageDtype } : {}),
+        ...(multiscales ? { multiscales } : {}),
       };
     } else if (state && !['idle', 'preparing'].includes(state.status)) {
       const props = feature?.effectiveProperties;

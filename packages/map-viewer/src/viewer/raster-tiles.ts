@@ -5,6 +5,7 @@ import TileQueue, { getTilePriority } from 'ol/TileQueue';
 import TileState from 'ol/TileState';
 import { getUid } from 'ol/util';
 import { equivalent, get as getProjection, transform, transformExtent, type Projection, type ProjectionLike } from 'ol/proj';
+import { calculateSourceExtentResolution } from 'ol/reproj';
 import { getArea, getHeight, getIntersection, getWidth, isEmpty, type Extent } from 'ol/extent';
 import TileGrid from 'ol/tilegrid/TileGrid';
 import { createForProjection, extentFromProjection } from 'ol/tilegrid';
@@ -128,14 +129,109 @@ class RasterTileSource extends CpuFallbackDataTileSource {
 
 export interface RasterDisplay { id: string; frame: NetCDFFrame; maximum: number; minimum?: number; sourceTitle?: string }
 
+const overviewFrames = new WeakMap<NetCDFFrame, Map<number, NetCDFFrame>>();
 
 export function rasterOverviewFrame(frame: NetCDFFrame, level: number): NetCDFFrame {
   if (!level) return frame;
+  let byLevel = overviewFrames.get(frame);
+  if (!byLevel) overviewFrames.set(frame, byLevel = new Map());
+  const cached = byLevel.get(level);
+  if (cached) return cached;
   const info = frame.info.overviews?.[level - 1];
   const variable = info?.variables.find(value => value.name === frame.variable.name);
   if (!info || !variable) throw new Error(`Unknown raster overview: ${level}`);
-  return { ...frame, info, variable: { ...variable, attrs: frame.variable.attrs },
-    client: { ...frame.client, chunk: (href, name, indices) => frame.client.chunk(href, name, indices, level) } };
+  const mergedAttrs = {
+    ...frame.variable.attrs,
+    ...variable.attrs,
+    ...(frame.variable.attrs['viewer:color-scale'] !== undefined ? { 'viewer:color-scale': frame.variable.attrs['viewer:color-scale'] } : {}),
+    ...(frame.variable.attrs['viewer:color-range'] !== undefined ? { 'viewer:color-range': frame.variable.attrs['viewer:color-range'] } : {}),
+  };
+  const overviewUncertaintyChunk = frame.uncertaintyChunkAtLevel
+    ? (indices: readonly number[], signal: AbortSignal, preloadedData?: Parameters<NonNullable<NetCDFFrame['uncertaintyChunk']>>[2]) =>
+        frame.uncertaintyChunkAtLevel!(level, indices, signal, preloadedData)
+    : undefined;
+  const created: NetCDFFrame = {
+    ...frame,
+    info,
+    variable: { ...variable, attrs: mergedAttrs },
+    uncertaintyChunk: overviewUncertaintyChunk,
+    client: { ...frame.client, chunk: (href, name, indices) => frame.client.chunk(href, name, indices, level) },
+  };
+  byLevel.set(level, created);
+  return created;
+}
+
+interface PyramidGridCache {
+  readonly count: number;
+  readonly sourceGrid: TileGrid;
+  readonly targetGrids: Map<string, TileGrid>;
+}
+const pyramidGrids = new WeakMap<NetCDFFrame['info'], PyramidGridCache>();
+
+function getPyramidGridCache(frame: NetCDFFrame): PyramidGridCache | undefined {
+  const count = frame.info.overviews?.length ?? 0;
+  if (!count) return undefined;
+  let entry = pyramidGrids.get(frame.info);
+  if (!entry) {
+    const levels = Array.from({ length: 1 + count }, (_, level) => {
+      const ov = rasterOverviewFrame(frame, level);
+      const layout = rasterLayout(ov);
+      const resolution = Math.min(Math.abs(layout.dx), Math.abs(layout.dy));
+      const gridSize = [layout.tileWidth * Math.abs(layout.dx) / resolution, layout.tileHeight * Math.abs(layout.dy) / resolution];
+      return { layout, resolution, gridSize };
+    }).reverse();
+    const baseLayout = rasterLayout(frame);
+    const sourceGrid = new TileGrid({
+      extent: baseLayout.extent,
+      origins: levels.map(({ layout }) => [layout.extent[0]! - layout.padLeft * Math.abs(layout.dx), layout.extent[3]! + layout.padTop * Math.abs(layout.dy)]),
+      resolutions: levels.map(l => l.resolution),
+      tileSizes: levels.map(l => l.gridSize),
+    });
+    entry = { count, sourceGrid, targetGrids: new Map() };
+    pyramidGrids.set(frame.info, entry);
+  }
+  return entry;
+}
+
+/**
+ * Overview level (`0` = finest .. `overviews.length` = coarsest) rendered by OpenLayers at `mapCoordinate` for a view
+ * in `viewProjection` at `viewResolution`, matching both native-CRS and reprojected (`ReprojDataTile` / `CpuReprojDataTile`) tiles.
+ */
+export function rasterOverviewLevelForView(
+  frame: NetCDFFrame,
+  mapCoordinate: readonly number[],
+  viewProjection: ProjectionLike,
+  viewResolution: number,
+): number {
+  const pyramid = getPyramidGridCache(frame);
+  if (!pyramid || !Number.isFinite(viewResolution) || viewResolution <= 0) return 0;
+  const own = getProjection(frame.info.projection ?? 'EPSG:4326');
+  const target = getProjection(viewProjection);
+  if (!own || !target) return 0;
+  if (equivalent(own, target)) {
+    const z = pyramid.sourceGrid.getZForResolution(viewResolution, 0);
+    return Math.max(0, Math.min(pyramid.count, pyramid.count - z));
+  }
+  const code = target.getCode();
+  let targetGrid = pyramid.targetGrids.get(code);
+  if (!targetGrid) {
+    const extent = extentFromProjection(target);
+    const finest = pyramid.sourceGrid.getResolutions().at(-1)! * (own.getMetersPerUnit() || 1) / (target.getMetersPerUnit() || 1);
+    const maxZoom = code === 'EPSG:3067' ? undefined
+      : Math.max(0, Math.ceil(Math.log2(Math.max(getWidth(extent), getHeight(extent)) / reprojectedTileSize / finest)) + 1);
+    targetGrid = createForProjection(target, maxZoom, reprojectedTileSize);
+    pyramid.targetGrids.set(code, targetGrid);
+  }
+  const targetZ = targetGrid.getZForResolution(viewResolution, 0);
+  const tileCoord = targetGrid.getTileCoordForCoordAndZ([mapCoordinate[0]!, mapCoordinate[1]!], targetZ);
+  let tileExtent = targetGrid.getTileCoordExtent(tileCoord);
+  const projExtent = target.getExtent();
+  if (projExtent) tileExtent = getIntersection(tileExtent, projExtent);
+  if (isEmpty(tileExtent)) return 0;
+  const sourceRes = calculateSourceExtentResolution(own, target, tileExtent, targetGrid.getResolution(targetZ));
+  if (!Number.isFinite(sourceRes) || sourceRes <= 0) return 0;
+  const z = pyramid.sourceGrid.getZForResolution(sourceRes, 0);
+  return Math.max(0, Math.min(pyramid.count, pyramid.count - z));
 }
 
 export function rasterVariableLabel(frame: NetCDFFrame): string {
@@ -189,7 +285,8 @@ export function rasterLayout(frame: NetCDFFrame) {
   const { variable, info, axes } = frame;
   const longitude = info.coords.find(coord => coord.dim === variable.dims[axes.x])!.values;
   const latitude = info.coords.find(coord => coord.dim === variable.dims[axes.y])!.values;
-  const dx = regular(longitude, 'longitude'); const dy = regular(latitude, 'latitude');
+  const dx = longitude.length === 1 && Number.isFinite(longitude[0]) && info.gridStep?.[0] ? info.gridStep[0] : regular(longitude, 'longitude');
+  const dy = latitude.length === 1 && Number.isFinite(latitude[0]) && info.gridStep?.[1] ? info.gridStep[1] : regular(latitude, 'latitude');
   const width = longitude.length; const height = latitude.length;
   const tileWidth = variable.chunks[axes.x]!; const tileHeight = variable.chunks[axes.y]!;
   const columns = Math.ceil(width / tileWidth); const rows = Math.ceil(height / tileHeight);

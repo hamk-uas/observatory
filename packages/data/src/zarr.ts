@@ -639,6 +639,10 @@ export interface ZarrGridLevel {
   transform: [number, number, number, number, number, number];
   /** `spatial:shape` `[height, width]`. */
   shape: [number, number];
+  /** Relative `[scaleY, scaleX]` from `multiscales.layout[].transform.scale` when declared. */
+  scale?: [number, number];
+  /** Resampling or aggregation method declared on the layout entry or `multiscales` object. */
+  resamplingMethod?: string;
 }
 
 export interface ZarrMultiscales {
@@ -646,6 +650,8 @@ export interface ZarrMultiscales {
   crs: string | undefined;
   /** `spatial:dimensions`, the names of the `[y, x]` array dimensions. Defaults to `['y', 'x']`. */
   dimensions: [string, string];
+  /** `spatial:registration` when explicitly `'node'`; `'pixel'` by default. */
+  registration?: 'pixel' | 'node';
   /** Levels from coarsest to finest. */
   levels: ZarrGridLevel[];
 }
@@ -700,23 +706,53 @@ export function readZarrGrid(attributes: Readonly<Record<string, unknown>>): Zar
  */
 export async function readZarrMultiscales(store: ZarrStore, path = ''): Promise<ZarrMultiscales> {
   const attributes = path ? (await store.group(path)).attrs as Record<string, unknown> : store.attributes;
-  const layout = (attributes.multiscales as { layout?: unknown } | undefined)?.layout;
+  const multiscalesObj = attributes.multiscales && typeof attributes.multiscales === 'object' ? attributes.multiscales as Record<string, unknown> : undefined;
+  const layout = multiscalesObj?.layout;
   if (!Array.isArray(layout) || !layout.length) throw new Error(`Zarr group "${path}" has no multiscales layout`);
   let crs = zarrProjCRS(attributes);
-  const dimensions = Array.isArray(attributes['spatial:dimensions']) ? attributes['spatial:dimensions'] as string[] : ['y', 'x'];
-  if (dimensions.length !== 2 || dimensions.some(name => typeof name !== 'string')) throw new Error('spatial:dimensions must name two dimensions');
+  const parseDims = (raw: unknown): [string, string] | undefined => {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw) || raw.length !== 2 || raw.some(name => typeof name !== 'string' || !name)) {
+      throw new Error('spatial:dimensions must name two dimensions');
+    }
+    return raw as [string, string];
+  };
+  const parseRegistration = (raw: unknown): 'pixel' | 'node' | undefined => {
+    if (raw === undefined) return undefined;
+    if (raw !== 'pixel' && raw !== 'node') throw new Error(`Unsupported spatial:registration ${String(raw)}`);
+    return raw;
+  };
+  let dimensions = parseDims(attributes['spatial:dimensions']);
+  let registration = parseRegistration(attributes['spatial:registration']);
+  const groupResampling = string(multiscalesObj?.resampling_method);
   const levels = await Promise.all(layout.map(async (entry: Record<string, unknown>) => {
     const asset = string(entry?.asset);
     if (!asset) throw new Error('multiscales layout entry without an asset');
     const levelPath = path ? `${path.replace(/\/+$/, '')}/${asset}` : asset;
     const levelAttributes = (await store.group(levelPath)).attrs as Record<string, unknown>;
     crs ??= zarrProjCRS(levelAttributes);
+    dimensions ??= parseDims(entry['spatial:dimensions']) ?? parseDims(levelAttributes['spatial:dimensions']);
+    registration ??= parseRegistration(entry['spatial:registration']) ?? parseRegistration(levelAttributes['spatial:registration']);
     const transform = numbers(entry['spatial:transform'], 6) ?? numbers(levelAttributes['spatial:transform'], 6);
     const shape = numbers(entry['spatial:shape'], 2) ?? numbers(levelAttributes['spatial:shape'], 2);
     if (!transform || !shape) throw new Error(`multiscales level "${asset}" has no spatial:transform and spatial:shape`);
-    return { path: levelPath, transform, shape } as ZarrGridLevel;
+    const relTransform = entry.transform && typeof entry.transform === 'object' ? entry.transform as Record<string, unknown> : undefined;
+    const scale = (numbers(relTransform?.scale, 2) ?? numbers(levelAttributes.aggregation_factor, 2)) as [number, number] | undefined;
+    const resamplingMethod = string(entry.resampling_method) ?? groupResampling;
+    return {
+      path: levelPath,
+      transform: transform as [number, number, number, number, number, number],
+      shape: shape as [number, number],
+      ...(scale && scale.every(s => s > 0) ? { scale } : {}),
+      ...(resamplingMethod ? { resamplingMethod } : {}),
+    } satisfies ZarrGridLevel;
   }));
   const pixel = (level: ZarrGridLevel) => Math.hypot(level.transform[0], level.transform[3]);
   levels.sort((first, second) => pixel(second) - pixel(first));
-  return { crs, dimensions: dimensions as [string, string], levels };
+  return {
+    crs,
+    dimensions: dimensions ?? ['y', 'x'],
+    ...(registration ? { registration } : {}),
+    levels,
+  };
 }

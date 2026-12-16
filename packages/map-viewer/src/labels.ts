@@ -85,6 +85,11 @@ export interface AddLayerLabels {
   correlationIndependent: string;
   correlationCorrelated: string;
   spatialCorrelationHint: string;
+  multiscaleLevel?: string;
+  leftMultiscaleLevel?: string;
+  rightMultiscaleLevel?: string;
+  multiscaleChoose?: string;
+  multiscaleLevelHint?: string;
   linearTrend: string;
   dlmTrend: string;
   dlmComponent: string;
@@ -160,8 +165,8 @@ export interface LayerInfoLabels {
   open: string; title: string; sources: string; metadataHint: string; missing: string; noLicense: string;
   catalog: string; document: string; computation: string; save: string; close: string; loading: string; invalid: string;
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string; skipFit?: string;
-  editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; geojsonEvenOddNotice?: string;
-  technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
+  editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; multiscaleLevelMissing?: string; geojsonEvenOddNotice?: string;
+  technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; multiscales?: string; multiscaleLevel?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
   fitDiagnostics?: string; fitObservations?: string; fitCalendarPeriod?: string; fitCalendarDays?: string;
   fitSlopePerYear?: string; fitSlopeValue?: string; fitObsStd?: string; fitFixedObsStd?: string;
   fitTrendProcessStd?: string; fitSeasonalProcessStd?: string; fitProcessStdVector?: string;
@@ -183,11 +188,14 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   editComputation: 'Edit computation',
   editLayer: 'Edit layer',
   spatialCorrelationMissing: 'Spatial error correlation: not selected',
+  multiscaleLevelMissing: 'Multiscale level: not selected',
   geojsonEvenOddNotice: 'This imported GeoJSON contained self-intersecting rings and was converted to a valid RFC 7946 / OGC Simple Features polygon using the GDAL standard even-odd winding rule.',
   technical: 'Data structure and CRS',
   crs: 'CRS',
   crsWithSource: '{crs} (source {sourceCrs})',
   dimensions: 'Dimensions',
+  multiscales: 'Multiscale levels',
+  multiscaleLevel: 'Multiscale level',
   dtype: 'Data type',
   dtypeWithStorage: '{dtype} (stored {storageDtype})',
   graphMetadata: 'Computational graph metadata',
@@ -342,12 +350,14 @@ export interface SeriesDownloadLabels {
   open: string;
   currentRange: string;
   fullRange: string;
+  multiscaleGeoTIFF?: string;
   close: string;
 }
 export const defaultSeriesDownloadLabels: SeriesDownloadLabels = {
   open: 'Download time series (CSV)',
   currentRange: 'Current time range (CSV)',
   fullRange: 'Full data time range (CSV)',
+  multiscaleGeoTIFF: 'Choose multiscale level (GeoTIFF)',
   close: 'Close download menu',
 };
 
@@ -441,6 +451,11 @@ export const defaultViewerLabels: ViewerLabels = {
     spatialCorrelation: 'Spatial error correlation', correlationChoose: 'Select correlation assumption…',
     correlationIndependent: 'Independent (0% correlation)', correlationCorrelated: '100% correlated (systematic)',
     spatialCorrelationHint: 'Required to propagate uncertainty across grid cells when spatial error correlation is not declared in metadata.',
+    multiscaleLevel: 'Multiscale level',
+    leftMultiscaleLevel: 'First input multiscale level',
+    rightMultiscaleLevel: 'Second input multiscale level',
+    multiscaleChoose: 'Choose multiscale level…',
+    multiscaleLevelHint: 'Uses this fixed multiscale resolution level rather than changing with map zoom.',
     linearTrend: 'Linear trend (DLM)',
     dlmTrend: 'Dynamic linear model (DLM)',
     dlmComponent: 'Output series',

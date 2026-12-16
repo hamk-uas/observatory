@@ -6,16 +6,16 @@ import AddLayerPanel from './AddLayerPanel.vue';
 import CustomPolygonDialog from './CustomPolygonDialog.vue';
 import LayerInfoPanel from './LayerInfoPanel.vue';
 import type { LayerDetails, LayerTechnicalDetails } from '../viewer/layer-info';
-import { computeInputs, groupLayerRows, isComputeLayer, isGeometryLayer, isSeriesLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type ViewerLayer } from '../viewer/layers';
+import { computeInputs, formatMultiscaleLevelLabel, groupLayerRows, isComputeLayer, isGeometryLayer, isSeriesLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type RasterMultiscaleLevel, type ViewerLayer } from '../viewer/layers';
 import { layerColor } from '../viewer/series-data';
 import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, defaultSeriesDownloadLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels, type SeriesDownloadLabels } from '../labels';
 import { parseGeometryDefinition, type BuiltinLayerOption } from '../viewer/geometry';
 import type { CustomPolygonMode, CustomPolygonPreview, LonLat, MapHoverTarget } from '../viewer/custom-polygon';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; uncertainty?: Readonly<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>; label: string; removeLabel: string; downloadLabel?: string; seriesDownloadLabels?: SeriesDownloadLabels; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; layers: readonly ViewerLayer[]; rasters?: readonly string[]; pending?: readonly string[]; colors?: Record<string, number>; hidden?: readonly string[]; sources: readonly { id: string; title: string; global?: boolean }[]; geometries?: readonly { id: string; title: string; convertedEvenOdd?: boolean }[]; uncertainty?: Readonly<Record<string, { hasUncertainty: boolean; needsSpatialCorrelation: boolean }>>; multiscales?: Readonly<Record<string, readonly RasterMultiscaleLevel[] | undefined>>; label: string; removeLabel: string; downloadLabel?: string; seriesDownloadLabels?: SeriesDownloadLabels; downloadable?: readonly string[]; downloading?: readonly string[]; showLabel?: string; hideLabel?: string;
   /** Enables the plus button and Add layer panel. */ addLabels?: AddLayerLabels; infoLabels?: LayerInfoLabels; details?: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; builtins?: readonly BuiltinLayerOption[]; catalogHref?: string; drawnRectangle?: readonly [number, number, number, number]; drawnPoint?: { point: LonLat; seq: number }; movedPoint?: { index: number; point: LonLat; seq: number }; clickedEdge?: { edgeIndex: number; seq: number }; hoverPoint?: LonLat; mapHoverTarget?: MapHoverTarget }>(), { editable: true, canEdit: false, hidden: () => [], rasters: () => [], pending: () => [], downloading: () => [], geometries: () => [], builtins: () => [], details: () => ({}), technical: () => ({}), computedMetadata: () => ({}), locale: 'en', infoLabels: () => defaultLayerInfoLabels, downloadLabel: () => defaultViewerLabels.downloadLayer, seriesDownloadLabels: () => defaultSeriesDownloadLabels, showLabel: 'Show', hideLabel: 'Hide' });
-const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; 'request-edit': []; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string]; 'download-series': [id: string, scope: 'current' | 'full']; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
+const emit = defineEmits<{ 'update:layers': [layers: ViewerLayer[]]; 'update:hidden': [ids: string[]]; 'open-catalog': [event: MouseEvent]; 'request-edit': []; highlight: [ids: string[]]; expanded: [expanded: boolean]; download: [id: string, level?: number]; 'download-series': [id: string, scope: 'current' | 'full']; 'polygon-draft': [draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined] }>();
 // An empty view opens Layers so the Add layer button is at hand.
 const expanded = ref(window.matchMedia('(min-width: 56.501rem)').matches || !props.layers.length);
 // Hosts let an expanded Layers control shrink (its list then scrolls) instead of growing the map.
@@ -58,6 +58,10 @@ function toggleDownloadMenu(row: LayerRow, event: MouseEvent) {
 function chooseSeriesDownload(layerId: string, scope: 'current' | 'full') {
   closeDownloadMenu(true);
   emit('download-series', layerId, scope);
+}
+function chooseMultiscaleRasterDownload(layerId: string, level: number) {
+  closeDownloadMenu(true);
+  emit('download', layerId, level);
 }
 function onDocumentPointerDown(event: PointerEvent) {
   if (!downloadMenuRowId.value) return;
@@ -216,8 +220,10 @@ const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, comp
   kind: isGeometryLayer(layer) ? 'geometry' as const : props.rasters.includes(layer.id) || (isComputeLayer(layer) && !isSeriesLayer(layer, props.layers)) ? 'raster' as const : 'series' as const,
   pending: props.pending.includes(layer.id),
   hasUncertainty: props.uncertainty?.[layer.id]?.hasUncertainty,
-  needsSpatialCorrelation: props.uncertainty?.[layer.id]?.needsSpatialCorrelation })));
+  needsSpatialCorrelation: props.uncertainty?.[layer.id]?.needsSpatialCorrelation,
+  multiscaleLevels: props.multiscales?.[layer.id] })));
 const isComputedRaster = (row: LayerRow) => row.raster && row.layers.some(isComputeLayer);
+const isMultiscaleComputedRaster = (row: LayerRow) => isComputedRaster(row) && (props.multiscales?.[row.id]?.length ?? 0) > 1;
 const isSeriesRow = (row: LayerRow) => !row.raster && !row.geometry && row.layers.every(layer => !props.pending.includes(layer.id));
 const isCustomGeometryRow = (row: LayerRow) => row.geometry && row.layers.some(layer => {
   if (!isGeometryLayer(layer)) return false;
@@ -296,25 +302,31 @@ function remove(row: LayerRow) {
           <template v-if="!row.geometry"><small v-for="layer in row.layers" :key="layer.id" class="layer-variable" :class="{ 'is-hidden': hidden.includes(layer.id) }">{{ layerVariableName(layer, layers) }}</small></template>
         </span>
         <button v-if="isSeriesRow(row)" class="control-button download-layer download-series-layer" type="button" aria-haspopup="menu" :aria-expanded="downloadMenuRowId === row.id" :disabled="isSeriesRowDownloadDisabled(row)" :aria-busy="isSeriesRowDownloading(row) || undefined" :title="`${seriesDownloadLabels.open}: ${names(row)}`" :aria-label="`${seriesDownloadLabels.open}: ${names(row)}`" @click.stop="toggleDownloadMenu(row, $event)"><Download :size="16" aria-hidden="true" /></button>
+        <button v-else-if="isMultiscaleComputedRaster(row)" class="control-button download-layer download-multiscale-layer" type="button" aria-haspopup="menu" :aria-expanded="downloadMenuRowId === row.id" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${seriesDownloadLabels.multiscaleGeoTIFF ?? defaultSeriesDownloadLabels.multiscaleGeoTIFF}: ${names(row)}`" :aria-label="`${seriesDownloadLabels.multiscaleGeoTIFF ?? defaultSeriesDownloadLabels.multiscaleGeoTIFF}: ${names(row)}`" @click.stop="toggleDownloadMenu(row, $event)"><Download :size="16" aria-hidden="true" /></button>
         <button v-else-if="isComputedRaster(row) || isCustomGeometryRow(row)" class="control-button download-layer" type="button" :disabled="isDownloadDisabled(row)" :aria-busy="downloading.includes(row.id) || undefined" :title="`${downloadLabel}: ${names(row)}`" :aria-label="`${downloadLabel}: ${names(row)}`" @click="emit('download', row.id)"><Download :size="16" aria-hidden="true" /></button>
         <button class="control-button layer-info" type="button" aria-haspopup="dialog" :aria-expanded="inspecting === row.id" :title="`${infoLabels.open}: ${names(row)}`" :aria-label="`${infoLabels.open}: ${names(row)}`" @click="showInfo(row, $event)"><Info :size="16" aria-hidden="true" /></button>
         <button v-if="editable" class="control-button remove-layer" type="button" :disabled="hasDependents(row)" :title="hasDependents(row) ? addLabels?.dependency : `${removeLabel} ${names(row)}`" :aria-label="`${removeLabel} ${names(row)}`" @click="remove(row)"><X :size="16" /></button>
       </li>
     </ol>
     <template v-if="editable && addLabels">
-      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :computed-metadata="computedMetadata" :labels="addLabels" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
+      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :computed-metadata="computedMetadata" :labels="addLabels" :locale="locale" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
       <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
-    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="canEdit" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
-    <div v-if="downloadMenuRow" ref="downloadMenuRef" class="map-floating-panel map-control-surface series-download-menu" role="menu" :aria-label="`${seriesDownloadLabels.open}: ${names(downloadMenuRow)}`" :style="{ top: downloadMenuTop }" data-selector-escape data-overlay-drag-ignore>
+    <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="Boolean(canEdit)" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
+    <div v-if="downloadMenuRow" ref="downloadMenuRef" class="map-floating-panel map-control-surface series-download-menu" role="menu" :aria-label="`${isMultiscaleComputedRaster(downloadMenuRow) ? (seriesDownloadLabels.multiscaleGeoTIFF ?? defaultSeriesDownloadLabels.multiscaleGeoTIFF) : seriesDownloadLabels.open}: ${names(downloadMenuRow)}`" :style="{ top: downloadMenuTop }" data-selector-escape data-overlay-drag-ignore>
       <div class="series-download-header">
         <strong>{{ names(downloadMenuRow) }}</strong>
         <button class="close-button" type="button" :title="seriesDownloadLabels.close" :aria-label="seriesDownloadLabels.close" @click="closeDownloadMenu(true)"><X :size="16" aria-hidden="true" /></button>
       </div>
-      <template v-for="seriesLayer in downloadMenuRow.layers" :key="seriesLayer.id">
-        <span v-if="downloadMenuRow.layers.length > 1" class="series-download-var">{{ layerVariableName(seriesLayer, layers) }}</span>
-        <button class="series-download-option" type="button" role="menuitem" :disabled="isSeriesLayerDisabled(seriesLayer.id)" data-download-scope="current" :data-download-layer="seriesLayer.id" @click="chooseSeriesDownload(seriesLayer.id, 'current')">{{ seriesDownloadLabels.currentRange }}</button>
-        <button class="series-download-option" type="button" role="menuitem" :disabled="isSeriesLayerDisabled(seriesLayer.id)" data-download-scope="full" :data-download-layer="seriesLayer.id" @click="chooseSeriesDownload(seriesLayer.id, 'full')">{{ seriesDownloadLabels.fullRange }}</button>
+      <template v-if="isMultiscaleComputedRaster(downloadMenuRow)">
+        <button v-for="entry in (props.multiscales?.[downloadMenuRow.id] ?? [])" :key="entry.level" class="series-download-option" type="button" role="menuitem" :disabled="isDownloadDisabled(downloadMenuRow)" :data-download-level="entry.level" :data-download-layer="downloadMenuRow.id" @click="chooseMultiscaleRasterDownload(downloadMenuRow.id, entry.level)">{{ formatMultiscaleLevelLabel(entry, locale) }}</button>
+      </template>
+      <template v-else>
+        <template v-for="seriesLayer in downloadMenuRow.layers" :key="seriesLayer.id">
+          <span v-if="downloadMenuRow.layers.length > 1" class="series-download-var">{{ layerVariableName(seriesLayer, layers) }}</span>
+          <button class="series-download-option" type="button" role="menuitem" :disabled="isSeriesLayerDisabled(seriesLayer.id)" data-download-scope="current" :data-download-layer="seriesLayer.id" @click="chooseSeriesDownload(seriesLayer.id, 'current')">{{ seriesDownloadLabels.currentRange }}</button>
+          <button class="series-download-option" type="button" role="menuitem" :disabled="isSeriesLayerDisabled(seriesLayer.id)" data-download-scope="full" :data-download-layer="seriesLayer.id" @click="chooseSeriesDownload(seriesLayer.id, 'full')">{{ seriesDownloadLabels.fullRange }}</button>
+        </template>
       </template>
     </div>
   </MapSelector>
