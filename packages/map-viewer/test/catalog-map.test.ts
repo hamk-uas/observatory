@@ -770,3 +770,55 @@ it('replaces a raster STAC footprint with the true rectangle in the raster CRS o
     expect(dissolved.getArea()).toBe(3e10);
   } finally { wrapper.unmount(); }
 });
+
+it('repaints choropleth polygon fills on fillColor changes while preserving cached boundary projections', async () => {
+  const project = vi.spyOn(spatial, 'projectGeometry');
+  const polygon = {
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'Polygon', coordinates: [[[24, 60], [25, 60], [25, 61], [24, 60]]] },
+  };
+  const wrapper = mount(CatalogMap, {
+    props: {
+      label: 'Map',
+      interactive: true,
+      projection: 'EPSG:3067',
+      selectionMode: 'cycle',
+      selectedKeys: ['region-01'],
+      records: [{ key: 'region-01', record: polygon, fillColor: 'rgb(50 80 200)' }],
+    },
+  });
+  try {
+    intersect(true);
+    const layer = mapLayers.find(candidate => candidate instanceof VectorLayer) as VectorLayer<VectorSource>;
+    const source = layer.getSource()!;
+    const feature = source.getFeatures()[0]!;
+    const firstStyle = layer.getStyleFunction()!(feature, 1000) as Style;
+    expect(firstStyle.getFill()?.getColor()).toBe('rgb(50 80 200)');
+    expect(firstStyle.getStroke()?.getColor()).toBe('#d1f5a7');
+    expect(project).toHaveBeenCalledTimes(1);
+
+    const changed = vi.spyOn(source, 'changed');
+    // Unchanged fillColor (even with updated inspection metadata) does not invalidate the vector source.
+    await wrapper.setProps({
+      records: [{
+        key: 'region-01',
+        record: polygon,
+        fillColor: 'rgb(50 80 200)',
+        inspection: { title: 'Uusimaa', value: -2400, units: 'kg CO2eq ha-1 year-1' },
+      }],
+    });
+    expect(changed).not.toHaveBeenCalled();
+
+    // Updating fillColor invalidates the vector source to repaint without reprojecting the polygon.
+    await wrapper.setProps({
+      records: [{ key: 'region-01', record: polygon, fillColor: 'rgb(200 40 40)' }],
+    });
+    expect(changed).toHaveBeenCalledOnce();
+    const updatedStyle = layer.getStyleFunction()!(feature, 1000) as Style;
+    expect(updatedStyle.getFill()?.getColor()).toBe('rgb(200 40 40)');
+    expect(project).toHaveBeenCalledTimes(1);
+  } finally {
+    wrapper.unmount();
+  }
+});

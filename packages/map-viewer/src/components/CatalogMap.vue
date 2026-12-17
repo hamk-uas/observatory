@@ -76,12 +76,13 @@ const shapes = computed(() => [
 ].map(shape => ({ ...shape, geometryKey: shape.sourceProjection === 'EPSG:4326' ? mapGeometryKey(shape.geometry) : `${shape.sourceProjection}|${mapGeometryKey(shape.geometry)}` })));
 const target = ref<HTMLDivElement>();
 let map: Map | undefined;
+const featureInspections = new WeakMap<FeatureLike, MapRecordInspection>();
 function inspectRecordsAtPixel(pixel: number[]): RecordInspectionSample[] {
   if (!map || isDrawingOnMap()) return [];
   const found: RecordInspectionSample[] = [];
   const seen = new Set<string>();
   map.forEachFeatureAtPixel(pixel, feature => {
-    const inspection = feature.get('inspection') as MapRecordInspection | undefined;
+    const inspection = featureInspections.get(feature);
     if (!inspection) return;
     const key = String(feature.get('nodeKey') ?? '');
     if (seen.has(key)) return;
@@ -1027,14 +1028,15 @@ function update() {
         geometry: shape.geometry.clone().transform(shape.sourceProjection, frame.projection),
         sourceGeometry: shape.geometry, sourceProjection: shape.sourceProjection, geometryKey, viewProjection: frame.projection,
       });
-      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, fillColor: shape.fillColor, inspection: shape.inspection, layerOrder, selectable: shape.selectable });
+      feature.setProperties({ nodeKey: shape.key, collection: shape.collection, raster: shape.raster, colorKey: shape.colorKey, fillColor: shape.fillColor, layerOrder, selectable: shape.selectable });
+      if (shape.inspection) featureInspections.set(feature, shape.inspection);
+      else featureInspections.delete(feature);
       desired[Math.min(vectorSlot(shape.order), desired.length - 1)]!.add(feature);
     });
     vectorSources.forEach((source, index) => {
       const features = desired[index]!;
       for (const feature of source.getFeatures()) if (!features.has(feature)) source.removeFeature(feature);
       for (const feature of features) if (!source.hasFeature(feature)) source.addFeature(feature);
-      source.changed();
     });
     target.value.style.cursor = isDrawingOnMap() ? 'crosshair' : '';
     dirty = false;
