@@ -1,8 +1,8 @@
 import { isRecord as record } from '@observatory/data/utils';
 import type { GeometryFeature } from './geometry';
-import { normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './polygon-normalize';
+import { normalizeCustomPolygons, isOgcSimplePolygons, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './polygon-normalize';
 
-export { hasSelfIntersection, normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './polygon-normalize';
+export { hasSelfIntersection, isOgcSimplePolygons, normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './polygon-normalize';
 
 /** Supported custom geometry creation modes. */
 export type CustomPolygonMode = 'rectangle' | 'polygon' | 'geojson';

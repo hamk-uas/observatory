@@ -338,6 +338,7 @@ export const seriesDownloadLabels = {
     currentRange: 'Nykyinen aikaväli (CSV)',
     fullRange: 'Koko aineiston aikaväli (CSV)',
     multiscaleGeoTIFF: 'Valitse moniskaalataso (GeoTIFF)',
+    geometryGeoJSON: 'Lataa geometria GeoJSON-tiedostona',
     close: 'Sulje latausvalikko',
   },
   sv: {
@@ -345,6 +346,7 @@ export const seriesDownloadLabels = {
     currentRange: 'Aktuellt tidsintervall (CSV)',
     fullRange: 'Hela datamängdens tidsintervall (CSV)',
     multiscaleGeoTIFF: 'Välj multiskalnivå (GeoTIFF)',
+    geometryGeoJSON: 'Ladda ner geometri som GeoJSON',
     close: 'Stäng nedladdningsmenyn',
   },
 } satisfies Record<Locale, typeof defaultViewerLabels.seriesDownload>;

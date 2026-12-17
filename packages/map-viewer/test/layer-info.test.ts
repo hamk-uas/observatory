@@ -181,7 +181,11 @@ it('opens source information in a floating panel, shows catalog links and closes
   try {
     const button = wrapper.get('[data-layer-id="a"] .layer-info');
     expect(wrapper.get('.selector-heading .add-layer').exists()).toBe(true);
-    expect(wrapper.get('[data-layer-id="a"] button').classes()).toContain('layer-info');
+    expect(wrapper.findAll('[data-layer-id="a"] button').map(el => el.classes())).toEqual([
+      expect.arrayContaining(['download-layer']),
+      expect.arrayContaining(['layer-info']),
+      expect.arrayContaining(['remove-layer']),
+    ]);
     expect(wrapper.findAll('.layer-computed')).toHaveLength(3);
     for (const icon of wrapper.findAll('.layer-computed')) {
       expect(icon.element.previousSibling?.textContent?.endsWith(' ')).toBe(true);
@@ -502,13 +506,16 @@ it('propagates and displays CRS, array dimensions, and runtime/storage dtypes ac
   try {
     expect(computePanel.get('.technical-section').text()).toContain('EPSG:3035');
     expect(computePanel.get('.technical-section').text()).toContain('time (10)');
+    const nodeIds = computePanel.findAll('.graph-metadata-list .graph-node-id').map(el => el.text());
+    expect(nodeIds).toEqual(['a', 'g', 'm', 'ar', 'p', 's', 't']);
     const nodeItems = computePanel.findAll('.graph-metadata-list li').map(li => li.text());
     expect(nodeItems).toHaveLength(7);
-    expect(nodeItems[0]).toContain('EPSG:3035 · time (12), y (1\u202f200), x (800) · float64 (stored int16)');
-    expect(nodeItems[1]).toContain('EPSG:4326 (source EPSG:3067)');
-    expect(nodeItems[3]).toContain('EPSG:3035 · time (1), y (1\u202f200), x (800) · float64');
+    expect(nodeItems[0]).toContain('a Flux EPSG:3035 · time (12), y (1\u202f200), x (800) · float64 (stored int16)');
+    expect(nodeItems[1]).toContain('g Finland EPSG:4326 (source EPSG:3067)');
+    expect(nodeItems[3]).toContain('ar Area EPSG:3035 · time (1), y (1\u202f200), x (800) · float64');
+    expect(nodeItems[5]).toContain('s');
     expect(nodeItems[5]).toContain('EPSG:3035 · time (12) · float64');
-    expect(nodeItems[6]).toContain('EPSG:3035 · time (10) · float64');
+    expect(nodeItems[6]).toContain('t Trend EPSG:3035 · time (10) · float64');
     for (const codeEl of computePanel.findAll('.graph-metadata-list code')) {
       expect(codeEl.text()).not.toContain('\u202f');
       expect(codeEl.text()).not.toMatch(/^\d/);

@@ -10,7 +10,7 @@ import { createSeriesGraphRunner, type SeriesTransform } from './series-graph';
 import { layerDependsOn } from './layer-info';
 import { clampRange, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
-import { isAnnualRasterGroup } from './netcdf-source';
+import { isAnnualRasterGroup, type NetCDFFrame } from './netcdf-source';
 import { rasterSourceAdaptersFor, type RasterColorRange, type RasterSourceAdapter } from './source-adapters';
 import { type DataFeature } from '@observatory/data';
 import type { GeometryFeature } from './geometry';
@@ -696,13 +696,46 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     });
     return records;
   });
+  const fallbackRasterInstant = () => {
+    let latest: { end: number; time: number } | undefined;
+    for (const layer of allRasterLayers.value) for (const group of layer.source.groups) {
+      if (!group.variables.some(variable => variable.name === layer.variable)) continue;
+      for (const asset of group.assets) {
+        if (!Number.isFinite(asset.start) || !Number.isFinite(asset.end) || (latest && asset.end <= latest.end)) continue;
+        const time = isAnnualRasterGroup(group) ? Date.UTC(new Date(asset.end - 1).getUTCFullYear(), 0, 1)
+          : asset.times?.length ? asset.times.at(-1)! : asset.end - 1;
+        latest = { end: asset.end, time };
+      }
+    }
+    return latest?.time ?? 0;
+  };
   const canReadRaster = (id: string) => {
     void spatialGraphRevision.value;
+    if (computationErrors.value[id] || rasterErrors.value[id]) return false;
+    const raw = allRasterLayers.value.find(candidate => candidate.id === id);
+    if (raw) {
+      return raw.source.groups.some(group => group.variables.some(variable => variable.name === raw.variable) && group.assets.length > 0);
+    }
     return Boolean(computation.value?.dependenciesReady(id));
   };
-  const rasterFrame = (id: string) => computation.value?.dependenciesReady(id)
-    ? computation.value.frame(id, mapTime.value ?? 0)
-    : Promise.resolve(undefined);
+  const rasterFrame = async (id: string): Promise<NetCDFFrame | undefined> => {
+    const instant = mapTime.value ?? fallbackRasterInstant();
+    if (computation.value?.dependenciesReady(id)) {
+      return computation.value.frame(id, instant);
+    }
+    const raw = allRasterLayers.value.find(candidate => candidate.id === id);
+    if (!raw) return undefined;
+    const frames = raw.source.frames
+      ? await raw.source.frames(raw.variable, instant)
+      : [await raw.source.frame(raw.variable, instant)].filter((frame): frame is NonNullable<typeof frame> => !!frame);
+    if (frames.length > 1) {
+      throw new Error('Raster mosaics with multiple tiles at the same time cannot be exported as a single GeoTIFF.');
+    }
+    const frame = frames[0];
+    if (!frame) return undefined;
+    rasterLayout(frame);
+    return frame;
+  };
   const canReadSeries = (id: string) => {
     if (computationErrors.value[id]) return false;
     const layer = layers().find(candidate => candidate.id === id);

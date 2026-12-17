@@ -6,7 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import WKB from 'ol/format/WKB';
 import GeoJSON from 'ol/format/GeoJSON';
 import SimpleGeometry from 'ol/geom/SimpleGeometry';
-import { GeometryLibrary } from '@observatory/map-viewer/viewer/geometry';
+import { exportGeometryGeoJSON, GeometryLibrary } from '@observatory/map-viewer/viewer/geometry';
+import { signedArea2 } from '@observatory/map-viewer/viewer/polygon-normalize';
 import { rightsFields } from '@observatory/map-viewer/viewer/layer-info.ts';
 import { boundaryName, finlandGeometries } from '../src/finland/geometries';
 import boundaries from '../src/finland/boundaries-2025/metadata.json';
@@ -116,6 +117,20 @@ it('derives mainland Finland by removing Åland from the national boundary, keep
     expect(read(mainland).intersectsCoordinate(place)).toBe(false);
   }
   expect(read(mainland).getExtent()[0]).toBeGreaterThan(20);
+  for (const loaded of [country, mainland]) {
+    const exported = exportGeometryGeoJSON(loaded);
+    expect(exported.type).toBe('Feature');
+    const geom = exported.geometry as { type: string; coordinates: unknown };
+    const polys = geom.type === 'Polygon'
+      ? [geom.coordinates as [number, number][][]]
+      : (geom.coordinates as [number, number][][][]);
+    for (const rings of polys) {
+      expect(signedArea2(rings[0]!.slice(0, -1))).toBeGreaterThan(0);
+      for (const hole of rings.slice(1)) {
+        expect(signedArea2(hole.slice(0, -1))).toBeLessThan(0);
+      }
+    }
+  }
 });
 
 it('reports invalid selections and failed or corrupt assets, allowing a failed selection to retry', async () => {

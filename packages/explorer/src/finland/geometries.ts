@@ -48,7 +48,7 @@ async function loadBoundary(boundary: typeof boundaries.boundaries[number]) {
   }
   return { type: 'Feature', properties: { ...boundary.properties,
     'name:en': boundary.nameEn, 'name:fi': boundary.nameFi, 'name:sv': boundary.nameSv },
-    geometry: new GeoJSON().writeGeometryObject(geometry) };
+    geometry: new GeoJSON().writeGeometryObject(geometry, { rightHanded: true }) };
 }
 
 /**

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MapDataViewer from '../src/MapDataViewer.vue';
-import { GeometryLibrary, parseGeometryDefinition } from '../src/viewer/geometry';
-import { isCoveredByPolygons, normalizeCustomPolygons, toRfcOgcPolygons, type PolygonRings } from '../src/viewer/polygon-normalize';
+import { exportGeometryGeoJSON, GeometryLibrary, parseGeometryDefinition } from '../src/viewer/geometry';
+import { isCoveredByPolygons, normalizeCustomPolygons, signedArea2, toRfcOgcPolygons, type PolygonRings } from '../src/viewer/polygon-normalize';
 import { createViewerContext } from '../src/viewer/context';
 import { groupLayerRows, reorderLayerRows, type ViewerLayer } from '../src/viewer/layers';
 import type { useLayerViewer } from '../src/viewer/useLayerViewer';
@@ -525,4 +525,124 @@ it('creates a geometry layer from an uploaded GeoJSON file or a direct GeoJSON U
       { id: 'layer-1', geometry: 'polygon(24,60,25,60,25,61,24,61)', name: 'my-basin' },
     ]);
   } finally { wrapper.unmount(); }
+});
+
+it('exports built-in and custom geometry layers as RFC 7946 + OGC Simple Features GeoJSON following winding rules', async () => {
+  // Shapefile-style wrong winding (CW outer, CCW lake hole) plus an island inside the lake hole.
+  const cwOuter = [[20, 60], [20, 66], [30, 66], [30, 60], [20, 60]];
+  const ccwHole = [[22, 61], [28, 61], [28, 65], [22, 65], [22, 61]];
+  const cwIsland = [[24, 62], [24, 64], [26, 64], [26, 62], [24, 62]];
+  const lakeWithIsland = {
+    type: 'Feature',
+    crs: { type: 'name', properties: { name: 'EPSG:4326' } },
+    properties: { NATCODE: '21', NAMESWE: 'Åland' },
+    geometry: {
+      type: 'MultiPolygon',
+      coordinates: [[cwOuter, ccwHole], [cwIsland]],
+    },
+  };
+
+  // Self-intersecting pentagram from an external built-in source -> canonicalized with even-odd rule.
+  const pentagramClosed = [
+    ...Array.from({ length: 5 }, (_, k) => {
+      const angle = Math.PI / 2 + (k * 4 * Math.PI) / 5;
+      return [25 + 4 * Math.cos(angle), 63 + 4 * Math.sin(angle)];
+    }),
+  ];
+  pentagramClosed.push(pentagramClosed[0]!);
+
+  const context = createViewerContext({
+    geometries: {
+      lake_island: { title: 'Åland', load: () => lakeWithIsland },
+      pentagram_ext: { title: 'External star', load: () => ({ type: 'Polygon', coordinates: [pentagramClosed] }) },
+    },
+  });
+
+  const downloads: { filename: string; blob: Blob }[] = [];
+  const blobs = new Map<string, Blob>();
+  let urlSeq = 0;
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(blob => {
+    const url = `blob:geojson-${++urlSeq}`;
+    blobs.set(url, blob as Blob);
+    return url;
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    const blob = blobs.get(this.href);
+    if (blob) downloads.push({ filename: this.download, blob });
+  });
+
+  const userPentagramCoords = pentagramClosed.slice(0, -1).flatMap(([lon, lat]) => [lon!.toFixed(5), lat!.toFixed(5)]).join(',');
+  const wrapper = mount(MapDataViewer, {
+    props: {
+      features: [],
+      layers: [
+        { id: 'b1', geometry: 'builtin(lake_island)' },
+        { id: 'b2', geometry: 'builtin(pentagram_ext)' },
+        { id: 'u1', geometry: `polygon(${userPentagramCoords})`, name: 'Drawn star' },
+      ],
+      context,
+    },
+    global: { stubs: { CatalogMap: true } },
+  });
+  try {
+    await flushPromises();
+    for (const id of ['b1', 'b2', 'u1']) {
+      const btn = wrapper.get(`[data-layer-id="${id}"] .download-geometry-layer`);
+      expect((btn.element as HTMLButtonElement).disabled).toBe(false);
+      await btn.trigger('click');
+      await flushPromises();
+    }
+    await vi.waitFor(() => expect(downloads).toHaveLength(3));
+    const parsedDownloads = await Promise.all(downloads.map(async d => ({
+      filename: d.filename,
+      json: JSON.parse(await d.blob.text()) as Record<string, unknown>,
+    })));
+
+    // 1. Built-in MultiPolygon with hole + island: preserves exact vertices, strips legacy `crs`,
+    //    sets `bbox`, orients exterior rings CCW (> 0) and hole rings CW (< 0).
+    const [d1, d2, d3] = parsedDownloads;
+    expect(d1!.filename).toBe('Aland.geojson');
+    expect(d1!.json.crs).toBeUndefined();
+    expect(d1!.json.bbox).toEqual([20, 60, 30, 66]);
+    expect(d1!.json.properties).toMatchObject({ NATCODE: '21', NAMESWE: 'Åland', name: 'Åland' });
+    const geom1 = d1!.json.geometry as { type: string; coordinates: [number, number][][][] };
+    expect(geom1.type).toBe('MultiPolygon');
+    expect(geom1.coordinates).toHaveLength(2);
+    expect(signedArea2(geom1.coordinates[0]![0]!.slice(0, -1))).toBeGreaterThan(0);
+    expect(signedArea2(geom1.coordinates[0]![1]!.slice(0, -1))).toBeLessThan(0);
+    expect(signedArea2(geom1.coordinates[1]![0]!.slice(0, -1))).toBeGreaterThan(0);
+
+    // 2. Non-conformant built-in pentagram uses even-odd rule: doubly-wound center is excluded,
+    //    splitting the 5 star tips into an OGC Simple Features MultiPolygon of 5 CCW triangles.
+    expect(d2!.filename).toBe('External-star.geojson');
+    const geom2 = d2!.json.geometry as { type: string; coordinates: [number, number][][][] };
+    expect(geom2.type).toBe('MultiPolygon');
+    expect(geom2.coordinates).toHaveLength(5);
+    for (const part of geom2.coordinates) {
+      expect(part).toHaveLength(1);
+      expect(signedArea2(part[0]!.slice(0, -1))).toBeGreaterThan(0);
+    }
+
+    // 3. User-drawn freeform pentagram uses non-zero rule (single 10-vertex CCW outer ring, no hole).
+    expect(d3!.filename).toBe('Drawn-star.geojson');
+    const geom3 = d3!.json.geometry as { type: string; coordinates: [number, number][][] };
+    expect(geom3.type).toBe('Polygon');
+    expect(geom3.coordinates).toHaveLength(1);
+    expect(geom3.coordinates[0]).toHaveLength(11);
+    expect(signedArea2(geom3.coordinates[0]!.slice(0, -1))).toBeGreaterThan(0);
+
+    // Nested overlapping features in a multi-feature built-in dissolve into a single OGC Simple Feature.
+    const nested = exportGeometryGeoJSON({
+      title: 'Nested',
+      features: [
+        { type: 'Feature', properties: { a: 1 }, geometry: { type: 'Polygon', coordinates: [cwOuter] } },
+        { type: 'Feature', properties: { b: 2 }, geometry: { type: 'Polygon', coordinates: [cwIsland] } },
+      ],
+    });
+    expect(nested.type).toBe('Feature');
+    expect((nested.geometry as { type: string }).type).toBe('Polygon');
+  } finally {
+    wrapper.unmount();
+  }
 });

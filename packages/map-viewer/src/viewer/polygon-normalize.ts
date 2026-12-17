@@ -60,9 +60,44 @@ export function orientRing(ring: readonly LonLat[], ccw: boolean): LonLat[] {
   return [...ring];
 }
 
+interface Bbox2D {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function ringBounds(ring: readonly LonLat[]): Bbox2D {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of ring) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function bboxInside(inner: Bbox2D, outer: Bbox2D): boolean {
+  return inner.minX >= outer.minX - coordEps
+    && inner.maxX <= outer.maxX + coordEps
+    && inner.minY >= outer.minY - coordEps
+    && inner.maxY <= outer.maxY + coordEps;
+}
+
 /** Returns true if any ring self-intersects or any pair of rings improperly intersects/overlaps. */
 export function hasSelfIntersection(polygons: readonly PolygonRings[]): boolean {
-  interface TaggedSeg { a: LonLat; b: LonLat; ringId: number; segIndex: number; ringLen: number }
+  interface TaggedSeg {
+    a: LonLat;
+    b: LonLat;
+    ringId: number;
+    segIndex: number;
+    ringLen: number;
+    minAx: number;
+    maxAx: number;
+    minAy: number;
+    maxAy: number;
+  }
   const segments: TaggedSeg[] = [];
   let ringId = 0;
   for (const rings of polygons) {
@@ -72,22 +107,31 @@ export function hasSelfIntersection(polygons: readonly PolygonRings[]): boolean 
       for (let i = 0; i < n; i++) {
         const a = ring[i]!, b = ring[(i + 1) % n]!;
         if (Math.hypot(b[0] - a[0], b[1] - a[1]) > coordEps) {
-          segments.push({ a, b, ringId, segIndex: i, ringLen: n });
+          segments.push({
+            a,
+            b,
+            ringId,
+            segIndex: i,
+            ringLen: n,
+            minAx: Math.min(a[0], b[0]) - coordEps,
+            maxAx: Math.max(a[0], b[0]) + coordEps,
+            minAy: Math.min(a[1], b[1]) - coordEps,
+            maxAy: Math.max(a[1], b[1]) + coordEps,
+          });
         }
       }
       ringId++;
     }
   }
+  segments.sort((left, right) => left.minAx - right.minAx);
   for (let i = 0; i < segments.length; i++) {
     const s1 = segments[i]!;
     const dax = s1.b[0] - s1.a[0], day = s1.b[1] - s1.a[1];
     const lenA = Math.hypot(dax, day);
-    const minAx = Math.min(s1.a[0], s1.b[0]) - coordEps, maxAx = Math.max(s1.a[0], s1.b[0]) + coordEps;
-    const minAy = Math.min(s1.a[1], s1.b[1]) - coordEps, maxAy = Math.max(s1.a[1], s1.b[1]) + coordEps;
     for (let j = i + 1; j < segments.length; j++) {
       const s2 = segments[j]!;
-      if (Math.max(s2.a[0], s2.b[0]) < minAx || Math.min(s2.a[0], s2.b[0]) > maxAx
-        || Math.max(s2.a[1], s2.b[1]) < minAy || Math.min(s2.a[1], s2.b[1]) > maxAy) continue;
+      if (s2.minAx > s1.maxAx) break;
+      if (s2.maxAy < s1.minAy || s2.minAy > s1.maxAy) continue;
       const adjacent = s1.ringId === s2.ringId
         && ((s1.segIndex + 1) % s1.ringLen === s2.segIndex || (s2.segIndex + 1) % s2.ringLen === s1.segIndex);
       const dbx = s2.b[0] - s2.a[0], dby = s2.b[1] - s2.a[1];
@@ -115,6 +159,54 @@ export function hasSelfIntersection(polygons: readonly PolygonRings[]): boolean 
     }
   }
   return false;
+}
+
+/**
+ * True when `polygons` already satisfy OGC Simple Features topology (up to ring orientation):
+ * no self-intersections or ring-ring intersections, every hole strictly inside its parent exterior ring
+ * with mutually disjoint holes, and no exterior ring nested inside the filled interior of another polygon.
+ */
+export function isOgcSimplePolygons(polygons: readonly PolygonRings[]): boolean {
+  if (!polygons.length) return false;
+  for (const rings of polygons) {
+    if (!rings.length) return false;
+    for (const ring of rings) {
+      if (ring.length < 3 || Math.abs(signedArea2(ring)) <= denomEps) return false;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!, b = ring[(i + 1) % ring.length]!;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) <= coordEps) return false;
+      }
+    }
+  }
+  if (hasSelfIntersection(polygons)) return false;
+
+  const partBounds = polygons.map(rings => rings.map(ringBounds));
+  for (let p = 0; p < polygons.length; p++) {
+    const rings = polygons[p]!;
+    const bounds = partBounds[p]!;
+    const outer = rings[0]!;
+    const outerBox = bounds[0]!;
+    for (let h = 1; h < rings.length; h++) {
+      const hole = rings[h]!;
+      const holeBox = bounds[h]!;
+      if (!bboxInside(holeBox, outerBox) || windingNumber(hole[0]!, outer) === 0) return false;
+      for (let other = 1; other < rings.length; other++) {
+        if (other === h) continue;
+        if (bboxInside(holeBox, bounds[other]!) && windingNumber(hole[0]!, rings[other]!) !== 0) return false;
+      }
+    }
+  }
+  for (let i = 0; i < polygons.length; i++) {
+    const outerI = polygons[i]![0]!;
+    const boxI = partBounds[i]![0]!;
+    for (let j = 0; j < polygons.length; j++) {
+      if (i === j) continue;
+      if (bboxInside(boxI, partBounds[j]![0]!) && isCoveredByPolygons(outerI[0]!, [polygons[j]!], 'evenodd')) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function pointSegmentDistance(p: LonLat, a: LonLat, b: LonLat): number {
@@ -160,7 +252,7 @@ function simplifyCollinear(ring: readonly [number, number][]): [number, number][
  * under `rule` (`'nonzero'` for OpenLayers/user-drawn, `'evenodd'` for GDAL/imported GeoJSON).
  */
 export function normalizeCustomPolygons(polygons: readonly PolygonRings[], rule: WindingRule = 'nonzero'): PolygonRings[] {
-  interface RawSeg { a: LonLat; b: LonLat }
+  interface RawSeg { a: LonLat; b: LonLat; minX: number; maxX: number; minY: number; maxY: number }
   const rawSegments: RawSeg[] = [];
   for (const rings of polygons) {
     for (const ring of rings) {
@@ -168,24 +260,34 @@ export function normalizeCustomPolygons(polygons: readonly PolygonRings[], rule:
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i]!;
         const b = ring[(i + 1) % ring.length]!;
-        if (Math.hypot(b[0] - a[0], b[1] - a[1]) > coordEps) rawSegments.push({ a, b });
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) > coordEps) {
+          rawSegments.push({
+            a,
+            b,
+            minX: Math.min(a[0], b[0]) - coordEps,
+            maxX: Math.max(a[0], b[0]) + coordEps,
+            minY: Math.min(a[1], b[1]) - coordEps,
+            maxY: Math.max(a[1], b[1]) + coordEps,
+          });
+        }
       }
     }
   }
   if (rawSegments.length < 3) return polygons.map(rings => rings.map(ring => ring.slice()));
+  rawSegments.sort((left, right) => left.minX - right.minX);
 
   // 1. Collect all pairwise intersection / collinear overlap split parameters on each segment.
   const splits: number[][] = rawSegments.map(() => [0, 1]);
   for (let i = 0; i < rawSegments.length; i++) {
-    const { a: a1, b: a2 } = rawSegments[i]!;
+    const segA = rawSegments[i]!;
+    const { a: a1, b: a2 } = segA;
     const dax = a2[0] - a1[0], day = a2[1] - a1[1];
     const lenA = Math.hypot(dax, day);
-    const minAx = Math.min(a1[0], a2[0]) - coordEps, maxAx = Math.max(a1[0], a2[0]) + coordEps;
-    const minAy = Math.min(a1[1], a2[1]) - coordEps, maxAy = Math.max(a1[1], a2[1]) + coordEps;
     for (let j = i + 1; j < rawSegments.length; j++) {
-      const { a: b1, b: b2 } = rawSegments[j]!;
-      if (Math.max(b1[0], b2[0]) < minAx || Math.min(b1[0], b2[0]) > maxAx
-        || Math.max(b1[1], b2[1]) < minAy || Math.min(b1[1], b2[1]) > maxAy) continue;
+      const segB = rawSegments[j]!;
+      if (segB.minX > segA.maxX) break;
+      if (segB.maxY < segA.minY || segB.minY > segA.maxY) continue;
+      const { a: b1, b: b2 } = segB;
       const dbx = b2[0] - b1[0], dby = b2[1] - b1[1];
       const qpx = b1[0] - a1[0], qpy = b1[1] - a1[1];
       const denom = dax * dby - day * dbx;
@@ -287,16 +389,28 @@ export function normalizeCustomPolygons(polygons: readonly PolygonRings[], rule:
 
   if (!halfEdges.length) return [];
 
-  // 4. Trace directed half-edges into simple closed rings, hugging the interior on the left at pinch vertices.
+  // 4. Trace directed half-edges into simple closed rings, hugging the interior on the left at pinch vertices
+  //    and peeling any sub-cycles at shared pinch vertices so no ring ever repeats a vertex.
+  const pushTracedRing = (rawRing: readonly [number, number][]) => {
+    const simplified = simplifyCollinear(rawRing);
+    if (simplified.length >= 3 && Math.abs(signedArea2(simplified)) > denomEps) {
+      traced.push(simplified);
+    }
+  };
   const traced: [number, number][][] = [];
   for (const startEdge of halfEdges) {
     if (startEdge.used) continue;
-    const ring: [number, number][] = [];
+    const ringIds: number[] = [];
     let current: HalfEdge | undefined = startEdge;
     while (current && !current.used) {
       current.used = true;
-      ring.push(vertices[current.from]!);
-      const candidates: HalfEdge[] = (outgoing.get(current.to) ?? []).filter(edge => !edge.used);
+      const existingIdx = ringIds.indexOf(current.from);
+      if (existingIdx >= 0) {
+        const subIds = ringIds.splice(existingIdx);
+        pushTracedRing(subIds.map(id => vertices[id]!));
+      }
+      ringIds.push(current.from);
+      const candidates: HalfEdge[] = (outgoing.get(current.to) ?? []).filter(edge => !edge.used || edge === startEdge);
       if (!candidates.length) break;
       if (candidates.length === 1) {
         current = candidates[0]!;
@@ -314,9 +428,8 @@ export function normalizeCustomPolygons(polygons: readonly PolygonRings[], rule:
       }
       current = best;
     }
-    const simplified = simplifyCollinear(ring);
-    if (simplified.length >= 3 && Math.abs(signedArea2(simplified)) > denomEps) {
-      traced.push(simplified);
+    if (ringIds.length >= 3) {
+      pushTracedRing(ringIds.map(id => vertices[id]!));
     }
   }
 
@@ -352,16 +465,20 @@ export function normalizeCustomPolygons(polygons: readonly PolygonRings[], rule:
 }
 
 /**
- * Converts polygons to RFC 7946 + OGC Simple Features rings under `rule` (`'nonzero'` or `'evenodd'`),
- * reporting whether self-intersections/overlaps were detected and dissolved.
+ * Converts polygons to RFC 7946 + OGC Simple Features rings (CCW outer rings, CW interior holes) under `rule`
+ * (`'nonzero'` or `'evenodd'`), reporting whether self-intersections/overlaps were detected and dissolved.
+ * Already-simple OGC polygons preserve their exact vertices losslessly with RFC 7946 right-hand ring orientation.
  */
 export function toRfcOgcPolygons(
   polygons: readonly PolygonRings[],
   rule: WindingRule = 'nonzero',
 ): { polygons: PolygonRings[]; selfIntersecting: boolean } {
   const selfIntersecting = hasSelfIntersection(polygons);
-  if (!selfIntersecting && polygons.length === 1 && polygons[0]!.length === 1) {
-    return { polygons: [[orientRing(polygons[0]![0]!, true)]], selfIntersecting: false };
+  if (!selfIntersecting && isOgcSimplePolygons(polygons)) {
+    return {
+      polygons: polygons.map(rings => rings.map((ring, idx) => orientRing(ring, idx === 0))),
+      selfIntersecting: false,
+    };
   }
   const normalized = normalizeCustomPolygons(polygons, rule);
   return { polygons: normalized, selfIntersecting };

@@ -1,5 +1,5 @@
 import { isRecord as record } from '@observatory/data/utils';
-import { customGeometryToFeature, geoJsonDisplayName, parseCustomGeometryDefinition, parseGeoJsonPolygons, parseGeoJsonUrlDefinition, parseRectDefinition, rectToRing, toRfcOgcPolygons, type PolygonRings } from './custom-polygon';
+import { customGeometryToFeature, geoJsonDisplayName, isOgcSimplePolygons, parseCustomGeometryDefinition, parseGeoJsonPolygons, parseGeoJsonUrlDefinition, parseRectDefinition, rectToRing, toRfcOgcPolygons, type PolygonRings, type WindingRule } from './custom-polygon';
 /** A GeoJSON Feature with a WGS84 (CRS84) geometry. */
 export interface GeometryFeature { type: 'Feature'; geometry: Record<string, unknown>; properties?: Record<string, unknown> | null }
 export interface LoadedGeometry { title: string; features: GeometryFeature[]; convertedEvenOdd?: boolean }
@@ -158,4 +158,85 @@ function toFeatures(value: unknown): GeometryFeature[] {
   if (value.type === 'FeatureCollection' && Array.isArray(value.features)) return value.features.flatMap(toFeatures);
   if (value.type === 'Feature') return record(value.geometry) ? [value as unknown as GeometryFeature] : [];
   return typeof value.type === 'string' ? [{ type: 'Feature', geometry: value, properties: null }] : [];
+}
+
+function polygonsBbox(polygons: readonly PolygonRings[]): [number, number, number, number] {
+  let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+  for (const rings of polygons) {
+    for (const ring of rings) {
+      for (const [lon, lat] of ring) {
+        if (lon < minLon) minLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lon > maxLon) maxLon = lon;
+        if (lat > maxLat) maxLat = lat;
+      }
+    }
+  }
+  return [minLon, minLat, maxLon, maxLat];
+}
+
+export function geometryDownloadFilename(title: string): string {
+  const slug = title
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'geometry';
+  return `${slug}.geojson`;
+}
+
+/**
+ * Formats a loaded geometry layer as an RFC 7946 + OGC Simple Features compliant WGS84 GeoJSON object
+ * (counterclockwise exterior rings, clockwise interior holes, closed rings, `bbox`, and no `crs` member).
+ * Non-conformant polygons are canonicalized using `windingRule` (`'nonzero'` for user-drawn polygons,
+ * `'evenodd'` for external/built-in geometries).
+ */
+export function exportGeometryGeoJSON(
+  loaded: LoadedGeometry,
+  options: { name?: string; windingRule?: WindingRule } = {},
+): Record<string, unknown> {
+  const title = options.name ?? loaded.title;
+  const rule: WindingRule = options.windingRule ?? 'evenodd';
+  const entries = loaded.features
+    .map(feature => ({ feature, polygons: parseGeoJsonPolygons(feature) }))
+    .filter(entry => entry.polygons.length > 0)
+    .map(entry => ({
+      feature: entry.feature,
+      polygons: toRfcOgcPolygons(entry.polygons, rule).polygons,
+    }))
+    .filter(entry => entry.polygons.length > 0);
+  if (!entries.length) throw new Error('No geometry available to download.');
+
+  if (entries.length === 1) {
+    const { feature, polygons } = entries[0]!;
+    return {
+      type: 'Feature',
+      bbox: polygonsBbox(polygons),
+      properties: { ...(feature.properties ?? {}), name: title },
+      geometry: customGeometryToFeature(polygons).geometry,
+    };
+  }
+
+  const allPolygons = entries.flatMap(entry => entry.polygons);
+  if (isOgcSimplePolygons(allPolygons)) {
+    return {
+      type: 'FeatureCollection',
+      bbox: polygonsBbox(allPolygons),
+      features: entries.map(({ feature, polygons }) => ({
+        type: 'Feature',
+        bbox: polygonsBbox(polygons),
+        properties: feature.properties ? { ...feature.properties } : { name: title },
+        geometry: customGeometryToFeature(polygons).geometry,
+      })),
+    };
+  }
+
+  // Dissolve overlapping or nested polygons across multi-feature inputs into a single OGC Simple Feature.
+  const dissolved = toRfcOgcPolygons(allPolygons, rule).polygons;
+  if (!dissolved.length) throw new Error('No geometry available to download.');
+  return {
+    type: 'Feature',
+    bbox: polygonsBbox(dissolved),
+    properties: { name: title },
+    geometry: customGeometryToFeature(dissolved).geometry,
+  };
 }

@@ -410,18 +410,24 @@ it('requires multiscale level selection for mask/series/area/mismatched multiply
     ],
     rasters: ['ms', 'conv'],
     multiscales: { ms: msLevels, conv: msLevels },
-    downloadable: ['conv'],
+    downloadable: ['ms', 'conv'],
     sources: [],
     label: 'Layers',
     removeLabel: 'Remove',
     addLabels: defaultViewerLabels.addLayer,
   } });
   try {
+    await layersHost.get('[data-layer-id="ms"] .download-multiscale-layer').trigger('click');
+    const sourceOptions = layersHost.findAll('[data-download-level]');
+    expect(sourceOptions).toHaveLength(3);
+    await sourceOptions[1]!.trigger('click');
+    expect(layersHost.emitted('download')![0]).toEqual(['ms', 1]);
+
     await layersHost.get('[data-layer-id="conv"] .download-multiscale-layer').trigger('click');
     const menuOptions = layersHost.findAll('[data-download-level]');
     expect(menuOptions).toHaveLength(3);
     await menuOptions[2]!.trigger('click');
-    expect(layersHost.emitted('download')![0]).toEqual(['conv', 2]);
+    expect(layersHost.emitted('download')![1]).toEqual(['conv', 2]);
   } finally { layersHost.unmount(); }
 });
 

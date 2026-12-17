@@ -353,6 +353,7 @@ export interface SeriesDownloadLabels {
   currentRange: string;
   fullRange: string;
   multiscaleGeoTIFF?: string;
+  geometryGeoJSON?: string;
   close: string;
 }
 export const defaultSeriesDownloadLabels: SeriesDownloadLabels = {
@@ -360,6 +361,7 @@ export const defaultSeriesDownloadLabels: SeriesDownloadLabels = {
   currentRange: 'Current time range (CSV)',
   fullRange: 'Full data time range (CSV)',
   multiscaleGeoTIFF: 'Choose multiscale level (GeoTIFF)',
+  geometryGeoJSON: 'Download geometry as GeoJSON',
   close: 'Close download menu',
 };
 
@@ -381,6 +383,7 @@ export interface ViewerLabels {
   layers: string;
   removeLayer: string;
   downloadLayer: string;
+  downloadGeometry?: string;
   showLayer: string;
   hideLayer: string;
   addLayer: AddLayerLabels;
@@ -415,7 +418,7 @@ export const defaultViewerLabels: ViewerLabels = {
   sampling: defaultSamplingLabels,
   seriesDownload: defaultSeriesDownloadLabels,
   time: 'Time', source: 'Data source', variables: 'Variables', readMore: 'Read more', readLess: 'Read less',
-  layers: 'Layers', removeLayer: 'Remove layer', downloadLayer: 'Download current time as GeoTIFF', showLayer: 'Show', hideLayer: 'Hide',
+  layers: 'Layers', removeLayer: 'Remove layer', downloadLayer: 'Download current time as GeoTIFF', downloadGeometry: 'Download geometry as GeoJSON', showLayer: 'Show', hideLayer: 'Hide',
   addLayer: {
     open: 'Add layer', title: 'Add layer', close: 'Close', catalog: 'Open STAC Catalog',
     catalogHint: 'Select data variables in the catalog and add them to this view.', builtins: 'Built-in layers',

@@ -236,7 +236,7 @@ describe('ViewerLayers download button', () => {
     { id: 'computed-series', name: 'Mean flux', compute: { kind: 'mean', input: 'computed-raster' } },
   ];
 
-  it('renders download buttons for computed raster rows and univariate time-series rows (excluding raw rasters and builtin geometries) in both editable and read-only modes', async () => {
+  it('renders download buttons for source rasters, computed rasters, geometry rows, and univariate time-series rows in both editable and read-only modes', async () => {
     const wrapper = mount(ViewerLayers, {
       props: {
         editable: true,
@@ -247,7 +247,8 @@ describe('ViewerLayers download button', () => {
         label: 'Layers',
         removeLabel: 'Remove',
         downloadLabel: 'Download GeoTIFF',
-        downloadable: ['computed-raster', 'raw-series', 'computed-series'],
+        downloadGeometryLabel: 'Download GeoJSON',
+        downloadable: ['raw-raster', 'geom', 'computed-raster', 'raw-series', 'computed-series'],
         addLabels: defaultViewerLabels.addLayer,
       },
     });
@@ -255,16 +256,24 @@ describe('ViewerLayers download button', () => {
       await wrapper.get('.selector-toggle').trigger('click');
       const buttons = wrapper.findAll('.download-layer');
       expect(buttons.map(btn => btn.element.closest('[data-layer-id]')?.getAttribute('data-layer-id'))).toEqual([
+        'raw-raster',
         'raw-series',
+        'geom',
         'computed-raster',
         'computed-series',
       ]);
+      const rawRasterBtn = wrapper.get('[data-layer-id="raw-raster"] .download-layer');
+      expect(rawRasterBtn.attributes('aria-label')).toBe('Download GeoTIFF: flux');
+      const geomBtn = wrapper.get('[data-layer-id="geom"] .download-layer');
+      expect(geomBtn.attributes('aria-label')).toBe('Download GeoJSON: Region');
       const rasterBtn = wrapper.get('[data-layer-id="computed-raster"] .download-layer');
       expect(rasterBtn.attributes('aria-label')).toBe('Download GeoTIFF: Scaled flux');
       expect((rasterBtn.element as HTMLButtonElement).disabled).toBe(false);
 
+      await rawRasterBtn.trigger('click');
+      await geomBtn.trigger('click');
       await rasterBtn.trigger('click');
-      expect(wrapper.emitted('download')).toEqual([['computed-raster']]);
+      expect(wrapper.emitted('download')).toEqual([['raw-raster'], ['geom'], ['computed-raster']]);
 
       await wrapper.get('[data-layer-id="computed-series"] .download-series-layer').trigger('click');
       expect(wrapper.find('.series-download-menu').exists()).toBe(true);
@@ -272,7 +281,7 @@ describe('ViewerLayers download button', () => {
       expect(wrapper.emitted('download-series')).toEqual([['computed-series', 'full']]);
 
       await wrapper.setProps({ editable: false });
-      expect(wrapper.findAll('.download-layer')).toHaveLength(3);
+      expect(wrapper.findAll('.download-layer')).toHaveLength(5);
 
       await wrapper.setProps({ downloading: ['computed-raster'] });
       expect((wrapper.get('[data-layer-id="computed-raster"] .download-layer').element as HTMLButtonElement).disabled).toBe(true);
@@ -286,8 +295,8 @@ describe('ViewerLayers download button', () => {
   });
 });
 
-describe('MapDataViewer computed raster GeoTIFF download', () => {
-  it('downloads the currently viewed time slice of a computed raster as a GeoTIFF', async () => {
+describe('MapDataViewer source and computed raster GeoTIFF downloads', () => {
+  it('downloads only the currently viewed time slice for both source and computed rasters (including hidden source rasters)', async () => {
     const times = [Date.UTC(2024, 0, 1), Date.UTC(2024, 0, 2)];
     const values = Float64Array.from([
       // t = 0
@@ -301,7 +310,7 @@ describe('MapDataViewer computed raster GeoTIFF download', () => {
       id: 'raster-item',
       sourceHref: 'https://example.org/raster-item.json',
       geometry: { type: 'Polygon', coordinates: [[[20, 60], [22, 60], [22, 62], [20, 62], [20, 60]]] },
-      properties: { start_datetime: '2024-01-01T00:00:00Z', end_datetime: '2024-01-02T00:00:00Z' },
+      properties: { title: 'Flux Product', start_datetime: '2024-01-01T00:00:00Z', end_datetime: '2024-01-02T00:00:00Z' },
       assets: { data: { href: 'data.zarr', type: 'application/vnd+zarr', roles: ['data'] } },
     }));
     const rasterSource: NetCDFSource = {
@@ -345,11 +354,31 @@ describe('MapDataViewer computed raster GeoTIFF download', () => {
       await vi.waitFor(() => expect(wrapper.findComponent(ViewerLayers).exists()).toBe(true));
       await wrapper.getComponent(ViewerLayers).get('.selector-toggle').trigger('click');
       await vi.waitFor(() => {
-        const button = wrapper.find('.download-layer');
-        expect(button.exists()).toBe(true);
-        expect((button.element as HTMLButtonElement).disabled).toBe(false);
+        const rawBtn = wrapper.find('[data-layer-id="raw"] .download-layer');
+        const scaledBtn = wrapper.find('[data-layer-id="scaled"] .download-layer');
+        expect(rawBtn.exists()).toBe(true);
+        expect(scaledBtn.exists()).toBe(true);
+        expect((rawBtn.element as HTMLButtonElement).disabled).toBe(false);
+        expect((scaledBtn.element as HTMLButtonElement).disabled).toBe(false);
       });
-      await wrapper.get('.download-layer').trigger('click');
+
+      // 1. Download source raster at currently viewed latest time (t = 1).
+      await wrapper.get('[data-layer-id="raw"] .download-layer').trigger('click');
+      await vi.waitFor(() => expect(capturedBlob).toBeDefined());
+      await flushPromises();
+      expect(capturedFilename).toBe('Flux_Product_daily_flux_2024-01-02.tif');
+      expect(capturedBlob!.type).toBe('image/tiff');
+      const rawImage = await (await fromArrayBuffer(await capturedBlob!.arrayBuffer())).getImage();
+      const [rawBand] = await rawImage.readRasters();
+      const rawPixels = Array.from(rawBand as Float64Array);
+      expect(rawPixels[0]).toBe(30);
+      expect(Number.isNaN(rawPixels[1])).toBe(true);
+      expect(rawPixels[2]).toBe(10);
+      expect(rawPixels[3]).toBe(20);
+
+      // 2. Download computed raster at currently viewed time (t = 1).
+      capturedBlob = undefined;
+      await wrapper.get('[data-layer-id="scaled"] .download-layer').trigger('click');
       await vi.waitFor(() => expect(capturedBlob).toBeDefined());
       await flushPromises();
 
@@ -363,6 +392,19 @@ describe('MapDataViewer computed raster GeoTIFF download', () => {
       expect(Number.isNaN(pixels[1])).toBe(true);
       expect(pixels[2]).toBe(10000);
       expect(pixels[3]).toBe(20000);
+
+      // 3. Standalone hidden source raster (with no compute layers) remains downloadable for the current time.
+      capturedBlob = undefined;
+      await wrapper.setProps({ layers: [{ id: 'raw', featureId: 'f1', variable: 'daily::flux', hidden: true }] });
+      await vi.waitFor(() => {
+        const rawBtn = wrapper.find('[data-layer-id="raw"] .download-layer');
+        expect(rawBtn.exists()).toBe(true);
+        expect((rawBtn.element as HTMLButtonElement).disabled).toBe(false);
+      });
+      await wrapper.get('[data-layer-id="raw"] .download-layer').trigger('click');
+      await vi.waitFor(() => expect(capturedBlob).toBeDefined());
+      await flushPromises();
+      expect(capturedFilename).toBe('Flux_Product_daily_flux_2024-01-02.tif');
     } finally {
       wrapper.unmount();
     }
