@@ -10,7 +10,8 @@ export const router = createRouter({
     { component: () => import('@observatory/explorer/views/CatalogBrowserView.vue'), name: 'catalog', path: routePaths.catalog },
     { component: () => import('@observatory/explorer/views/FeatureViewerView.vue'), name: 'viewer', path: routePaths.viewer },
   ],
-  scrollBehavior(to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
+    if (to.name === 'viewer' && from.name === 'viewer' && !to.hash) return savedPosition ?? false;
     if (savedPosition) return savedPosition;
     // Native scrolling honors the headings' scroll-margin below the sticky header; the router's `el` option does not.
     const target = to.hash ? document.getElementById(decodeURIComponent(to.hash.slice(1))) : null;

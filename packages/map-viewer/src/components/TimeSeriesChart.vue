@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
-import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Info, Map as MapIcon, Maximize2, Minimize2 } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer, ChartLegendMoveTarget } from '../viewer/layers';
 import { overlayItemHandleKey } from '../viewer/overlay-layout';
+import { useFullscreenItem } from '../viewer/fullscreen-stack';
 import { triggerBlobDownload } from '../download';
 import type { SeriesClient } from '../viewer/series-client';
 import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartItemInfoContext, ChartLayerSpec, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, ColumnColors, ProbeResult, SeriesDisplayOptions } from '../viewer/series-protocol';
@@ -37,7 +38,8 @@ const seriesOptions = defineModel<Readonly<Record<string, SeriesDisplayOptions>>
 const drawingLabel = computed(() => (props.drawingLabels ?? defaultChartDrawingLabels)[drawingMode.value === 'columns' ? 'showSteppedLine' : 'showColumns']);
 const displayedColumns = computed(() => frame.value?.drawingMode === 'columns');
 const expanded = ref(true);
-const fullscreen = ref(false);
+const contentId = useId();
+const { fullscreen, isTop: isTopFullscreen } = useFullscreenItem(() => `series:${props.chartId || contentId}`);
 const sectionRef = ref<HTMLElement>();
 const fullscreenButton = ref<HTMLButtonElement>();
 const overlayHandle = inject(overlayItemHandleKey, undefined);
@@ -45,7 +47,6 @@ const canDragChart = computed(() => !fullscreen.value && !!overlayHandle?.dragga
 const fullscreenLabel = computed(() => fullscreen.value
   ? (props.labels.exitFullscreen ?? defaultChartLabels.exitFullscreen!)
   : (props.labels.enterFullscreen ?? defaultChartLabels.enterFullscreen!));
-const contentId = useId();
 const host = ref<HTMLDivElement>();
 const width = ref(0);
 const height = ref(HEIGHT);
@@ -931,12 +932,12 @@ watch(host, element => {
   resize.observe(element);
 }, { flush: 'post' });
 let previousBodyOverflow = '';
+let fullscreenAttached = false;
 function onFullscreenKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || !fullscreen.value || infoOpen.value) return;
+  if (event.key !== 'Escape' || !fullscreen.value || !isTopFullscreen.value || infoOpen.value) return;
   event.stopPropagation();
   event.preventDefault();
   fullscreen.value = false;
-  void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
 }
 function setFullscreenPopover(open: boolean) {
   const el = sectionRef.value;
@@ -958,33 +959,54 @@ function toggleFullscreen() {
   } else {
     fullscreen.value = false;
   }
-  void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
 }
-watch(fullscreen, async activeFullscreen => {
+async function applyFullscreenState(activeFullscreen: boolean, focusButton: boolean) {
   if (activeFullscreen) {
-    previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    expanded.value = true;
+    if (!fullscreenAttached) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      window.addEventListener('keydown', onFullscreenKeydown, true);
+      fullscreenAttached = true;
+    }
     setFullscreenPopover(true);
-    window.addEventListener('keydown', onFullscreenKeydown, true);
     await nextTick();
-    if (host.value) measureHost(host.value);
+    if (!disposed) {
+      if (host.value) measureHost(host.value);
+      if (focusButton) fullscreenButton.value?.focus({ preventScroll: true });
+    }
   } else {
     setFullscreenPopover(false);
-    document.body.style.overflow = previousBodyOverflow;
-    window.removeEventListener('keydown', onFullscreenKeydown, true);
+    if (fullscreenAttached) {
+      document.body.style.overflow = previousBodyOverflow;
+      window.removeEventListener('keydown', onFullscreenKeydown, true);
+      fullscreenAttached = false;
+    }
     height.value = HEIGHT;
     await nextTick();
-    if (host.value) measureHost(host.value);
+    if (!disposed) {
+      if (host.value) measureHost(host.value);
+      if (focusButton) fullscreenButton.value?.focus({ preventScroll: true });
+    }
+  }
+}
+onMounted(() => {
+  if (fullscreen.value) void applyFullscreenState(true, false);
+});
+watch(fullscreen, (activeFullscreen, wasFullscreen) => {
+  if (activeFullscreen !== Boolean(wasFullscreen)) {
+    void applyFullscreenState(activeFullscreen, true);
   }
 });
 onBeforeUnmount(() => {
   disposed = true;
   if (hoveredLegendId.value) emit('highlight', []);
   if (legendDragOrigin?.started) document.documentElement.classList.remove('observatory-grabbing');
-  if (fullscreen.value) {
+  if (fullscreenAttached) {
     setFullscreenPopover(false);
     document.body.style.overflow = previousBodyOverflow;
     window.removeEventListener('keydown', onFullscreenKeydown, true);
+    fullscreenAttached = false;
   }
   clearInterval(nowTimer);
   resize?.disconnect();
@@ -1080,7 +1102,7 @@ async function download() {
       </div>
     </header>
     <Teleport to="body" :disabled="fullscreen">
-      <div v-if="infoOpen" class="chart-info"><slot name="info" :layer="inspectedTrack" :anchor-el="infoAnchor" :close="closeInfo" :chart-item-context="inspectedChartItemContext" :update-chart-item-options="updateInspectedTrackOptions" /></div>
+      <div v-if="infoOpen" class="chart-info"><slot name="info" :layer="inspectedTrack" :anchor-el="infoAnchor" :close="closeInfo" :chart-fullscreen="fullscreen" :chart-item-context="inspectedChartItemContext" :update-chart-item-options="updateInspectedTrackOptions" /></div>
     </Teleport>
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>

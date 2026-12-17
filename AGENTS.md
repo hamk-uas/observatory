@@ -119,6 +119,12 @@ the views. README, Best practices and API pages are English.
   `columns=`, `charts=`, `chartOpts=`, `seriesOpts=`, `colorMin`/`colorMax`),
   plus an optional one-shot `edit=true` handoff stripped on arrival so edit mode
   never persists into shared links.
+  Viewport-fullscreen viewer surfaces (`TimeSeriesChart`, `LayerInfoPanel`) share a
+  LIFO `FullscreenStack` (`@observatory/map-viewer/viewer/fullscreen-stack`) bridged
+  to ephemeral `vue-router` `history.state` (`useRouterFullscreenHistory` in
+  `explorer`), never query parameters, so Browser Back/Forward and `Escape`/`Minimize`
+  unwind nested full-screen states without leaking into share links or losing
+  in-fullscreen edits/saves.
   Use the existing query/site helpers; do not concatenate an
   alternative grammar or leak local workspace IDs into share links.
   1D time-series charts group automatically by semantic variable identity

@@ -5,8 +5,9 @@ import { BlurHalo } from '@observatory/blur-halo/vue';
 import { defaultViewerLabels, type ViewerLabels } from './labels';
 import MapOverlayLayout from './viewer/MapOverlayLayout.vue';
 import { defaultOverlayLabels, type OverlayItem } from './viewer/overlay-layout';
+import { createFullscreenStack, provideFullscreenStack, useFullscreenStack } from './viewer/fullscreen-stack';
 import { useLayerViewer } from './viewer/useLayerViewer';
-import { isChartUnitCompatible, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, isTrendOperation, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
+import { groupLayerCharts, isChartUnitCompatible, isComputeLayer, isDataLayer, isGeometryLayer, isSeriesLayer, isTrendOperation, layerVariableName, moveChartLayer, rasterScaleId, type CatalogLink, type ChartLayer, type ChartLegendMoveTarget, type LayerChart, type LayerRow, type ViewerFeature, type ViewerLayer } from './viewer/layers';
 import { exportFrameGeoTIFF, geoTIFFFilename } from './viewer/geotiff-export';
 import { rasterOverviewFrame } from './viewer/raster-tiles';
 import { triggerBlobDownload } from './download';
@@ -43,6 +44,9 @@ const emit = defineEmits<{ back: [featureId?: string]; 'update:variables': [name
 // The viewer context: that of the given feature source, else the `context` prop, else one provided by an ancestor.
 const context = props.source?.context ?? props.context ?? useViewerContext();
 provideViewerContext(context);
+const ancestorFullscreenStack = useFullscreenStack();
+const fullscreenStack = ancestorFullscreenStack ?? createFullscreenStack();
+if (!ancestorFullscreenStack) provideFullscreenStack(fullscreenStack);
 if (props.uncertaintyFormat !== undefined) {
   provideUncertaintyFormat(computed(() => props.uncertaintyFormat ?? context.uncertaintyFormat));
 }
@@ -327,6 +331,16 @@ function onLegendDragEnd(target: ChartLegendMoveTarget | undefined) {
   if (!drag || !target) return;
   const next = moveChartLayer(viewer.allChartLayers.value, chartGroups.value, drag.layerId, target, context.variableSemantics);
   if (next !== undefined) {
+    if (target.kind === 'chart' && target.chartId === drag.sourceChartId && fullscreenStack.isActive(`series:${drag.sourceChartId}`)) {
+      const nextCharts = groupLayerCharts(viewer.chartLayers.value, { chartGroups: next, resolvers: context.variableSemantics });
+      const renamed = nextCharts.find(chart => chart.layers.some(layer => layer.id === drag.layerId));
+      if (renamed && renamed.id !== drag.sourceChartId) {
+        fullscreenStack.rename(`series:${drag.sourceChartId}`, `series:${renamed.id}`);
+        for (const member of renamed.layers) {
+          fullscreenStack.rename(`chart-info:${drag.sourceChartId}:${member.id}`, `chart-info:${renamed.id}:${member.id}`);
+        }
+      }
+    }
     localChartGroups.value = next;
     emit('update:chartGroups', next);
   }
@@ -645,7 +659,11 @@ const overlays = computed<OverlayItem[]>(() => [
 ]);
 const downloadingLayers = ref<string[]>([]);
 const downloadControllers = new Map<string, AbortController>();
-onBeforeUnmount(() => { downloadControllers.forEach(controller => controller.abort()); downloadControllers.clear(); });
+onBeforeUnmount(() => {
+  if (!ancestorFullscreenStack) fullscreenStack.dispose();
+  downloadControllers.forEach(controller => controller.abort());
+  downloadControllers.clear();
+});
 const downloadableLayers = computed(() => layers.value.flatMap(layer => {
   if (isGeometryLayer(layer)) {
     if (!parseGeometryDefinition(layer.geometry)) return [];
@@ -772,7 +790,7 @@ function publishLayers(next: ViewerLayer[]) {
     </template>
     <template v-for="legend in rasterLegends" :key="legend.id" #[`legend-${legend.id}`]><RasterLegend :raster="legend.raster" :locale="locale" :layer-colors="legend.layers.map(id => layerColor(id, dark, layerColors))" :scale-changed="isScaleChanged(legend.id)" :labels="labels.legend" @scale="setColorScale(legend.id, { maximum: $event })" @minimum="setColorScale(legend.id, { minimum: $event })" @reset="resetColorScaleControl(legend.id)" /></template>
     <template #attribution><div ref="attributionTarget" class="map-attribution" /></template>
-    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><div class="chart-slot-host"><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :chart-id="chart.id" :chart-title="chart.title" :chart-descriptions="chart.descriptions" :draggable-series="draggableChartSeries(chart)" :highlighted-ids="highlightedKeys" :drop-state="chartDropState(chart)" :drawing-mode="chartDrawingMode(chart.id)" :uncertainty-mode="chartUncertaintyMode(chart.id)" :uncertainty-sigma="chartUncertaintySigma(chart.id)" :aggregation-step="chartAggregationStep(chart.id)" :aggregation-method="chartAggregationMethod(chart.id)" :series-options="seriesOptions" :drawing-labels="labels.drawing" :labels="labels.chart" @update:drawing-mode="updateChartDrawingMode(chart.id, $event)" @update:uncertainty-mode="updateChartUncertaintyMode(chart.id, $event)" @update:uncertainty-sigma="updateChartUncertaintySigma(chart.id, $event)" @update:aggregation-step="updateChartAggregationStep(chart.id, $event)" @update:aggregation-method="updateChartAggregationMethod(chart.id, $event)" @update:series-options="updateChartSeriesOptions(chart, $event)" @has-uncertainty="chartRuntimeUncertainty[chart.id] = $event" @highlight="setChartHoveredKeys(chart.id, $event)" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" :notice="chartComputationNotice(chart)" @select-time="selectChartTime" @minimum-span="chartMinimumSpans[chart.id] = $event" @legend-drag-start="onLegendDragStart(chart.id, $event)" @legend-drag-hover="onLegendDragHover" @legend-drag-end="onLegendDragEnd" :info-label="labels.layerInfo.open"><template #info="{ layer, anchorEl, close, chartItemContext, updateChartItemOptions }"><LayerInfoPanel :editable="editable" :can-edit="Boolean(editControls && !editable)" :anchor-el="anchorEl" :row="chartTrackInfoRow(chart, layer)" :title="chartTrackInfoTitle(chart, layer)" :layers="layers" :inputs="infoTitles" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :labels="labels.layerInfo" :compute-labels="labels.addLayer" :drawing-labels="labels.drawing" :aggregation-labels="labels.aggregation" :chart-labels="labels.chart" :chart-item-context="chartItemContext" @update:chart-item-options="updateChartItemOptions" @close="close" @save="next => { updateLayers(next); close(); }" @request-edit="startEditing()" /></template></TimeSeriesChart><div v-if="activeLegendDrag?.sourceChartId === chart.id && chart.layers.length > 1" class="chart-split-dropzone" :class="{ 'is-active': activeLegendDrag.hover?.kind === 'new' }" :data-chart-drop-new="chart.id" data-overlay-drag-ignore>{{ labels.chart.moveToNewChart ?? defaultViewerLabels.chart.moveToNewChart }}</div></div></template>
+    <template v-for="chart in charts" :key="chart.id" #[`series-${chart.id}`]><div class="chart-slot-host"><TimeSeriesChart v-model:range="timeRange" v-model:cursor-time="cursorTime" :chart-id="chart.id" :chart-title="chart.title" :chart-descriptions="chart.descriptions" :draggable-series="draggableChartSeries(chart)" :highlighted-ids="highlightedKeys" :drop-state="chartDropState(chart)" :drawing-mode="chartDrawingMode(chart.id)" :uncertainty-mode="chartUncertaintyMode(chart.id)" :uncertainty-sigma="chartUncertaintySigma(chart.id)" :aggregation-step="chartAggregationStep(chart.id)" :aggregation-method="chartAggregationMethod(chart.id)" :series-options="seriesOptions" :drawing-labels="labels.drawing" :labels="labels.chart" @update:drawing-mode="updateChartDrawingMode(chart.id, $event)" @update:uncertainty-mode="updateChartUncertaintyMode(chart.id, $event)" @update:uncertainty-sigma="updateChartUncertaintySigma(chart.id, $event)" @update:aggregation-step="updateChartAggregationStep(chart.id, $event)" @update:aggregation-method="updateChartAggregationMethod(chart.id, $event)" @update:series-options="updateChartSeriesOptions(chart, $event)" @has-uncertainty="chartRuntimeUncertainty[chart.id] = $event" @highlight="setChartHoveredKeys(chart.id, $event)" :aggregation-levels="aggregationLevels" :aggregation-labels="labels.aggregation" :map-time="shownMapTime" :raster-years="hasMapTime ? mapYears : undefined" :client="series" :loading="chart.layers.some(layer => loadingSources.has(layer.source))" :loading-label="labels.loading" :variable="chart.layers[0]!.definition" :base-href="sources.find(source => source.id === chart.layers[0]!.featureId)?.href" :series="chart.layers" :colors="layerColors" :bounds="timeBounds" :locale="locale" :more="labels.readMore" :less="labels.readLess" :full-description="charts.length === 1" :notice="chartComputationNotice(chart)" @select-time="selectChartTime" @minimum-span="chartMinimumSpans[chart.id] = $event" @legend-drag-start="onLegendDragStart(chart.id, $event)" @legend-drag-hover="onLegendDragHover" @legend-drag-end="onLegendDragEnd" :info-label="labels.layerInfo.open"><template #info="{ layer, anchorEl, close, chartFullscreen, chartItemContext, updateChartItemOptions }"><LayerInfoPanel :fullscreen-id="`chart-info:${chart.id}:${layer?.id ?? chart.id}`" :parent-fullscreen="chartFullscreen" :editable="editable" :can-edit="Boolean(editControls && !editable)" :anchor-el="anchorEl" :row="chartTrackInfoRow(chart, layer)" :title="chartTrackInfoTitle(chart, layer)" :layers="layers" :inputs="infoTitles" :details="layerDetails" :technical="layerTechnical" :computed-metadata="computedMetadata" :locale="locale" :labels="labels.layerInfo" :compute-labels="labels.addLayer" :drawing-labels="labels.drawing" :aggregation-labels="labels.aggregation" :chart-labels="labels.chart" :chart-item-context="chartItemContext" @update:chart-item-options="updateChartItemOptions" @close="close" @save="next => { updateLayers(next); close(); }" @request-edit="startEditing()" /></template></TimeSeriesChart><div v-if="activeLegendDrag?.sourceChartId === chart.id && chart.layers.length > 1" class="chart-split-dropzone" :class="{ 'is-active': activeLegendDrag.hover?.kind === 'new' }" :data-chart-drop-new="chart.id" data-overlay-drag-ignore>{{ labels.chart.moveToNewChart ?? defaultViewerLabels.chart.moveToNewChart }}</div></div></template>
   </MapOverlayLayout>
 </template>
 

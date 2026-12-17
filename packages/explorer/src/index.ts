@@ -18,6 +18,13 @@ export { encodeNodePath, parseNodePath } from './catalog/node-path';
 export { createFeaturePathResolver } from './viewer/resolve-feature-path';
 export type { RegistrationContext } from './catalog/registrations';
 export { isEditQuery, useDataWorkspace, useWorkspaceRoute } from './viewer/data-workspace';
+export {
+  FULLSCREEN_SESSION_KEY,
+  FULLSCREEN_STATE_KEY,
+  preserveFullscreenHistoryState,
+  useRouterFullscreenHistory,
+  type FullscreenHistoryController,
+} from './viewer/fullscreen-history';
 export { useCatalogLink } from './viewer/catalog-link';
 export {
   DEFAULT_UNCERTAINTY_FORMAT_STORAGE_KEY,

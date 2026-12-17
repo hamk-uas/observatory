@@ -6,6 +6,7 @@ export { default as MapSelector } from './components/MapSelector.vue';
 export { default as CatalogMap } from './components/CatalogMap.vue';
 export * from './viewer/overlay-layout';
 export * from './viewer/context';
+export * from './viewer/fullscreen-stack';
 export * from './viewer/feature-source';
 export * from './viewer/useFeatureViewer';
 export * from './viewer/layers';

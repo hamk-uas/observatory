@@ -92,4 +92,5 @@ A {@link index.ViewerLayer} is a {@link index.DataLayer} (a STAC Item/Collection
 	<dt style="margin:0;">{@link viewer/source-adapters.RasterSourceAdapter}</dt><dd style="margin:0;">Deployment-scoped hooks for session-only raster metadata repairs, grouping and display defaults.</dd>
 	<dt style="margin:0;">{@link viewer/layer-details.buildLayerDetails}</dt><dd style="margin:0;">Collects STAC Item, Collection and geometry provenance/rights across layer dependency graphs.</dd>
 	<dt style="margin:0;">{@link viewer/catalog-navigation.catalogNavigationKey}</dt><dd style="margin:0;">Injection key for host-controlled navigation from viewer STAC links to a paired catalog tab.</dd>
+	<dt style="margin:0;">{@link viewer/fullscreen-stack.FullscreenStack}</dt><dd style="margin:0;">LIFO coordinator for viewport-fullscreen surfaces (<code>TimeSeriesChart</code>, <code>LayerInfoPanel</code>), allowing router-backed hosts to mirror full-screen state in Session History.</dd>
 </dl>

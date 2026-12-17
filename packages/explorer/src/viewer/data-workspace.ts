@@ -3,6 +3,7 @@ import { useRoute, useRouter, type LocationQuery, type Router } from 'vue-router
 import { isDataLayer, type LayerUncertaintyBinding } from '@observatory/map-viewer/viewer/layers';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type LayerReference } from './layer-query';
 import { createWorkspaceTabs, type WorkspaceTabs } from './workspace-tabs';
+import { preserveFullscreenHistoryState } from './fullscreen-history';
 import { canonicalRegistrationQuery, mergePathRegistration, type RegistrationContext } from '../catalog/registrations';
 import { useExplorer } from '../explorer';
 
@@ -14,6 +15,8 @@ export function createDataWorkspace(explorer: RegistrationContext) {
   const additions = shallowRef(0);
   const catalog = shallowRef<LocationQuery>({});
   const viewer = shallowRef<LocationQuery>({});
+  /** Optional query filter set by the viewer's fullscreen history coordinator to hold in-fullscreen edits steady across Back/Escape pops. */
+  const viewerQueryFilter = shallowRef<((incoming: LocationQuery) => LocationQuery | undefined) | undefined>();
   const selection = computed(() => {
     try { return parseLayerQuery(viewer.value); }
     catch { return { features: [], layers: [] }; }
@@ -66,7 +69,7 @@ export function createDataWorkspace(explorer: RegistrationContext) {
       }),
     };
   }
-  return { catalog, viewer, selection, add, tabs, peerConnected, additions };
+  return { catalog, viewer, viewerQueryFilter, selection, add, tabs, peerConnected, additions };
 }
 
 /** True when a viewer route query carries the one-shot `edit` handoff (`?edit=true`, `?edit=1`, or `?edit`). */
@@ -100,12 +103,15 @@ export function useWorkspaceRoute(kind: 'catalog' | 'viewer') {
     const hasEdit = kind === 'viewer' && Object.hasOwn(route.query, 'edit');
     const shouldEdit = hasEdit && isEditQuery(route.query);
     const { edit: _edit, ...cleanQuery } = route.query;
-    workspace[kind].value = hasEdit ? cleanQuery : { ...route.query };
+    const incoming = hasEdit ? cleanQuery : { ...route.query };
+    const overridden = kind === 'viewer' ? workspace.viewerQueryFilter.value?.(incoming) : undefined;
+    workspace[kind].value = overridden ? { ...overridden } : incoming;
     if (shouldEdit) workspace.additions.value++;
+    if (overridden) return;
     // Older links name published built-in catalogs as `builtin(<name>)`; the address shows their STAC URL instead.
     // One-shot `edit` handoffs are also stripped on arrival so edit mode stays local UI state rather than shared URL state.
     const replacement = canonicalRegistrationQuery(workspace[kind].value, explorer) ?? (hasEdit ? cleanQuery : undefined);
-    if (replacement) void router.replace({ query: replacement, hash: route.hash });
+    if (replacement) void router.replace({ query: replacement, hash: route.hash, state: preserveFullscreenHistoryState(router) });
   }, { immediate: true, flush: 'sync' });
   const tabs = createWorkspaceTabs(workspace, router, kind, explorer);
   workspace.tabs.value = tabs;

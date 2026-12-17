@@ -3,6 +3,7 @@ import type { LocationQuery, Router } from 'vue-router';
 import type { LayerUncertaintyBinding } from '@observatory/map-viewer/viewer/layers';
 import type { createDataWorkspace } from './data-workspace';
 import { connectWorkspaceChannel, type WorkspaceRole } from './workspace-channel';
+import { preserveFullscreenHistoryState } from './fullscreen-history';
 import { createTabNotification } from './tab-notification';
 import { pathRegistrationQuery, type RegistrationContext } from '../catalog/registrations';
 
@@ -43,7 +44,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
   let peer: Window | undefined;
   try { if (window.opener?.name === name(peerRole)) peer = window.opener; } catch {}
   const notification = createTabNotification();
-  const navigate = async (query: LocationQuery) => { await router.replace({ query }); };
+  const navigate = async (query: LocationQuery) => { await router.replace({ query, state: preserveFullscreenHistoryState(router) }); };
   const connect = () => typeof BroadcastChannel === 'undefined' ? undefined : connectWorkspaceChannel({
     channel: new BroadcastChannel(`observatory:${id}`), role, messages: explorer.messages.workspace,
     query: () => ({ ...workspace[role].value, workspace: id }),
@@ -62,7 +63,7 @@ export function createWorkspaceTabs(workspace: ReturnType<typeof createDataWorks
       workspace.add(path, variables, catalogs, uncertainties);
       const query = workspace.viewer.value;
       workspace.viewer.value = previous;
-      const failure = await router.replace({ query });
+      const failure = await router.replace({ query, state: preserveFullscreenHistoryState(router) });
       if (failure && JSON.stringify(router.currentRoute.value.query) !== JSON.stringify(query)) throw new Error('Could not update the Data viewer.');
       workspace.additions.value++;
     },

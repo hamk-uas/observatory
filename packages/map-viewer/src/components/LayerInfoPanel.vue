@@ -14,14 +14,16 @@ import { computationExpression, computationGraphNodes, layerDependsOn, layerRigh
 import { formatNumber, formatQuantity, formatScalarValue, formatUncertainty, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, defaultLayerInfoLabels, formatLabel, type AddLayerLabels, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels, type LayerInfoLabels } from '../labels';
 import { isChartDrawingMode, isChartUncertaintyMode, isChartUncertaintySigma, type ChartItemInfoContext, type SeriesDisplayOptions } from '../viewer/series-protocol';
+import { useFullscreenItem } from '../viewer/fullscreen-stack';
 import { isCorrelationAssumption } from '@observatory/data/uncertainty';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; anchorEl?: HTMLElement | null; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; drawingLabels?: ChartDrawingLabels; aggregationLabels?: ChartAggregationLabels; chartLabels?: ChartLabels; chartItemContext?: ChartItemInfoContext; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en', drawingLabels: () => defaultChartDrawingLabels, aggregationLabels: () => defaultChartAggregationLabels, chartLabels: () => defaultChartLabels });
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; anchorEl?: HTMLElement | null; fullscreenId?: string; parentFullscreen?: boolean; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; drawingLabels?: ChartDrawingLabels; aggregationLabels?: ChartAggregationLabels; chartLabels?: ChartLabels; chartItemContext?: ChartItemInfoContext; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en', drawingLabels: () => defaultChartDrawingLabels, aggregationLabels: () => defaultChartAggregationLabels, chartLabels: () => defaultChartLabels });
 const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': []; 'update:chartItemOptions': [options: SeriesDisplayOptions] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
 const fullscreenButton = ref<HTMLButtonElement>();
-const fullscreen = ref(false);
+const { fullscreen } = useFullscreenItem(() => props.fullscreenId ?? (props.chartItemContext ? `chart-info:${props.row.id}` : `layer-info:${props.row.id}`));
+let closing = false;
 const dragging = ref(false);
 const resizing = ref<string>();
 const posLeft = ref(16);
@@ -57,9 +59,11 @@ function setPopover(open: boolean) {
   const el = panel.value;
   if (!el) return;
   if (open) {
-    if (el.showPopover && !el.hasAttribute('popover')) {
-      el.setAttribute('popover', 'manual');
-      el.showPopover();
+    if (el.showPopover) {
+      if (!el.hasAttribute('popover')) el.setAttribute('popover', 'manual');
+      let alreadyOpen = false;
+      try { alreadyOpen = Boolean(el.matches?.(':popover-open')); } catch {}
+      if (!alreadyOpen) el.showPopover();
     }
   } else if (el.hasAttribute('popover')) {
     el.hidePopover?.();
@@ -173,19 +177,31 @@ function onWindowPointerUp(event: PointerEvent) {
     clearWindowInteractions();
   }
 }
+function closePanel() {
+  closing = true;
+  fullscreen.value = false;
+  emit('close');
+}
 function toggleFullscreen() {
   clearWindowInteractions();
   fullscreen.value = !fullscreen.value;
-  void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
 }
 function onEscape() {
   if (fullscreen.value) {
     fullscreen.value = false;
-    void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
     return;
   }
-  emit('close');
+  closePanel();
 }
+watch(fullscreen, (active, wasActive) => {
+  clearWindowInteractions();
+  if (!closing && (active || wasActive)) {
+    void nextTick(() => fullscreenButton.value?.focus({ preventScroll: true }));
+  }
+});
+watch(() => props.parentFullscreen, () => {
+  void nextTick(() => { if (!closing) setPopover(true); });
+});
 const viewerContext = useViewerContext();
 const layer = computed(() => props.row.layers.find(isComputeLayer));
 const geometryLayer = computed(() => props.row.layers.find(isGeometryLayer));
@@ -427,13 +443,19 @@ const fitSummaryRows = computed(() => {
   }
   return rows;
 });
-function save() { if (props.editable && !error.value) emit('save', [...candidate.value]); }
+function save() {
+  if (!props.editable || error.value) return;
+  closing = true;
+  emit('save', [...candidate.value]);
+  fullscreen.value = false;
+}
 onMounted(() => {
   computeInitialPosition();
   setPopover(true);
   panel.value?.focus({ preventScroll: true });
 });
 onBeforeUnmount(() => {
+  closing = true;
   clearWindowInteractions();
   setPopover(false);
 });
@@ -570,7 +592,7 @@ function onItemTemporalCorrelationChange(event: Event) {
           <Minimize2 v-if="fullscreen" :size="16" aria-hidden="true" />
           <Maximize2 v-else :size="16" aria-hidden="true" />
         </button>
-        <button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
+        <button class="control-button close-button panel-close" type="button" :title="labels.close" :aria-label="labels.close" @click="closePanel"><X :size="18" aria-hidden="true" /></button>
       </div>
     </header>
     <div class="panel-body">

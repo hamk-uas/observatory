@@ -10,6 +10,7 @@ import RightsSources from '../src/components/RightsSources.vue';
 import MapDataViewer from '../src/MapDataViewer.vue';
 import { createFeatureSource } from '../src/viewer/feature-source';
 import { createViewerContext, viewerContextKey } from '../src/viewer/context';
+import { createFullscreenStack, fullscreenStackKey } from '../src/viewer/fullscreen-stack';
 import { buildLayerDetails } from '../src/viewer/layer-details';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -590,3 +591,91 @@ it('drags, resizes, and toggles full screen on LayerInfoPanel with Escape restor
     wrapper.unmount();
   }
 });
+
+it('coordinates nested chart and layer-info fullscreen in LIFO order and emits save while fullscreen is still active', async () => {
+  setup();
+  const TimeSeriesChart = (await import('../src/components/TimeSeriesChart.vue')).default;
+  const stack = createFullscreenStack();
+  const context = createViewerContext();
+  const series = [{ id: 'a', featureId: 'one', variable: 'Flux', source: 'one', order: 0, definition: { name: 'Flux', metadata: { units: 'ppbv' } } }];
+  const client = {
+    chart: () => ({
+      update() {},
+      onFrame() {},
+      probe: async () => ({ time: 0, series: [] }),
+      exportCSV: async () => '',
+      dispose() {},
+    }),
+  };
+  let stackDuringSave: readonly string[] | undefined;
+  const Host = {
+    components: { TimeSeriesChart, LayerInfoPanel },
+    data: () => ({ currentLayers: [...layers] }),
+    methods: {
+      onSave(next: ViewerLayer[], close: () => void) {
+        stackDuringSave = [...stack.stack.value];
+        this.currentLayers = next;
+        close();
+      },
+    },
+    template: `
+      <TimeSeriesChart chart-id="flux-chart" :client="client" :variable="series[0].definition" :series="series" :bounds="[0, 10]" :range="[0, 10]" info-label="Layer information">
+        <template #info="{ close, chartFullscreen }">
+          <LayerInfoPanel fullscreen-id="chart-info:flux-chart:s" :parent-fullscreen="chartFullscreen" :editable="true" :row="computeRow" title="Total" :layers="currentLayers" :inputs="inputs" :details="details" :labels="labels" :compute-labels="computeLabels" @close="close" @save="next => onSave(next, close)" />
+        </template>
+      </TimeSeriesChart>
+    `,
+    setup: () => ({
+      client,
+      series,
+      computeRow: { id: 's', geometry: false, raster: false, layers: [layers[5]!] },
+      inputs,
+      details,
+      labels: defaultViewerLabels.layerInfo,
+      computeLabels: defaultViewerLabels.addLayer,
+    }),
+  };
+  const wrapper = mount(Host, {
+    attachTo: document.body,
+    global: { provide: { [viewerContextKey as symbol]: context, [fullscreenStackKey as symbol]: stack } },
+  });
+  try {
+    await flushPromises();
+    await wrapper.get('.chart-fullscreen').trigger('click');
+    await flushPromises();
+    expect(stack.stack.value).toEqual(['series:flux-chart']);
+    expect(wrapper.get('.series-chart').classes()).toContain('is-fullscreen');
+
+    await wrapper.get('.legend-info-button').trigger('click');
+    await flushPromises();
+    await wrapper.get('.panel-fullscreen').trigger('click');
+    await flushPromises();
+    expect(stack.stack.value).toEqual(['series:flux-chart', 'chart-info:flux-chart:s']);
+    expect(wrapper.get('.layer-info-panel').classes()).toContain('is-fullscreen');
+
+    // Unwinding one history step restores LayerInfoPanel to floating while keeping the chart fullscreen.
+    stack.restoreFromHistory(['series:flux-chart']);
+    await flushPromises();
+    expect(wrapper.get('.layer-info-panel').classes()).not.toContain('is-fullscreen');
+    expect(wrapper.get('.series-chart').classes()).toContain('is-fullscreen');
+
+    // Re-entering fullscreen on LayerInfoPanel and saving emits `@save` before popping LayerInfoPanel's fullscreen entry.
+    await wrapper.get('.panel-fullscreen').trigger('click');
+    await flushPromises();
+    expect(stack.stack.value).toEqual(['series:flux-chart', 'chart-info:flux-chart:s']);
+    await wrapper.get('.layer-info-panel input[type="text"]').setValue('Renamed total');
+    await wrapper.get('.layer-info-panel form').trigger('submit');
+    await flushPromises();
+    expect(stackDuringSave).toEqual(['series:flux-chart', 'chart-info:flux-chart:s']);
+    expect(stack.stack.value).toEqual(['series:flux-chart']);
+    expect(wrapper.find('.layer-info-panel').exists()).toBe(false);
+    expect(wrapper.get('.series-chart').classes()).toContain('is-fullscreen');
+
+    stack.restoreFromHistory([]);
+    await flushPromises();
+    expect(wrapper.get('.series-chart').classes()).not.toContain('is-fullscreen');
+  } finally {
+    wrapper.unmount();
+  }
+});
+

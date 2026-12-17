@@ -15,13 +15,18 @@ import { useWorkspaceRoute } from '../viewer/data-workspace';
 import { viewerTimeLabels } from '../viewer/time-labels';
 import { addLayerLabels, layerInfoLabels, metadataFixLabels, rasterLegendLabels, samplingLabels, seriesDownloadLabels, viewerNoticeLabels } from '../viewer/viewer-labels';
 import { useCatalogLink } from '../viewer/catalog-link';
+import { useRouterFullscreenHistory } from '../viewer/fullscreen-history';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
+import { createFullscreenStack, provideFullscreenStack } from '@observatory/map-viewer/viewer/fullscreen-stack';
 
 const router = useRouter();
 const explorer = useExplorer();
 const { messages, config, featureSource } = explorer;
 const aggregationLevels = chartAggregationLevels.map(level => ({ step: level.step, label: level.label[locale] }));
 const { query, active, workspace, initialEditing } = useWorkspaceRoute('viewer');
+const fullscreenStack = createFullscreenStack();
+provideFullscreenStack(fullscreenStack);
+const fullscreenHistory = useRouterFullscreenHistory({ router, active, stack: fullscreenStack, workspace });
 const previousTitle = document.title;
 onMounted(() => { document.title = { en: 'Data viewer', fi: 'Datanäkymä', sv: 'Datavy' }[locale]; });
 const parsed = computed<ViewerQuery & { error: string }>(previous => {
@@ -71,7 +76,7 @@ watch(() => `${JSON.stringify(parsed.value.features)}|${registrations.value}`, a
   errors.value = results.flatMap((result, index) => result.status === 'rejected' ? [`${requested[index]!.path.join('.')}: ${String(result.reason instanceof Error ? result.reason.message : result.reason)}`] : []);
   loading.value = false;
 }, { immediate: true });
-onBeforeUnmount(() => { request?.abort(); document.title = previousTitle; });
+onBeforeUnmount(() => { fullscreenStack.dispose(); request?.abort(); document.title = previousTitle; });
 const localized = {
   en: { ...viewerTimeLabels.en, source: 'Source', variables: 'Variables', layers: 'Layers', removeLayer: 'Remove layer', downloadLayer: 'Download current time as GeoTIFF', downloadGeometry: 'Download geometry as GeoJSON', showLayer: 'Show', hideLayer: 'Hide',
     addLayer: addLayerLabels.en },
@@ -126,7 +131,10 @@ function choose(layers: ViewerLayer[]) {
       .map(([id, opts]) => [aliases.get(id) ?? id, opts] as const)
       .filter(([id]) => isSeriesEligible(id)))
     : undefined;
-  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers, chartGroups, chartOptions, seriesOptions }) } }); }
+  try {
+    const nextQuery = { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers, chartGroups, chartOptions, seriesOptions }) };
+    void fullscreenHistory.navigateQuery(nextQuery).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+  }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function chooseColumns(ids: string[]) {
@@ -136,7 +144,7 @@ function chooseColumns(ids: string[]) {
   try {
     const columns = serializeLayerQuery({ ...parsed.value, columnLayers: ids }).columns;
     if (columns) next.columns = columns;
-    void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+    void fullscreenHistory.navigateQuery(next).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
   } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function chooseCharts(groups: string[][]) {
@@ -146,7 +154,7 @@ function chooseCharts(groups: string[][]) {
   try {
     const charts = serializeLayerQuery({ ...parsed.value, chartGroups: groups }).charts;
     if (charts) next.charts = charts;
-    void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+    void fullscreenHistory.navigateQuery(next).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
   } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function chooseChartOptions(options: Record<string, ChartDisplayOptions>, replace = false) {
@@ -157,8 +165,7 @@ function chooseChartOptions(options: Record<string, ChartDisplayOptions>, replac
     const chartOpts = serializeLayerQuery({ ...parsed.value, chartOptions: options }).chartOpts;
     if (chartOpts) next.chartOpts = chartOpts;
     if (JSON.stringify(next) === JSON.stringify(query.value)) return;
-    const nav = replace ? router.replace({ query: next }) : router.push({ query: next });
-    void nav.catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+    void fullscreenHistory.navigateQuery(next, { replace }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
   } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function chooseSeriesOptions(options: Record<string, SeriesDisplayOptions>) {
@@ -169,7 +176,7 @@ function chooseSeriesOptions(options: Record<string, SeriesDisplayOptions>) {
     const seriesOpts = serializeLayerQuery({ ...parsed.value, seriesOptions: options }).seriesOpts;
     if (seriesOpts) next.seriesOpts = seriesOpts;
     if (JSON.stringify(next) === JSON.stringify(query.value)) return;
-    void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+    void fullscreenHistory.navigateQuery(next).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
   } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function back(featureId?: string) {

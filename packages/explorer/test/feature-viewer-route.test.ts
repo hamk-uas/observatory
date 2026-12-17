@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { catalogNavigationKey } from '@observatory/map-viewer/viewer/catalog-navigation';
+import { fullscreenStackKey, type FullscreenStack } from '@observatory/map-viewer/viewer/fullscreen-stack';
 import FeatureViewerView from '../src/views/FeatureViewerView.vue';
 import CatalogBrowserView from '../src/views/CatalogBrowserView.vue';
 import { createExplorer } from '../src/explorer';
@@ -13,8 +14,11 @@ vi.mock('@observatory/map-viewer/components/CatalogMap.vue', () => ({ default: {
 
 const resolveFeature = vi.hoisted(() => vi.fn(async (path: string[]) => ({ id: path.at(-1), href: `https://example.org/${path.at(-1)}.json` })));
 vi.mock('../src/viewer/resolve-feature-path', () => ({ createFeaturePathResolver: () => resolveFeature }));
-vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'columnLayers', 'projection', 'editControls', 'initialEditing', 'catalogLink'],
-  inject: { navigateCatalog: { from: catalogNavigationKey as symbol, default: undefined } }, methods: { startEditing }, template: '<div />' } }));
+vi.mock('@observatory/map-viewer/MapDataViewer.vue', () => ({ default: { name: 'ViewerStub', props: ['features', 'layers', 'columnLayers', 'chartOptions', 'seriesOptions', 'projection', 'editControls', 'initialEditing', 'catalogLink'],
+  inject: {
+    navigateCatalog: { from: catalogNavigationKey as symbol, default: undefined },
+    fullscreenStack: { from: fullscreenStackKey as symbol, default: undefined },
+  }, methods: { startEditing }, template: '<div />' } }));
 const startEditing = vi.hoisted(() => vi.fn());
 const tab = { closed: false, location: { href: 'about:blank' }, focus: vi.fn() };
 beforeEach(() => {
@@ -334,4 +338,175 @@ it('consumes a one-shot edit=true query parameter to open populated views in edi
     expect(router.currentRoute.value.query).toEqual({ a: 'observations.station', b: 'a.NEE' });
   } finally { wrapper.unmount(); }
 });
+
+it('unwinds and restores nested fullscreen views via browser Back/Forward without leaking URL params or leaving phantom history entries', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/catalog/');
+  await router.push('/viewer/?a=observations.station&b=a.NEE&c=a.CO2');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    const stack = (viewer.vm as unknown as { fullscreenStack: FullscreenStack }).fullscreenStack;
+    const releaseChart = stack.register('series:b');
+    const releaseInfo = stack.register('chart-info:b:b');
+    try {
+      stack.enter('series:b');
+      await flushPromises();
+      expect(stack.stack.value).toEqual(['series:b']);
+      expect(router.currentRoute.value.query).toEqual({ a: 'observations.station', b: 'a.NEE', c: 'a.CO2' });
+
+      stack.enter('chart-info:b:b');
+      await flushPromises();
+      expect(stack.stack.value).toEqual(['series:b', 'chart-info:b:b']);
+
+      // First Back exits nested LayerInfoPanel fullscreen; chart stays fullscreen.
+      router.back();
+      await vi.waitFor(() => expect(stack.stack.value).toEqual(['series:b']));
+      expect(router.currentRoute.value.path).toBe('/viewer/');
+
+      // Forward restores nested LayerInfoPanel fullscreen.
+      router.forward();
+      await vi.waitFor(() => expect(stack.stack.value).toEqual(['series:b', 'chart-info:b:b']));
+
+      // Two Backs exit both fullscreen levels while remaining on the viewer route.
+      router.back();
+      await vi.waitFor(() => expect(stack.stack.value).toEqual(['series:b']));
+      router.back();
+      await vi.waitFor(() => expect(stack.stack.value).toEqual([]));
+      expect(router.currentRoute.value.path).toBe('/viewer/');
+
+      // Exiting fullscreen via UI (Escape / Minimize) pops its synthetic history entry, so the next Back navigates to /catalog/.
+      stack.enter('series:b');
+      await flushPromises();
+      expect(stack.stack.value).toEqual(['series:b']);
+      stack.exit('series:b');
+      await vi.waitFor(() => expect(stack.stack.value).toEqual([]));
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/viewer/');
+
+      router.back();
+      await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/catalog/'));
+    } finally {
+      releaseInfo();
+      releaseChart();
+    }
+  } finally { wrapper.unmount(); }
+});
+
+it('preserves chart tweaks and simultaneous layer saves made inside fullscreen when exiting via Back or Save', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: { template: '<div />' } }] });
+  await router.push('/catalog/');
+  await router.push('/viewer/?a=observations.station&b=a.NEE&c=a.CO2');
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    const stack = (viewer.vm as unknown as { fullscreenStack: FullscreenStack }).fullscreenStack;
+    const resolvedBefore = resolveFeature.mock.calls.length;
+    const releaseChart = stack.register('series:b');
+    const releaseInfo = stack.register('layer-info:b');
+    try {
+      // Change columns and chart options while fullscreen, then press Browser Back.
+      stack.enter('series:b');
+      await flushPromises();
+      viewer.vm.$emit('update:columnLayers', ['b']);
+      await flushPromises();
+      viewer.vm.$emit('update:chartOptions', { b: { aggregationStep: 'P1Y' } });
+      await flushPromises();
+      expect(router.currentRoute.value.query.columns).toBe('b');
+      expect(viewer.props('chartOptions')).toEqual({ b: { aggregationStep: 'P1Y' } });
+
+      router.back();
+      await vi.waitFor(() => expect(stack.stack.value).toEqual([]));
+      await flushPromises();
+      expect(router.currentRoute.value.path).toBe('/viewer/');
+      expect(router.currentRoute.value.query.columns).toBe('b');
+      expect(viewer.props('columnLayers')).toEqual(['b']);
+      expect(viewer.props('chartOptions')).toEqual({ b: { aggregationStep: 'P1Y' } });
+      expect(resolveFeature).toHaveBeenCalledTimes(resolvedBefore);
+
+      // Simultaneous `@save` (`update:layers`) + fullscreen exit in the same synchronous turn retains the saved edit and cleans up history.
+      stack.enter('layer-info:b');
+      await flushPromises();
+      const updatedLayers = [
+        ...viewer.props('layers').map((layer: { id: string }) =>
+          layer.id === 'b' ? { ...layer, hidden: true, keepListed: true } : layer),
+        { id: 'new-sum', compute: { kind: 'sum', input: 'b' }, name: 'Total', unit: 'mol / m2' },
+      ];
+      viewer.vm.$emit('update:layers', updatedLayers);
+      stack.exit('layer-info:b');
+      await vi.waitFor(() => expect(router.currentRoute.value.query.units).toBe('{"d":"mol / m2"}'));
+      await flushPromises();
+      expect(stack.stack.value).toEqual([]);
+      expect(router.currentRoute.value.path).toBe('/viewer/');
+      expect(router.currentRoute.value.query.hidden).toBe('b');
+      expect(viewer.props('layers').find((l: { id: string }) => l.id === 'd')).toMatchObject({ name: 'Total', unit: 'mol / m2' });
+
+      // Only one history step remains above `/catalog/` (no phantom entries left behind).
+      router.back();
+      await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/catalog/'));
+    } finally {
+      releaseInfo();
+      releaseChart();
+    }
+  } finally { wrapper.unmount(); }
+});
+
+it('ignores stale reload fullscreen history state and preserves layers added from a paired catalog tab while fullscreen', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  const root = { stac_version: '1.1.0', type: 'Catalog', id: 'root', description: 'Root', links: [{ rel: 'item', href: 'second.json' }] };
+  const item = { stac_version: '1.1.0', type: 'Feature', id: 'second', links: [], geometry: null, assets: { data: { href: './data.csv', type: 'text/csv', roles: ['data'] } }, properties: { datetime: '2020-01-01T00:00:00Z', 'table:columns': [{ name: 'flux' }] } };
+  vi.stubGlobal('fetch', vi.fn(async (href: string) => new Response(JSON.stringify(href.endsWith('second.json') ? item : root))));
+
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/viewer/', component: FeatureViewerView }, { path: '/catalog/', component: CatalogBrowserView }] });
+  await router.push({
+    path: '/viewer/',
+    query: { a: 'observations.station', b: 'a.NEE' },
+    state: { observatoryFullscreen: ['series:b'], observatoryFullscreenSession: 'stale-before-reload' },
+  });
+  const wrapper = mount(FeatureViewerView, { global: { plugins: [router, explorer] } });
+  const browserRouter = createRouter({ history: createMemoryHistory(), routes: [{ path: '/catalog/', component: CatalogBrowserView }, { path: '/viewer/', component: FeatureViewerView }] });
+  await browserRouter.push('/catalog/');
+  const browser = mount(CatalogBrowserView, { global: { plugins: [browserRouter, explorer] } });
+  try {
+    await flushPromises();
+    const viewer = wrapper.getComponent({ name: 'ViewerStub' });
+    const stack = (viewer.vm as unknown as { fullscreenStack: FullscreenStack }).fullscreenStack;
+    const releaseChart = stack.register('series:b');
+    try {
+      // Stale history.state from before a reload does not enter fullscreen.
+      expect(stack.stack.value).toEqual([]);
+
+      // Enter fullscreen, then add a variable from the paired STAC Browser tab.
+      stack.enter('series:b');
+      await flushPromises();
+      expect(stack.stack.value).toEqual(['series:b']);
+
+      await vi.waitFor(() => expect(browser.findAll('.link-button')).toHaveLength(1));
+      await browser.get('.link-button').trigger('click');
+      await vi.waitFor(() => expect(browser.findAll('.variable-option')).toHaveLength(1));
+      await browser.get('.variable-option input').setValue(true);
+      await vi.waitFor(() => expect(browser.get('.add-to-view').attributes('disabled')).toBeUndefined());
+      await browser.get('.add-to-view').trigger('click');
+      await vi.waitFor(() => expect(browser.get('.add-to-view').text()).toBe('Added to view'));
+      expect(stack.stack.value).toEqual(['series:b']);
+      expect(router.currentRoute.value.query.d).toBe('c.flux');
+
+      // Pressing Back exits fullscreen while keeping the newly added layer from the paired tab.
+      router.back();
+      await vi.waitFor(() => expect(stack.stack.value).toEqual([]));
+      await flushPromises();
+      expect(router.currentRoute.value.query.d).toBe('c.flux');
+      expect(viewer.props('layers').map((l: { variable: string }) => l.variable)).toEqual(['flux', 'NEE']);
+    } finally {
+      releaseChart();
+    }
+  } finally {
+    browser.unmount();
+    wrapper.unmount();
+  }
+});
+
+
 
