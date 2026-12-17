@@ -1146,10 +1146,157 @@ it('highlights hovered legend series in the plot and forces attachment download 
     expect(capturedBlob?.type).toBe('application/octet-stream');
     expect(capturedAttached).toBe(true);
     expect(revokeSpy).not.toHaveBeenCalled();
+
+    // External highlightedIds prop (from ViewerLayers hover) highlights the matching series and dims siblings,
+    // and hovering a legend item emits @highlight.
+    await wrapper.setProps({ chartId: 'c1', highlightedIds: ['b'] });
+    await flushPromises();
+    expect(wrapper.get('g[data-series-layer="b"]').classes()).toContain('is-series-highlighted');
+    expect(wrapper.get('g[data-series-layer="a"]').classes()).toContain('is-series-dimmed');
+    expect(wrapper.emitted('highlight')?.[0]).toEqual([['a']]);
+    expect(wrapper.emitted('highlight')?.[1]).toEqual([[]]);
+
+    // Keyboard ArrowRight on legend item 'a' emits intra-chart reorder after 'b'.
+    await wrapper.get('[data-legend-layer-id="a"]').trigger('keydown', { key: 'ArrowRight' });
+    expect(wrapper.emitted('legend-drag-end')?.at(-1)).toEqual([{ kind: 'chart', chartId: 'c1', afterLayerId: 'b' }]);
   } finally {
     clickSpy.mockRestore();
     URL.createObjectURL = origCreate;
     URL.revokeObjectURL = origRevoke;
+    wrapper.unmount();
+  }
+});
+
+it('switches between 1σ, 2σ, and dual 1σ+2σ on charts and exposes per-item overrides and temporal autocorrelation in (i)', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { ref } = await import('vue');
+  const LayerInfoPanel = (await import('../src/components/LayerInfoPanel.vue')).default;
+  const { defaultLayerInfoLabels, defaultViewerLabels } = await import('../src/labels');
+  const { client, charts } = fakeClient(async time => ({
+    time,
+    layers: [{ id: 'a', value: 10.0, uncertainty: 0.5, quality: {}, y: 40 }],
+  }));
+  const bounds = [0, 10000] as const;
+  const cursor = ref<number | undefined>();
+  const sA = layer('a', 'ppb');
+  const wrapper = mount({
+    components: { TimeSeriesChart, LayerInfoPanel },
+    setup() {
+      return {
+        client,
+        sA,
+        bounds,
+        cursor,
+        infoLabels: defaultLayerInfoLabels,
+        computeLabels: defaultViewerLabels.addLayer,
+      };
+    },
+    template: `
+      <TimeSeriesChart
+        v-model:cursor-time="cursor"
+        chart-id="ch1"
+        :client="client"
+        :variable="sA.definition"
+        :series="[sA]"
+        :bounds="bounds"
+        :range="bounds"
+      >
+        <template #info="{ anchorEl, close, chartItemContext, updateChartItemOptions }">
+          <LayerInfoPanel
+            :editable="false"
+            :anchor-el="anchorEl"
+            :row="{ id: 'a', raster: false, geometry: false, layers: [{ id: 'a', featureId: 'f', variable: 'ch4' }] }"
+            title="ch4"
+            :layers="[{ id: 'a', featureId: 'f', variable: 'ch4' }]"
+            :inputs="[]"
+            :details="{}"
+            :labels="infoLabels"
+            :compute-labels="computeLabels"
+            :chart-item-context="chartItemContext"
+            @update:chart-item-options="updateChartItemOptions"
+            @close="close"
+          />
+        </template>
+      </TimeSeriesChart>
+    `,
+  }, { attachTo: document.body });
+
+  try {
+    await flushPromises();
+    const chartVm = wrapper.getComponent(TimeSeriesChart);
+    charts[0]!.listener!({
+      ...renderChart(charts[0]!.spec!, []),
+      hasUncertainty: true,
+      uncertaintyMode: 'band',
+      availableAggregationSteps: ['P1D'],
+      layerAvailableAggregationSteps: { a: ['P1D'] },
+      needsTemporalCorrelation: true,
+      layerNeedsTemporalCorrelation: { a: true },
+      needsTemporalCorrelationPrompt: true,
+      missingTemporalCorrelationLayers: ['a'],
+    });
+    await flushPromises();
+
+    // Temporal correlation selector is no longer in the chart header; instead the prompt button opens the item's (i) panel.
+    expect(chartVm.find('.chart-actions [data-temporal-correlation]').exists()).toBe(false);
+    const sigmaSelect = chartVm.get('[data-uncertainty-sigma]');
+    await sigmaSelect.setValue('1+2');
+    charts[0]!.listener!({
+      ...renderChart(charts[0]!.spec!, []),
+      hasUncertainty: true,
+      uncertaintyMode: 'band',
+    });
+    cursor.value = 5000;
+    await flushPromises();
+    expect(charts[0]!.spec?.uncertaintySigma).toBe('1+2');
+    // Dual readout shows both 1σ and 2σ expanded uncertainty.
+    expect(chartVm.get('output').text()).toContain('Expanded uncertainty (2σ, k = 2): 1.0 ppb');
+
+    // Clicking the inline button on the correlation prompt opens the item's (i) LayerInfoPanel.
+    charts[0]!.listener!({
+      ...renderChart(charts[0]!.spec!, []),
+      hasUncertainty: true,
+      uncertaintyMode: 'band',
+      availableAggregationSteps: ['P1D'],
+      layerAvailableAggregationSteps: { a: ['P1D'] },
+      needsTemporalCorrelation: true,
+      layerNeedsTemporalCorrelation: { a: true },
+      needsTemporalCorrelationPrompt: true,
+      missingTemporalCorrelationLayers: ['a'],
+    });
+    await flushPromises();
+    await chartVm.get('.open-correlation-info').trigger('click');
+    await flushPromises();
+    const panel = document.body.querySelector('.layer-info-panel')!;
+    expect(panel).toBeTruthy();
+
+    // Set per-item drawing mode, uncertainty mode/sigma, aggregation step, and temporal correlation inside (i).
+    const drawSel = panel.querySelector<HTMLSelectElement>('[data-series-drawing]')!;
+    drawSel.value = 'columns';
+    drawSel.dispatchEvent(new Event('change'));
+    const uncModeSel = panel.querySelector<HTMLSelectElement>('[data-series-uncertainty-mode]')!;
+    uncModeSel.value = 'bars';
+    uncModeSel.dispatchEvent(new Event('change'));
+    const uncSigmaSel = panel.querySelector<HTMLSelectElement>('[data-series-uncertainty-sigma]')!;
+    uncSigmaSel.value = '2';
+    uncSigmaSel.dispatchEvent(new Event('change'));
+    const aggSel = panel.querySelector<HTMLSelectElement>('[data-series-aggregation-step]')!;
+    aggSel.value = 'P1D';
+    aggSel.dispatchEvent(new Event('change'));
+    const corrSel = panel.querySelector<HTMLSelectElement>('[data-series-temporal-correlation]')!;
+    corrSel.value = 'correlated';
+    corrSel.dispatchEvent(new Event('change'));
+    await flushPromises();
+
+    expect(charts[0]!.spec?.layers[0]).toMatchObject({
+      id: 'a',
+      drawingMode: 'columns',
+      uncertaintyMode: 'bars',
+      uncertaintySigma: '2',
+      aggregationStep: 'P1D',
+      temporalCorrelation: 'correlated',
+    });
+  } finally {
     wrapper.unmount();
   }
 });

@@ -116,16 +116,19 @@ the views. README, Best practices and API pages are English.
   See [STAC conventions](docs/stac-conventions.md) and [performance work](docs/performance-plan.md).
 - Viewer URLs encode catalog registrations, escaped catalog IDs, layers,
   computations and presentation overrides (`noOutline=`, `noLabels=`, `noFit=`,
-  `columns=`, `charts=`, `colorMin`/`colorMax`), plus an optional one-shot
-  `edit=true` handoff stripped on arrival so edit mode never persists into
-  shared links.
+  `columns=`, `charts=`, `chartOpts=`, `seriesOpts=`, `colorMin`/`colorMax`),
+  plus an optional one-shot `edit=true` handoff stripped on arrival so edit mode
+  never persists into shared links.
   Use the existing query/site helpers; do not concatenate an
   alternative grammar or leak local workspace IDs into share links.
   1D time-series charts group automatically by semantic variable identity
   (`VariableSemanticsResolver` on `ViewerContext`: CF `cf:standard_name` / `standard_name`
   first, then exact variable-level STAC `sem:concepts`), propagated through spatial
   means, unit conversions and trend smoothing, with user legend drag-and-drop
-  persisted canonically via `charts=`.
+  (including intra-chart drawing-order reordering) persisted canonically via `charts=`,
+  chart-level uncertainty/aggregation settings via `chartOpts=` (newly created charts
+  seed their `1σ`/`2σ` choice once from the global settings uncertainty format), and
+  per-series display/aggregation/temporal-autocorrelation overrides via `seriesOpts=`.
 - Source and built package imports can coexist. Preserve the shared
   `Symbol.for` injection keys and test both consuming paths when changing exports.
   Zarr JPEG decoding is selected per store, not through a public global setter.

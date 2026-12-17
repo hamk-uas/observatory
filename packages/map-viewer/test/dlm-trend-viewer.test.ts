@@ -518,6 +518,19 @@ it('drags legend items between same-unit charts, blocks incompatible units, and 
     expect(getCharts()).toHaveLength(2);
     expect(getCharts()[0]!.findAll('.series-legend li')).toHaveLength(2);
 
+    // Dragging 'b' onto 'c' inside the same chart reorders drawing order to [['c', 'b']].
+    const combinedItemB = getCharts()[0]!.get('[data-legend-layer-id="b"]').element;
+    const targetItemC = getCharts()[0]!.get('[data-legend-layer-id="c"]').element;
+    globalThis.document.elementFromPoint = vi.fn(() => targetItemC);
+    combinedItemB.dispatchEvent(makePointer('pointerdown', 4, 10, 10));
+    combinedItemB.dispatchEvent(makePointer('pointermove', 4, 30, 30));
+    await flushPromises();
+    expect(targetItemC.classList.contains('is-drop-after')).toBe(true);
+    combinedItemB.dispatchEvent(makePointer('pointerup', 4, 30, 30));
+    await flushPromises();
+    expect(wrapper.emitted('update:chartGroups')?.at(-1)).toEqual([[['c', 'b']]]);
+    expect(getCharts()[0]!.findAll('.series-legend li').map(li => li.attributes('data-legend-layer-id'))).toEqual(['c', 'b']);
+
     // Dragging 'c' out onto the split dropzone separates it back to automatic grouping (canonical chartGroups=[]).
     const combinedItemC = getCharts()[0]!.get('[data-legend-layer-id="c"]').element;
     combinedItemC.dispatchEvent(makePointer('pointerdown', 3, 10, 10));
@@ -725,3 +738,84 @@ it('shares one spatial reduction stream with downstream trends and preserves com
     vi.restoreAllMocks();
   }
 }, 20_000);
+
+it('seeds newly created chart 1σ/2σ from global uncertaintyFormat without altering existing charts when global format changes', async () => {
+  const { ref } = await import('vue');
+  const { provideUncertaintyFormat } = await import('../src/viewer/context');
+
+  const { feature, document: csvDoc } = makeDailyStationFeature();
+  const multiDoc = {
+    header: ['time', 'ch4', 'ch4_err', 'temp', 'temp_err'],
+    rows: csvDoc.rows.slice(0, 4).map(([t, v]) => [t!, v!, '5', '280', '0.5']),
+  };
+  const variables = [
+    {
+      name: 'ch4',
+      metadata: { unit: 'ppbv' },
+      related: [{ column: 'ch4_err', relation: 'standard_error' as const }],
+    },
+    {
+      name: 'temp',
+      metadata: { unit: 'K' },
+      related: [{ column: 'temp_err', relation: 'standard_error' as const }],
+    },
+  ];
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockResolvedValue(feature);
+  vi.spyOn(source, 'inspectFeatureCSV').mockResolvedValue({
+    key: 'data',
+    document: multiDoc,
+    loadDocument: vi.fn().mockResolvedValue(multiDoc),
+    variables,
+    sampling: { startColumn: 'time', timestampFormat: 'iso8601', periodMilliseconds: 86_400_000 },
+    warnings: [],
+  });
+
+  const globalFormat = ref<'separate' | 'expanded-2sigma'>('separate');
+  const chartOpts = ref<Record<string, { uncertaintySigma?: '1' | '2' | '1+2' }>>({});
+  const layersRef = ref<ViewerLayer[]>([{ id: 'b', featureId: 'a', variable: 'ch4' }]);
+
+  const wrapper = mount({
+    components: { MapDataViewer },
+    setup() {
+      provideUncertaintyFormat(globalFormat);
+      return {
+        feature,
+        source,
+        layersRef,
+        chartOpts,
+        onChartOpts: (next: Record<string, { uncertaintySigma?: '1' | '2' | '1+2' }>) => { chartOpts.value = next; },
+      };
+    },
+    template: `
+      <MapDataViewer
+        :features="[{ id: 'a', href: feature.href }]"
+        :layers="layersRef"
+        :chart-options="chartOpts"
+        :source="source"
+        @update:chart-options="onChartOpts"
+      >
+        <template #map><div /></template>
+      </MapDataViewer>
+    `,
+  });
+
+  try {
+    await vi.waitFor(() => expect(chartOpts.value.b?.uncertaintySigma).toBe('1'), { timeout: 5_000 });
+    // Switch global cogwheel setting to expanded-2sigma (k = 2): existing chart 'b' MUST remain '1'!
+    globalFormat.value = 'expanded-2sigma';
+    await flushPromises();
+    expect(chartOpts.value.b?.uncertaintySigma).toBe('1');
+
+    // Add a new second chart ('c', unit K): newly created chart 'c' picks up '2' from the global cogwheel, while 'b' stays '1'!
+    layersRef.value = [
+      { id: 'b', featureId: 'a', variable: 'ch4' },
+      { id: 'c', featureId: 'a', variable: 'temp' },
+    ];
+    await vi.waitFor(() => expect(chartOpts.value.c?.uncertaintySigma).toBe('2'), { timeout: 5_000 });
+    expect(chartOpts.value.b?.uncertaintySigma).toBe('1');
+  } finally {
+    wrapper.unmount();
+    vi.restoreAllMocks();
+  }
+});

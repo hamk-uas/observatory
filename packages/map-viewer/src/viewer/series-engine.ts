@@ -41,11 +41,16 @@ function hideIncompleteBins(axis: TimeAxis, values: ArrayLike<number>, loaded: r
   return shown;
 }
 interface PreparedChart {
+  rawDisplay: Map<string, StoredChunk[]>;
   display: Map<string, StoredChunk[]>;
   graphs: Map<string, { graph: ComputationGraph; coverage: TimeRange }>;
   availableAggregationSteps: string[];
+  layerAvailableAggregationSteps: Record<string, string[]>;
   hasUncertainty: boolean;
   needsTemporalCorrelation: boolean;
+  layerNeedsTemporalCorrelation: Record<string, boolean>;
+  missingTemporalCorrelationLayers: string[];
+  hasAnyAggregatedLayer: boolean;
   aggregationError?: string;
   renderLayers?: RenderLayer[];
   uncertaintyMetadata?: ChartUncertaintyMetadata;
@@ -57,9 +62,23 @@ const VIEW_THROTTLE_MS = 16;
 /** Cadence for redrawing charts that already show data while more chunks arrive. */
 const PROGRESS_MS = 500;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+const effectiveLayerStep = (layer: ChartLayerSpec, spec: ChartSpec): string | undefined =>
+  layer.aggregationStep !== undefined ? (layer.aggregationStep || undefined) : spec.aggregationStep;
+const effectiveLayerMethod = (layer: ChartLayerSpec, spec: ChartSpec): 'mean' | 'sum' =>
+  layer.aggregationMethod ?? spec.aggregationMethod ?? 'mean';
+const effectiveLayerCorrelation = (layer: ChartLayerSpec, spec: ChartSpec): CorrelationAssumption | undefined =>
+  layer.temporalCorrelation ?? spec.temporalCorrelation;
 const aggregationKey = (spec: ChartSpec) => JSON.stringify([
-  spec.layers.map(layer => [layer.id, layer.source, layer.variable]), spec.aggregationSteps ?? [], spec.aggregationStep,
-  spec.aggregationMethod, spec.aggregationPartial, spec.temporalCorrelation ?? null,
+  spec.layers.map(layer => [
+    layer.id,
+    layer.source,
+    layer.variable,
+    effectiveLayerStep(layer, spec) ?? null,
+    effectiveLayerMethod(layer, spec),
+    effectiveLayerCorrelation(layer, spec) ?? null,
+  ]),
+  spec.aggregationSteps ?? [],
+  spec.aggregationPartial,
 ]);
 
 /** Owns jax-js cubes, loading and SVG rendering; runs in a worker or, as a fallback, in-process. */
@@ -343,47 +362,53 @@ export class SeriesEngine {
     chart.prepared ??= this.#prepare(chart.spec);
     const prepared = chart.prepared;
     let aggregationError = prepared.aggregationError;
-    let needsTemporalCorrelationPrompt = false;
+    const needsTemporalCorrelationPrompt = prepared.missingTemporalCorrelationLayers.length > 0;
     let failed = false;
     try {
-      if (chart.spec.aggregationStep && !aggregationError) {
-        if (prepared.needsTemporalCorrelation && chart.spec.temporalCorrelation === undefined) {
-          needsTemporalCorrelationPrompt = true;
-          prepared.display = new Map(chart.spec.layers.map(layer => [layer.id, []]));
-        } else {
-          const display = new Map<string, StoredChunk[]>();
-          await Promise.all(chart.spec.layers.map(async layer => {
-            const { graph, coverage } = prepared.graphs.get(layer.id)!;
-            const range: TimeRange = [Math.max(coverage[0], chart.spec.range[0]), Math.min(coverage[1], chart.spec.range[1])];
-            if (range[0] >= range[1]) { display.set(layer.id, []); return; }
-            const result = await this.#computation.evaluate(graph, { range, signal: controller.signal,
-              onProgress: progress => {
-                if (!controller.signal.aborted) this.#post({ type: 'working', chart: id, revision: chart.revision, progress });
-              },
-            });
-            const loaded = this.#sources.get(layer.source)?.loaded;
-            const values = loaded ? hideIncompleteBins(result.axis, result.values, loaded) : result.values;
-            const uncertainties = new Map<string, UncertaintyState>();
-            if (result.uncertainty) {
-              uncertainties.set(layer.variable, loaded ? {
-                ...result.uncertainty,
-                slots: result.uncertainty.slots.map(slot => ({
-                  ...slot,
-                  values: Float64Array.from(hideIncompleteBins(result.axis, slot.values, loaded)),
-                  signedValues: slot.signedValues && Float64Array.from(hideIncompleteBins(result.axis, slot.signedValues, loaded)),
-                })),
-              } : result.uncertainty);
-            }
-            display.set(layer.id, [{
-              start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
-              values: new Map<string, ArrayLike<number>>([[layer.variable, values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
-              uncertainties,
-              arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
-            }]);
-          }));
-          if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
-          prepared.display = display;
-        }
+      if (prepared.hasAnyAggregatedLayer && !aggregationError) {
+        const display = new Map<string, StoredChunk[]>();
+        await Promise.all(chart.spec.layers.map(async layer => {
+          const step = effectiveLayerStep(layer, chart.spec);
+          if (!step) {
+            display.set(layer.id, prepared.rawDisplay.get(layer.id) ?? []);
+            return;
+          }
+          if (prepared.missingTemporalCorrelationLayers.includes(layer.id)) {
+            display.set(layer.id, []);
+            return;
+          }
+          const entry = prepared.graphs.get(layer.id);
+          if (!entry) { display.set(layer.id, []); return; }
+          const { graph, coverage } = entry;
+          const range: TimeRange = [Math.max(coverage[0], chart.spec.range[0]), Math.min(coverage[1], chart.spec.range[1])];
+          if (range[0] >= range[1]) { display.set(layer.id, []); return; }
+          const result = await this.#computation.evaluate(graph, { range, signal: controller.signal,
+            onProgress: progress => {
+              if (!controller.signal.aborted) this.#post({ type: 'working', chart: id, revision: chart.revision, progress });
+            },
+          });
+          const loaded = this.#sources.get(layer.source)?.loaded;
+          const values = loaded ? hideIncompleteBins(result.axis, result.values, loaded) : result.values;
+          const uncertainties = new Map<string, UncertaintyState>();
+          if (result.uncertainty) {
+            uncertainties.set(layer.variable, loaded ? {
+              ...result.uncertainty,
+              slots: result.uncertainty.slots.map(slot => ({
+                ...slot,
+                values: Float64Array.from(hideIncompleteBins(result.axis, slot.values, loaded)),
+                signedValues: slot.signedValues && Float64Array.from(hideIncompleteBins(result.axis, slot.signedValues, loaded)),
+              })),
+            } : result.uncertainty);
+          }
+          display.set(layer.id, [{
+            start: result.axis.values[0]!, time: result.axis.values, axes: new Map([[layer.variable, result.axis]]),
+            values: new Map<string, ArrayLike<number>>([[layer.variable, values], [`${layer.variable}:count`, result.counts!], [`${layer.variable}:coverage`, result.coverage!]]),
+            uncertainties,
+            arrays: new Map(), related: new Map([[layer.variable, [`${layer.variable}:count`, `${layer.variable}:coverage`]]]),
+          }]);
+        }));
+        if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
+        prepared.display = display;
       }
     } catch (error) {
       if (controller.signal.aborted || this.#charts.get(id) !== chart) return;
@@ -395,7 +420,7 @@ export class SeriesEngine {
     if ((!failed && controller.signal.aborted) || this.#charts.get(id) !== chart) return;
     let layers: RenderLayer[];
     let uncertaintyMetadata: ChartUncertaintyMetadata | undefined;
-    if (!chart.spec.aggregationStep) {
+    if (!prepared.hasAnyAggregatedLayer) {
       if (!prepared.renderLayers) {
         const built = this.#buildRenderLayers(chart.spec, chart);
         prepared.renderLayers = built.layers;
@@ -414,9 +439,12 @@ export class SeriesEngine {
       uncertaintyMetadata = built.uncertaintyMetadata;
     }
     chart.frame = { ...renderChart(chart.spec, layers), availableAggregationSteps: prepared.availableAggregationSteps,
+      layerAvailableAggregationSteps: prepared.layerAvailableAggregationSteps,
       aggregationStep: chart.spec.aggregationStep, aggregationMethod: chart.spec.aggregationStep ? chart.spec.aggregationMethod ?? 'mean' : undefined,
       hasUncertainty: prepared.hasUncertainty,
       needsTemporalCorrelation: prepared.needsTemporalCorrelation,
+      layerNeedsTemporalCorrelation: prepared.layerNeedsTemporalCorrelation,
+      ...(prepared.missingTemporalCorrelationLayers.length ? { missingTemporalCorrelationLayers: prepared.missingTemporalCorrelationLayers } : {}),
       ...(needsTemporalCorrelationPrompt ? { needsTemporalCorrelationPrompt: true } : {}),
       ...(uncertaintyMetadata ? { uncertaintyMetadata } : {}),
       aggregationError, pending: chart.spec.layers.some(layer => this.#sources.get(layer.source)?.loading) };
@@ -464,7 +492,7 @@ export class SeriesEngine {
       id: layer.id,
       color: layer.color,
       scale: layer.scale,
-      annual: !spec.aggregationStep && this.#sources.get(layer.source)?.annual,
+      annual: !effectiveLayerStep(layer, spec) && this.#sources.get(layer.source)?.annual,
       segments: this.#chunks(layer, chart).map(chunk => {
         const values = chunk.values.get(layer.variable)!;
         const uncState = chunk.uncertainties.get(layer.variable);
@@ -556,50 +584,79 @@ export class SeriesEngine {
   #prepare(spec: ChartSpec): PreparedChart {
     const rawChunksByLayer = spec.layers.map(layer => this.#chunks(layer));
     const hasUncertainty = rawChunksByLayer.some((chunks, i) => chunks.some(c => (c.uncertainties.get(spec.layers[i]!.variable)?.slots.length ?? 0) > 0));
-    const needsTemporalCorrelation = rawChunksByLayer.some((chunks, i) => chunks.some(c =>
-      (c.uncertainties.get(spec.layers[i]!.variable)?.slots ?? []).some(slot => slot.correlation.time === undefined)));
+    const layerNeedsTemporalCorrelation: Record<string, boolean> = {};
+    spec.layers.forEach((layer, idx) => {
+      layerNeedsTemporalCorrelation[layer.id] = rawChunksByLayer[idx]!.some(c =>
+        (c.uncertainties.get(layer.variable)?.slots ?? []).some(slot => slot.correlation.time === undefined));
+    });
+    const needsTemporalCorrelation = Object.values(layerNeedsTemporalCorrelation).some(Boolean);
+    const rawDisplay = new Map(spec.layers.map((layer, idx) => [layer.id, rawChunksByLayer[idx]!]));
+    const hasAnyAggregatedLayer = spec.layers.some(layer => Boolean(effectiveLayerStep(layer, spec)));
     const prepared: PreparedChart = {
-      display: new Map(spec.layers.map((layer, idx) => [layer.id, rawChunksByLayer[idx]!])),
+      rawDisplay,
+      display: new Map(rawDisplay),
       graphs: new Map(),
       availableAggregationSteps: [],
+      layerAvailableAggregationSteps: {},
       hasUncertainty,
       needsTemporalCorrelation,
+      layerNeedsTemporalCorrelation,
+      missingTemporalCorrelationLayers: [],
+      hasAnyAggregatedLayer,
     };
     try {
-      if (spec.aggregationSteps?.length || spec.aggregationStep) {
+      const candidateSteps = [...new Set([
+        ...(spec.aggregationSteps ?? []),
+        ...(spec.aggregationStep ? [spec.aggregationStep] : []),
+        ...spec.layers.map(layer => effectiveLayerStep(layer, spec)).filter((s): s is string => !!s),
+      ])];
+      if (candidateSteps.length) {
         const sources = spec.layers.map(layer => this.#graphVariable(layer));
-        const targets = new Map((spec.aggregationSteps ?? []).map(step => [step, sources.map(source => {
+        const samplingFor = (index: number, step: string): TimeSampling | undefined => {
+          const source = sources[index];
           if (!source) return undefined;
           if (!source.sampling.has(step)) source.sampling.set(step, chartAggregationSampling(source.series.axis, step));
           return source.sampling.get(step);
-        })]));
-        prepared.availableAggregationSteps = [...targets].filter(([, axes]) => axes.length && axes.every(Boolean)).map(([step]) => step);
-        if (spec.aggregationStep) {
-          const step = spec.aggregationStep;
-          if (!prepared.availableAggregationSteps.includes(step)) throw new Error('Selected aggregation is unavailable for the loaded observations. Choose Native or another level.');
-          spec.layers.forEach((layer, index) => {
-            prepared.graphs.set(layer.id, {
-              coverage: timeAxisCoverage(sources[index]!.series.axis)!,
-              graph: { nodes: [
-                { id: 'source', kind: 'source', source: layer.source },
-                { id: 'variable', kind: 'variable', input: 'source', variable: layer.variable },
-                { id: 'aggregate', kind: spec.aggregationMethod === 'sum' ? 'temporal-sum' : 'temporal-mean', input: 'variable',
-                  sampling: targets.get(step)![index]!, partial: spec.aggregationPartial ?? 'allow',
-                  ...(spec.temporalCorrelation ? { temporalCorrelation: spec.temporalCorrelation } : {}) },
-              ], output: 'aggregate' },
-            });
+        };
+        const orderedSteps = spec.aggregationSteps ?? candidateSteps;
+        prepared.availableAggregationSteps = orderedSteps.filter(step =>
+          spec.layers.length > 0 && spec.layers.every((_, idx) => Boolean(samplingFor(idx, step))));
+        spec.layers.forEach((layer, idx) => {
+          prepared.layerAvailableAggregationSteps[layer.id] = orderedSteps.filter(step => Boolean(samplingFor(idx, step)));
+        });
+        spec.layers.forEach((layer, index) => {
+          const step = effectiveLayerStep(layer, spec);
+          if (!step) return;
+          const sampling = samplingFor(index, step);
+          if (!sampling) {
+            throw new Error('Selected aggregation is unavailable for the loaded observations. Choose Native or another level.');
+          }
+          const corr = effectiveLayerCorrelation(layer, spec);
+          if (layerNeedsTemporalCorrelation[layer.id] && corr === undefined) {
+            prepared.missingTemporalCorrelationLayers.push(layer.id);
+            return;
+          }
+          prepared.graphs.set(layer.id, {
+            coverage: timeAxisCoverage(sources[index]!.series.axis)!,
+            graph: { nodes: [
+              { id: 'source', kind: 'source', source: layer.source },
+              { id: 'variable', kind: 'variable', input: 'source', variable: layer.variable },
+              { id: 'aggregate', kind: effectiveLayerMethod(layer, spec) === 'sum' ? 'temporal-sum' : 'temporal-mean', input: 'variable',
+                sampling, partial: spec.aggregationPartial ?? 'allow',
+                ...(corr ? { temporalCorrelation: corr } : {}) },
+            ], output: 'aggregate' },
           });
-        }
+        });
       }
     } catch (error) {
       prepared.aggregationError = messageOf(error);
-      if (spec.aggregationStep) prepared.display.clear();
+      if (hasAnyAggregatedLayer) prepared.display.clear();
     }
     return prepared;
   }
 
   #chunks(layer: Pick<ChartLayerSpec, 'source' | 'variable'> & { id?: string }, chart?: ChartState): StoredChunk[] {
-    if (chart?.spec.aggregationStep) return chart.prepared?.display.get(layer.id!) ?? [];
+    if (chart?.prepared?.hasAnyAggregatedLayer) return chart.prepared.display.get(layer.id!) ?? [];
     const state = this.#sources.get(layer.source);
     if (!state) return [];
     state.sorted ??= [...state.chunks.values()].sort((left, right) => left.start - right.start);
@@ -716,7 +773,7 @@ export class SeriesEngine {
     const label = (layer: ChartLayerSpec, name: string) => layers.length > 1 ? `${layer.id}:${layer.title}:${name}` : name;
     const cell = (value: number | undefined) => value !== undefined && Number.isFinite(value) ? String(value) : '';
     const times = [...new Set(tracks.flatMap(track => [...track.samples.keys()]))].sort((left, right) => left - right);
-    const intervals = chart.spec.aggregationStep ? ['interval_start', 'interval_end'] : [];
+    const intervals = chart.prepared?.hasAnyAggregatedLayer ? ['interval_start', 'interval_end'] : [];
     const header = ['time', ...tracks.flatMap(({ layer, names, hasUnc }) => [
       label(layer, layer.variable),
       ...(hasUnc ? [label(layer, `${layer.variable}_uncertainty`)] : []),

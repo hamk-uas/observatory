@@ -8,8 +8,7 @@ import type { ChartLayer, ChartLegendMoveTarget } from '../viewer/layers';
 import { overlayItemHandleKey } from '../viewer/overlay-layout';
 import { triggerBlobDownload } from '../download';
 import type { SeriesClient } from '../viewer/series-client';
-import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ColumnColors, ProbeResult } from '../viewer/series-protocol';
-import type { CorrelationAssumption } from '@observatory/data/uncertainty';
+import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartItemInfoContext, ChartLayerSpec, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, ColumnColors, ProbeResult, SeriesDisplayOptions } from '../viewer/series-protocol';
 import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
@@ -25,11 +24,16 @@ import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
 const HEIGHT = 260;
-const props = withDefaults(defineProps<{ chartId?: string; chartTitle?: string; chartDescriptions?: readonly MarkdownSource[]; draggableSeries?: readonly string[]; dropState?: 'compatible' | 'active' | 'incompatible'; client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
-const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; minimumSpan: [span: number]; 'legend-drag-start': [layerId: string]; 'legend-drag-hover': [target: ChartLegendMoveTarget | undefined]; 'legend-drag-end': [target: ChartLegendMoveTarget | undefined] }>();
+const props = withDefaults(defineProps<{ chartId?: string; chartTitle?: string; chartDescriptions?: readonly MarkdownSource[]; draggableSeries?: readonly string[]; highlightedIds?: readonly string[]; dropState?: 'compatible' | 'active' | 'incompatible'; client: SeriesClient; variable: ChunkVariable; series: readonly ChartLayer[]; bounds: TimeRange; mapTime?: number; rasterYears?: readonly number[]; loading?: boolean; loadingLabel?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; more?: string; less?: string; baseHref?: string; colors?: Record<string, number>; columnColors?: ColumnColors; aggregationLevels?: readonly ChartAggregationLevel[]; aggregationLabels?: ChartAggregationLabels; drawingLabels?: ChartDrawingLabels; notice?: string; fullDescription?: boolean; infoLabel?: string; labels?: ChartLabels }>(), { locale: 'en', loadingLabel: 'Loading...', labels: () => defaultChartLabels });
+const emit = defineEmits<{ selectYear: [year: number]; selectTime: [time: number]; aggregationStep: [step: string | undefined]; hasUncertainty: [value: boolean]; minimumSpan: [span: number]; highlight: [ids: string[]]; 'legend-drag-start': [layerId: string]; 'legend-drag-hover': [target: ChartLegendMoveTarget | undefined]; 'legend-drag-end': [target: ChartLegendMoveTarget | undefined] }>();
 const range = defineModel<TimeRange>('range', { required: true });
 const cursorTime = defineModel<number | undefined>('cursorTime');
 const drawingMode = defineModel<ChartDrawingMode>('drawingMode', { default: 'stepped-line' });
+const uncertaintyMode = defineModel<ChartUncertaintyMode>('uncertaintyMode', { default: 'auto' });
+const uncertaintySigma = defineModel<ChartUncertaintySigma | undefined>('uncertaintySigma');
+const aggregationStep = defineModel<string | undefined>('aggregationStep');
+const methodOverride = defineModel<'mean' | 'sum' | undefined>('aggregationMethod');
+const seriesOptions = defineModel<Readonly<Record<string, SeriesDisplayOptions>>>('seriesOptions', { default: () => ({}) });
 const drawingLabel = computed(() => (props.drawingLabels ?? defaultChartDrawingLabels)[drawingMode.value === 'columns' ? 'showSteppedLine' : 'showColumns']);
 const displayedColumns = computed(() => frame.value?.drawingMode === 'columns');
 const expanded = ref(true);
@@ -70,13 +74,35 @@ const pointers = new Map<number, { x: number; y: number }>();
 let gesture: { range: TimeRange; x: number; distance: number; width: number; left: number } | undefined;
 
 const tracks = computed(() => props.series);
+const trackOptionsOf = (trackId: string): SeriesDisplayOptions => seriesOptions.value[trackId] ?? {};
+const trackEffectiveDrawingMode = (track: { id: string }): ChartDrawingMode =>
+  trackOptionsOf(track.id).drawingMode ?? drawingMode.value;
 const trackColor = (track: { id: string; featureId?: string }) => layerColor(track.featureId || track.id, dark.value, props.colors);
-const pointColor = (track: ChartLayer, value: number | null) => columnColor(value, trackColor(track), displayedColumns.value ? props.columnColors : undefined);
+const pointColor = (track: ChartLayer, value: number | null) =>
+  columnColor(value, trackColor(track), trackEffectiveDrawingMode(track) === 'columns' ? props.columnColors : undefined);
+const aggregationLevels = computed(() => props.aggregationLevels ?? defaultChartAggregationLevels);
+function levelWithMethod(step: string | undefined, method?: 'mean' | 'sum') {
+  const level = aggregationLevels.value.find(level => level.step === step);
+  return level && method ? { ...level, method, unit: method === (level.method ?? 'mean') ? level.unit : undefined } : level;
+}
+function trackEffectiveLevel(track: ChartLayer, useDisplayed = false): ChartAggregationLevel | undefined {
+  const opts = trackOptionsOf(track.id);
+  const baseStep = useDisplayed ? frame.value?.aggregationStep : aggregationStep.value;
+  const baseMethod = useDisplayed ? frame.value?.aggregationMethod : methodOverride.value;
+  const step = opts.aggregationStep === 'native' ? undefined : (opts.aggregationStep ?? baseStep);
+  if (!step) return undefined;
+  return levelWithMethod(step, opts.aggregationMethod ?? baseMethod);
+}
 const rawUnit = (track: ChartLayer, level?: ChartAggregationLevel) => level?.unit ?? String(track.definition.metadata?.unit ?? track.definition.metadata?.units ?? '');
-const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track, displayedLevel.value));
+const trackUnit = (track: ChartLayer) => formatUnit(rawUnit(track, trackEffectiveLevel(track, true)));
 const scaleKey = (track: ChartLayer, level?: ChartAggregationLevel) => rawUnit(track, level) || `unknown:${track.id}`;
-const unitEntries = (level?: ChartAggregationLevel) => [...new Map(tracks.value.map(track => [scaleKey(track, level), formatUnit(rawUnit(track, level))])).entries()];
-const units = computed(() => unitEntries(displayedLevel.value));
+const unitEntries = (useDisplayed = false) => [
+  ...new Map(tracks.value.map(track => {
+    const lvl = trackEffectiveLevel(track, useDisplayed);
+    return [scaleKey(track, lvl), formatUnit(rawUnit(track, lvl))] as const;
+  })).entries(),
+];
+const units = computed(() => unitEntries(true));
 const unit = computed(() => units.value.map(([, label]) => label || props.labels.noUnit).join(' · '));
 const trackBaseName = (track: ChartLayer): string => track.sourceTitle || track.featureId || track.variable || track.id;
 const trackDisplayLabel = (track: ChartLayer): string => {
@@ -125,26 +151,30 @@ const allPlainDescriptionTexts = computed(() => descriptionResolution.value.labe
   : descriptionResolution.value.flatSources.map(s => s.text));
 const title = computed(() => markdownText(allPlainDescriptionTexts.value.join('\n\n') || heading.value));
 const activeUncertaintyFormat = useUncertaintyFormat(() => props.uncertaintyFormat);
-const coverageFactor = computed(() => uncertaintyCoverageFactor(activeUncertaintyFormat.value));
+const effectiveChartSigma = computed<ChartUncertaintySigma>(() =>
+  uncertaintySigma.value ?? (uncertaintyCoverageFactor(activeUncertaintyFormat.value) === 2 ? '2' : '1'),
+);
 const standardUncertaintyLabel = computed(() => props.labels.standardUncertaintyLabel ?? defaultChartLabels.standardUncertaintyLabel!);
+const expandedUncertaintyLabel = computed(() => props.labels.expandedUncertaintyLabel ?? defaultChartLabels.expandedUncertaintyLabel!);
 const date = computed(() => new Intl.DateTimeFormat(props.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }));
 const samples = computed(() => frame.value?.samples ?? 0);
-const aggregationStep = ref<string>();
-const methodOverride = ref<'mean' | 'sum'>();
-const temporalCorrelation = ref<CorrelationAssumption>();
-const uncertaintyMode = defineModel<ChartUncertaintyMode>('uncertaintyMode', { default: 'auto' });
 const effectiveUncertaintyMode = computed<'band' | 'bars' | 'hidden'>(() =>
   uncertaintyMode.value === 'auto'
     ? (frame.value?.uncertaintyMode ?? (drawingMode.value === 'columns' ? 'bars' : 'band'))
     : uncertaintyMode.value,
 );
 const uncertaintyDisplayLabel = computed(() => props.labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay!);
-const uncertaintyBandOptionLabel = computed(() => coverageFactor.value === 2
-  ? (props.labels.uncertaintyBandExpanded ?? defaultChartLabels.uncertaintyBandExpanded!)
-  : (props.labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!));
-const uncertaintyBarsOptionLabel = computed(() => coverageFactor.value === 2
-  ? (props.labels.uncertaintyBarsExpanded ?? defaultChartLabels.uncertaintyBarsExpanded!)
-  : (props.labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!));
+const uncertaintyCoverageLabel = computed(() => props.labels.uncertaintyCoverage ?? defaultChartLabels.uncertaintyCoverage!);
+const uncertaintyBandOptionLabel = computed(() => {
+  if (effectiveChartSigma.value === '2') return props.labels.uncertaintyBandExpanded ?? defaultChartLabels.uncertaintyBandExpanded!;
+  if (effectiveChartSigma.value === '1+2') return props.labels.uncertaintyBandDual ?? defaultChartLabels.uncertaintyBandDual!;
+  return props.labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!;
+});
+const uncertaintyBarsOptionLabel = computed(() => {
+  if (effectiveChartSigma.value === '2') return props.labels.uncertaintyBarsExpanded ?? defaultChartLabels.uncertaintyBarsExpanded!;
+  if (effectiveChartSigma.value === '1+2') return props.labels.uncertaintyBarsDual ?? defaultChartLabels.uncertaintyBarsDual!;
+  return props.labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!;
+});
 const uncertaintyModeLabel = computed(() => {
   switch (uncertaintyMode.value) {
     case 'band': return uncertaintyBandOptionLabel.value;
@@ -153,32 +183,51 @@ const uncertaintyModeLabel = computed(() => {
     default: return props.labels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto!;
   }
 });
+function onSigmaChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  if (val === '1' || val === '2' || val === '1+2') uncertaintySigma.value = val;
+}
+const trackEffectiveSigma = (track: ChartLayer): ChartUncertaintySigma =>
+  trackOptionsOf(track.id).uncertaintySigma ?? effectiveChartSigma.value;
+function trackReadoutFormat(track: ChartLayer): UncertaintyDisplayFormat {
+  const sigma = trackEffectiveSigma(track);
+  if (sigma === '2') return 'expanded-2sigma';
+  return activeUncertaintyFormat.value === 'expanded-2sigma' ? 'plus-minus-1sigma' : activeUncertaintyFormat.value;
+}
 function formatSeriesQuantity(value: number | null, uncertainty: number | null | undefined, track: ChartLayer): FormattedQuantity {
   const rawPdf = track.definition.metadata?.pdf_shape;
   return formatQuantity(value, {
     locale: props.locale,
     unit: trackUnit(track),
     uncertainty,
-    uncertaintyFormat: activeUncertaintyFormat.value,
+    uncertaintyFormat: trackReadoutFormat(track),
     pdfShape: typeof rawPdf === 'string' ? rawPdf : undefined,
+  });
+}
+function formatDualExpandedDetail(uncertainty: number | null | undefined, track: ChartLayer): string | undefined {
+  if (trackEffectiveSigma(track) !== '1+2' || uncertainty == null || !Number.isFinite(uncertainty)) return undefined;
+  return formatUncertaintyComponent(uncertainty, {
+    locale: props.locale,
+    unit: trackUnit(track),
+    uncertaintyFormat: 'expanded-2sigma',
   });
 }
 function formatSeriesComponent(value: number | null, track: ChartLayer): string {
   return formatUncertaintyComponent(value, {
     locale: props.locale,
     unit: trackUnit(track),
-    uncertaintyFormat: activeUncertaintyFormat.value,
+    uncertaintyFormat: trackReadoutFormat(track),
   });
 }
 function formatQualityValue(value: number | null): string {
   return value == null ? '—' : formatScalarValue(value, props.locale, 6);
 }
-const temporalCorrelationSelection = computed({
-  get: () => temporalCorrelation.value ?? '',
-  set: (value: string) => { temporalCorrelation.value = value === 'independent' || value === 'correlated' ? value : undefined; },
-});
 const hasUncertainty = computed(() => !!frame.value?.hasUncertainty);
-const showTemporalCorrelation = computed(() => !!aggregationStep.value && !!frame.value?.needsTemporalCorrelation);
+watch(hasUncertainty, value => emit('hasUncertainty', value), { immediate: true });
+const missingCorrelationTrack = computed(() => {
+  const missingId = frame.value?.missingTemporalCorrelationLayers?.[0];
+  return missingId ? tracks.value.find(track => track.id === missingId) : undefined;
+});
 const correlationPromptMessage = computed(() => frame.value?.needsTemporalCorrelationPrompt
   ? (aggregationLabels.value.correlationRequired ?? defaultChartAggregationLabels.correlationRequired!)
   : '');
@@ -207,13 +256,7 @@ const aggregationSelection = computed({
   get: () => aggregationStep.value ?? '',
   set: (value: string) => { aggregationStep.value = value || undefined; },
 });
-const aggregationLevels = computed(() => props.aggregationLevels ?? defaultChartAggregationLevels);
-function levelWithMethod(step: string | undefined, method?: 'mean' | 'sum') {
-  const level = aggregationLevels.value.find(level => level.step === step);
-  return level && method ? { ...level, method, unit: method === (level.method ?? 'mean') ? level.unit : undefined } : level;
-}
 const selectedLevel = computed(() => levelWithMethod(aggregationStep.value, methodOverride.value));
-const displayedLevel = computed(() => levelWithMethod(frame.value?.aggregationStep, frame.value?.aggregationMethod));
 const aggregationMethod = computed({
   get: () => selectedLevel.value?.method ?? methodOverride.value ?? 'mean',
   set: (value: 'mean' | 'sum') => { methodOverride.value = value; },
@@ -232,20 +275,41 @@ const aggregationSymbol = computed(() => {
   return `${count === 1 && ['year', 'month', 'day'].includes(unit) ? '' : count}${symbol}`;
 });
 watch(aggregationLevels, levels => {
-  if (!levels.some(level => level.step === aggregationStep.value)) aggregationStep.value = undefined;
+  if (aggregationStep.value && !levels.some(level => level.step === aggregationStep.value)) aggregationStep.value = undefined;
 });
 // Hosts extend computed requests to whole periods of the selected aggregation.
 watch(aggregationStep, step => emit('aggregationStep', step));
-const contentSpec = computed<Omit<ChartSpec, 'width' | 'height' | 'range'>>(() => ({ locale: props.locale,
+const contentSpec = computed<Omit<ChartSpec, 'width' | 'height' | 'range'>>(() => ({
+  locale: props.locale,
   columnColors: props.columnColors,
   drawingMode: drawingMode.value,
   ...(uncertaintyMode.value !== 'auto' ? { uncertaintyMode: uncertaintyMode.value } : {}),
-  ...(coverageFactor.value !== 1 ? { uncertaintyCoverageFactor: coverageFactor.value } : {}),
-  aggregationSteps: aggregationLevels.value.map(level => level.step), aggregationStep: aggregationStep.value,
-  aggregationMethod: selectedLevel.value?.method, aggregationPartial: selectedLevel.value?.partial,
-  ...(aggregationStep.value && temporalCorrelation.value ? { temporalCorrelation: temporalCorrelation.value } : {}),
-  layers: tracks.value.map(track => ({ id: track.id, source: track.source, variable: track.variable, color: trackColor(track), scale: scaleKey(track, selectedLevel.value), title: track.sourceTitle })),
-  scales: unitEntries(selectedLevel.value).map(([key, label]) => ({ key, label: label || props.labels.unknownUnit })) }));
+  uncertaintySigma: effectiveChartSigma.value,
+  ...(effectiveChartSigma.value === '2' ? { uncertaintyCoverageFactor: 2 as const } : {}),
+  aggregationSteps: aggregationLevels.value.map(level => level.step),
+  aggregationStep: aggregationStep.value,
+  aggregationMethod: selectedLevel.value?.method,
+  aggregationPartial: selectedLevel.value?.partial,
+  layers: tracks.value.map((track): ChartLayerSpec => {
+    const opts = trackOptionsOf(track.id);
+    const lvl = trackEffectiveLevel(track, false);
+    return {
+      id: track.id,
+      source: track.source,
+      variable: track.variable,
+      color: trackColor(track),
+      scale: scaleKey(track, lvl),
+      title: track.sourceTitle,
+      ...(opts.drawingMode ? { drawingMode: opts.drawingMode } : {}),
+      ...(opts.uncertaintyMode ? { uncertaintyMode: opts.uncertaintyMode } : {}),
+      ...(opts.uncertaintySigma ? { uncertaintySigma: opts.uncertaintySigma } : {}),
+      ...(opts.aggregationStep !== undefined ? { aggregationStep: opts.aggregationStep === 'native' ? null : opts.aggregationStep } : {}),
+      ...(opts.aggregationMethod ? { aggregationMethod: opts.aggregationMethod } : {}),
+      ...(opts.temporalCorrelation ? { temporalCorrelation: opts.temporalCorrelation } : {}),
+    };
+  }),
+  scales: unitEntries(false).map(([key, label]) => ({ key, label: label || props.labels.unknownUnit })),
+}));
 const contentKey = computed(() => JSON.stringify(contentSpec.value));
 const plotWidth = computed(() => Math.max(240, width.value));
 const plotHeight = computed(() => fullscreen.value ? Math.max(220, height.value) : HEIGHT);
@@ -413,12 +477,13 @@ const inspectedTrack = computed(() => tracks.value.find(track => track.id === in
 watch(inspectedTrack, track => { if (!track) inspectedTrackId.value = undefined; });
 const infoOpen = computed(() => inspectedTrackId.value !== undefined && !!inspectedTrack.value);
 const infoAnchor = shallowRef<HTMLButtonElement>();
-function toggleTrackInfo(trackId: string, event: MouseEvent) {
+function toggleTrackInfo(trackId: string, event?: MouseEvent) {
   if (inspectedTrackId.value === trackId) {
     inspectedTrackId.value = undefined;
     return;
   }
-  infoAnchor.value = event.currentTarget as HTMLButtonElement;
+  const legendBtn = sectionRef.value?.querySelector<HTMLButtonElement>(`[data-legend-layer-id="${CSS.escape(trackId)}"] .legend-info-button`);
+  infoAnchor.value = (event?.currentTarget as HTMLButtonElement | null) ?? legendBtn ?? undefined;
   inspectedTrackId.value = trackId;
 }
 function closeInfo() { inspectedTrackId.value = undefined; infoAnchor.value?.focus(); }
@@ -426,33 +491,84 @@ const trackInfoLabel = (track: ChartLayer) => {
   const base = props.infoLabel ?? 'Layer information';
   return tracks.value.length > 1 ? `${base}: ${trackDisplayLabel(track)}` : base;
 };
+const inspectedChartItemContext = computed<ChartItemInfoContext | undefined>(() => {
+  const track = inspectedTrack.value;
+  if (!track) return undefined;
+  const hasTrackUnc = Boolean(
+    frame.value?.hasUncertainty
+    || frame.value?.layerNeedsTemporalCorrelation?.[track.id]
+    || track.definition.related?.some(r => ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(r.relation)),
+  );
+  return {
+    options: trackOptionsOf(track.id),
+    chartDrawingMode: drawingMode.value,
+    chartUncertaintyMode: uncertaintyMode.value,
+    chartUncertaintySigma: effectiveChartSigma.value,
+    chartAggregationStep: aggregationStep.value,
+    chartAggregationMethod: selectedLevel.value?.method ?? methodOverride.value,
+    aggregationLevels: aggregationLevels.value,
+    availableAggregationSteps: frame.value?.layerAvailableAggregationSteps?.[track.id] ?? frame.value?.availableAggregationSteps,
+    hasUncertainty: hasTrackUnc,
+    needsTemporalCorrelation: Boolean(frame.value?.layerNeedsTemporalCorrelation?.[track.id]),
+    missingTemporalCorrelation: Boolean(frame.value?.missingTemporalCorrelationLayers?.includes(track.id)),
+  };
+});
+function updateInspectedTrackOptions(next: SeriesDisplayOptions) {
+  const track = inspectedTrack.value;
+  if (!track) return;
+  const copy: Record<string, SeriesDisplayOptions> = { ...seriesOptions.value };
+  if (Object.keys(next).length) copy[track.id] = next;
+  else delete copy[track.id];
+  seriesOptions.value = copy;
+}
 
-// Hovering a legend item highlights its rendered series in the plot (and dims sibling series in multi-series charts).
+// Hovering a legend item (or matching Layers row) highlights its rendered series in the plot and on the map.
 const hoveredLegendId = ref<string>();
 const draggingLegendId = ref<string>();
-const highlightedSeriesId = computed(() => draggingLegendId.value ?? hoveredLegendId.value);
+watch(hoveredLegendId, id => emit('highlight', id ? [id] : []));
+const highlightedSeriesIds = computed<ReadonlySet<string>>(() => {
+  if (draggingLegendId.value) return new Set([draggingLegendId.value]);
+  if (hoveredLegendId.value) return new Set([hoveredLegendId.value]);
+  const external = (props.highlightedIds ?? []).filter(id => tracks.value.some(track => track.id === id));
+  return new Set(external);
+});
 function syncPlotHighlight() {
   const root = host.value;
   if (!root) return;
-  const targetId = highlightedSeriesId.value;
+  const targets = highlightedSeriesIds.value;
+  const hasTarget = targets.size > 0;
   const multi = tracks.value.length > 1;
   for (const el of root.querySelectorAll<SVGElement>('[data-series-layer]')) {
-    const id = el.getAttribute('data-series-layer');
-    el.classList.toggle('is-series-highlighted', targetId !== undefined && id === targetId);
-    el.classList.toggle('is-series-dimmed', targetId !== undefined && multi && id !== targetId);
+    const id = el.getAttribute('data-series-layer') ?? '';
+    const isHit = hasTarget && targets.has(id);
+    el.classList.toggle('is-series-highlighted', isHit);
+    el.classList.toggle('is-series-dimmed', hasTarget && multi && !isHit);
   }
 }
-watch([highlightedSeriesId, frame, () => tracks.value.length], () => { void nextTick(syncPlotHighlight); }, { flush: 'post' });
+watch([highlightedSeriesIds, frame, () => tracks.value.length], () => { void nextTick(syncPlotHighlight); }, { flush: 'post' });
 function onLegendFocusOut(trackId: string, event: FocusEvent) {
   const item = event.currentTarget as HTMLElement | null;
   if (item && event.relatedTarget instanceof Node && item.contains(event.relatedTarget)) return;
   if (hoveredLegendId.value === trackId) hoveredLegendId.value = undefined;
 }
 
-// Legend item pointer drag-and-drop between charts of the same unit (and out to a separate chart).
+// Legend item pointer drag-and-drop (reordering drawing order within a chart, combining across same-unit charts, or splitting).
 const legendHoverTarget = shallowRef<ChartLegendMoveTarget>();
 let legendDragOrigin: { pointerId: number; x: number; y: number; layerId: string; element: HTMLElement; started: boolean } | undefined;
 const isSeriesDraggable = (layerId: string) => props.draggableSeries?.includes(layerId) ?? false;
+const isLegendDropBefore = (trackId: string) =>
+  !!legendHoverTarget.value
+  && legendHoverTarget.value.kind === 'chart'
+  && legendHoverTarget.value.chartId === props.chartId
+  && legendHoverTarget.value.beforeLayerId === trackId
+  && legendDragOrigin?.layerId !== trackId;
+const isLegendDropAfter = (trackId: string) =>
+  !!legendHoverTarget.value
+  && legendHoverTarget.value.kind === 'chart'
+  && legendHoverTarget.value.chartId === props.chartId
+  && legendHoverTarget.value.afterLayerId === trackId
+  && legendDragOrigin?.layerId !== trackId;
+
 function resolveLegendDropTarget(clientX: number, clientY: number): ChartLegendMoveTarget | undefined {
   const hit = document.elementFromPoint?.(clientX, clientY);
   if (!hit) return undefined;
@@ -462,12 +578,28 @@ function resolveLegendDropTarget(clientX: number, clientY: number): ChartLegendM
   }
   const chartEl = hit.closest<HTMLElement>('[data-chart-id]');
   if (!chartEl?.dataset.chartId) return undefined;
+  const chartId = chartEl.dataset.chartId;
   const legendEl = hit.closest<HTMLElement>('[data-legend-layer-id]');
-  return {
-    kind: 'chart',
-    chartId: chartEl.dataset.chartId,
-    ...(legendEl?.dataset.legendLayerId ? { beforeLayerId: legendEl.dataset.legendLayerId } : {}),
-  };
+  const targetId = legendEl?.dataset.legendLayerId;
+  if (!legendEl || !targetId) {
+    return { kind: 'chart', chartId };
+  }
+  const movingId = legendDragOrigin?.layerId;
+  if (targetId === movingId) {
+    return { kind: 'chart', chartId, beforeLayerId: targetId };
+  }
+  const rect = legendEl.getBoundingClientRect();
+  let after = false;
+  if (rect.width > 0) {
+    after = clientX >= rect.left + rect.width / 2;
+  } else if (chartId === props.chartId && movingId) {
+    const fromIdx = tracks.value.findIndex(t => t.id === movingId);
+    const toIdx = tracks.value.findIndex(t => t.id === targetId);
+    after = fromIdx >= 0 && toIdx > fromIdx;
+  }
+  return after
+    ? { kind: 'chart', chartId, afterLayerId: targetId }
+    : { kind: 'chart', chartId, beforeLayerId: targetId };
 }
 function startLegendDrag(track: ChartLayer, event: PointerEvent) {
   if (!isSeriesDraggable(track.id) || event.button !== 0 || (event.target as Element).closest('button, a')) return;
@@ -501,7 +633,7 @@ function finishLegendDrag(event: PointerEvent, cancel = false) {
     emit('legend-drag-end', finalTarget);
   }
 }
-function keyLegendItem(event: KeyboardEvent) {
+function keyLegendItem(track: ChartLayer, event: KeyboardEvent) {
   if (event.key === 'Escape' && legendDragOrigin?.started) {
     event.stopPropagation();
     const { element, pointerId } = legendDragOrigin;
@@ -511,7 +643,22 @@ function keyLegendItem(event: KeyboardEvent) {
     legendHoverTarget.value = undefined;
     document.documentElement.classList.remove('observatory-grabbing');
     emit('legend-drag-end', undefined);
+    return;
   }
+  if (event.target !== event.currentTarget || !props.chartId || tracks.value.length <= 1 || !isSeriesDraggable(track.id)) return;
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  const idx = tracks.value.findIndex(t => t.id === track.id);
+  if (idx < 0) return;
+  const neighbor = tracks.value[idx + (event.key === 'ArrowLeft' ? -1 : 1)];
+  if (!neighbor) return;
+  event.preventDefault();
+  emit('legend-drag-start', track.id);
+  emit('legend-drag-end', event.key === 'ArrowLeft'
+    ? { kind: 'chart', chartId: props.chartId, beforeLayerId: neighbor.id }
+    : { kind: 'chart', chartId: props.chartId, afterLayerId: neighbor.id });
+  void nextTick(() => {
+    sectionRef.value?.querySelector<HTMLElement>(`[data-legend-layer-id="${CSS.escape(track.id)}"]`)?.focus({ preventScroll: true });
+  });
 }
 const finestSpacing = ref(Infinity);
 function noteSampleSpacing(value: ChartFrame) {
@@ -797,6 +944,7 @@ watch(fullscreen, async activeFullscreen => {
 });
 onBeforeUnmount(() => {
   disposed = true;
+  if (hoveredLegendId.value) emit('highlight', []);
   if (legendDragOrigin?.started) document.documentElement.classList.remove('observatory-grabbing');
   if (fullscreen.value) {
     setFullscreenPopover(false);
@@ -846,6 +994,15 @@ async function download() {
             <option value="hidden">{{ labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
           </select>
         </div>
+        <select v-if="hasUncertainty && effectiveUncertaintyMode !== 'hidden'" :value="effectiveChartSigma" class="aggregation-method uncertainty-sigma"
+          data-uncertainty-sigma
+          :aria-label="uncertaintyCoverageLabel"
+          :title="uncertaintyCoverageLabel"
+          @change="onSigmaChange">
+          <option value="1">{{ labels.uncertaintySigma1 ?? defaultChartLabels.uncertaintySigma1 }}</option>
+          <option value="2">{{ labels.uncertaintySigma2 ?? defaultChartLabels.uncertaintySigma2 }}</option>
+          <option value="1+2">{{ labels.uncertaintySigmaDual ?? defaultChartLabels.uncertaintySigmaDual }}</option>
+        </select>
         <div v-if="availableLevels.length || aggregationStep" class="aggregation-control" :class="{ active: aggregationStep }">
           <svg :class="{ native: !aggregationStep }" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="2" y="3" width="20" height="19" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -874,14 +1031,6 @@ async function download() {
           <option value="mean">{{ aggregationLabels.mean }}</option>
           <option value="sum">{{ aggregationLabels.sum ?? defaultChartAggregationLabels.sum }}</option>
         </select>
-        <select v-if="showTemporalCorrelation" v-model="temporalCorrelationSelection" class="aggregation-method temporal-correlation"
-          data-temporal-correlation
-          :aria-label="aggregationLabels.temporalCorrelation ?? defaultChartAggregationLabels.temporalCorrelation"
-          :title="aggregationLabels.temporalCorrelation ?? defaultChartAggregationLabels.temporalCorrelation">
-          <option value="">{{ aggregationLabels.correlationChoose ?? defaultChartAggregationLabels.correlationChoose }}</option>
-          <option value="independent">{{ aggregationLabels.correlationIndependent ?? defaultChartAggregationLabels.correlationIndependent }}</option>
-          <option value="correlated">{{ aggregationLabels.correlationCorrelated ?? defaultChartAggregationLabels.correlationCorrelated }}</option>
-        </select>
         <button type="button" :title="labels.resetZoom" :aria-label="labels.resetZoom" @click="resetZoom">
           <svg class="reset-zoom-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="10" cy="10" r="7" />
@@ -896,12 +1045,12 @@ async function download() {
       </div>
     </header>
     <Teleport to="body" :disabled="fullscreen">
-      <div v-if="infoOpen" class="chart-info"><slot name="info" :layer="inspectedTrack" :anchor-el="infoAnchor" :close="closeInfo" /></div>
+      <div v-if="infoOpen" class="chart-info"><slot name="info" :layer="inspectedTrack" :anchor-el="infoAnchor" :close="closeInfo" :chart-item-context="inspectedChartItemContext" :update-chart-item-options="updateInspectedTrackOptions" /></div>
     </Teleport>
     <div v-show="expanded" :id="contentId" class="chart-content">
     <p v-if="notice" class="chart-notice" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ notice }}</span></p>
     <p v-for="note in uncertaintyNotes" :key="note" class="chart-notice chart-uncertainty-note" role="note"><Calculator class="chart-notice-icon" :size="16" aria-hidden="true" /><span>{{ note }}</span></p>
-    <p v-if="correlationPromptMessage" class="chart-notice" role="alert">{{ correlationPromptMessage }}</p>
+    <p v-if="correlationPromptMessage" class="chart-notice chart-correlation-prompt" role="alert"><span>{{ correlationPromptMessage }}</span><button v-if="$slots.info && missingCorrelationTrack" type="button" class="open-correlation-info" @click="toggleTrackInfo(missingCorrelationTrack.id, $event)"><Info :size="14" aria-hidden="true" /><span>{{ trackInfoLabel(missingCorrelationTrack) }}</span></button></p>
     <p v-if="frame?.aggregationError" role="alert">{{ frame.aggregationError }}</p>
     <div ref="host" class="plot" :role="columnTargets.length ? 'group' : 'img'" :aria-label="formatLabel(labels.summary, { heading, samples: formatNumber(samples, locale) })">
       <svg v-if="frame" class="plot-grid" aria-hidden="true"><path class="grid" fill="none" :d="frame.gridPath" /></svg>
@@ -914,7 +1063,7 @@ async function download() {
         @click="clickPlot">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
           <template v-if="columnSelected(column)">
-            <rect v-if="displayedColumns" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
+            <rect v-if="(column.drawingMode ?? frame.drawingMode) === 'columns'" class="selected-column" :x="column.x" :y="column.y" :width="column.width" :height="column.height" />
             <line v-else class="selected-column selected-step" :x1="column.x" :x2="column.x + column.width" :y1="column.y" :y2="column.y" />
           </template>
         </template>
@@ -950,7 +1099,14 @@ async function download() {
       <li v-for="track in tracks" :key="track.id"
         :data-legend-layer-id="track.id"
         data-overlay-drag-ignore
-        :class="{ 'is-draggable': isSeriesDraggable(track.id), 'is-dragging': draggingLegendId === track.id, 'is-hovered': highlightedSeriesId === track.id }"
+        :tabindex="isSeriesDraggable(track.id) && tracks.length > 1 ? 0 : undefined"
+        :class="{
+          'is-draggable': isSeriesDraggable(track.id),
+          'is-dragging': draggingLegendId === track.id,
+          'is-hovered': highlightedSeriesIds.has(track.id),
+          'is-drop-before': isLegendDropBefore(track.id),
+          'is-drop-after': isLegendDropAfter(track.id),
+        }"
         :title="isSeriesDraggable(track.id) ? (labels.dragSeriesHint ?? defaultChartLabels.dragSeriesHint) : undefined"
         @pointerenter="hoveredLegendId = track.id"
         @pointerleave="hoveredLegendId === track.id && (hoveredLegendId = undefined)"
@@ -960,20 +1116,21 @@ async function download() {
         @pointermove.stop="moveLegendDrag"
         @pointerup.stop="finishLegendDrag($event)"
         @pointercancel.stop="finishLegendDrag($event, true)"
-        @keydown="keyLegendItem">
-        <template v-if="columnColors && displayedColumns"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template>
+        @keydown="keyLegendItem(track, $event)">
+        <template v-if="columnColors && trackEffectiveDrawingMode(track) === 'columns'"><span class="series-swatch" :style="{ background: columnColors.positive }" aria-hidden="true" /><span>&gt; 0</span><span class="series-swatch" :style="{ background: columnColors.negative }" aria-hidden="true" /><span>&lt; 0</span></template>
         <span v-else class="series-swatch" :style="{ background: trackColor(track) }" aria-hidden="true" />
         <span class="legend-label">{{ trackDisplayLabel(track) }}<template v-if="tracks.length > 1"> ({{ trackUnit(track) || labels.noUnit }})</template></span>
         <button v-if="$slots.info" type="button" class="chart-info-button legend-info-button" aria-haspopup="dialog" :aria-expanded="inspectedTrackId === track.id" :title="trackInfoLabel(track)" :aria-label="trackInfoLabel(track)" @click.stop="toggleTrackInfo(track.id, $event)"><Info :size="14" aria-hidden="true" /></button>
       </li>
     </ul>
-    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="dual-expanded-readout">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
     <Teleport to="body" :disabled="fullscreen">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
         <template v-for="(series, index) in active.series" :key="series.id">
           <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${trackDisplayLabel(tracks[index]!)} ` : '' }}<strong>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).primary }}</strong><span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier" class="uncertainty-qualifier"> ({{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier }})</span></span>
-          <span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail" class="chart-tooltip-quality">{{ standardUncertaintyLabel }}: {{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail }}</span>
+          <span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail" class="chart-tooltip-quality">{{ trackEffectiveSigma(tracks[index]!) === '2' ? expandedUncertaintyLabel : standardUncertaintyLabel }}: {{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail }}</span>
+          <span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="chart-tooltip-quality">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span>
           <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span>
           <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ formatQualityValue(value) }}</span>
         </template>
@@ -1003,17 +1160,34 @@ header span { color: var(--text-muted); font-size: 0.75rem; }
 .series-chart.is-drop-active { border-style: solid; border-color: var(--accent, var(--text)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--text)) 35%, transparent), 0 2px 6px rgb(0 0 0 / 25%); }
 .series-chart.is-drop-incompatible { opacity: 0.55; }
 .series-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 0.85rem; margin: 0.75rem 0 0; padding: 0; list-style: none; font-size: 0.75rem; overflow-wrap: anywhere; }
-.series-legend li { display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; padding: 0.1rem 0.25rem; border-radius: 4px; transition: background 120ms ease; }
-.series-legend li:hover, .series-legend li.is-hovered { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.series-legend li { position: relative; display: inline-flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; padding: 0.1rem 0.25rem; border-radius: 4px; transition: background 120ms ease; }
+.series-legend li:hover, .series-legend li.is-hovered { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .series-legend li.is-draggable { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
 .series-legend li.is-dragging { opacity: 0.5; cursor: grabbing; }
+.series-legend li.is-drop-before::before,
+.series-legend li.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0.05rem;
+  bottom: 0.05rem;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent, var(--link));
+  pointer-events: none;
+}
+.series-legend li.is-drop-before::before { left: -0.35rem; }
+.series-legend li.is-drop-after::after { right: -0.35rem; }
 .legend-label { min-width: 0; }
 .series-legend .legend-info-button { width: 1.45rem; height: 1.45rem; border: 0; border-radius: 4px; color: var(--text-muted); flex: none; }
 .series-legend .legend-info-button:hover, .series-legend .legend-info-button[aria-expanded="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
 .series-swatch { display: inline-block; flex: none; width: 0.75rem; height: 0.2rem; }
 button, .aggregation-control { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; box-sizing: border-box; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
-.aggregation-method { flex: none; box-sizing: border-box; min-width: 0; max-width: 8rem; height: 2.25rem; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; }
+.aggregation-method { flex: none; box-sizing: border-box; min-width: 0; max-width: 9rem; height: 2.25rem; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-size: 0.8125rem; }
+.uncertainty-sigma { max-width: 8.5rem; }
+.chart-correlation-prompt { flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.open-correlation-info { display: inline-flex; align-items: center; gap: 0.3rem; width: auto; height: auto; min-height: 1.75rem; padding: 0.2rem 0.55rem; font: inherit; font-size: 0.78rem; font-weight: 600; background: var(--surface-raised); }
+.open-correlation-info:hover { border-color: var(--accent, var(--text)); }
 .chart-toggle { display: inline-flex; align-items: center; gap: 0.35rem; width: auto; height: auto; min-height: 2.25rem; max-width: calc(100% + 0.5rem); padding: 0.1rem 0.25rem; margin: -0.1rem -0.25rem; border: 0; border-radius: 4px; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .chart-toggle.is-draggable { cursor: grab; -webkit-user-select: none; user-select: none; }
 .chart-toggle.is-draggable:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
@@ -1036,12 +1210,17 @@ header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 /* Vertical swipes scroll the page (the browser then cancels the pointer); horizontal drags and pinches pan/zoom time. */
 .plot-overlay { width: 100%; height: 100%; touch-action: pan-y; user-select: none; }
 .plot :deep(.grid) { stroke: var(--border); stroke-width: 1; }
-.plot :deep([data-series-layer]) { transition: opacity 120ms ease; }
+.plot :deep([data-series-layer]) { transition: opacity 120ms ease, filter 120ms ease; }
 .plot :deep([data-series-layer].is-series-dimmed) { opacity: 0.22; }
-.plot :deep([data-series-layer].is-series-highlighted .series) { stroke-width: 2.6; }
-.plot :deep([data-series-layer].is-series-highlighted .series-column) { fill-opacity: 1; }
-.plot :deep(path.series-uncertainty-band.is-series-highlighted) { fill-opacity: 0.34; }
-.plot :deep(path.series-error-bars.is-series-highlighted) { stroke-width: 1.85; stroke-opacity: 1; }
+.plot :deep([data-series-layer].is-series-highlighted) { filter: drop-shadow(0 0 3.5px rgb(255 243 106 / 65%)); }
+.plot :deep([data-series-layer].is-series-highlighted .series) { stroke-width: 2.75; }
+.plot :deep([data-series-layer].is-series-highlighted .series-column) { fill-opacity: 1; stroke: var(--heading); stroke-width: 1; }
+.plot :deep(path.series-uncertainty-band.is-series-highlighted),
+.plot :deep(g.series-uncertainty-group.is-series-highlighted .series-uncertainty-band-1sigma) { fill-opacity: 0.36; }
+.plot :deep(g.series-uncertainty-group.is-series-highlighted .series-uncertainty-band-2sigma) { fill-opacity: 0.22; }
+.plot :deep(path.series-error-bars.is-series-highlighted),
+.plot :deep(g.series-error-bars-group.is-series-highlighted .series-error-bars-1sigma) { stroke-width: 2.6; stroke-opacity: 1; }
+.plot :deep(g.series-error-bars-group.is-series-highlighted .series-error-bars-2sigma) { stroke-width: 1.45; stroke-opacity: 0.78; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
 .hit { fill: transparent; cursor: grab; }
 .hit.selectable { cursor: pointer; }

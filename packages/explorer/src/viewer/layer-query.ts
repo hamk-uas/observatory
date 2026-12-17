@@ -5,14 +5,25 @@ import {
   type ComputeOperation, type CorrelationAssumption, type DlmTrendOperation, type LayerUncertaintyBinding, type LinearTrendOperation, type ViewerLayer,
 } from '@observatory/map-viewer/viewer/layers';
 import { isCorrelationAssumption } from '@observatory/data/uncertainty';
+import { parseTimeStep } from '@observatory/data/temporal';
 import { parseGeometryDefinition } from '@observatory/map-viewer/viewer/geometry';
+import {
+  isChartUncertaintyMode, type ChartDisplayOptions, type ChartUncertaintySigma, type SeriesDisplayOptions,
+} from '@observatory/map-viewer/viewer/series-protocol';
 import { parseUnit } from '@observatory/data/units';
 
 
 export interface FeatureReference { id: string; path: string[] }
 /** A feature variable (`<feature alias>.<variable>`) or a standalone geometry such as `builtin(finland_administrative)`, optionally followed by `.<layer name>`. */
 export type LayerReference = ViewerLayer;
-export interface ViewerQuery { features: FeatureReference[]; layers: LayerReference[]; columnLayers?: string[]; chartGroups?: string[][] }
+export interface ViewerQuery {
+  features: FeatureReference[];
+  layers: LayerReference[];
+  columnLayers?: string[];
+  chartGroups?: string[][];
+  chartOptions?: Record<string, ChartDisplayOptions>;
+  seriesOptions?: Record<string, SeriesDisplayOptions>;
+}
 
 const aliasPattern = /^[a-z]{1,2}$/;
 // Catalog IDs escape parentheses, so an unescaped call form is always a geometry definition.
@@ -37,6 +48,15 @@ function parseMultiscaleLevelToken(token: string, expectedKey: string, entryId: 
   return parsed;
 }
 const idText = (entryId: string) => entryId;
+
+function parseSigmaToken(raw: string, context: string): ChartUncertaintySigma {
+  if (raw === '1' || raw === '2') return raw;
+  if (raw === '1-2') return '1+2';
+  throw new Error(`Invalid uncertainty sigma in ${context}: ${raw}`);
+}
+function formatSigmaToken(sigma: ChartUncertaintySigma): string {
+  return sigma === '1+2' ? '1-2' : sigma;
+}
 
 function parseColonFixedVector(raw: string, allowNegative: boolean, entryId: string, paramName: string): number | (number | null)[] {
   const numPattern = allowNegative ? signedNumberPattern : nonNegativeNumberPattern;
@@ -400,11 +420,112 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
       return members;
     });
   }
+  let chartOptions: Record<string, ChartDisplayOptions> | undefined;
+  if (query.chartOpts !== undefined) {
+    if (typeof query.chartOpts !== 'string' || !query.chartOpts) throw new Error('Invalid chartOpts list.');
+    const parsedMap: Record<string, ChartDisplayOptions> = {};
+    for (const rawEntry of query.chartOpts.split(',')) {
+      const tokens = rawEntry.split(':');
+      const id = tokens[0] ?? '';
+      if (!aliasPattern.test(id) || tokens.length < 2) throw new Error(`Invalid chartOpts entry: ${rawEntry}`);
+      const layer = layers.find(candidate => candidate.id === id);
+      if (!layer || isGeometryLayer(layer)) throw new Error(`Unknown chartOpts layer: ${id}`);
+      if (Object.hasOwn(parsedMap, id)) throw new Error(`Duplicate chartOpts layer: ${id}`);
+      const seenKeys = new Set<string>();
+      const opts: {
+        uncertaintyMode?: ChartDisplayOptions['uncertaintyMode'];
+        uncertaintySigma?: ChartUncertaintySigma;
+        aggregationStep?: string;
+        aggregationMethod?: 'mean' | 'sum';
+      } = {};
+      for (let i = 1; i < tokens.length; i++) {
+        const token = tokens[i]!;
+        const eq = token.indexOf('=');
+        if (eq < 1 || eq === token.length - 1) throw new Error(`Invalid chartOpts token in ${id}: ${token}`);
+        const k = token.slice(0, eq);
+        const v = decodeURIComponent(token.slice(eq + 1));
+        if (seenKeys.has(k)) throw new Error(`Duplicate chartOpts key "${k}" for ${id}`);
+        seenKeys.add(k);
+        if (k === 'u') {
+          if (v !== 'band' && v !== 'bars' && v !== 'hidden') throw new Error(`Invalid chartOpts u in ${id}: ${v}`);
+          opts.uncertaintyMode = v;
+        } else if (k === 'k') {
+          opts.uncertaintySigma = parseSigmaToken(v, `chartOpts ${id}`);
+        } else if (k === 'agg') {
+          parseTimeStep(v);
+          opts.aggregationStep = v;
+        } else if (k === 'm') {
+          if (v !== 'mean' && v !== 'sum') throw new Error(`Invalid chartOpts m in ${id}: ${v}`);
+          opts.aggregationMethod = v;
+        } else {
+          throw new Error(`Unknown chartOpts key "${k}" for ${id}`);
+        }
+      }
+      parsedMap[id] = opts;
+    }
+    if (Object.keys(parsedMap).length) chartOptions = parsedMap;
+  }
+  let seriesOptions: Record<string, SeriesDisplayOptions> | undefined;
+  if (query.seriesOpts !== undefined) {
+    if (typeof query.seriesOpts !== 'string' || !query.seriesOpts) throw new Error('Invalid seriesOpts list.');
+    const parsedMap: Record<string, SeriesDisplayOptions> = {};
+    for (const rawEntry of query.seriesOpts.split(',')) {
+      const tokens = rawEntry.split(':');
+      const id = tokens[0] ?? '';
+      if (!aliasPattern.test(id) || tokens.length < 2) throw new Error(`Invalid seriesOpts entry: ${rawEntry}`);
+      const layer = layers.find(candidate => candidate.id === id);
+      if (!layer || isGeometryLayer(layer)) throw new Error(`Unknown seriesOpts layer: ${id}`);
+      if (Object.hasOwn(parsedMap, id)) throw new Error(`Duplicate seriesOpts layer: ${id}`);
+      const seenKeys = new Set<string>();
+      const opts: {
+        drawingMode?: SeriesDisplayOptions['drawingMode'];
+        uncertaintyMode?: SeriesDisplayOptions['uncertaintyMode'];
+        uncertaintySigma?: ChartUncertaintySigma;
+        aggregationStep?: string;
+        aggregationMethod?: 'mean' | 'sum';
+        temporalCorrelation?: SeriesDisplayOptions['temporalCorrelation'];
+      } = {};
+      for (let i = 1; i < tokens.length; i++) {
+        const token = tokens[i]!;
+        const eq = token.indexOf('=');
+        if (eq < 1 || eq === token.length - 1) throw new Error(`Invalid seriesOpts token in ${id}: ${token}`);
+        const k = token.slice(0, eq);
+        const v = decodeURIComponent(token.slice(eq + 1));
+        if (seenKeys.has(k)) throw new Error(`Duplicate seriesOpts key "${k}" for ${id}`);
+        seenKeys.add(k);
+        if (k === 'draw') {
+          if (v === 'line') opts.drawingMode = 'stepped-line';
+          else if (v === 'columns') opts.drawingMode = 'columns';
+          else throw new Error(`Invalid seriesOpts draw in ${id}: ${v}`);
+        } else if (k === 'u') {
+          if (!isChartUncertaintyMode(v)) throw new Error(`Invalid seriesOpts u in ${id}: ${v}`);
+          opts.uncertaintyMode = v;
+        } else if (k === 'k') {
+          opts.uncertaintySigma = parseSigmaToken(v, `seriesOpts ${id}`);
+        } else if (k === 'agg') {
+          if (v !== 'native') parseTimeStep(v);
+          opts.aggregationStep = v;
+        } else if (k === 'm') {
+          if (v !== 'mean' && v !== 'sum') throw new Error(`Invalid seriesOpts m in ${id}: ${v}`);
+          opts.aggregationMethod = v;
+        } else if (k === 'corr') {
+          if (!isCorrelationAssumption(v)) throw new Error(`Invalid seriesOpts corr in ${id}: ${v}`);
+          opts.temporalCorrelation = v;
+        } else {
+          throw new Error(`Unknown seriesOpts key "${k}" for ${id}`);
+        }
+      }
+      parsedMap[id] = opts;
+    }
+    if (Object.keys(parsedMap).length) seriesOptions = parsedMap;
+  }
   return {
     features,
     layers,
     ...(columnLayers ? { columnLayers } : {}),
     ...(chartGroups ? { chartGroups } : {}),
+    ...(chartOptions ? { chartOptions } : {}),
+    ...(seriesOptions ? { seriesOptions } : {}),
   };
 }
 
@@ -504,6 +625,32 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   if (value.chartGroups?.length) {
     const groups = value.chartGroups.filter(group => group.length > 0);
     if (groups.length) query.charts = groups.map(group => group.join('-')).join(',');
+  }
+  if (value.chartOptions) {
+    const entries: string[] = [];
+    for (const [id, opts] of Object.entries(value.chartOptions)) {
+      const tokens: string[] = [];
+      if (opts.uncertaintyMode) tokens.push(`u=${opts.uncertaintyMode}`);
+      if (opts.uncertaintySigma) tokens.push(`k=${formatSigmaToken(opts.uncertaintySigma)}`);
+      if (opts.aggregationStep) tokens.push(`agg=${encodePart(opts.aggregationStep)}`);
+      if (opts.aggregationMethod) tokens.push(`m=${opts.aggregationMethod}`);
+      if (tokens.length) entries.push(`${id}:${tokens.join(':')}`);
+    }
+    if (entries.length) query.chartOpts = entries.join(',');
+  }
+  if (value.seriesOptions) {
+    const entries: string[] = [];
+    for (const [id, opts] of Object.entries(value.seriesOptions)) {
+      const tokens: string[] = [];
+      if (opts.drawingMode) tokens.push(`draw=${opts.drawingMode === 'stepped-line' ? 'line' : 'columns'}`);
+      if (opts.uncertaintyMode) tokens.push(`u=${opts.uncertaintyMode}`);
+      if (opts.uncertaintySigma) tokens.push(`k=${formatSigmaToken(opts.uncertaintySigma)}`);
+      if (opts.aggregationStep) tokens.push(`agg=${opts.aggregationStep === 'native' ? 'native' : encodePart(opts.aggregationStep)}`);
+      if (opts.aggregationMethod) tokens.push(`m=${opts.aggregationMethod}`);
+      if (opts.temporalCorrelation) tokens.push(`corr=${opts.temporalCorrelation}`);
+      if (tokens.length) entries.push(`${id}:${tokens.join(':')}`);
+    }
+    if (entries.length) query.seriesOpts = entries.join(',');
   }
   parseLayerQuery(query);
   return query;

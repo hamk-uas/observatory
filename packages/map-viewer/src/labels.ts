@@ -166,6 +166,7 @@ export interface LayerInfoLabels {
   catalog: string; document: string; computation: string; save: string; close: string; enterFullscreen?: string; exitFullscreen?: string; loading: string; invalid: string;
   unit: string; automaticUnit: string; unitHint: string; keepListed: string; hideFootprint: string; hideLabel: string; skipFit?: string;
   editGeometry?: string; editComputation?: string; editLayer?: string; spatialCorrelationMissing?: string; multiscaleLevelMissing?: string; geojsonEvenOddNotice?: string;
+  chartDisplay?: string; chartSettingDefault?: string; drawingStyle?: string;
   technical?: string; crs?: string; crsWithSource?: string; dimensions?: string; multiscales?: string; multiscaleLevel?: string; dtype?: string; dtypeWithStorage?: string; graphMetadata?: string;
   fitDiagnostics?: string; fitObservations?: string; fitCalendarPeriod?: string; fitCalendarDays?: string;
   fitSlopePerYear?: string; fitSlopeValue?: string; fitObsStd?: string; fitFixedObsStd?: string;
@@ -190,6 +191,9 @@ export const defaultLayerInfoLabels: LayerInfoLabels = {
   spatialCorrelationMissing: 'Spatial error correlation: not selected',
   multiscaleLevelMissing: 'Multiscale level: not selected',
   geojsonEvenOddNotice: 'This imported GeoJSON contained self-intersecting rings and was converted to a valid RFC 7946 / OGC Simple Features polygon using the GDAL standard even-odd winding rule.',
+  chartDisplay: 'Chart display',
+  chartSettingDefault: 'Use chart setting ({value})',
+  drawingStyle: 'Drawing style',
   technical: 'Data structure and CRS',
   crs: 'CRS',
   crsWithSource: '{crs} (source {sourceCrs})',
@@ -223,12 +227,17 @@ export const defaultChartAggregationLabels: ChartAggregationLabels = {
   correlationChoose: 'Autocorrelation…',
   correlationIndependent: 'Independent (0% autocorrelation)',
   correlationCorrelated: '100% autocorrelated',
-  correlationRequired: 'Select a temporal error autocorrelation assumption (independent or 100% autocorrelated) to aggregate uncertainty.',
+  correlationRequired: 'Select a temporal error autocorrelation assumption (independent or 100% autocorrelated) in series information (i) to aggregate uncertainty.',
   hint: 'Mean or sum of loaded observations; partial bins use available data. Hover or download for counts and interval coverage.',
 };
 
-export interface ChartDrawingLabels { showColumns: string; showSteppedLine: string }
-export const defaultChartDrawingLabels: ChartDrawingLabels = { showColumns: 'Show columns', showSteppedLine: 'Show stepped line' };
+export interface ChartDrawingLabels { showColumns: string; showSteppedLine: string; columns?: string; steppedLine?: string }
+export const defaultChartDrawingLabels: ChartDrawingLabels = {
+  showColumns: 'Show columns',
+  showSteppedLine: 'Show stepped line',
+  columns: 'Columns',
+  steppedLine: 'Stepped line',
+};
 
 /** Texts of a time-series chart. `{heading}`, `{samples}`, `{date}`, `{assumptions}`, and `{variables}` are replaced. */
 export interface ChartLabels {
@@ -245,8 +254,15 @@ export interface ChartLabels {
   uncertaintyBars?: string;
   uncertaintyBandExpanded?: string;
   uncertaintyBarsExpanded?: string;
+  uncertaintyBandDual?: string;
+  uncertaintyBarsDual?: string;
   uncertaintyHidden?: string;
+  uncertaintyCoverage?: string;
+  uncertaintySigma1?: string;
+  uncertaintySigma2?: string;
+  uncertaintySigmaDual?: string;
   standardUncertaintyLabel?: string;
+  expandedUncertaintyLabel?: string;
   uncertaintyAssumptions?: string;
   uncertaintySpaceIndependent?: string;
   uncertaintySpaceCorrelated?: string;
@@ -260,7 +276,7 @@ export const defaultChartLabels: ChartLabels = {
   today: 'Today: {date}', mapTime: 'Map time: {date} UTC', outsideRange: '(outside chart range)',
   noUnit: 'Unit not specified', unknownUnit: 'Unknown unit',
   allSeries: 'All series',
-  dragSeriesHint: 'Drag to combine with a chart of the same unit or move to a separate chart',
+  dragSeriesHint: 'Drag to reorder drawing order, combine with a chart of the same unit, or move to a separate chart',
   dropSeriesHere: 'Drop series here',
   moveToNewChart: 'Move to separate chart',
   uncertaintyDisplay: 'Uncertainty display',
@@ -269,8 +285,15 @@ export const defaultChartLabels: ChartLabels = {
   uncertaintyBars: 'Error bars (±1σ)',
   uncertaintyBandExpanded: 'Shaded area (±2σ, k = 2)',
   uncertaintyBarsExpanded: 'Error bars (±2σ, k = 2)',
+  uncertaintyBandDual: 'Shaded area (±1σ & ±2σ)',
+  uncertaintyBarsDual: 'Error bars (±1σ & ±2σ)',
   uncertaintyHidden: 'Hide uncertainty',
+  uncertaintyCoverage: 'Uncertainty coverage',
+  uncertaintySigma1: '1σ standard (k = 1)',
+  uncertaintySigma2: '2σ expanded (k = 2)',
+  uncertaintySigmaDual: '1σ & 2σ dual (k = 1, 2)',
   standardUncertaintyLabel: 'Standard uncertainty (1σ)',
+  expandedUncertaintyLabel: 'Expanded uncertainty (2σ, k = 2)',
   uncertaintyAssumptions: 'Uncertainty assumption: {assumptions}',
   uncertaintySpaceIndependent: 'spatial independent (0% correlation)',
   uncertaintySpaceCorrelated: 'spatial 100% correlated',

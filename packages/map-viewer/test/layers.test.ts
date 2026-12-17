@@ -586,5 +586,12 @@ it('combines charts across CF standard_name, STAC sem:concepts, and custom conte
   const recombined = moveChartLayer(seriesList, split, 'c', { kind: 'chart', chartId: 'cf:air_temperature' });
   expect(recombined).toEqual([]);
   expect(canonicalizeChartGroups([['b', 'c'], ['d'], ['e']], seriesList)).toEqual([]);
+
+  // Reordering drawing order within [b, c]: moving 'b' after 'c' produces [['c', 'b']], and moving 'c' after 'b' restores canonical [].
+  const reordered = moveChartLayer(seriesList, undefined, 'b', { kind: 'chart', chartId: 'cf:air_temperature', afterLayerId: 'c' });
+  expect(reordered).toEqual([['c', 'b']]);
+  expect(groupLayerCharts(seriesList, { chartGroups: reordered }).map(c => c.layers.map(l => l.id))).toEqual([['c', 'b'], ['d'], ['e']]);
+  const restored = moveChartLayer(seriesList, reordered, 'c', { kind: 'chart', chartId: 'cf:air_temperature', afterLayerId: 'b' });
+  expect(restored).toEqual([]);
 });
 

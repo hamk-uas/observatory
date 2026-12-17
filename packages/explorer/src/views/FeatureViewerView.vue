@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import MapDataViewer from '@observatory/map-viewer/MapDataViewer.vue';
-import { isComputeLayer, isDataLayer, type CatalogLink, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import { isComputeLayer, isDataLayer, isGeometryLayer, type CatalogLink, type ViewerFeature, type ViewerLayer } from '@observatory/map-viewer/viewer/layers';
+import type { ChartDisplayOptions, SeriesDisplayOptions } from '@observatory/map-viewer/viewer/series-protocol';
 import { nextViewerAlias, parseLayerQuery, serializeLayerQuery, type ViewerQuery } from '../viewer/layer-query';
 import { createFeaturePathResolver } from '../viewer/resolve-feature-path';
 import { catalogRootLoader, pathRegistrationQuery, queryRegistrations } from '../catalog/registrations';
@@ -104,14 +105,28 @@ function choose(layers: ViewerLayer[]) {
     return { ...layer, id, compute: op.kind === 'multiply' ? { ...op, left: input(op.left), right: input(op.right) }
       : op.kind === 'mask' ? { ...op, input: input(op.input), geometry: input(op.geometry) } : { ...op, input: input(op.input) } };
   });
-  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'edit', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'noFit', 'colorMin', 'colorMax', 'columns', 'charts'].includes(key)));
+  const extra = Object.fromEntries(Object.entries(query.value).filter(([key]) => !/^[a-z]{1,2}$/.test(key) && !['node', 'collection', 'variable', 'catalog', 'edit', 'hidden', 'units', 'unc', 'listed', 'noOutline', 'noLabels', 'noFit', 'colorMin', 'colorMax', 'columns', 'charts', 'chartOpts', 'seriesOpts'].includes(key)));
   const referenced = new Set(next.filter(isDataLayer).map(layer => layer.featureId));
   const retainedFeatures = parsed.value.features.filter(feature => referenced.has(feature.id));
-  const columnLayers = parsed.value.columnLayers?.filter(id => next.some(layer => layer.id === id));
+  const isSeriesEligible = (id: string) => {
+    const found = next.find(layer => layer.id === id);
+    return Boolean(found && !isGeometryLayer(found));
+  };
+  const columnLayers = parsed.value.columnLayers?.map(id => aliases.get(id) ?? id).filter(id => next.some(layer => layer.id === id));
   const chartGroups = parsed.value.chartGroups
-    ?.map(group => group.map(id => aliases.get(id) ?? id).filter(id => next.some(layer => layer.id === id)))
+    ?.map(group => group.map(id => aliases.get(id) ?? id).filter(isSeriesEligible))
     .filter(group => group.length > 0);
-  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers, chartGroups }) } }); }
+  const chartOptions = parsed.value.chartOptions
+    ? Object.fromEntries(Object.entries(parsed.value.chartOptions)
+      .map(([id, opts]) => [aliases.get(id) ?? id, opts] as const)
+      .filter(([id]) => isSeriesEligible(id)))
+    : undefined;
+  const seriesOptions = parsed.value.seriesOptions
+    ? Object.fromEntries(Object.entries(parsed.value.seriesOptions)
+      .map(([id, opts]) => [aliases.get(id) ?? id, opts] as const)
+      .filter(([id]) => isSeriesEligible(id)))
+    : undefined;
+  try { void router.push({ query: { ...extra, ...serializeLayerQuery({ features: retainedFeatures, layers: next, columnLayers, chartGroups, chartOptions, seriesOptions }) } }); }
   catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
 function chooseColumns(ids: string[]) {
@@ -131,6 +146,29 @@ function chooseCharts(groups: string[][]) {
   try {
     const charts = serializeLayerQuery({ ...parsed.value, chartGroups: groups }).charts;
     if (charts) next.charts = charts;
+    void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+  } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
+}
+function chooseChartOptions(options: Record<string, ChartDisplayOptions>, replace = false) {
+  if (!active.value) return;
+  const next = { ...query.value };
+  delete next.chartOpts;
+  try {
+    const chartOpts = serializeLayerQuery({ ...parsed.value, chartOptions: options }).chartOpts;
+    if (chartOpts) next.chartOpts = chartOpts;
+    if (JSON.stringify(next) === JSON.stringify(query.value)) return;
+    const nav = replace ? router.replace({ query: next }) : router.push({ query: next });
+    void nav.catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
+  } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
+}
+function chooseSeriesOptions(options: Record<string, SeriesDisplayOptions>) {
+  if (!active.value) return;
+  const next = { ...query.value };
+  delete next.seriesOpts;
+  try {
+    const seriesOpts = serializeLayerQuery({ ...parsed.value, seriesOptions: options }).seriesOpts;
+    if (seriesOpts) next.seriesOpts = seriesOpts;
+    if (JSON.stringify(next) === JSON.stringify(query.value)) return;
     void router.push({ query: next }).catch(error => { errors.value = [error instanceof Error ? error.message : String(error)]; });
   } catch (error) { errors.value = [error instanceof Error ? error.message : String(error)]; }
 }
@@ -162,7 +200,7 @@ provide(catalogNavigationKey, path => {
 <template>
   <p v-if="parsed.error" class="viewer-message" role="alert">{{ parsed.error }}</p>
   <p v-for="error in errors" :key="error" class="viewer-message" role="alert">{{ error }}</p>
-  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls :initial-editing="initialEditing" edit-target="#viewer-edit-slot" settings-target="#viewer-settings-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :chart-groups="parsed.chartGroups ?? []" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @update:chart-groups="chooseCharts" @back="back" @open-catalog="openCatalog" />
+  <MapDataViewer v-if="!parsed.error" ref="viewer" edit-controls :initial-editing="initialEditing" edit-target="#viewer-edit-slot" settings-target="#viewer-settings-slot" :projection="config.viewer.projection" :roi="config.viewer.roi" :initial-view="initialView" :view-options="{ enableRotation: false, ...(config.viewer.maxZoom ? { maxZoom: config.viewer.maxZoom } : {}) }" :interaction-options="{ altShiftDragRotate: false, pinchRotate: false }" :aggregation-levels="aggregationLevels" :loading="loading" :features="features" :layers="parsed.layers" :column-layers="parsed.columnLayers ?? []" :chart-groups="parsed.chartGroups ?? []" :chart-options="parsed.chartOptions ?? {}" :series-options="parsed.seriesOptions ?? {}" :locale="formatLocale" :labels="labels" :resolve-href="resolveHref" :source="featureSource" :catalog-href="catalogHref" :catalog-link="catalogLink" @update:layers="choose" @update:column-layers="chooseColumns" @update:chart-groups="chooseCharts" @update:chart-options="chooseChartOptions" @update:series-options="chooseSeriesOptions" @back="back" @open-catalog="openCatalog" />
 </template>
 
 <style scoped>

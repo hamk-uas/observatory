@@ -1,5 +1,5 @@
 import type { TimeRange } from '../time-range';
-import type { ChartColumn, ChartFrame, ChartSpec, PlotArea } from './series-protocol';
+import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, PlotArea } from './series-protocol';
 import { formatScaleTicks } from '@observatory/data/number-format';
 import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
 import { columnColor } from './series-data';
@@ -366,7 +366,14 @@ export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: 
   return parts.join('');
 }
 
-export function uncertaintyErrorBarsPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>, coverageFactor = 1): string {
+export function uncertaintyErrorBarsPath(
+  layer: RenderLayer,
+  range: TimeRange,
+  area: PlotArea,
+  scale: Pick<ScaleDomain, 'min' | 'max'>,
+  coverageFactor = 1,
+  withCaps = true,
+): string {
   const spans = collectUncertaintySpans(layer, range, coverageFactor).filter(s => s.mid >= range[0] && s.mid <= range[1]);
   if (!spans.length) return '';
   const kx = area.width / (range[1] - range[0]);
@@ -376,7 +383,7 @@ export function uncertaintyErrorBarsPath(layer: RenderLayer, range: TimeRange, a
   const maxBars = Math.max(1, Math.floor(area.width / 4));
   const stride = Math.max(1, Math.ceil(spans.length / maxBars));
   const spacingPx = spans.length > 1 ? area.width / (spans.length / stride) : area.width;
-  const cap = spacingPx >= 6 ? Math.min(3.5, Math.max(1.5, spacingPx * 0.22)) : 0;
+  const cap = withCaps && spacingPx >= 6 ? Math.min(3.5, Math.max(1.5, spacingPx * 0.22)) : 0;
   const parts: string[] = [];
   for (let i = 0; i < spans.length; i += stride) {
     const s = spans[i]!;
@@ -506,18 +513,36 @@ function denseColumns(layer: RenderLayer, spec: ChartSpec, area: PlotArea, scale
   return bars.join('');
 }
 
+function resolveEffectiveUncertaintyMode(mode: ChartUncertaintyMode | undefined, drawingMode: ChartDrawingMode): 'band' | 'bars' | 'hidden' {
+  if (mode === 'hidden') return 'hidden';
+  if (mode === 'band') return 'band';
+  if (mode === 'bars') return 'bars';
+  return drawingMode === 'columns' ? 'bars' : 'band';
+}
+
+function resolveEffectiveSigma(specSigma: ChartUncertaintySigma | undefined, legacyFactor?: 1 | 2): ChartUncertaintySigma {
+  if (specSigma) return specSigma;
+  return legacyFactor === 2 ? '2' : '1';
+}
+
 /** Renders a complete chart as SVG markup; all text is escaped and numbers are formatted here. */
 export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): ChartFrame {
   // The legacy annual flag supplies whole-year support; newer callers provide bounds.
   layers = layers.map(prepareRenderLayer);
   const area = plotArea(spec);
-  const drawingMode = spec.drawingMode ?? 'stepped-line';
-  const uncertaintyMode: 'band' | 'bars' | 'hidden' = spec.uncertaintyMode === 'hidden' ? 'hidden'
-    : spec.uncertaintyMode === 'band' ? 'band'
-    : spec.uncertaintyMode === 'bars' ? 'bars'
-    : drawingMode === 'columns' ? 'bars' : 'band';
-  const showUncertainty = uncertaintyMode !== 'hidden';
-  const coverageFactor = spec.uncertaintyCoverageFactor ?? 1;
+  const chartDrawingMode: ChartDrawingMode = spec.drawingMode ?? 'stepped-line';
+  const chartUncertaintyMode = resolveEffectiveUncertaintyMode(spec.uncertaintyMode, chartDrawingMode);
+  const chartSigma = resolveEffectiveSigma(spec.uncertaintySigma, spec.uncertaintyCoverageFactor);
+  const specLayerMap = new Map(spec.layers.map(l => [l.id, l]));
+  const layerConfigs = layers.map(layer => {
+    const specLayer = specLayerMap.get(layer.id);
+    const drawingMode: ChartDrawingMode = specLayer?.drawingMode ?? chartDrawingMode;
+    const rawUncMode: ChartUncertaintyMode | undefined = specLayer?.uncertaintyMode ?? spec.uncertaintyMode;
+    const uncertaintyMode = resolveEffectiveUncertaintyMode(rawUncMode, drawingMode);
+    const sigma: ChartUncertaintySigma = specLayer?.uncertaintySigma ?? chartSigma;
+    const maxCoverageFactor: 1 | 2 = sigma === '1' ? 1 : 2;
+    return { drawingMode, uncertaintyMode, sigma, maxCoverageFactor };
+  });
   const annualLayers = layers.filter(layer => layer.annual);
   const annualOnly = layers.length > 0 && annualLayers.length === layers.length && layers.every(layer => layer.segments.every(segment => !segment.timezoneOffsetMinutes));
   const range: TimeRange = spec.range;
@@ -528,11 +553,18 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const visibleCounts: number[] = new Array(layers.length);
   for (let i = 0; i < layers.length; i++) {
     const layer = layers[i]!;
-    const [minimum, maximum, count] = visibleExtent(layer, spec.range, drawingMode === 'stepped-line', showUncertainty, coverageFactor);
+    const cfg = layerConfigs[i]!;
+    const [minimum, maximum, count] = visibleExtent(
+      layer,
+      spec.range,
+      cfg.drawingMode === 'stepped-line',
+      cfg.uncertaintyMode !== 'hidden',
+      cfg.maxCoverageFactor,
+    );
     visibleCounts[i] = count;
     const extent = extents.get(layer.scale);
     const limit = Math.max(Math.abs(minimum), Math.abs(maximum));
-    const bars = drawingMode === 'columns' && Number.isFinite(minimum);
+    const bars = cfg.drawingMode === 'columns' && Number.isFinite(minimum);
     if (extent) { extent[0] = Math.min(extent[0]!, bars && layer.annual ? -limit : bars ? Math.min(0, minimum) : minimum); extent[1] = Math.max(extent[1]!, bars && layer.annual ? limit : bars ? Math.max(0, maximum) : maximum); }
     samples = Math.max(samples, count);
   }
@@ -575,21 +607,41 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
   const columns: ChartColumn[] = [];
   const uncertaintyUnderlay: string[] = [];
   const uncertaintyOverlay: string[] = [];
+  const columnLayerCount = Math.max(1, layerConfigs.filter(cfg => cfg.drawingMode === 'columns').length);
   const lines = layers.map((layer, layerIndex) => {
+    const cfg = layerConfigs[layerIndex]!;
     const scale = scales.find(candidate => candidate.key === layer.scale);
     const escapedId = escapeMarkup(layer.id);
-    if (scale && showUncertainty) {
-      if (uncertaintyMode === 'band') {
-        const band = uncertaintyBandPath(layer, range, area, scale, coverageFactor);
-        if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" data-series-layer="${escapedId}" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
+    if (scale && cfg.uncertaintyMode !== 'hidden') {
+      if (cfg.uncertaintyMode === 'band') {
+        if (cfg.sigma === '1+2') {
+          const band2 = uncertaintyBandPath(layer, range, area, scale, 2);
+          const band1 = uncertaintyBandPath(layer, range, area, scale, 1);
+          const parts: string[] = [];
+          if (band2) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-2sigma" fill="${safeColor(layer.color)}" fill-opacity="0.14" d="${band2}"/>`);
+          if (band1) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-1sigma" fill="${safeColor(layer.color)}" fill-opacity="0.24" d="${band1}"/>`);
+          if (parts.length) uncertaintyUnderlay.push(`<g class="series-uncertainty-group" data-series-layer="${escapedId}">${parts.join('')}</g>`);
+        } else {
+          const band = uncertaintyBandPath(layer, range, area, scale, cfg.sigma === '2' ? 2 : 1);
+          if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" data-series-layer="${escapedId}" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
+        }
       } else {
-        const bars = uncertaintyErrorBarsPath(layer, range, area, scale, coverageFactor);
-        const stroke = drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
-        if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" data-series-layer="${escapedId}" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
+        const stroke = cfg.drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
+        if (cfg.sigma === '1+2') {
+          const bars2 = uncertaintyErrorBarsPath(layer, range, area, scale, 2, true);
+          const bars1 = uncertaintyErrorBarsPath(layer, range, area, scale, 1, false);
+          const parts: string[] = [];
+          if (bars2) parts.push(`<path class="series-error-bars series-error-bars-2sigma" fill="none" stroke="${stroke}" stroke-opacity="0.52" stroke-width="1.1" d="${bars2}"/>`);
+          if (bars1) parts.push(`<path class="series-error-bars series-error-bars-1sigma" fill="none" stroke="${stroke}" stroke-opacity="0.95" stroke-width="2.2" d="${bars1}"/>`);
+          if (parts.length) uncertaintyOverlay.push(`<g class="series-error-bars-group" data-series-layer="${escapedId}">${parts.join('')}</g>`);
+        } else {
+          const bars = uncertaintyErrorBarsPath(layer, range, area, scale, cfg.sigma === '2' ? 2 : 1, true);
+          if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" data-series-layer="${escapedId}" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
+        }
       }
     }
     const partition = layer.prepared!.partition;
-    const opacity = 1 / Math.max(1, layers.length);
+    const opacity = 1 / (cfg.drawingMode === 'columns' ? columnLayerCount : Math.max(1, layers.length));
     let body = '';
     if (scale && partition && visibleCounts[layerIndex]! <= area.width) {
       const ky = area.height / (scale.max - scale.min);
@@ -606,22 +658,42 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
           const x = Math.max(area.left, area.left + (bounds.start[index]! - range[0]) * kx);
           const edge = Math.min(right, area.left + (bounds.end[index]! - range[0]) * kx);
           const y = bottom - (value - scale.min) * ky;
-          const column = { layer: layer.id, time: segment.nominalValues?.[index] ?? time[index]!, value, x, y: drawingMode === 'columns' ? Math.min(zero, y) : y, width: edge - x, height: drawingMode === 'columns' ? Math.max(1, Math.abs(y - zero)) : 1,
-            interval: [bounds.start[index]!, bounds.end[index]!] as const };
+          const column: ChartColumn = {
+            layer: layer.id,
+            time: segment.nominalValues?.[index] ?? time[index]!,
+            value,
+            x,
+            y: cfg.drawingMode === 'columns' ? Math.min(zero, y) : y,
+            width: edge - x,
+            height: cfg.drawingMode === 'columns' ? Math.max(1, Math.abs(y - zero)) : 1,
+            interval: [bounds.start[index]!, bounds.end[index]!] as const,
+            drawingMode: cfg.drawingMode,
+          };
           columns.push(column);
-          if (drawingMode === 'columns') bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(columnColor(value, layer.color, spec.columnColors))}" fill-opacity="${opacity}"/>`);
+          if (cfg.drawingMode === 'columns') bars.push(`<rect class="series-column" x="${x}" y="${column.y}" width="${column.width}" height="${column.height}" fill="${safeColor(columnColor(value, layer.color, spec.columnColors))}" fill-opacity="${opacity}"/>`);
         }
         return bars.join('');
-      }).join('') || (drawingMode === 'stepped-line' ? pathMarkup(layer, linePath(layer, range, area, scale, true)) : '');
+      }).join('') || (cfg.drawingMode === 'stepped-line' ? pathMarkup(layer, linePath(layer, range, area, scale, true)) : '');
     } else if (scale) {
-      body = drawingMode === 'columns' ? denseColumns(layer, spec, area, scale, opacity) : pathMarkup(layer, linePath(layer, range, area, scale, true));
+      body = cfg.drawingMode === 'columns' ? denseColumns(layer, spec, area, scale, opacity) : pathMarkup(layer, linePath(layer, range, area, scale, true));
     }
     return body ? `<g data-series-layer="${escapedId}">${body}</g>` : '';
   });
   const gridPath = grid.join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`
     + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${uncertaintyUnderlay.reverse().join('')}${lines.reverse().join('')}${uncertaintyOverlay.reverse().join('')}</svg>`;
-  return { svg, gridPath, plot: area, range, samples, scales: scales.map(({ key, min, max }) => ({ key, min, max })), columns, drawingMode, uncertaintyMode };
+  return {
+    svg,
+    gridPath,
+    plot: area,
+    range,
+    samples,
+    scales: scales.map(({ key, min, max }) => ({ key, min, max })),
+    columns,
+    drawingMode: chartDrawingMode,
+    uncertaintyMode: chartUncertaintyMode,
+    uncertaintySigma: chartSigma,
+  };
 }
 
 function pathMarkup(layer: RenderLayer, d: string): string {

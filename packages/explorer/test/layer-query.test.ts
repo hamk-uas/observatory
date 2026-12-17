@@ -523,3 +523,39 @@ it('round-trips custom chart groups in charts= query parameter and rejects inval
     expect(() => parseLayerQuery({ ...query, charts: badCharts })).toThrow();
   }
 });
+
+it('round-trips chartOpts= and seriesOpts= URL parameters and rejects invalid entries', () => {
+  const query = {
+    a: 'observations.station-one',
+    b: 'a.ch4',
+    d: 'linear-trend(b)',
+    g: 'builtin(finland_administrative)',
+    charts: 'd-b',
+    chartOpts: 'd:u=bars:k=1-2:agg=P1M:m=sum',
+    seriesOpts: 'b:draw=columns:corr=independent,d:draw=line:u=band:k=2:agg=native',
+  };
+  const parsed = parseLayerQuery(query);
+  expect(parsed.chartOptions).toEqual({
+    d: { uncertaintyMode: 'bars', uncertaintySigma: '1+2', aggregationStep: 'P1M', aggregationMethod: 'sum' },
+  });
+  expect(parsed.seriesOptions).toEqual({
+    b: { drawingMode: 'columns', temporalCorrelation: 'independent' },
+    d: { drawingMode: 'stepped-line', uncertaintyMode: 'band', uncertaintySigma: '2', aggregationStep: 'native' },
+  });
+  expect(serializeLayerQuery(parsed)).toEqual(query);
+
+  for (const bad of [
+    { ...query, chartOpts: '' },
+    { ...query, chartOpts: 'g:k=1' },
+    { ...query, chartOpts: 'b:u=auto' },
+    { ...query, chartOpts: 'b:k=3' },
+    { ...query, chartOpts: 'b:agg=P1W' },
+    { ...query, chartOpts: 'b:k=1,b:k=2' },
+    { ...query, seriesOpts: '' },
+    { ...query, seriesOpts: 'g:draw=line' },
+    { ...query, seriesOpts: 'b:draw=dots' },
+    { ...query, seriesOpts: 'b:corr=unknown' },
+  ]) {
+    expect(() => parseLayerQuery(bad)).toThrow();
+  }
+});

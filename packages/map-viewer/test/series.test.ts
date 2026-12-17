@@ -402,6 +402,56 @@ it('renders shaded uncertainty bands and error bars, requires temporal correlati
 
     engine.handle({ type: 'export', id: 12, chart: 'c' });
     expect(messages.at(-1)).toMatchObject({ type: 'export', csv: expect.stringContaining('xch4_uncertainty') });
+
+    // Dual 1σ + 2σ rendering and per-layer drawing/aggregation/temporalCorrelation overrides in the same chart.
+    const dualBand = renderChart(
+      { ...chartSpec, uncertaintyMode: 'band', uncertaintySigma: '1+2' },
+      [{ id: 'l1', color: '#123456', scale: 'ppbv', segments: [{ time: Float64Array.from([0, day]), values: [100, 110], uncertainty: [5, 5] }] }],
+    );
+    expect(dualBand.svg).toContain('series-uncertainty-band-1sigma');
+    expect(dualBand.svg).toContain('series-uncertainty-band-2sigma');
+    // Scale expands to cover 2σ (100 - 10 = 90 .. 110 + 10 = 120).
+    expect(dualBand.scales[0]!.min).toBeLessThanOrEqual(90);
+    expect(dualBand.scales[0]!.max).toBeGreaterThanOrEqual(120);
+
+    const dualBars = renderChart(
+      { ...chartSpec, uncertaintyMode: 'bars', uncertaintySigma: '1+2' },
+      [{ id: 'l1', color: '#123456', scale: 'ppbv', segments: [{ time: Float64Array.from([0, day]), values: [100, 110], uncertainty: [5, 5] }] }],
+    );
+    expect(dualBars.svg).toContain('series-error-bars-1sigma');
+    expect(dualBars.svg).toContain('series-error-bars-2sigma');
+
+    // Per-layer temporalCorrelation and native override in SeriesEngine:
+    engine.handle({
+      type: 'computed',
+      source: 'compute:trend',
+      variable: 'trend',
+      pending: false,
+      series: {
+        axis: { values: Float64Array.from([0, day, 2 * day, 3 * day]) },
+        values: Float64Array.from([1802, 1812, 1822, 1832]),
+        width: 1,
+        attrs: {},
+      },
+    });
+    engine.handle({
+      type: 'chart',
+      chart: 'c',
+      revision: 5,
+      spec: {
+        ...chartSpec,
+        drawingMode: 'columns',
+        aggregationStep: 'P4D',
+        layers: [
+          { id: 'l1', source: 's', variable: 'xch4', color: '#123456', scale: 'ppbv', title: 'Obs', temporalCorrelation: 'independent' },
+          { id: 'l2', source: 'compute:trend', variable: 'trend', color: '#dc2626', scale: 'ppbv', title: 'Trend', drawingMode: 'stepped-line', aggregationStep: null },
+        ],
+      },
+    });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 5)).toBe(true));
+    const mixedFrame = messages.findLast(m => m.type === 'frame' && m.revision === 5);
+    expect(mixedFrame?.type === 'frame' && mixedFrame.frame.svg).toContain('class="series-column"');
+    expect(mixedFrame?.type === 'frame' && mixedFrame.frame.svg).toContain('class="series"');
   } finally { engine.dispose(); }
 });
 

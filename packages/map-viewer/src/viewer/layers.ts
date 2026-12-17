@@ -739,7 +739,7 @@ export function canonicalizeChartGroups(
 }
 
 export type ChartLegendMoveTarget =
-  | { readonly kind: 'chart'; readonly chartId: string; readonly beforeLayerId?: string }
+  | { readonly kind: 'chart'; readonly chartId: string; readonly beforeLayerId?: string; readonly afterLayerId?: string }
   | { readonly kind: 'new'; readonly afterChartId?: string };
 
 /**
@@ -776,23 +776,20 @@ export function moveChartLayer(
     if (targetIndex < 0) return undefined;
     const targetChart = currentCharts[targetIndex]!;
     if (!isChartUnitCompatible(movingLayer, targetChart)) return undefined;
-    if (targetIndex === sourceIndex) {
-      if (!target.beforeLayerId || target.beforeLayerId === movingLayerId) return undefined;
-      const group = partition[sourceIndex]!.filter(id => id !== movingLayerId);
+    if (targetIndex === sourceIndex && !target.beforeLayerId && !target.afterLayerId) return undefined;
+    if (target.beforeLayerId === movingLayerId || target.afterLayerId === movingLayerId) return undefined;
+    partition[sourceIndex] = partition[sourceIndex]!.filter(id => id !== movingLayerId);
+    const group = partition[targetIndex]!;
+    if (target.afterLayerId) {
+      const insertAfter = group.indexOf(target.afterLayerId);
+      if (insertAfter >= 0) group.splice(insertAfter + 1, 0, movingLayerId);
+      else group.push(movingLayerId);
+    } else if (target.beforeLayerId) {
       const insertAt = group.indexOf(target.beforeLayerId);
-      if (insertAt < 0) group.push(movingLayerId);
-      else group.splice(insertAt, 0, movingLayerId);
-      partition[sourceIndex] = group;
+      if (insertAt >= 0) group.splice(insertAt, 0, movingLayerId);
+      else group.push(movingLayerId);
     } else {
-      partition[sourceIndex] = partition[sourceIndex]!.filter(id => id !== movingLayerId);
-      const group = partition[targetIndex]!;
-      if (target.beforeLayerId) {
-        const insertAt = group.indexOf(target.beforeLayerId);
-        if (insertAt >= 0) group.splice(insertAt, 0, movingLayerId);
-        else group.push(movingLayerId);
-      } else {
-        group.push(movingLayerId);
-      }
+      group.push(movingLayerId);
     }
   }
 

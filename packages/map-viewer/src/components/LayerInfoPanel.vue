@@ -12,10 +12,12 @@ import { parseGeometryDefinition } from '../viewer/geometry';
 import { useUncertaintyFormat, useViewerContext } from '../viewer/context';
 import { computationExpression, computationGraphNodes, layerDependsOn, layerRights, propagateGraphTechnicalMetadata, type LayerDetails, type LayerTechnicalDetails, type LayerTechnicalMetadata } from '../viewer/layer-info';
 import { formatNumber, formatQuantity, formatScalarValue, formatUncertainty, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
-import { defaultLayerInfoLabels, formatLabel, type AddLayerLabels, type LayerInfoLabels } from '../labels';
+import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, defaultLayerInfoLabels, formatLabel, type AddLayerLabels, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels, type LayerInfoLabels } from '../labels';
+import { isChartDrawingMode, isChartUncertaintyMode, isChartUncertaintySigma, type ChartItemInfoContext, type SeriesDisplayOptions } from '../viewer/series-protocol';
+import { isCorrelationAssumption } from '@observatory/data/uncertainty';
 
-const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; anchorEl?: HTMLElement | null; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en' });
-const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': [] }>();
+const props = withDefaults(defineProps<{ editable?: boolean; canEdit?: boolean; anchorEl?: HTMLElement | null; row: LayerRow; title: string; layers: readonly ViewerLayer[]; inputs: readonly ComputeInputOption[]; details: LayerDetails; technical?: LayerTechnicalDetails; computedMetadata?: Readonly<Record<string, Readonly<Record<string, unknown>>>>; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; labels: LayerInfoLabels; computeLabels: AddLayerLabels; drawingLabels?: ChartDrawingLabels; aggregationLabels?: ChartAggregationLabels; chartLabels?: ChartLabels; chartItemContext?: ChartItemInfoContext; geometryEvenOdd?: boolean }>(), { editable: true, canEdit: false, locale: 'en', drawingLabels: () => defaultChartDrawingLabels, aggregationLabels: () => defaultChartAggregationLabels, chartLabels: () => defaultChartLabels });
+const emit = defineEmits<{ close: []; save: [layers: ViewerLayer[]]; 'edit-geometry': [id: string]; 'request-edit': []; 'update:chartItemOptions': [options: SeriesDisplayOptions] }>();
 const id = useId();
 const panel = ref<HTMLElement>();
 const fullscreenButton = ref<HTMLButtonElement>();
@@ -435,6 +437,125 @@ onBeforeUnmount(() => {
   clearWindowInteractions();
   setPopover(false);
 });
+
+const useChartSettingText = (valueText: string) =>
+  formatLabel(props.labels.chartSettingDefault ?? defaultLayerInfoLabels.chartSettingDefault!, { value: valueText });
+
+const drawingModeLabel = (mode: 'stepped-line' | 'columns') =>
+  mode === 'columns'
+    ? (props.drawingLabels.columns ?? defaultChartDrawingLabels.columns!)
+    : (props.drawingLabels.steppedLine ?? defaultChartDrawingLabels.steppedLine!);
+
+const uncertaintySigmaText = (sigma: '1' | '2' | '1+2') =>
+  sigma === '2'
+    ? (props.chartLabels.uncertaintySigma2 ?? defaultChartLabels.uncertaintySigma2!)
+    : sigma === '1+2'
+      ? (props.chartLabels.uncertaintySigmaDual ?? defaultChartLabels.uncertaintySigmaDual!)
+      : (props.chartLabels.uncertaintySigma1 ?? defaultChartLabels.uncertaintySigma1!);
+
+const uncertaintyModeText = (mode: 'auto' | 'band' | 'bars' | 'hidden', sigma: '1' | '2' | '1+2') => {
+  if (mode === 'hidden') return props.chartLabels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden!;
+  if (mode === 'band') {
+    return sigma === '2'
+      ? (props.chartLabels.uncertaintyBandExpanded ?? defaultChartLabels.uncertaintyBandExpanded!)
+      : sigma === '1+2'
+        ? (props.chartLabels.uncertaintyBandDual ?? defaultChartLabels.uncertaintyBandDual!)
+        : (props.chartLabels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!);
+  }
+  if (mode === 'bars') {
+    return sigma === '2'
+      ? (props.chartLabels.uncertaintyBarsExpanded ?? defaultChartLabels.uncertaintyBarsExpanded!)
+      : sigma === '1+2'
+        ? (props.chartLabels.uncertaintyBarsDual ?? defaultChartLabels.uncertaintyBarsDual!)
+        : (props.chartLabels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!);
+  }
+  return props.chartLabels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto!;
+};
+
+const effectiveItemSigma = computed(() =>
+  props.chartItemContext?.options.uncertaintySigma ?? props.chartItemContext?.chartUncertaintySigma ?? '1',
+);
+const effectiveItemUncertaintyMode = computed(() =>
+  props.chartItemContext?.options.uncertaintyMode ?? props.chartItemContext?.chartUncertaintyMode ?? 'auto',
+);
+const effectiveItemAggregationStep = computed(() => {
+  const ctx = props.chartItemContext;
+  if (!ctx) return undefined;
+  if (ctx.options.aggregationStep === 'native') return undefined;
+  return ctx.options.aggregationStep ?? ctx.chartAggregationStep;
+});
+const chartAggregationDefaultText = computed(() => {
+  const ctx = props.chartItemContext;
+  if (!ctx?.chartAggregationStep) return props.aggregationLabels.native;
+  const lvl = ctx.aggregationLevels.find(l => l.step === ctx.chartAggregationStep);
+  return lvl?.label ?? ctx.chartAggregationStep;
+});
+const chartMethodDefaultText = computed(() => {
+  const ctx = props.chartItemContext;
+  const method = ctx?.chartAggregationMethod
+    ?? ctx?.aggregationLevels.find(l => l.step === effectiveItemAggregationStep.value)?.method
+    ?? 'mean';
+  return method === 'sum'
+    ? (props.aggregationLabels.sum ?? defaultChartAggregationLabels.sum!)
+    : props.aggregationLabels.mean;
+});
+const selectableItemAggregationLevels = computed(() => {
+  const ctx = props.chartItemContext;
+  if (!ctx) return [];
+  const allowed = ctx.availableAggregationSteps;
+  if (!allowed) return ctx.aggregationLevels;
+  const currentOverride = ctx.options.aggregationStep && ctx.options.aggregationStep !== 'native'
+    ? ctx.options.aggregationStep
+    : undefined;
+  return ctx.aggregationLevels.filter(lvl => allowed.includes(lvl.step) || lvl.step === currentOverride);
+});
+
+let latestItemOptions: SeriesDisplayOptions | undefined;
+watch(
+  () => props.chartItemContext?.options,
+  opts => { latestItemOptions = opts; },
+  { immediate: true },
+);
+
+function patchChartItemOptions(patch: Partial<SeriesDisplayOptions>) {
+  if (!props.chartItemContext) return;
+  const base = latestItemOptions ?? props.chartItemContext.options;
+  const merged: Record<string, unknown> = { ...base, ...patch };
+  for (const key of Object.keys(merged)) {
+    if (merged[key] === undefined || merged[key] === '') delete merged[key];
+  }
+  latestItemOptions = merged as SeriesDisplayOptions;
+  emit('update:chartItemOptions', latestItemOptions);
+}
+function onItemDrawingChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  patchChartItemOptions({ drawingMode: isChartDrawingMode(val) ? val : undefined });
+}
+function onItemUncertaintyModeChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  patchChartItemOptions({ uncertaintyMode: isChartUncertaintyMode(val) ? val : undefined });
+}
+function onItemUncertaintySigmaChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  patchChartItemOptions({ uncertaintySigma: isChartUncertaintySigma(val) ? val : undefined });
+}
+function onItemAggregationStepChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  const nextStep = val === '' ? undefined : val;
+  const effectiveAfter = nextStep === 'native' ? undefined : (nextStep ?? props.chartItemContext?.chartAggregationStep);
+  patchChartItemOptions({
+    aggregationStep: nextStep,
+    ...(effectiveAfter ? {} : { aggregationMethod: undefined }),
+  });
+}
+function onItemAggregationMethodChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  patchChartItemOptions({ aggregationMethod: val === 'mean' || val === 'sum' ? val : undefined });
+}
+function onItemTemporalCorrelationChange(event: Event) {
+  const val = (event.target as HTMLSelectElement).value;
+  patchChartItemOptions({ temporalCorrelation: isCorrelationAssumption(val) ? val : undefined });
+}
 </script>
 
 <template>
@@ -454,6 +575,69 @@ onBeforeUnmount(() => {
     </header>
     <div class="panel-body">
     <p v-if="showEvenOddNotice" class="geometry-notice" role="status">{{ labels.geojsonEvenOddNotice }}</p>
+    <section v-if="chartItemContext" class="chart-item-options">
+      <h3>{{ labels.chartDisplay ?? defaultLayerInfoLabels.chartDisplay }}</h3>
+      <div class="chart-item-fields">
+        <label class="name">
+          <span>{{ labels.drawingStyle ?? defaultLayerInfoLabels.drawingStyle }}</span>
+          <select :value="chartItemContext.options.drawingMode ?? ''" data-series-drawing @change="onItemDrawingChange">
+            <option value="">{{ useChartSettingText(drawingModeLabel(chartItemContext.chartDrawingMode)) }}</option>
+            <option value="stepped-line">{{ drawingModeLabel('stepped-line') }}</option>
+            <option value="columns">{{ drawingModeLabel('columns') }}</option>
+          </select>
+        </label>
+        <template v-if="chartItemContext.hasUncertainty">
+          <label class="name">
+            <span>{{ chartLabels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay }}</span>
+            <select :value="chartItemContext.options.uncertaintyMode ?? ''" data-series-uncertainty-mode @change="onItemUncertaintyModeChange">
+              <option value="">{{ useChartSettingText(uncertaintyModeText(chartItemContext.chartUncertaintyMode, chartItemContext.chartUncertaintySigma)) }}</option>
+              <option value="auto">{{ chartLabels.uncertaintyAuto ?? defaultChartLabels.uncertaintyAuto }}</option>
+              <option value="band">{{ uncertaintyModeText('band', effectiveItemSigma) }}</option>
+              <option value="bars">{{ uncertaintyModeText('bars', effectiveItemSigma) }}</option>
+              <option value="hidden">{{ chartLabels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
+            </select>
+          </label>
+          <label v-if="effectiveItemUncertaintyMode !== 'hidden'" class="name">
+            <span>{{ chartLabels.uncertaintyCoverage ?? defaultChartLabels.uncertaintyCoverage }}</span>
+            <select :value="chartItemContext.options.uncertaintySigma ?? ''" data-series-uncertainty-sigma @change="onItemUncertaintySigmaChange">
+              <option value="">{{ useChartSettingText(uncertaintySigmaText(chartItemContext.chartUncertaintySigma)) }}</option>
+              <option value="1">{{ chartLabels.uncertaintySigma1 ?? defaultChartLabels.uncertaintySigma1 }}</option>
+              <option value="2">{{ chartLabels.uncertaintySigma2 ?? defaultChartLabels.uncertaintySigma2 }}</option>
+              <option value="1+2">{{ chartLabels.uncertaintySigmaDual ?? defaultChartLabels.uncertaintySigmaDual }}</option>
+            </select>
+          </label>
+        </template>
+        <template v-if="chartItemContext.aggregationLevels.length">
+          <label class="name">
+            <span>{{ aggregationLabels.title }}</span>
+            <select :value="chartItemContext.options.aggregationStep ?? ''" data-series-aggregation-step @change="onItemAggregationStepChange">
+              <option value="">{{ useChartSettingText(chartAggregationDefaultText) }}</option>
+              <option value="native">{{ aggregationLabels.native }}</option>
+              <option v-for="lvl in selectableItemAggregationLevels" :key="lvl.step" :value="lvl.step">{{ lvl.label }}</option>
+            </select>
+          </label>
+          <label v-if="effectiveItemAggregationStep" class="name">
+            <span>{{ aggregationLabels.method ?? defaultChartAggregationLabels.method }}</span>
+            <select :value="chartItemContext.options.aggregationMethod ?? ''" data-series-aggregation-method @change="onItemAggregationMethodChange">
+              <option value="">{{ useChartSettingText(chartMethodDefaultText) }}</option>
+              <option value="mean">{{ aggregationLabels.mean }}</option>
+              <option value="sum">{{ aggregationLabels.sum ?? defaultChartAggregationLabels.sum }}</option>
+            </select>
+          </label>
+        </template>
+        <template v-if="chartItemContext.needsTemporalCorrelation">
+          <p v-if="chartItemContext.missingTemporalCorrelation" class="geometry-notice" role="status">{{ aggregationLabels.correlationRequired ?? defaultChartAggregationLabels.correlationRequired }}</p>
+          <label class="name">
+            <span>{{ aggregationLabels.temporalCorrelation ?? defaultChartAggregationLabels.temporalCorrelation }}</span>
+            <select :value="chartItemContext.options.temporalCorrelation ?? ''" data-series-temporal-correlation data-temporal-correlation @change="onItemTemporalCorrelationChange">
+              <option value="">{{ aggregationLabels.correlationChoose ?? defaultChartAggregationLabels.correlationChoose }}</option>
+              <option value="independent">{{ aggregationLabels.correlationIndependent ?? defaultChartAggregationLabels.correlationIndependent }}</option>
+              <option value="correlated">{{ aggregationLabels.correlationCorrelated ?? defaultChartAggregationLabels.correlationCorrelated }}</option>
+            </select>
+          </label>
+        </template>
+      </div>
+    </section>
     <div v-if="!editable && canEdit" class="geometry-actions">
       <button class="geometry-action edit-computation-button" type="button" @click="isCustomGeometry && geometryLayer ? (emit('request-edit'), emit('edit-geometry', geometryLayer.id)) : emit('request-edit')"><Pencil :size="14" aria-hidden="true" />{{ editActionLabel }}</button>
     </div>
@@ -575,6 +759,9 @@ h2 { flex: 1; margin: 0; font-size: 0.95rem; color: var(--heading); }
 h3 { font-size: 0.85rem; margin: 0.75rem 0 0.4rem; }
 p { margin: 0.4rem 0; }
 .geometry-notice { padding: 0.45rem 0.55rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-raised); font-size: 0.78rem; }
+.chart-item-options { margin: 0.25rem 0 0.65rem; padding-bottom: 0.65rem; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent); }
+.chart-item-options > h3 { margin-top: 0.25rem; }
+.chart-item-fields { display: grid; gap: 0.45rem; }
 .geometry-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
 .geometry-action { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2rem; padding: 0.25rem 0.65rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-raised); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
 .geometry-action:hover { border-color: var(--accent); color: var(--accent); }
