@@ -16,8 +16,12 @@ it('offers a region selector, retains custom names and emits a URL-stable select
     } },
   ] } });
   try {
+    expect(panel.findAll<HTMLInputElement>('input[type="radio"]').every(radio => !radio.element.checked)).toBe(true);
+    expect(panel.find('.options-divider').exists()).toBe(false);
+    expect(panel.find('.category-options').exists()).toBe(false);
     expect(panel.find('.builtin-selection').exists()).toBe(false);
     await panel.get('input[value="builtin:regions"]').setValue();
+    expect(panel.find('.options-divider').exists()).toBe(true);
     expect(panel.get('.builtin-selection').text()).toContain('Region');
     expect(panel.get<HTMLInputElement>('.name input').element.value).toBe('Uusimaa');
     await panel.get('.builtin-selection select').setValue('21');
@@ -44,6 +48,7 @@ it('offers conversion presets and editable text fields, permits reduced series a
     { id: 't', title: 'Tabular source', kind: 'series' },
   ] }, global: { provide: { [viewerContextKey as symbol]: context } } });
   try {
+    await panel.get('input[value="compute"]').setValue(true);
     await panel.get('select').setValue('convert');
     expect(panel.findAll('[role="combobox"]')).toHaveLength(1);
     expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
@@ -75,6 +80,7 @@ it('omits URL aliases from computation selector labels while retaining their val
   try {
     await wrapper.get('button.add-layer').trigger('click');
     const panel = wrapper.getComponent(AddLayerPanel);
+    await panel.get('input[value="compute"]').setValue(true);
     await panel.findAll('[role="combobox"]')[0]!.trigger('click');
     const options = panel.findAll('[role="option"]');
     expect(options.map(option => option.text())).toEqual(['Flux', 'Area', 'Product']);
@@ -89,6 +95,7 @@ it('offers typed inputs and emits each operation including self multiplication',
     { id: 'a', title: 'Raster', kind: 'raster' }, { id: 'g', title: 'Finland', kind: 'geometry' }, { id: 's', title: 'Series', kind: 'series' },
   ] } });
   try {
+    await panel.get('input[value="compute"]').setValue(true);
     await panel.findAll('[role="combobox"]')[0]!.trigger('click');
     expect(panel.findAll('[role="option"]').map(option => option.text())).toEqual(['Raster']);
     await panel.findAll('[role="combobox"]')[0]!.trigger('keydown', { key: 'Escape' });
@@ -134,6 +141,7 @@ it('requires an explicit spatial correlation choice when reducing a raster with 
     { id: 'a', title: 'CH4_column_volume_mixing_ratio_dry_air', kind: 'raster', hasUncertainty: true, needsSpatialCorrelation: true },
   ] } });
   try {
+    await panel.get('input[value="compute"]').setValue(true);
     await panel.get('select').setValue('weighted-mean');
     const corrSelect = panel.get<HTMLSelectElement>('[data-spatial-correlation]');
     expect(corrSelect.element.value).toBe('');
@@ -165,6 +173,7 @@ it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular
   ];
   const withoutDlm = mount(AddLayerPanel, { props: { builtins: [], labels: defaultViewerLabels.addLayer, layers } });
   try {
+    await withoutDlm.get('input[value="compute"]').setValue(true);
     expect(withoutDlm.find('option[value="linear-trend"]').exists()).toBe(false);
     expect(withoutDlm.find('option[value="dlm-trend"]').exists()).toBe(false);
   } finally { withoutDlm.unmount(); }
@@ -175,6 +184,7 @@ it('hides linear-trend unless enabled in ViewerContext, and accepts both tabular
     global: { provide: { [viewerContextKey as symbol]: dlmContext } },
   });
   try {
+    await withDlm.get('input[value="compute"]').setValue(true);
     expect(withDlm.find('option[value="linear-trend"]').exists()).toBe(true);
     expect(withDlm.find('option[value="dlm-trend"]').exists()).toBe(true);
     await withDlm.get('select').setValue('linear-trend');
@@ -269,6 +279,7 @@ it('supports linear-trend forecasting, fixed scalar obsStd, process grouping, an
     global: { provide: { [viewerContextKey as symbol]: dlmContext } },
   });
   try {
+    await panel.get('input[value="compute"]').setValue(true);
     // Linear trend with 5-year forecast and fixed scalar observation noise (Figure 4 bottom + CLI fixed obsStd).
     await panel.get('select').setValue('linear-trend');
     await panel.get('[data-dlm-forecast]').setValue('1826');
@@ -326,6 +337,7 @@ it('requires multiscale level selection for mask/series/area/mismatched multiply
     { id: 'g', title: 'Finland', kind: 'geometry' },
   ] } });
   try {
+    await panel.get('input[value="compute"]').setValue(true);
     await panel.vm.$nextTick();
     // Default operation is `mask` with `ms` selected -> requires `[data-multiscale-level]` with no default.
     const maskLevelSelect = panel.get<HTMLSelectElement>('[data-multiscale-level]');

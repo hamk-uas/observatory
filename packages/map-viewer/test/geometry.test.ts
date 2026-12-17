@@ -235,25 +235,35 @@ it('creates a custom WGS84 rectangle with min/max bounds, live preview, map drag
     const layers = wrapper.get('.viewer-layers');
     await layers.get('.add-layer').trigger('click');
     const panel = wrapper.get('.add-layer-panel');
-    expect(panel.text()).toContain('Custom geometry');
-    await panel.get('input[value="custom:rectangle"]').setValue(true);
-    expect(panel.find('.name input').exists()).toBe(false);
-    await panel.get('form').trigger('submit');
-    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
-
-    const dialog = wrapper.get('.custom-polygon-dialog');
-    expect(dialog.text()).toContain('drag a rectangle on the map');
     const mapStub = wrapper.getComponent({ name: 'CatalogMap' });
+    expect(panel.text()).toContain('Custom geometry');
+    expect(panel.findAll<HTMLInputElement>('input[type="radio"]').every(radio => !radio.element.checked)).toBe(true);
+    expect(panel.find('.options-divider').exists()).toBe(false);
+    expect(panel.find('.name input').exists()).toBe(false);
+    expect(mapStub.props('drawMode')).toBeUndefined();
+
+    // Selecting Rectangle immediately expands bounds inline beneath a divider and activates map rectangle drawing.
+    await panel.get('input[value="custom:rectangle"]').setValue(true);
+    expect(panel.find('.options-divider').exists()).toBe(true);
+    expect(panel.text()).toContain('drag a rectangle on the map');
+    expect((panel.get('.name input').element as HTMLInputElement).value).toBe('Custom rectangle');
+    expect(mapStub.props('drawMode')).toBe('rectangle');
+
+    // Switching to another category clears map drawing mode; switching back restores it.
+    await panel.get('input[value="compute"]').setValue(true);
+    expect(mapStub.props('drawMode')).toBeUndefined();
+    expect(mapStub.props('polygonPreview')).toBeUndefined();
+    await panel.get('input[value="custom:rectangle"]').setValue(true);
     expect(mapStub.props('drawMode')).toBe('rectangle');
 
     // Typing min lon and min lat previews that corner point immediately.
-    await dialog.get('[data-bound="minLon"]').setValue('20');
-    await dialog.get('[data-bound="minLat"]').setValue('60');
+    await panel.get('[data-bound="minLon"]').setValue('20');
+    await panel.get('[data-bound="minLat"]').setValue('60');
     expect(mapStub.props('polygonPreview')).toEqual({ mode: 'rectangle', points: [[20, 60]] });
 
     // Completing max lon and max lat previews all 4 corners and the rectangle polygon.
-    await dialog.get('[data-bound="maxLon"]').setValue('30');
-    await dialog.get('[data-bound="maxLat"]').setValue('65');
+    await panel.get('[data-bound="maxLon"]').setValue('30');
+    await panel.get('[data-bound="maxLat"]').setValue('65');
     expect(mapStub.props('polygonPreview')).toEqual({
       mode: 'rectangle',
       points: [[20, 65], [30, 65], [30, 60], [20, 60]],
@@ -263,18 +273,18 @@ it('creates a custom WGS84 rectangle with min/max bounds, live preview, map drag
     // Dragging a rectangle on the map updates all 4 bound fields.
     mapStub.vm.$emit('draw-rectangle', [21.5, 64.25, 25.5, 61.25]);
     await flushPromises();
-    expect((dialog.get('[data-bound="minLon"]').element as HTMLInputElement).value).toBe('21.5');
-    expect((dialog.get('[data-bound="maxLon"]').element as HTMLInputElement).value).toBe('25.5');
-    expect((dialog.get('[data-bound="minLat"]').element as HTMLInputElement).value).toBe('61.25');
-    expect((dialog.get('[data-bound="maxLat"]').element as HTMLInputElement).value).toBe('64.25');
+    expect((panel.get('[data-bound="minLon"]').element as HTMLInputElement).value).toBe('21.5');
+    expect((panel.get('[data-bound="maxLon"]').element as HTMLInputElement).value).toBe('25.5');
+    expect((panel.get('[data-bound="minLat"]').element as HTMLInputElement).value).toBe('61.25');
+    expect((panel.get('[data-bound="maxLat"]').element as HTMLInputElement).value).toBe('64.25');
 
     // Rename and submit -> emits rect(...) so editing reopens rectangle mode.
-    await dialog.get('.name input').setValue('Study box');
-    await dialog.get('form').trigger('submit');
+    await panel.get('.name input').setValue('Study box');
+    await panel.get('form').trigger('submit');
     expect(wrapper.emitted('update:layers')?.at(-1)?.[0]).toEqual([
       { id: 'layer-1', geometry: 'rect(21.5,61.25,25.5,64.25)', name: 'Study box' },
     ]);
-    expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(false);
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
     expect(mapStub.props('drawMode')).toBeUndefined();
     expect(mapStub.props('polygonPreview')).toBeUndefined();
 
@@ -304,21 +314,20 @@ it('creates and edits a freeform WGS84 multipolygon with hover preview, edge-cli
     await flushPromises();
     const layers = wrapper.get('.viewer-layers');
     await layers.get('.add-layer').trigger('click');
-    const panel = wrapper.get('.add-layer-panel');
-    await panel.get('input[value="custom:polygon"]').setValue(true);
-    await panel.get('form').trigger('submit');
+    const dialog = wrapper.get('.add-layer-panel');
+    await dialog.get('input[value="custom:polygon"]').setValue(true);
 
-    const dialog = wrapper.get('.custom-polygon-dialog');
     const mapStub = wrapper.getComponent({ name: 'CatalogMap' });
+    expect(dialog.find('.options-divider').exists()).toBe(true);
     expect(mapStub.props('drawMode')).toBe('polygon');
     expect(dialog.findAll('[data-vertex$="-lon"]')).toHaveLength(3);
 
-    // Header info button opens the semantics note; Escape closes only the note, keeping the dialog open.
+    // Polygon info button opens the semantics note; Escape closes only the note, keeping the panel open.
     await dialog.get('.panel-info').trigger('click');
     expect(dialog.get('.polygon-info-note').text()).toContain('non-zero winding');
     await dialog.trigger('keydown', { key: 'Escape' });
     expect(dialog.find('.polygon-info-note').exists()).toBe(false);
-    expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(true);
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(true);
 
     // Typing vertex 1 previews point 1; hovering the map previews the edge to the cursor.
     await dialog.get('[data-vertex="0-lon"]').setValue('20');
@@ -412,7 +421,7 @@ it('creates and edits a freeform WGS84 multipolygon with hover preview, edge-cli
       expect(parsed.polygons).toHaveLength(2);
       expect(parsed.polygons[0]).toHaveLength(2);
     }
-    expect(wrapper.find('.custom-polygon-dialog').exists()).toBe(false);
+    expect(wrapper.find('.add-layer-panel').exists()).toBe(false);
   } finally { wrapper.unmount(); }
 });
 
@@ -483,11 +492,9 @@ it('creates a geometry layer from an uploaded GeoJSON file or a direct GeoJSON U
     await flushPromises();
     const layers = wrapper.get('.viewer-layers');
     await layers.get('.add-layer').trigger('click');
-    const panel = wrapper.get('.add-layer-panel');
-    await panel.get('input[value="custom:geojson"]').setValue(true);
-    await panel.get('form').trigger('submit');
-
-    const dialog = wrapper.get('.custom-polygon-dialog');
+    const dialog = wrapper.get('.add-layer-panel');
+    await dialog.get('input[value="custom:geojson"]').setValue(true);
+    expect(dialog.find('.options-divider').exists()).toBe(true);
     const mapStub = wrapper.getComponent({ name: 'CatalogMap' });
 
     // Direct URL without polygon geometries shows validation error.
@@ -510,9 +517,8 @@ it('creates a geometry layer from an uploaded GeoJSON file or a direct GeoJSON U
 
     // Upload a local GeoJSON file -> previews polygon, derives name, and emits inline polygon(...) layer.
     await layers.get('.add-layer').trigger('click');
-    await wrapper.get('.add-layer-panel input[value="custom:geojson"]').setValue(true);
-    await wrapper.get('.add-layer-panel form').trigger('submit');
-    const uploadDialog = wrapper.get('.custom-polygon-dialog');
+    const uploadDialog = wrapper.get('.add-layer-panel');
+    await uploadDialog.get('input[value="custom:geojson"]').setValue(true);
     const fileInput = uploadDialog.get('[data-geojson-file]').element as HTMLInputElement;
     const file = new File([JSON.stringify(geojsonDoc)], 'my-basin.geojson', { type: 'application/geo+json' });
     Object.defineProperty(file, 'text', { value: async () => JSON.stringify(geojsonDoc) });

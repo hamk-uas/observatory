@@ -55,7 +55,6 @@ export interface AddLayerLabels {
   maxLatitude: string;
   invalidPolygon: string;
   cancel: string;
-  continueAction: string;
   compute: string;
   computeInputs: string;
   computePending: string;
@@ -467,7 +466,7 @@ export const defaultViewerLabels: ViewerLabels = {
     longitude: 'Longitude (°)', latitude: 'Latitude (°)',
     minLongitude: 'Min longitude (°)', maxLongitude: 'Max longitude (°)', minLatitude: 'Min latitude (°)', maxLatitude: 'Max latitude (°)',
     invalidPolygon: 'Enter valid WGS84 coordinates (−180…180° lon, −90…90° lat) with non-zero area.',
-    cancel: 'Cancel', continueAction: 'Continue',
+    cancel: 'Cancel',
     compute: 'Compute from layers', computeInputs: 'Input layers', computePending: 'Native matching grids only. Masks sample polygon cell centres; spatial sums and means remove x/y, skip missing cells and retain time.',
     operation: 'Operation', mask: 'Binary geometry mask', multiply: 'Elementwise multiplication', sum: 'Spatial reduction (sum)',
     mean: 'Spatial reduction (mean)', weightedSum: 'Cell-area-weighted spatial sum', weightedMean: 'Cell-area-weighted spatial mean',

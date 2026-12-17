@@ -105,25 +105,28 @@ function editGeometry(id: string) {
   editingGeometry.value = layer;
   creatingPolygon.value = parsed.type === 'rect' ? 'rectangle' : parsed.type === 'geojson' ? 'geojson' : 'polygon';
 }
+const hasActiveDraft = ref(false);
 function clearPolygonDraft() {
-  if (creatingPolygon.value !== undefined) {
-    creatingPolygon.value = undefined;
-    editingGeometry.value = undefined;
-    emit('polygon-draft', undefined);
-  }
+  const shouldClear = creatingPolygon.value !== undefined || hasActiveDraft.value;
+  creatingPolygon.value = undefined;
+  editingGeometry.value = undefined;
+  hasActiveDraft.value = false;
+  if (shouldClear) emit('polygon-draft', undefined);
 }
 function closeAdd() {
   adding.value = false;
   clearPolygonDraft();
   addButton.value?.focus();
 }
-function startPolygon(mode: CustomPolygonMode) {
-  adding.value = false;
-  editingGeometry.value = undefined;
-  creatingPolygon.value = mode;
+function onAddPolygonDraft(draft: { mode: CustomPolygonMode; preview: CustomPolygonPreview } | undefined) {
+  hasActiveDraft.value = !!draft;
+  emit('polygon-draft', draft);
 }
 function onPolygonPreview(preview: CustomPolygonPreview) {
-  if (creatingPolygon.value) emit('polygon-draft', { mode: creatingPolygon.value, preview });
+  if (creatingPolygon.value) {
+    hasActiveDraft.value = true;
+    emit('polygon-draft', { mode: creatingPolygon.value, preview });
+  }
 }
 function add(layer: Omit<GeometryLayer, 'id'> | Omit<ComputeLayer, 'id'>) {
   if (!props.editable) return;
@@ -305,7 +308,7 @@ function remove(row: LayerRow) {
       </li>
     </ol>
     <template v-if="editable && addLabels">
-      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :computed-metadata="computedMetadata" :labels="addLabels" :locale="locale" :catalog-href="catalogHref" @add="add" @create-polygon="startPolygon" @close="closeAdd" @open-catalog="openCatalog" />
+      <AddLayerPanel v-if="adding" :builtins="builtins" :layers="addInputs" :computed-metadata="computedMetadata" :labels="addLabels" :locale="locale" :catalog-href="catalogHref" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @polygon-draft="onAddPolygonDraft" @close="closeAdd" @open-catalog="openCatalog" />
       <CustomPolygonDialog v-if="creatingPolygon" :key="editingGeometry?.id ?? creatingPolygon" :mode="creatingPolygon" :initial-layer="editingGeometry" :labels="addLabels" :drawn-bounds="drawnRectangle" :drawn-point="drawnPoint" :moved-point="movedPoint" :clicked-edge="clickedEdge" :hover-point="hoverPoint" :map-hover-target="mapHoverTarget" @add="add" @close="closeAdd" @preview="onPolygonPreview" />
     </template>
     <LayerInfoPanel v-if="infoRow" :key="infoRow.id" :editable="editable" :can-edit="Boolean(canEdit)" :anchor-el="infoAnchor" :row="infoRow" :title="sourceTitle(infoRow)" :layers="layers" :inputs="addInputs" :details="details" :technical="technical" :computed-metadata="computedMetadata" :locale="locale" :labels="infoLabels" :compute-labels="addLabels ?? defaultViewerLabels.addLayer" :geometry-even-odd="props.geometries.find(geometry => geometry.id === infoRow?.id)?.convertedEvenOdd" @close="closeInfo" @save="saveInfo" @edit-geometry="editGeometry" @request-edit="emit('request-edit')" />
