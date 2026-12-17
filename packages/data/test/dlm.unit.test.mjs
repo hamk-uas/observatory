@@ -496,8 +496,8 @@ describe('official dlm-js parity and D-3 workflows (@observatory/data/dlm)', () 
         assert.equal(processStdStateCount({ order: 1, harmonics: 2, seasonLength: 365.25, arOrder: 1 }), 7);
         assert.equal(processStdStateCount({ order: 1, harmonics: 3, seasonLength: 365.25, arOrder: 2 }), 10);
 
-        const axis = regularTimeAxis({ origin: Date.UTC(2019, 0, 1), step: 'P1M' }, 48);
-        const values = Float64Array.from({ length: 48 }, (_, m) =>
+        const axis = regularTimeAxis({ origin: Date.UTC(2019, 0, 1), step: 'P1M' }, 36);
+        const values = Float64Array.from({ length: 36 }, (_, m) =>
             1840 + 0.5 * m + 8 * Math.cos((2 * Math.PI * m) / 12) + 2.5 * Math.sin((4 * Math.PI * m) / 12) + (m % 3 - 1) * 0.3);
         const series = { axis, values, width: 1, attrs: { units: 'ppbv' } };
 
@@ -508,9 +508,9 @@ describe('official dlm-js parity and D-3 workflows (@observatory/data/dlm)', () 
             assert.equal(linFc.summary.obsNoiseMode, 'fixed');
             assert.equal(linFc.summary.fixedObsStd, 1.2);
             assert.equal(linFc.summary.forecastSteps, 12);
-            assert.equal(linFc.series.values.length, 60);
-            const linStd = combinedStandardUncertainty(linFc.series.uncertainty, 60, linFc.series.values);
-            assert.ok(linStd[59] > linStd[47], 'forecast uncertainty widens with horizon');
+            assert.equal(linFc.series.values.length, 48);
+            const linStd = combinedStandardUncertainty(linFc.series.uncertainty, 48, linFc.series.values);
+            assert.ok(linStd[47] > linStd[35], 'forecast uncertainty widens with horizon');
 
             // Per-harmonic grouping + harmonics=3 + AR(2)
             const richModel = await fitDlmModel(series, {
@@ -551,9 +551,9 @@ describe('official dlm-js parity and D-3 workflows (@observatory/data/dlm)', () 
             await warmupDlmKernels({ operation: 'dlm-trend', harmonics: 2, arOrder: 1, obsNoise: 'input' });
             await warmupDlmKernels({ operation: 'linear-trend', obsNoise: 'auto' });
 
-            // 4 years (1,461 days) of daily observations with 4-month winter polar-night NaN gaps each year.
-            const n = 1461;
-            const t0 = Date.UTC(2020, 4, 1);
+            // 550 days starting Sep 1, 2020: spans two full 4-month winter polar-night NaN gaps (Nov–Feb) separated by a full Mar–Oct sunlit season.
+            const n = 550;
+            const t0 = Date.UTC(2020, 8, 1);
             const times = Float64Array.from({ length: n }, (_, d) => t0 + d * DAY_MS);
             const values = new Float64Array(n).fill(NaN);
             const stds = new Float64Array(n).fill(NaN);

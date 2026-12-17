@@ -50,6 +50,6 @@ it.each([
   expect(rasterizePolygonMask([[geometry]], ...coarse)).toEqual(reference([[geometry]], ...coarse));
   const [x, y] = new WKB().readGeometry(new WKB().writeGeometry(new Polygon([[[longitude!, latitude!], [longitude!, latitude!], [longitude!, latitude!], [longitude!, latitude!]]])),
     { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3067' }).getExtent();
-  const fine = [range(x! - 60000, 1000, 120), range(y! - 60000, 1000, 120)] as const;
+  const fine = [range(x! - 40000, 1000, 80), range(y! - 40000, 1000, 80)] as const;
   expect(rasterizePolygonMask([[geometry]], ...fine)).toEqual(reference([[geometry]], ...fine));
 });

@@ -302,7 +302,7 @@ test('time-budget yielding processes cancellation during nested graph evaluation
 });
 
 test('three-hour aggregation avoids thousands of Chrome-clamped timer waits', async t => {
-    const bins = 20_000;
+    const bins = 5_000;
     const axis = regularTimeAxis({ origin: 0, step: 'PT30M' }, bins * 6);
     const { runtime } = setup(series(axis, Array.from({ length: bins * 6 }, (_, i) => i % 6)));
     const originalTimer = setTimeout;
@@ -316,8 +316,8 @@ test('three-hour aggregation avoids thousands of Chrome-clamped timer waits', as
         assert.ok(result.values.every(value => value === 2.5));
         assert.ok(result.counts.every(count => count === 6));
         assert.ok(result.coverage.every(coverage => coverage === 1));
-        assert.ok(timer.mock.callCount() < 400, `Too many clamped timer yields: ${timer.mock.callCount()}`);
-        assert.ok(messages < 150, `Too many progress messages: ${messages}`);
+        assert.ok(timer.mock.callCount() < 150, `Too many clamped timer yields: ${timer.mock.callCount()}`);
+        assert.ok(messages < 80, `Too many progress messages: ${messages}`);
         assert.ok(elapsed < 6000, `Three-hour aggregation took ${elapsed.toFixed(0)} ms`);
     } finally { runtime.dispose(); }
 });

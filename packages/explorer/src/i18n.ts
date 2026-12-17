@@ -1,8 +1,8 @@
 import { resolveLocale, type Locale } from './site';
 export { isLocale, locales, resolveLocale, type Locale } from './site';
 
-/** The page's language, from its locale path segment (`/fi/?`, `/sv/?`; English otherwise). */
-export const locale = resolveLocale(window.location.pathname);
+/** The page's language, from its locale path segment (`/fi/…`, `/sv/…`; English otherwise). */
+export const locale = resolveLocale(typeof window === 'undefined' ? '/' : window.location.pathname);
 // en-CA keeps English wording but formats numeric dates as YYYY-MM-DD.
 export const formatLocale = locale === 'en' ? 'en-CA' : locale;
 

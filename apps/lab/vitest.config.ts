@@ -6,5 +6,5 @@ import { workspaceSourceAliases } from '@observatory/explorer/vite';
 export default defineConfig({
   plugins: [vue()],
   resolve: { alias: workspaceSourceAliases(resolve(import.meta.dirname, '../../packages')), dedupe: ['vue', 'vue-router'] },
-  test: { environment: 'jsdom', include: ['test/**/*.test.ts'] },
+  test: { environment: 'jsdom', isolate: false, fsModuleCache: true, include: ['test/**/*.test.ts'] },
 });

@@ -80,7 +80,7 @@ it('computes a linear-trend layer over a 1D CSV series and combines it with the 
       expect(charts).toHaveLength(1);
       expect(charts[0]!.html()).toContain('series-uncertainty-band');
       expect(charts[0]!.findAll('.series-legend li')).toHaveLength(2);
-    }, { timeout: 10_000 });
+    }, { timeout: 10_000, interval: 10 });
 
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     expect(viewer.computationErrors.value).toEqual({});
@@ -121,7 +121,7 @@ it('reports an explicit error when a URL contains linear-trend on an Observatory
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await vi.waitFor(() => {
       expect(viewer.computationErrors.value.c).toMatch(/not enabled/i);
-    }, { timeout: 10_000 });
+    }, { timeout: 10_000, interval: 10 });
   } finally {
     wrapper.unmount();
     vi.restoreAllMocks();
@@ -280,7 +280,7 @@ it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declar
       expect(seriesPaths[1]!.match(/M/g)).toHaveLength(2);
       expect(trendChart.text()).toContain('spatial 100% correlated');
       expect(trendChart.text()).toContain('temporal independent');
-    }, { timeout: 10_000 });
+    }, { timeout: 10_000, interval: 10 });
     expect(warmupSpy).toHaveBeenCalledWith({ operation: 'linear-trend', obsNoise: undefined });
 
     // Pointing linear-trend directly at a raster reports a clear error.
@@ -293,7 +293,7 @@ it('chains mask -> weighted-mean -> linear-trend on a gridded raster with declar
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
     await vi.waitFor(() => {
       expect(viewer.invalidComputationInputs.value.some(msg => msg.includes('not a 1D time series'))).toBe(true);
-    }, { timeout: 5_000 });
+    }, { timeout: 5_000, interval: 10 });
   } finally {
     wrapper.unmount();
     vi.restoreAllMocks();
@@ -357,7 +357,7 @@ it('shares a single DLM MLE fit across level and slope layers, renders forecast 
       expect(slopeChart.html()).toContain('series-uncertainty-band');
       expect(slopeChart.text()).toContain('ppbv / year');
       expect(levelChart.text()).toContain('extrapolate the last estimated state dynamics');
-    }, { timeout: 15_000 });
+    }, { timeout: 15_000, interval: 10 });
 
     // Both c (level + forecast) and d (slope) shared the exact same fitDlmModel call!
     expect(fitSpy).toHaveBeenCalledTimes(1);
@@ -650,8 +650,8 @@ it('shares one spatial reduction stream with downstream trends and preserves com
 
   try {
     const viewer = (wrapper.vm as unknown as { viewer: ReturnType<typeof useLayerViewer> }).viewer;
-    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]), { timeout: 10_000 });
-    await vi.waitFor(() => expect(wrapper.findAllComponents(TimeSeriesChart)).toHaveLength(1));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]), { timeout: 10_000, interval: 10 });
+    await vi.waitFor(() => expect(wrapper.findAllComponents(TimeSeriesChart)).toHaveLength(1), { interval: 10 });
 
     // Single-producer: even with both `w` and `t1` visible on initial load, `SpatialComputation.series('w')` ran only ONCE!
     expect(seriesStreamSpy).toHaveBeenCalledTimes(1);
@@ -665,11 +665,22 @@ it('shares one spatial reduction stream with downstream trends and preserves com
     const withMoreLayers = [
       ...baseLayers,
       { id: 'area', compute: { kind: 'area' as const, input: 'm' }, hidden: true },
-      { id: 't2', compute: { kind: 'dlm-trend' as const, input: 'w', harmonics: 1, periodDays: 8 }, name: 'DLM trend' },
+      {
+        id: 't2',
+        compute: {
+          kind: 'dlm-trend' as const,
+          input: 'w',
+          harmonics: 1,
+          periodDays: 8,
+          fixedProcessStd: [0, 0.01, 0.05, 0.05, 0.2],
+          fixedArCoefficients: 0.3,
+        },
+        name: 'DLM trend',
+      },
     ];
     await wrapper.setProps({ layers: withMoreLayers });
-    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]), { timeout: 10_000 });
-    await vi.waitFor(() => expect(wrapper.getComponent(TimeSeriesChart).text()).toContain('DLM trend'));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]), { timeout: 10_000, interval: 10 });
+    await vi.waitFor(() => expect(wrapper.getComponent(TimeSeriesChart).text()).toContain('DLM trend'), { interval: 10 });
 
     expect(disposeSpy).not.toHaveBeenCalled();
     expect(seriesStreamSpy).toHaveBeenCalledTimes(1);
