@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { explorerMessages, locales, type Locale } from '../src/i18n';
+import { colorThemeLabels } from '../src/theme';
 import { viewerTimeLabels } from '../src/viewer/time-labels';
 import { addLayerLabels, layerInfoLabels, metadataFixLabels, rasterLegendLabels, samplingLabels, seriesDownloadLabels, viewerNoticeLabels } from '../src/viewer/viewer-labels';
 
@@ -18,6 +19,7 @@ const translated: Record<string, (locale: Locale) => unknown> = {
   notices: locale => viewerNoticeLabels[locale],
   sampling: locale => samplingLabels[locale],
   seriesDownload: locale => seriesDownloadLabels[locale],
+  theme: locale => colorThemeLabels[locale],
   overlay: locale => explorerMessages[locale].overlay,
   workspace: locale => explorerMessages[locale].workspace,
   embedded: locale => explorerMessages[locale].embedded,
@@ -38,7 +40,7 @@ describe('viewer texts', () => {
 
   it('contains no characters lost to a wrong encoding', () => {
     const texts = locales.flatMap(locale => [explorerMessages, viewerTimeLabels, addLayerLabels, layerInfoLabels, metadataFixLabels,
-      rasterLegendLabels, samplingLabels, seriesDownloadLabels, viewerNoticeLabels].flatMap(set => leaves(set[locale]).map(([path, text]) => [`${locale}: ${path}`, text] as const)));
+      rasterLegendLabels, samplingLabels, seriesDownloadLabels, viewerNoticeLabels, colorThemeLabels].flatMap(set => leaves(set[locale]).map(([path, text]) => [`${locale}: ${path}`, text] as const)));
     for (const [path, text] of texts) expect(text, path).not.toMatch(/\p{L}\?\p{L}|\uFFFD|Ã./u);
   });
 

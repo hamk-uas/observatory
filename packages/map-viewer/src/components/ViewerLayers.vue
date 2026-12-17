@@ -8,6 +8,7 @@ import LayerInfoPanel from './LayerInfoPanel.vue';
 import type { LayerDetails, LayerTechnicalDetails } from '../viewer/layer-info';
 import { computeInputs, formatMultiscaleLevelLabel, groupLayerRows, isComputeLayer, isGeometryLayer, isSeriesLayer, layerVariableName, reorderLayerRows, type ComputeLayer, type GeometryLayer, type LayerRow, type RasterMultiscaleLevel, type ViewerLayer } from '../viewer/layers';
 import { layerColor } from '../viewer/series-data';
+import { useDarkTheme } from '../viewer/theme';
 import { formatNumber } from '../number-format';
 import { defaultLayerInfoLabels, defaultSeriesDownloadLabels, defaultViewerLabels, type AddLayerLabels, type LayerInfoLabels, type SeriesDownloadLabels } from '../labels';
 import { parseGeometryDefinition, type BuiltinLayerOption } from '../viewer/geometry';
@@ -184,10 +185,7 @@ const targetAfter = computed(() => moving.value !== undefined && target.value !=
 const sourceTitle = (row: LayerRow) => row.geometry
   ? props.geometries.find(geometry => geometry.id === row.id)?.title ?? row.layers.map(variable).join(', ')
   : row.layers.some(isComputeLayer) ? row.layers.map(variable).join(', ') : props.sources.find(source => source.id === row.featureId)?.title ?? row.featureId ?? row.id;
-const theme = window.matchMedia('(prefers-color-scheme: dark)');
-const dark = ref(theme.matches);
-const onTheme = () => { dark.value = theme.matches; };
-theme.addEventListener('change', onTheme);
+const dark = useDarkTheme();
 /*
  * The expanded list is max-content wide (capped at the item's 24rem) and scrolls when it must. A scrollbar that appears
  * while the list settles (e.g. as labels load) narrows rows at the cap, so a long title wraps and keeps the content taller
@@ -213,7 +211,7 @@ watch(list, (element, previous) => {
   if (element) listResize?.observe(element);
 });
 function observeRow(element: unknown) { if (element instanceof Element) listResize?.observe(element); }
-onBeforeUnmount(() => { theme.removeEventListener('change', onTheme); document.removeEventListener('pointerdown', onDocumentPointerDown, true); document.removeEventListener('keydown', onDocumentKeyDown, true); emit('highlight', []); emit('polygon-draft', undefined); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
+onBeforeUnmount(() => { document.removeEventListener('pointerdown', onDocumentPointerDown, true); document.removeEventListener('keydown', onDocumentKeyDown, true); emit('highlight', []); emit('polygon-draft', undefined); listResize?.disconnect(); cancelAnimationFrame(settleFrame); });
 const rowColor = (row: LayerRow) => layerColor(row.raster || row.geometry || !row.featureId ? row.id : row.featureId, dark.value, props.colors);
 const variable = (layer: ViewerLayer) => isGeometryLayer(layer) ? layer.geometry : isComputeLayer(layer) ? layer.name ?? `${layer.compute.kind}(${computeInputs(layer.compute).join(',')})` : layer.variable;
 const addInputs = computed(() => props.layers.map(layer => ({ id: layer.id, computed: isComputeLayer(layer), title: isGeometryLayer(layer) ? layer.name ?? props.geometries.find(value => value.id === layer.id)?.title ?? layer.geometry : variable(layer),
@@ -314,7 +312,7 @@ function remove(row: LayerRow) {
     <div v-if="downloadMenuRow" ref="downloadMenuRef" class="map-floating-panel map-control-surface series-download-menu" role="menu" :aria-label="`${isMultiscaleRaster(downloadMenuRow) ? (seriesDownloadLabels.multiscaleGeoTIFF ?? defaultSeriesDownloadLabels.multiscaleGeoTIFF) : seriesDownloadLabels.open}: ${names(downloadMenuRow)}`" :style="{ top: downloadMenuTop }" data-selector-escape data-overlay-drag-ignore>
       <div class="series-download-header">
         <strong>{{ names(downloadMenuRow) }}</strong>
-        <button class="close-button" type="button" :title="seriesDownloadLabels.close" :aria-label="seriesDownloadLabels.close" @click="closeDownloadMenu(true)"><X :size="16" aria-hidden="true" /></button>
+        <button class="control-button close-button" type="button" :title="seriesDownloadLabels.close" :aria-label="seriesDownloadLabels.close" @click="closeDownloadMenu(true)"><X :size="16" aria-hidden="true" /></button>
       </div>
       <template v-if="isMultiscaleRaster(downloadMenuRow)">
         <button v-for="entry in (props.multiscales?.[downloadMenuRow.id] ?? [])" :key="entry.level" class="series-download-option" type="button" role="menuitem" :disabled="isDownloadDisabled(downloadMenuRow)" :data-download-level="entry.level" :data-download-layer="downloadMenuRow.id" @click="chooseMultiscaleRasterDownload(downloadMenuRow.id, entry.level)">{{ formatMultiscaleLevelLabel(entry, locale) }}</button>

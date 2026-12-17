@@ -22,6 +22,7 @@ import { Map as MapIcon } from '@lucide/vue';
 import { ensureProjection, geometryLabelPoint, isGlobalSpatialRecord, mapGeometryKey, projectGeometry, resolveRegisteredProjection, spatialFrame, spatialGeometries, unionExtents } from '../catalog/spatial';
 import { clampLonLat, type CustomPolygonMode, type CustomPolygonPreview, type MapHoverTarget } from '../viewer/custom-polygon';
 import { layerColor } from '../viewer/series-data';
+import { isDocumentDark, observeDarkTheme } from '../viewer/theme';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
 import './map-controls.css';
@@ -130,9 +131,8 @@ function formatRasterComponent(value: number, units: unknown): string {
   });
 }
 let observer: IntersectionObserver | undefined;
-const theme = window.matchMedia?.('(prefers-color-scheme: dark)');
-let dark = theme?.matches ?? false;
-const onTheme = () => { dark = theme?.matches ?? false; vectorSources.forEach(source => source.changed()); };
+let dark = isDocumentDark();
+let stopThemeObserver: (() => void) | undefined;
 let resize: ResizeObserver | undefined;
 let visible = false;
 let dirty = true;
@@ -1112,7 +1112,10 @@ onMounted(() => {
   observer.observe(target.value);
   resize = new ResizeObserver(() => { sizeStale = true; update(); });
   resize.observe(target.value);
-  theme?.addEventListener?.('change', onTheme);
+  stopThemeObserver = observeDarkTheme(next => {
+    dark = next;
+    vectorSources.forEach(source => source.changed());
+  });
   if (props.interactive) window.addEventListener('resize', resizeViewport);
 });
 
@@ -1123,7 +1126,7 @@ onBeforeUnmount(() => {
   unByKey(viewKeys);
   unregisterDebug();
   window.removeEventListener('resize', resizeViewport);
-  theme?.removeEventListener?.('change', onTheme);
+  stopThemeObserver?.();
   cancelAnimationFrame(highlightAnimation);
   observer?.disconnect();
   resize?.disconnect();

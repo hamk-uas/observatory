@@ -38,6 +38,7 @@
     "./viewer/feature-source": "./src/viewer/feature-source.ts",
     "./viewer/embedded-metadata": "./src/viewer/embedded-metadata.ts",
     "./viewer/context": "./src/viewer/context.ts",
+    "./viewer/theme": "./src/viewer/theme.ts",
     "./viewer/series-plugins": "./src/viewer/series-plugins.ts",
     "./viewer/dlm-plugin": "./src/viewer/dlm-plugin.ts",
     "./viewer/source-adapters": "./src/viewer/source-adapters.ts",

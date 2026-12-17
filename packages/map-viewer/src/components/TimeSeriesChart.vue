@@ -20,6 +20,7 @@ import { buildChartDescriptionGroups, markdownText, type MarkdownSource } from '
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
 import { defaultChartAggregationLabels, defaultChartDrawingLabels, defaultChartLabels, formatLabel, type ChartAggregationLabels, type ChartDrawingLabels, type ChartLabels } from '../labels';
 import { useBoundaryFeedback } from '../boundary-feedback';
+import { useDarkTheme } from '../viewer/theme';
 import RangeBoundaryFeedback from './RangeBoundaryFeedback.vue';
 import './map-controls.css';
 
@@ -51,9 +52,7 @@ const panning = ref(false);
 const draggingMapTime = ref(false);
 let mapTimeDragPointer: number | undefined;
 const { pulses: boundaryPulses, check: checkBoundary, reset: resetBoundary } = useBoundaryFeedback();
-const theme = window.matchMedia('(prefers-color-scheme: dark)');
-const dark = ref(theme.matches);
-const onTheme = () => { dark.value = theme.matches; };
+const dark = useDarkTheme();
 const chart = props.client.chart();
 let resize: ResizeObserver | undefined;
 let pointerFrame = 0;
@@ -796,7 +795,6 @@ watch(fullscreen, async activeFullscreen => {
     if (host.value) measureHost(host.value);
   }
 });
-theme.addEventListener('change', onTheme);
 onBeforeUnmount(() => {
   disposed = true;
   if (legendDragOrigin?.started) document.documentElement.classList.remove('observatory-grabbing');
@@ -806,7 +804,6 @@ onBeforeUnmount(() => {
     window.removeEventListener('keydown', onFullscreenKeydown, true);
   }
   clearInterval(nowTimer);
-  theme.removeEventListener('change', onTheme);
   resize?.disconnect();
   cancelAnimationFrame(pointerFrame);
   chart.dispose();

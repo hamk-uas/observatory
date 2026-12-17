@@ -25,6 +25,7 @@ import RasterLegend from './components/RasterLegend.vue';
 import LoadingDots from './components/LoadingDots.vue';
 import CustomViewNotice from './components/CustomViewNotice.vue';
 import { assignLayerColors, layerColor } from './viewer/series-data';
+import { useDarkTheme } from './viewer/theme';
 import type { CustomPolygonMode, CustomPolygonPreview, LonLat, MapHoverTarget } from './viewer/custom-polygon';
 import { exportGeometryGeoJSON, geometryDownloadFilename, parseGeometryDefinition } from './viewer/geometry';
 import { formatDate } from './time-range';
@@ -354,11 +355,7 @@ const layerKinds = computed(() => layers.value.map(layer => {
 const rasterLayerIds = computed(() => layerKinds.value.filter(kind => kind.raster).map(kind => kind.id));
 const pendingLayerIds = computed(() => layerKinds.value.filter(kind => kind.pending).map(kind => kind.id));
 // Rasters and geometries are colored per layer, tabular layers per feature, matching the Layers list.
-const theme = window.matchMedia('(prefers-color-scheme: dark)');
-const dark = ref(theme.matches);
-const onTheme = () => { dark.value = theme.matches; };
-theme.addEventListener('change', onTheme);
-onBeforeUnmount(() => theme.removeEventListener('change', onTheme));
+const dark = useDarkTheme();
 const layerColors = computed(() => assignLayerColors(layers.value.map(layer => !isDataLayer(layer) || rasterLayerIds.value.includes(layer.id) ? layer.id : layer.featureId)));
 const sourceLabels = computed(() => sources.value.map(source => ({ id: source.id, title: sessions.value.find(session => session.href === source.href)?.state.title ?? source.id, global: viewer.globalFeatures.value.includes(source.id) })));
 const geometryLabels = computed(() => layers.value.filter(isGeometryLayer).map(layer => ({

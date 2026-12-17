@@ -277,6 +277,7 @@ describe('ViewerLayers download button', () => {
 
       await wrapper.get('[data-layer-id="computed-series"] .download-series-layer').trigger('click');
       expect(wrapper.find('.series-download-menu').exists()).toBe(true);
+      expect(wrapper.get('.series-download-header .close-button').classes()).toEqual(expect.arrayContaining(['control-button', 'close-button']));
       await wrapper.get('.series-download-option[data-download-scope="full"]').trigger('click');
       expect(wrapper.emitted('download-series')).toEqual([['computed-series', 'full']]);
 

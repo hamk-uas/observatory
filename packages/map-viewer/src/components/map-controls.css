@@ -23,6 +23,15 @@
 .map-control .control-button:disabled { opacity: 0.4; cursor: default; }
 .map-control :focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }
 /* Close X of floating boxes (the thematic selector's style): muted, full text color on hover, link-colored focus ring. */
+.close-button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
 .close-button, .map-control .control-button.close-button { color: var(--text-muted); }
 .close-button:hover:not(:disabled), .map-control .control-button.close-button:hover:not(:disabled) { color: var(--text); }
 .close-button:focus-visible, .map-control .close-button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
@@ -90,9 +99,15 @@
 .overlay-bottom .map-floating-panel,
 :is(.overlay-left, .overlay-right) > .align-end .map-floating-panel { top: auto; bottom: calc(100% + 0.25rem); }
 
+:root[data-theme='dark'] :is(.map-floating-panel.map-control-surface, .viewer-notices.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed)) {
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 50%), 0 16px 40px rgb(0 0 0 / 60%);
+}
 @media (prefers-color-scheme: dark) {
-  .map-floating-panel.map-control-surface, .viewer-notices.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed) { border: 1px solid var(--border); }
-  .map-floating-panel.map-control-surface, .viewer-notices.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed) { box-shadow: 0 4px 12px rgb(0 0 0 / 50%), 0 16px 40px rgb(0 0 0 / 60%); }
+  :root:not([data-theme='light']) :is(.map-floating-panel.map-control-surface, .viewer-notices.map-control-surface, .ol-attribution.map-control:not(.ol-collapsed)) {
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 50%), 0 16px 40px rgb(0 0 0 / 60%);
+  }
 }
 
 .ol-attribution.map-control { --credit-inline: end; --credit-block: start; --credit-float: right; --credit-exclusion-width: 2.25rem; --credit-shape-x: calc(100% - 0.875rem); --credit-shape-y: 0.875rem; position: relative; inset: auto; width: 2.25rem; max-width: none; height: 2.25rem; padding: 0; }
@@ -100,8 +115,9 @@
 .ol-attribution.map-control:not(.ol-collapsed) { display: grid; grid-template-columns: minmax(0, 1fr); box-sizing: border-box; width: 22rem; max-width: 100%; min-height: var(--credit-min-height, 0px); height: auto; }
 .ol-attribution.map-control button { width: 1.75rem; height: 1.75rem; margin: 0.25rem; border: 1.5px solid currentColor; border-radius: 50%; background: transparent; color: var(--control-ink); font-family: inherit; font-size: 1rem; font-weight: 600; line-height: 1; cursor: pointer; }
 .ol-attribution.map-control:not(.ol-collapsed) button { grid-area: 1 / 1; align-self: var(--credit-block); justify-self: var(--credit-inline); margin: 0.75rem; z-index: 1; }
+:root[data-theme='light'] .ol-attribution.map-control:not(.ol-collapsed) { --control-ink: var(--text); --control-active: var(--text); }
 @media (prefers-color-scheme: light) {
-  .ol-attribution.map-control:not(.ol-collapsed) { --control-ink: var(--text); --control-active: var(--text); }
+  :root:not([data-theme='dark']) .ol-attribution.map-control:not(.ol-collapsed) { --control-ink: var(--text); --control-active: var(--text); }
 }
 .ol-attribution.map-control button:hover, .ol-attribution.map-control button:focus { outline: none; color: var(--control-active); }
 .ol-attribution.map-control button:focus-visible { outline: 2px solid var(--control-active); outline-offset: 2px; }

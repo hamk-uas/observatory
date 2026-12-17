@@ -165,7 +165,10 @@ semantic tokens before adding CSS; do not fork shared controls in an instance.
   (`--green`, `--link`), restrained neutral surfaces, borders and muted text.
   Use `--surface`, `--surface-raised`, `--surface-glass`, `--text`,
   `--text-muted`, `--heading` and warning tokens rather than new literal colors.
-  Preserve the coordinated `prefers-color-scheme` light/dark pairs.
+  Preserve the coordinated `prefers-color-scheme` and `:root[data-theme='light' | 'dark']`
+  light/dark pairs (`SiteSettingsMenu.vue` and `theme.ts` in `explorer`; use
+  `useDarkTheme` / `observeDarkTheme` from `map-viewer/viewer/theme` in JS rather than
+  bare `matchMedia('(prefers-color-scheme: dark)')`).
 - **Typography and spacing:** system sans is the default through `--font-sans`;
   hosts can override it. Use the existing body/UI/small/label size tokens,
   roughly 1.5 line height, and compact, consistent spacing. Use monospace for
