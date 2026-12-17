@@ -567,6 +567,31 @@ it('pinch-zooms at the pointer (Ctrl+wheel or Safari gestures), pans with horizo
     await flushPromises();
     expect(range.value).toEqual([1875, 4375]);
     gesture('gestureend', 4);
+
+    // Wheel, pinch, drag, and dblclick in the axis margins (left y-axis, right margin, bottom x-axis) do not intercept
+    // scrolling or alter the zoomed time range.
+    const hostEl = wrapper.get('.plot').element as HTMLDivElement;
+    vi.spyOn(hostEl, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 300, bottom: 260, width: 300, height: 260, toJSON: () => ({}),
+    });
+    const overlayEl = wrapper.get('.plot-overlay').element;
+    for (const [cx, cy] of [
+      [plot.left - 10, plot.top + 40],                 // left y-axis margin
+      [plot.left + plot.width + 4, plot.top + 40],     // right axis margin
+      [plot.left + 40, plot.top + plot.height + 10],   // bottom x-axis tick margin
+    ] as const) {
+      const axisWheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120, clientX: cx, clientY: cy });
+      overlayEl.dispatchEvent(axisWheel);
+      expect(axisWheel.defaultPrevented).toBe(false);
+
+      const axisPinch = Object.assign(new Event('gesturestart', { bubbles: true, cancelable: true }), { scale: 2, clientX: cx, clientY: cy });
+      overlayEl.dispatchEvent(axisPinch);
+      expect(axisPinch.defaultPrevented).toBe(false);
+
+      overlayEl.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+    }
+    await flushPromises();
+    expect(range.value).toEqual([1875, 4375]);
   } finally { wrapper.unmount(); }
 });
 
@@ -1133,7 +1158,7 @@ it('highlights hovered legend series in the plot and forces attachment download 
     await itemA.trigger('pointerenter');
     await flushPromises();
     expect(wrapper.get('g[data-series-layer="a"]').classes()).toContain('is-series-highlighted');
-    expect(wrapper.get('path.series-uncertainty-band[data-series-layer="a"]').classes()).toContain('is-series-highlighted');
+    expect(wrapper.find('g[data-series-layer="a"] path.series-uncertainty-band').exists()).toBe(true);
     expect(wrapper.get('g[data-series-layer="b"]').classes()).toContain('is-series-dimmed');
 
     await itemA.trigger('pointerleave');

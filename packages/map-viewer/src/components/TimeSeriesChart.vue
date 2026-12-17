@@ -54,6 +54,7 @@ const renderPending = ref(false);
 const probe = shallowRef<ProbeResult>();
 const panning = ref(false);
 const draggingMapTime = ref(false);
+const pointerActive = ref(false);
 let mapTimeDragPointer: number | undefined;
 const { pulses: boundaryPulses, check: checkBoundary, reset: resetBoundary } = useBoundaryFeedback();
 const dark = useDarkTheme();
@@ -722,15 +723,36 @@ function zoomAt(clientX: number, base: TimeRange, factor: number) {
   const duration = clampSpan(Math.max(1, span * factor));
   setViewport(base[0] + anchor * (span - duration), duration);
 }
-// Over the plot, the mouse wheel and vertical two-finger trackpad scrolling zoom time; horizontal scrolling and Shift+wheel
-// pan; trackpad pinches (Ctrl+wheel) and Ctrl+wheel zoom. (Touchscreens keep one-finger vertical drags for scrolling the
-// lane or page, see touch-action.) A scroll gesture keeps the axis it starts on, decided after a few pixels of travel,
-// so a slightly diagonal trackpad swipe does not alternate between panning and zooming.
+// Over the inner plotting area (`frame.plot`), the mouse wheel and vertical two-finger trackpad scrolling zoom time;
+// horizontal scrolling and Shift+wheel pan; trackpad pinches (Ctrl+wheel) and Ctrl+wheel zoom. Gestures over the axis
+// margins pass through to scroll the chart lane or page. A scroll gesture keeps the axis it starts on, decided after a
+// few pixels of travel, so a slightly diagonal trackpad swipe does not alternate between panning and zooming.
+function isInsidePlotArea(event: { target?: EventTarget | null; clientX?: number; clientY?: number }): boolean {
+  if (!frame.value || !host.value) return false;
+  const rect = host.value.getBoundingClientRect();
+  const { plot } = frame.value;
+  const hasClientX = typeof event.clientX === 'number' && (event.clientX !== 0 || rect.width > 0);
+  if (hasClientX) {
+    const x = event.clientX! - rect.left;
+    if (x < plot.left || x > plot.left + plot.width) return false;
+  }
+  const hasClientY = typeof event.clientY === 'number' && rect.height > 0;
+  if (hasClientY) {
+    const y = event.clientY! - rect.top;
+    if (y < plot.top || y > plot.top + plot.height) return false;
+  }
+  if (!hasClientX && !hasClientY) {
+    const targetEl = event.target instanceof Element ? event.target : null;
+    return Boolean(targetEl?.closest('.hit, .annual-target, .map-time-hit'));
+  }
+  return true;
+}
+
 const WHEEL_AXIS_TRAVEL = 6;
 const WHEEL_GESTURE_GAP_MS = 200;
 let wheelGesture: { axis?: 'x' | 'y'; x: number; y: number; timer?: ReturnType<typeof setTimeout> } | undefined;
 function wheel(event: WheelEvent) {
-  if (!frame.value || !host.value || pointers.size || pinch) return;
+  if (!frame.value || !host.value || pointers.size || pinch || !isInsidePlotArea(event)) return;
   const { plot } = frame.value;
   const span = range.value[1] - range.value[0];
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? plot.width : 1;
@@ -759,10 +781,10 @@ function wheel(event: WheelEvent) {
   else zoomAt(event.clientX, range.value, Math.exp(Math.max(-2, Math.min(2, event.deltaY * unit * 0.002))));
 }
 // Safari reports trackpad pinches as gesture events (with a cumulative scale) instead of Ctrl+wheel.
-type PinchEvent = Event & { scale: number; clientX?: number };
+type PinchEvent = Event & { scale: number; clientX?: number; clientY?: number };
 let pinch: { range: TimeRange } | undefined;
 function pinchStart(event: Event) {
-  if (!frame.value || !host.value || pointers.size) return;
+  if (!frame.value || !host.value || pointers.size || !isInsidePlotArea(event as PinchEvent)) return;
   event.preventDefault();
   clearCursor();
   pinch = { range: [...range.value] };
@@ -779,6 +801,9 @@ function pinchEnd(event: Event) {
   if (!pinch) return;
   event.preventDefault();
   pinch = undefined;
+}
+function onPlotDblClick(event: MouseEvent) {
+  if (isInsidePlotArea(event)) resetZoom();
 }
 function pointerMove(event: PointerEvent) {
   if (draggingMapTime.value && event.pointerId === mapTimeDragPointer) {
@@ -805,6 +830,10 @@ function pointerMove(event: PointerEvent) {
     return;
   }
   if (pointers.size) return;
+  if (!isInsidePlotArea(event)) {
+    clearCursor();
+    return;
+  }
   pointerX = event.clientX;
   pointerY = event.clientY;
   pointerFrame ||= requestAnimationFrame(() => { pointerFrame = 0; cursorTime.value = timeOf(pointerX); readoutAnchor.value = { x: pointerX, y: pointerY }; });
@@ -814,12 +843,15 @@ function pointerLeave() {
 }
 function pointerDown(event: PointerEvent) {
   if (event.button !== 0 || !frame.value || pointers.size >= 2 || draggingMapTime.value) return;
-  if (!pointers.size && (event.target as Element | null)?.closest?.('[data-map-time-marker]')) {
+  const onMarker = !pointers.size && Boolean((event.target as Element | null)?.closest?.('[data-map-time-marker]'));
+  if (!onMarker && !isInsidePlotArea(event)) return;
+  if (onMarker) {
     dragged = true;
     pressedColumn = undefined;
     resetBoundary();
     mapTimeDragPointer = event.pointerId;
     draggingMapTime.value = true;
+    pointerActive.value = true;
     (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
     return;
   }
@@ -830,6 +862,7 @@ function pointerDown(event: PointerEvent) {
     pressedColumn = column === null ? undefined : Number(column);
   }
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  pointerActive.value = true;
   if (pointers.size > 1) { dragged = true; clearCursor(); }
   startGesture();
   (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
@@ -840,11 +873,13 @@ function pointerUp(event: PointerEvent) {
     if (element.hasPointerCapture?.(event.pointerId)) element.releasePointerCapture(event.pointerId);
     draggingMapTime.value = false;
     mapTimeDragPointer = undefined;
+    pointerActive.value = pointers.size > 0;
     return;
   }
   if (!pointers.delete(event.pointerId)) return;
   const element = event.currentTarget as Element;
   if (element.hasPointerCapture?.(event.pointerId)) element.releasePointerCapture(event.pointerId);
+  pointerActive.value = pointers.size > 0;
   panning.value = pointers.size > 0 && dragged;
   startGesture();
 }
@@ -1057,9 +1092,9 @@ async function download() {
       <RangeBoundaryFeedback v-if="frame" :pulses="boundaryPulses"
         :style="{ left: `${frame.plot.left}px`, top: `${frame.plot.top}px`, width: `${frame.plot.width}px`, height: `${frame.plot.height}px` }" />
       <div class="plot-svg" v-html="frame?.svg ?? ''" />
-      <svg v-if="frame" class="plot-overlay" :class="{ panning, 'dragging-map-time': draggingMapTime }" :aria-hidden="columnTargets.length ? undefined : true"
+      <svg v-if="frame" class="plot-overlay" :class="{ panning, 'dragging-map-time': draggingMapTime, 'pointer-active': pointerActive }" :aria-hidden="columnTargets.length ? undefined : true"
         @wheel="wheel" @gesturestart="pinchStart" @gesturechange="pinchChange" @gestureend="pinchEnd" @pointermove="pointerMove" @pointerleave="pointerLeave" @pointerdown="pointerDown" @pointerup="pointerUp"
-        @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @dblclick="resetZoom"
+        @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @dblclick="onPlotDblClick"
         @click="clickPlot">
         <template v-for="column in frame.columns ?? []" :key="`${column.layer}:${column.time}`">
           <template v-if="columnSelected(column)">
@@ -1086,7 +1121,7 @@ async function download() {
         <rect class="hit" :class="{ selectable: mapTime !== undefined }" :x="frame.plot.left" :y="frame.plot.top" :width="frame.plot.width" :height="frame.plot.height" />
         <rect v-for="target in columnTargets" :key="target.time" class="annual-target" role="button" :data-column-time="target.time" :aria-label="target.label" :aria-disabled="target.disabled || undefined"
           :aria-pressed="target.selected" :tabindex="target.disabled ? -1 : 0"
-          :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height + 24"
+          :x="target.x" :y="frame.plot.top" :width="target.width" :height="frame.plot.height"
           @click.stop="clickColumn(target.time)" @keydown.enter.prevent="selectColumn(target.time)" @keydown.space.prevent="selectColumn(target.time)" @keydown="navigateColumn($event, target.time)" @focus="focusColumn(target.time, $event)" @blur="readoutAnchor = undefined" />
         <rect v-if="mapTimeX !== undefined" class="map-time-hit" data-map-time-marker
           :x="Math.max(frame.plot.left, Math.min(frame.plot.left + frame.plot.width - 20, mapTimeX - 10))" :y="frame.plot.top" width="20" :height="frame.plot.height">
@@ -1205,22 +1240,23 @@ header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 .plot { position: relative; height: 260px; min-width: 0; margin-top: 0.75rem; overflow: hidden; }
 .plot > .range-boundary-feedback { opacity: 0.5; }
 .plot-grid, .plot-svg, .plot-overlay { position: absolute; inset: 0; }
-.plot-grid { width: 100%; height: 100%; pointer-events: none; }
+.plot-grid, .plot-svg { pointer-events: none; }
+.plot-grid { width: 100%; height: 100%; }
 .plot-svg :deep(.grid) { display: none; }
-/* Vertical swipes scroll the page (the browser then cancels the pointer); horizontal drags and pinches pan/zoom time. */
-.plot-overlay { width: 100%; height: 100%; touch-action: pan-y; user-select: none; }
+/* Axis margins pass wheel and touch gestures through to scroll the chart lane or page; only the inner plotting area zooms/pans time. */
+.plot-overlay { width: 100%; height: 100%; pointer-events: none; user-select: none; }
+.plot-overlay.pointer-active { pointer-events: auto; touch-action: pan-y; }
+.hit, .annual-target, .map-time-hit { pointer-events: all; touch-action: pan-y; }
 .plot :deep(.grid) { stroke: var(--border); stroke-width: 1; }
 .plot :deep([data-series-layer]) { transition: opacity 120ms ease, filter 120ms ease; }
 .plot :deep([data-series-layer].is-series-dimmed) { opacity: 0.22; }
 .plot :deep([data-series-layer].is-series-highlighted) { filter: drop-shadow(0 0 3.5px rgb(255 243 106 / 65%)); }
 .plot :deep([data-series-layer].is-series-highlighted .series) { stroke-width: 2.75; }
 .plot :deep([data-series-layer].is-series-highlighted .series-column) { fill-opacity: 1; stroke: var(--heading); stroke-width: 1; }
-.plot :deep(path.series-uncertainty-band.is-series-highlighted),
-.plot :deep(g.series-uncertainty-group.is-series-highlighted .series-uncertainty-band-1sigma) { fill-opacity: 0.36; }
-.plot :deep(g.series-uncertainty-group.is-series-highlighted .series-uncertainty-band-2sigma) { fill-opacity: 0.22; }
-.plot :deep(path.series-error-bars.is-series-highlighted),
-.plot :deep(g.series-error-bars-group.is-series-highlighted .series-error-bars-1sigma) { stroke-width: 2.6; stroke-opacity: 1; }
-.plot :deep(g.series-error-bars-group.is-series-highlighted .series-error-bars-2sigma) { stroke-width: 1.45; stroke-opacity: 0.78; }
+.plot :deep([data-series-layer].is-series-highlighted .series-uncertainty-band:not(.series-uncertainty-band-2sigma)) { fill-opacity: 0.36; }
+.plot :deep([data-series-layer].is-series-highlighted .series-uncertainty-band-2sigma) { fill-opacity: 0.22; }
+.plot :deep([data-series-layer].is-series-highlighted .series-error-bars:not(.series-error-bars-2sigma)) { stroke-width: 2.6; stroke-opacity: 1; }
+.plot :deep([data-series-layer].is-series-highlighted .series-error-bars-2sigma) { stroke-width: 1.45; stroke-opacity: 0.78; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
 .hit { fill: transparent; cursor: grab; }
 .hit.selectable { cursor: pointer; }

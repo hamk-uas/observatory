@@ -452,6 +452,32 @@ it('renders shaded uncertainty bands and error bars, requires temporal correlati
     const mixedFrame = messages.findLast(m => m.type === 'frame' && m.revision === 5);
     expect(mixedFrame?.type === 'frame' && mixedFrame.frame.svg).toContain('class="series-column"');
     expect(mixedFrame?.type === 'frame' && mixedFrame.frame.svg).toContain('class="series"');
+
+    // Items-outer, [uncertainty, variable]-inner stacking: when 'topLine' (stepped-line + shaded band) is listed
+    // above 'bottomBars' (columns), 'topLine's uncertainty band and curve both paint on top of 'bottomBars's columns.
+    const stacked = renderChart(
+      {
+        width: 400,
+        height: 240,
+        range: [0, 2 * day],
+        locale: 'en',
+        scales: [{ key: 'ppbv', label: 'ppbv' }],
+        layers: [
+          { id: 'topLine', source: 's', variable: 'v1', color: '#dc2626', scale: 'ppbv', title: 'Top', drawingMode: 'stepped-line', uncertaintyMode: 'band' },
+          { id: 'bottomBars', source: 's', variable: 'v2', color: '#123456', scale: 'ppbv', title: 'Bottom', drawingMode: 'columns' },
+        ],
+      },
+      [
+        { id: 'topLine', color: '#dc2626', scale: 'ppbv', segments: [{ time: Float64Array.from([0, day]), values: [100, 110], uncertainty: [5, 5] }] },
+        { id: 'bottomBars', color: '#123456', scale: 'ppbv', segments: [{ time: Float64Array.from([0, day]), values: [95, 105], bounds: { start: Float64Array.from([0, day]), end: Float64Array.from([day, 2 * day]) } }] },
+      ],
+    );
+    const barIdx = stacked.svg.indexOf('class="series-column"');
+    const bandIdx = stacked.svg.indexOf('class="series-uncertainty-band"');
+    const curveIdx = stacked.svg.indexOf('class="series"');
+    expect(barIdx).toBeGreaterThan(0);
+    expect(bandIdx).toBeGreaterThan(barIdx);
+    expect(curveIdx).toBeGreaterThan(bandIdx);
   } finally { engine.dispose(); }
 });
 

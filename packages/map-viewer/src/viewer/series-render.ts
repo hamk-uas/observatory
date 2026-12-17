@@ -605,13 +605,13 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     }
   });
   const columns: ChartColumn[] = [];
-  const uncertaintyUnderlay: string[] = [];
-  const uncertaintyOverlay: string[] = [];
   const columnLayerCount = Math.max(1, layerConfigs.filter(cfg => cfg.drawingMode === 'columns').length);
-  const lines = layers.map((layer, layerIndex) => {
+  const itemGroups = layers.map((layer, layerIndex) => {
     const cfg = layerConfigs[layerIndex]!;
     const scale = scales.find(candidate => candidate.key === layer.scale);
     const escapedId = escapeMarkup(layer.id);
+    let uncertaintyBefore = '';
+    let uncertaintyAfter = '';
     if (scale && cfg.uncertaintyMode !== 'hidden') {
       if (cfg.uncertaintyMode === 'band') {
         if (cfg.sigma === '1+2') {
@@ -620,10 +620,10 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
           const parts: string[] = [];
           if (band2) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-2sigma" fill="${safeColor(layer.color)}" fill-opacity="0.14" d="${band2}"/>`);
           if (band1) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-1sigma" fill="${safeColor(layer.color)}" fill-opacity="0.24" d="${band1}"/>`);
-          if (parts.length) uncertaintyUnderlay.push(`<g class="series-uncertainty-group" data-series-layer="${escapedId}">${parts.join('')}</g>`);
+          uncertaintyBefore = parts.join('');
         } else {
           const band = uncertaintyBandPath(layer, range, area, scale, cfg.sigma === '2' ? 2 : 1);
-          if (band) uncertaintyUnderlay.push(`<path class="series-uncertainty-band" data-series-layer="${escapedId}" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`);
+          if (band) uncertaintyBefore = `<path class="series-uncertainty-band" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`;
         }
       } else {
         const stroke = cfg.drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
@@ -633,10 +633,10 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
           const parts: string[] = [];
           if (bars2) parts.push(`<path class="series-error-bars series-error-bars-2sigma" fill="none" stroke="${stroke}" stroke-opacity="0.52" stroke-width="1.1" d="${bars2}"/>`);
           if (bars1) parts.push(`<path class="series-error-bars series-error-bars-1sigma" fill="none" stroke="${stroke}" stroke-opacity="0.95" stroke-width="2.2" d="${bars1}"/>`);
-          if (parts.length) uncertaintyOverlay.push(`<g class="series-error-bars-group" data-series-layer="${escapedId}">${parts.join('')}</g>`);
+          uncertaintyAfter = parts.join('');
         } else {
           const bars = uncertaintyErrorBarsPath(layer, range, area, scale, cfg.sigma === '2' ? 2 : 1, true);
-          if (bars) uncertaintyOverlay.push(`<path class="series-error-bars" data-series-layer="${escapedId}" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`);
+          if (bars) uncertaintyAfter = `<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`;
         }
       }
     }
@@ -677,11 +677,12 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     } else if (scale) {
       body = cfg.drawingMode === 'columns' ? denseColumns(layer, spec, area, scale, opacity) : pathMarkup(layer, linePath(layer, range, area, scale, true));
     }
-    return body ? `<g data-series-layer="${escapedId}">${body}</g>` : '';
+    const content = `${uncertaintyBefore}${body}${uncertaintyAfter}`;
+    return content ? `<g data-series-layer="${escapedId}">${content}</g>` : '';
   });
   const gridPath = grid.join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}" viewBox="0 0 ${spec.width} ${spec.height}" aria-hidden="true" focusable="false">`
-    + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${uncertaintyUnderlay.reverse().join('')}${lines.reverse().join('')}${uncertaintyOverlay.reverse().join('')}</svg>`;
+    + `<path class="grid" fill="none" d="${gridPath}"/>${text.join('')}${itemGroups.reverse().join('')}</svg>`;
   return {
     svg,
     gridPath,
