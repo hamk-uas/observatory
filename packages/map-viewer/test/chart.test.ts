@@ -940,13 +940,13 @@ it('shows a collapsed icon-only uncertainty display control and formats probe re
     // Option C ('plus-minus-1sigma')
     await wrapper.setProps({ uncertaintyFormat: 'plus-minus-1sigma' });
     await flushPromises();
-    expect(wrapper.get('output').text()).toContain('(1.23 ± 0.12) ppb (k = 1, 1σ)');
+    expect(wrapper.get('output').text()).toContain('(1.23 ± 0.12) ppb (1σ)');
     // Option D ('expanded-2sigma') updates both readout and chart coverage factor
     await wrapper.setProps({ uncertaintyFormat: 'expanded-2sigma' });
     expect(charts[0]!.spec?.uncertaintyCoverageFactor).toBe(2);
     charts[0]!.listener!({ ...renderChart(charts[0]!.spec!, []), hasUncertainty: true, uncertaintyMode: 'hidden' });
     await flushPromises();
-    expect(wrapper.get('output').text()).toContain('(1.23 ± 0.25) ppb (k = 2, 2σ)');
+    expect(wrapper.get('output').text()).toContain('(1.23 ± 0.25) ppb (2σ)');
     expect(wrapper.get('output').text()).toContain('u_ran: 0.20 ppb');
   } finally { wrapper.unmount(); }
 });

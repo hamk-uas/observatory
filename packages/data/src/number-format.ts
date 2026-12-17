@@ -18,9 +18,9 @@ export type UncertaintyDisplayFormat =
   | 'separate'
   /** Option B (GUM §7.2.2 / SI §5.4.5): concise parenthetical standard uncertainty (`1 865(12) ppb`). */
   | 'parenthetical'
-  /** Option C: parenthesized `±` with explicit de-emphasized `k = 1, 1σ` qualifier (`(1 865 ± 12) ppb`). */
+  /** Option C: parenthesized `±` with explicit de-emphasized `1σ` qualifier (`(1 865 ± 12) ppb`). */
   | 'plus-minus-1sigma'
-  /** Option D (GUM §7.2.4): expanded uncertainty `U = 2 u_c` (`(1 865 ± 25) ppb`, `k = 2`). */
+  /** Option D (GUM §7.2.4): expanded uncertainty `U = 2 u_c` with `2σ` qualifier (`(1 865 ± 25) ppb`). */
   | 'expanded-2sigma';
 
 export const UNCERTAINTY_DISPLAY_FORMATS: readonly UncertaintyDisplayFormat[] = Object.freeze([
@@ -247,7 +247,7 @@ export interface FormattedQuantity {
   readonly primary: string;
   /** Formatted standard uncertainty with unit for `'separate'` mode (Option A); `undefined` for inline modes. */
   readonly uncertaintyDetail?: string;
-  /** Coverage qualifier for modes C/D (e.g. `'k = 1, 1σ'` or `'k = 2, ≈ 95%'`), intended for subtle UI de-emphasis. */
+  /** Coverage qualifier for modes C/D (e.g. `'1σ'`, `'2σ'`, or `'2σ, ≈ 95%'`), intended for subtle UI de-emphasis. */
   readonly qualifier?: string;
   /** Single-line plain text combining primary, uncertainty detail, and qualifier (for `<output>`, `aria-label`, tables). */
   readonly text: string;
@@ -361,8 +361,8 @@ export function formatQuantity(
   }
 
   const qualifier = mode === 'expanded-2sigma'
-    ? (options.pdfShape === 'gaussian' ? 'k = 2, ≈ 95%' : 'k = 2, 2σ')
-    : 'k = 1, 1σ';
+    ? (options.pdfShape === 'gaussian' ? '2σ, ≈ 95%' : '2σ')
+    : '1σ';
 
   return {
     primary,

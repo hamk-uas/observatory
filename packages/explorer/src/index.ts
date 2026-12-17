@@ -19,3 +19,11 @@ export { createFeaturePathResolver } from './viewer/resolve-feature-path';
 export type { RegistrationContext } from './catalog/registrations';
 export { isEditQuery, useDataWorkspace, useWorkspaceRoute } from './viewer/data-workspace';
 export { useCatalogLink } from './viewer/catalog-link';
+export {
+  DEFAULT_UNCERTAINTY_FORMAT_STORAGE_KEY,
+  persistUncertaintyFormat,
+  readStoredUncertaintyFormat,
+  uncertaintyFormatLabels,
+  useUncertaintyFormatPreference,
+  type UncertaintyFormatLabels,
+} from './uncertainty-format';

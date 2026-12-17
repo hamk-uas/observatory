@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { Monitor, Moon, Settings, Sun, X } from '@lucide/vue';
-import { UNCERTAINTY_DISPLAY_FORMATS, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { formatQuantity, UNCERTAINTY_DISPLAY_FORMATS, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { locale } from '../i18n';
 import { COLOR_THEMES, colorThemeLabels, DEFAULT_THEME_STORAGE_KEY, useColorTheme, type ColorTheme, type ColorThemeLabels } from '../theme';
+import { uncertaintyFormatLabels, type UncertaintyFormatLabels } from '../uncertainty-format';
+
+export type { UncertaintyFormatLabels };
 
 export interface SiteLanguageOption {
   readonly code: string;
@@ -15,8 +18,6 @@ export interface SiteSettingsLabels {
   readonly label: string;
   readonly close: string;
 }
-
-export type UncertaintyFormatLabels = { readonly label: string } & Readonly<Record<UncertaintyDisplayFormat, string>>;
 
 const props = withDefaults(defineProps<{
   labels: SiteSettingsLabels;
@@ -30,10 +31,20 @@ const props = withDefaults(defineProps<{
   themeStorageKey: DEFAULT_THEME_STORAGE_KEY,
 });
 
+const id = useId();
 const uncertaintyFormat = defineModel<UncertaintyDisplayFormat>('uncertaintyFormat');
 const theme = useColorTheme(props.themeStorageKey);
 const resolvedThemeLabels = computed(() => props.themeLabels ?? colorThemeLabels[locale]);
+const resolvedUncertaintyLabels = computed(() => props.uncertaintyLabels ?? uncertaintyFormatLabels[locale]);
 const themeGroupRef = ref<HTMLElement | null>(null);
+
+function formatUncertaintyExample(option: UncertaintyDisplayFormat): string {
+  return formatQuantity(1.23, {
+    uncertainty: 0.12,
+    locale: props.currentLocale,
+    uncertaintyFormat: option,
+  }).text;
+}
 
 function themeIcon(option: ColorTheme) {
   if (option === 'light') return Sun;
@@ -107,12 +118,26 @@ function onThemeKeydown(current: ColorTheme, event: KeyboardEvent) {
         </button>
       </div>
     </div>
-    <label v-if="uncertaintyLabels && uncertaintyFormat !== undefined" class="settings-section" for="site-uncertainty-format">
-      <span class="settings-label">{{ uncertaintyLabels.label }}</span>
-      <select id="site-uncertainty-format" v-model="uncertaintyFormat" class="uncertainty-format-select">
-        <option v-for="option of UNCERTAINTY_DISPLAY_FORMATS" :key="option" :value="option">{{ uncertaintyLabels[option] }}</option>
-      </select>
-    </label>
+    <fieldset v-if="uncertaintyFormat !== undefined" class="settings-section uncertainty-fieldset">
+      <legend class="settings-label">{{ resolvedUncertaintyLabels.label }}</legend>
+      <div class="uncertainty-options">
+        <label
+          v-for="option of UNCERTAINTY_DISPLAY_FORMATS"
+          :key="option"
+          class="uncertainty-option"
+          :data-uncertainty-option="option"
+        >
+          <input
+            v-model="uncertaintyFormat"
+            type="radio"
+            :name="`${id}-uncertainty-format`"
+            :value="option"
+          />
+          <span class="uncertainty-option-title">{{ resolvedUncertaintyLabels[option] }}</span>
+          <span class="uncertainty-option-example" aria-hidden="true">{{ formatUncertaintyExample(option) }}</span>
+        </label>
+      </div>
+    </fieldset>
     <slot />
     <div id="viewer-settings-slot" class="viewer-settings-slot"></div>
   </div>
@@ -254,9 +279,90 @@ function onThemeKeydown(current: ColorTheme, event: KeyboardEvent) {
   outline-offset: 1px;
 }
 
+.uncertainty-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.uncertainty-fieldset > legend {
+  margin-bottom: 0.4rem;
+  padding: 0;
+}
+
+.uncertainty-options {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.uncertainty-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.42rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.uncertainty-option:hover {
+  border-color: var(--green-border, var(--link));
+  background: var(--green-tint, var(--surface-raised));
+}
+
+.uncertainty-option:has(input:checked) {
+  border-color: var(--green-border, var(--link));
+  background: var(--green-selected, var(--surface-raised));
+}
+
+.uncertainty-option:has(input:focus-visible) {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+
+.uncertainty-option input {
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+  accent-color: var(--green, var(--link));
+  cursor: pointer;
+}
+
+.uncertainty-option input:focus-visible {
+  outline: none;
+}
+
+.uncertainty-option-title {
+  flex: 1 1 8rem;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.uncertainty-option-example {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.uncertainty-option:has(input:checked) .uncertainty-option-example {
+  color: var(--text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .language-nav a,
-  .theme-switcher button {
+  .theme-switcher button,
+  .uncertainty-option {
     transition: none;
   }
 }

@@ -80,19 +80,19 @@ it('formats quantities across all four uncertainty display modes (A–D)', () =>
   });
   // Option B uses scientific notation when lsdExp > 0 to avoid ambiguous trailing zeros.
   expect(formatQuantity(12345.6, { unit: 'ppb', uncertainty: 123.4, uncertaintyFormat: 'parenthetical' }).primary).toBe('1.235(12) × 10⁴ ppb');
-  // Option C: parenthesized ± with de-emphasized k = 1 qualifier
+  // Option C: parenthesized ± with de-emphasized 1σ qualifier
   expect(formatQuantity(1.23456, { unit: 'ppb', uncertainty: 0.1234, uncertaintyFormat: 'plus-minus-1sigma' })).toEqual({
     primary: '(1.23 ± 0.12) ppb',
-    qualifier: 'k = 1, 1σ',
-    text: '(1.23 ± 0.12) ppb (k = 1, 1σ)',
+    qualifier: '1σ',
+    text: '(1.23 ± 0.12) ppb (1σ)',
   });
-  // Option D: expanded k = 2 uncertainty (with Gaussian ≈ 95% when declared)
+  // Option D: expanded 2σ uncertainty (with Gaussian ≈ 95% when declared)
   expect(formatQuantity(1.23456, { unit: 'ppb', uncertainty: 0.1234, uncertaintyFormat: 'expanded-2sigma' })).toEqual({
     primary: '(1.23 ± 0.25) ppb',
-    qualifier: 'k = 2, 2σ',
-    text: '(1.23 ± 0.25) ppb (k = 2, 2σ)',
+    qualifier: '2σ',
+    text: '(1.23 ± 0.25) ppb (2σ)',
   });
-  expect(formatQuantity(1.23456, { unit: 'ppb', uncertainty: 0.1234, uncertaintyFormat: 'expanded-2sigma', pdfShape: 'gaussian' }).qualifier).toBe('k = 2, ≈ 95%');
+  expect(formatQuantity(1.23456, { unit: 'ppb', uncertainty: 0.1234, uncertaintyFormat: 'expanded-2sigma', pdfShape: 'gaussian' }).qualifier).toBe('2σ, ≈ 95%');
   // Common-exponent SI scientific notation for small quantities
   expect(formatQuantity(1.2345e-8, { unit: 'mol m⁻² s⁻¹', uncertainty: 1.23e-9, uncertaintyFormat: 'plus-minus-1sigma' }).primary).toBe('(1.23 ± 0.12) × 10⁻⁸ mol m⁻² s⁻¹');
   // Missing / NaN values render cleanly as em-dash rather than "NaN ± …"

@@ -1,30 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import { isUncertaintyDisplayFormat, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { provideUncertaintyFormat } from '@observatory/map-viewer/viewer/context';
 import SiteSettingsMenu from '@observatory/explorer/components/SiteSettingsMenu.vue';
 import ViewerHeaderActions from '@observatory/explorer/components/ViewerHeaderActions.vue';
+import { useUncertaintyFormatPreference } from '@observatory/explorer/uncertainty-format';
 
 import { languageNames, locale, messages } from './i18n';
 import { deploymentBase, localizedHref, locales } from './site';
 
-const uncertaintyStorageKey = 'observatory:uncertainty-format';
-function readStoredUncertaintyFormat(): UncertaintyDisplayFormat {
-  try {
-    const stored = localStorage.getItem(uncertaintyStorageKey);
-    if (isUncertaintyDisplayFormat(stored)) return stored;
-  } catch {}
-  return 'separate';
-}
-
 const route = useRoute();
-// Temporary selector state for testing uncertainty display options A–D across the viewer UI.
-const uncertaintyFormat = ref<UncertaintyDisplayFormat>(readStoredUncertaintyFormat());
+const uncertaintyFormat = useUncertaintyFormatPreference();
 provideUncertaintyFormat(uncertaintyFormat);
-watch(uncertaintyFormat, value => {
-  try { localStorage.setItem(uncertaintyStorageKey, value); } catch {}
-});
 // API docs are static TypeDoc pages next to the app (outside the router), shared by all languages.
 const apiHref = computed(() => `${deploymentBase(window.location.pathname)}api/`);
 const schemaExplorerParams = new URLSearchParams([
