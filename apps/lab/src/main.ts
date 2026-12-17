@@ -1,3 +1,4 @@
+import '@observatory/data/dispose-polyfill';
 import { createApp } from 'vue';
 import { createExplorer } from '@observatory/explorer/explorer';
 import { finlandGeometries } from '@observatory/explorer/finland/geometries';

@@ -1,3 +1,4 @@
+import '../dispose-polyfill.js';
 import { readNetCDF } from 'stac-schema-explorer/readers';
 import type { LoadNetCDFOptions } from './netcdf.js';
 

@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./dispose-polyfill": {
+      "types": "./dist/dispose-polyfill.d.ts",
+      "import": "./dist/dispose-polyfill.js"
+    },
     "./metadata": {
       "types": "./dist/metadata.d.ts",
       "import": "./dist/metadata.js"

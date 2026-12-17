@@ -1,3 +1,4 @@
+import '../dispose-polyfill.js';
 import { decodeAttributes } from 'stac-schema-explorer/readers';
 import type { NdAttributes, NdAttributeValue, NdCoordinate, NdDataArray, NdDataset, NdDType, NdTypedArray } from './types.js';
 import { createDataArray, createDataset } from './data-array.js';

@@ -189,6 +189,7 @@ const rasterClientIds = new WeakMap<object, number>();
 let nextRasterClientId = 0;
 const rasterScales = new WeakMap<TileLayer<ReturnType<typeof createRasterTileSource>>, { id: string; scale: string }>();
 const rasterScaleKey = (display: { maximum: number; minimum?: number }) => JSON.stringify([display.maximum, display.minimum ?? null]);
+const rasterScaleIdentity = (display: RasterDisplay) => `${display.id}\0${rasterClientId(display.frame.client)}\0${display.frame.variable.name}`;
 function rasterClientId(client: object): number {
   let id = rasterClientIds.get(client);
   if (id === undefined) rasterClientIds.set(client, id = ++nextRasterClientId);
@@ -210,7 +211,7 @@ function updateRasters() {
         source.on('tileloadend', event => { pending.delete(event.tile); reportRasterLoading(); });
         source.on('tileloaderror', event => { pending.delete(event.tile); reportRasterLoading(); });
         layer = new TileLayer({ source, className: 'netcdf-raster', cacheSize: 128 });
-        rasterScales.set(layer, { id: display.id, scale: rasterScaleKey(display) });
+        rasterScales.set(layer, { id: rasterScaleIdentity(display), scale: rasterScaleKey(display) });
       }
       catch (error) { emit('raster-error', error instanceof Error ? error.message : String(error)); continue; }
     }
@@ -222,8 +223,8 @@ function updateRasters() {
   applyReadBudget();
   restackVectors();
   reportRasterLoading();
-  // Time steps back and forth reuse cached layers; a superseded colour scale (e.g. while dragging the legend) never returns.
-  const scales = new globalThis.Map(displays.map(display => [display.id, rasterScaleKey(display)]));
+  // Time steps and layer/thematic switches reuse cached layers; a superseded colour scale on the same raster never returns.
+  const scales = new globalThis.Map(displays.map(display => [rasterScaleIdentity(display), rasterScaleKey(display)]));
   for (const [key, layer] of rasterCache) {
     if (activeRasters.includes(layer)) continue;
     const scale = rasterScales.get(layer);
@@ -231,7 +232,7 @@ function updateRasters() {
     if (current !== undefined && current !== scale!.scale) { layer.getSource()?.dispose(); layer.dispose(); rasterCache.delete(key); }
   }
   for (const [key, layer] of rasterCache) {
-    if (rasterCache.size <= Math.max(8, activeRasters.length)) break;
+    if (rasterCache.size <= Math.max(16, activeRasters.length)) break;
     if (activeRasters.includes(layer)) continue;
     layer.getSource()?.dispose(); layer.dispose(); rasterCache.delete(key);
   }

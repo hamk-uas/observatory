@@ -1,3 +1,4 @@
+import './dispose-polyfill.js';
 export * from './types.js';
 export * from './utils.js';
 export * from './stac.js';

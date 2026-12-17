@@ -5,6 +5,7 @@
  *
  * @module
  */
+import './dispose-polyfill.js';
 import { readTiff } from 'stac-schema-explorer/readers';
 import { resolveAssetHref } from './asset-href.js';
 import { defaultDataContext, type DataContext } from './context.js';

@@ -1,3 +1,4 @@
+import '@observatory/data/dispose-polyfill';
 import { openNetCDF } from '@observatory/data/ndarray';
 import type { NetCDFInfo, NetCDFRequest, NetCDFResponse, RasterOpenOptions, RasterValues } from './netcdf-client';
 import { openZarrRaster } from './zarr-source';

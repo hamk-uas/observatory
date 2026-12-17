@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import '@observatory/data/dispose-polyfill';
 import type { TemporalSeries } from '@observatory/data/computation';
 import {
   extractDlmComponent, fitDlmModel, fitLinearTrend, warmupDlmKernels,

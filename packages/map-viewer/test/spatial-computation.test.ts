@@ -1914,3 +1914,62 @@ it('propagates multiscale overviews across convert/multiply, requires explicit m
   } finally { chosenGraph.dispose(); }
 });
 
+it('replays parked stream and derived series without rereading chunks when switching structural keys back and forth', async () => {
+  clearSharedComputationCaches();
+  const dataA = fixture();
+  const dataB = fixture();
+  dataB.frame.asset.href = 'https://example.org/b.nc';
+  const featA = new DataFeature(new STACFeature({ id: 'fa', sourceHref: 'https://example.org/a.json',
+    properties: {}, assets: { data: { href: 'https://example.org/a.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const featB = new DataFeature(new STACFeature({ id: 'fb', sourceHref: 'https://example.org/b.json',
+    properties: {}, assets: { data: { href: 'https://example.org/b.nc', type: 'application/netcdf', roles: ['data'] } } }));
+  const source = createFeatureSource();
+  vi.spyOn(source, 'loadViewerFeature').mockImplementation(async href => href === featA.href ? featA : featB);
+  vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation(async f => f.href === featA.href ? dataA.source : dataB.source);
+  source.rememberFeature(featA); source.retainFeature(featA.href);
+  source.rememberFeature(featB); source.retainFeature(featB.href);
+
+  const active = ref<'fa' | 'fb'>('fa');
+  const scope = effectScope();
+  try {
+    const viewer = scope.run(() => useLayerViewer(
+      () => [active.value === 'fa' ? { id: 'fa', href: featA.href, feature: featA } : { id: 'fb', href: featB.href, feature: featB }],
+      () => [
+        { id: 'flux', featureId: active.value, variable: 'data::v' },
+        { id: 'total', compute: { kind: 'sum', input: 'flux' }, hidden: true },
+        { id: 'mass', name: `Total ${active.value}`, compute: { kind: 'convert', input: 'total', fromUnit: 'mol', toValue: '2', toUnit: 'kg' } },
+      ],
+      href => href,
+      source,
+      () => ['flux', 'total'],
+    ))!;
+    const publish = vi.spyOn(viewer.series, 'computed');
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    await vi.waitFor(() => expect(viewer.chartLayers.value[0]?.definition.name).toBe('Total fa'));
+    expect(dataA.client.chunk).toHaveBeenCalled();
+
+    publish.mockClear();
+    active.value = 'fb';
+    await vi.waitFor(() => expect(publish.mock.calls.some(call => call[1] === 'Total fb' && call[2] !== undefined)).toBe(true));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    expect(dataB.client.chunk).toHaveBeenCalled();
+
+    // Switching back to `fa` replays parked `total` and `mass` immediately with zero chunk reads on `dataA`,
+    // even if the lower-level spatial reduction cache was evicted in the meantime.
+    clearSharedComputationCaches();
+    dataA.client.chunk.mockClear();
+    publish.mockClear();
+    active.value = 'fa';
+    await vi.waitFor(() => expect(publish.mock.calls.some(call => call[1] === 'Total fa' && call[2] !== undefined)).toBe(true));
+    await vi.waitFor(() => expect(viewer.computationLoading.value).toEqual([]));
+    expect(dataA.client.chunk).not.toHaveBeenCalled();
+    const replayed = publish.mock.calls.flatMap(call => Array.from(call[2]?.values ?? []));
+    expect(replayed).toEqual([156, 444, 732]);
+  } finally {
+    scope.stop();
+    source.forgetFeature(featA.href);
+    source.forgetFeature(featB.href);
+    vi.restoreAllMocks();
+  }
+});
+

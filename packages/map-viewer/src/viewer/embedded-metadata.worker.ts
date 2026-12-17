@@ -1,3 +1,4 @@
+import '@observatory/data/dispose-polyfill';
 import { readNetCDFMetadata } from '@observatory/data/ndarray';
 
 /** Reads one netCDF file's metadata by HTTP range requests, or by a bounded download when the server cannot serve ranges. */

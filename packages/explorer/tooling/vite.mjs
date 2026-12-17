@@ -41,6 +41,7 @@ export function workspaceSourceAliases(packagesDir) {
     { find: /^@observatory\/map-viewer\/markdown$/, replacement: at('map-viewer/src/markdown.ts') },
     { find: /^@observatory\/blur-halo\/vue$/, replacement: at('blur-halo/src/vue.ts') },
     { find: /^@observatory\/blur-halo$/, replacement: at('blur-halo/src/index.ts') },
+    { find: /^@observatory\/data\/dispose-polyfill$/, replacement: at('data/src/dispose-polyfill.ts') },
     { find: /^@observatory\/data\/metadata$/, replacement: at('data/src/metadata.ts') },
     { find: /^@observatory\/data\/csv$/, replacement: at('data/src/csv.ts') },
     { find: /^@observatory\/data\/zarr$/, replacement: at('data/src/zarr.ts') },

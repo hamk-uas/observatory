@@ -6,6 +6,7 @@
  *
  * @module
  */
+import './dispose-polyfill.js';
 import {
     dlmFit, dlmForecast, dlmGenSys, dlmMLE, stuffIntegerTimestamps,
     type DlmFitResult, type DlmMleOptions, type DlmModelSpec,

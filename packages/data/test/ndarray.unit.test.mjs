@@ -1048,3 +1048,89 @@ test('extracts root WKT EPSG codes, synthesizes CF grid_mapping CRSs, and carrie
     b3067.dispose();
   }
 });
+
+test('polyfills Symbol.dispose, Symbol.asyncDispose, SuppressedError and DisposableStack before jax-js and dlm-js evaluate (Safari)', async () => {
+  for (const distFile of ['dlm.js', 'ndarray.js', 'index.js', 'embedded.js']) {
+    const code = await readFile(new URL(`../dist/${distFile}`, import.meta.url), 'utf8');
+    const polyIdx = code.indexOf('./dispose-polyfill.js');
+    assert.ok(polyIdx >= 0, `${distFile} must import ./dispose-polyfill.js`);
+    for (const ext of ['dlm-js', '@hamk-uas/jax-js-nonconsuming', 'h5wasm']) {
+      const extIdx = code.indexOf(`"${ext}"`);
+      assert.ok(extIdx < 0 || polyIdx < extIdx, `${distFile} must import ./dispose-polyfill.js before ${ext}`);
+    }
+  }
+
+  const { execFileSync } = await import('node:child_process');
+  const script = `
+    // Simulate Safari / WebKit where Symbol lacks dispose/asyncDispose and globalThis lacks DisposableStack/SuppressedError.
+    const OrigSymbol = globalThis.Symbol;
+    const SafariSymbol = function Symbol(description) { return OrigSymbol(description); };
+    for (const key of Reflect.ownKeys(OrigSymbol)) {
+      if (key === 'dispose' || key === 'asyncDispose' || key === 'length' || key === 'name' || key === 'prototype') continue;
+      const desc = Object.getOwnPropertyDescriptor(OrigSymbol, key);
+      if (desc) Object.defineProperty(SafariSymbol, key, desc);
+    }
+    Object.defineProperty(SafariSymbol, 'prototype', { value: OrigSymbol.prototype, writable: false, enumerable: false, configurable: false });
+    globalThis.Symbol = SafariSymbol;
+    delete globalThis.DisposableStack;
+    delete globalThis.AsyncDisposableStack;
+    delete globalThis.SuppressedError;
+    delete globalThis.Float16Array;
+
+    if ('dispose' in Symbol) throw new Error('Expected Symbol.dispose to be absent before import');
+
+    const dlm = await import('./dist/dlm.js');
+    const ndarray = await import('./dist/ndarray.js');
+    const { createTimeAxis } = await import('./dist/temporal.js');
+
+    if (typeof Symbol.dispose !== 'symbol') throw new Error('Symbol.dispose was not polyfilled');
+    if (typeof Symbol.asyncDispose !== 'symbol') throw new Error('Symbol.asyncDispose was not polyfilled');
+    if (typeof globalThis.DisposableStack !== 'function') throw new Error('DisposableStack was not polyfilled');
+    if (typeof globalThis.AsyncDisposableStack !== 'function') throw new Error('AsyncDisposableStack was not polyfilled');
+    if (typeof globalThis.SuppressedError !== 'function') throw new Error('SuppressedError was not polyfilled');
+
+    // Verify jax-js array creation + spatial reduction (uses [Symbol.dispose] internally during tracing/execution).
+    const arr = await ndarray.createDataArray({ name: 'x', dims: ['lat', 'lon'], shape: [2, 2], values: new Float64Array([1, 2, 3, 4]) });
+    const summed = await ndarray.sumSpatial(arr, [0, 1]);
+    const vals = await summed.toTypedArray();
+    arr.dispose();
+    summed.dispose();
+    if (vals[0] !== 10) throw new Error('Unexpected sumSpatial result: ' + vals[0]);
+
+    // Verify dlm-js linear trend fitting (uses transpiled using / [Symbol.dispose] on jax-js arrays).
+    const times = Float64Array.from([0, 1, 2, 3, 4], d => Date.UTC(2020, 0, 1 + d));
+    const trend = await dlm.fitLinearTrend({
+      width: 1,
+      axis: createTimeAxis(times),
+      values: Float64Array.from([1, 2, 3, 4, 5]),
+      attrs: { units: 'ppm' },
+    });
+    if (trend.series.values.length !== 5 || !Number.isFinite(trend.series.values[4])) {
+      throw new Error('Unexpected fitLinearTrend output');
+    }
+
+    // Verify DisposableStack reverse-order disposal and SuppressedError chaining.
+    const order = [];
+    const stack = new globalThis.DisposableStack();
+    stack.defer(() => order.push('first'));
+    stack.use({ [Symbol.dispose]() { order.push('second'); } });
+    stack[Symbol.dispose]();
+    if (order.join(',') !== 'second,first') throw new Error('Wrong disposal order: ' + order.join(','));
+
+    const errStack = new globalThis.DisposableStack();
+    errStack.defer(() => { throw new Error('outer'); });
+    errStack.defer(() => { throw new Error('inner'); });
+    let caught;
+    try { errStack.dispose(); } catch (e) { caught = e; }
+    if (!caught || caught.name !== 'SuppressedError' || caught.error?.message !== 'outer' || caught.suppressed?.message !== 'inner') {
+      throw new Error('SuppressedError chaining failed');
+    }
+
+    console.log('SAFARI_POLYFILL_OK');
+  `;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: new URL('..', import.meta.url),
+    encoding: 'utf8',
+  });
+  assert.match(out, /SAFARI_POLYFILL_OK/);
+});

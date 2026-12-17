@@ -1,3 +1,4 @@
+import '../dispose-polyfill.js';
 export * from './types.js';
 export * from '../crs.js';
 export * from './chunked.js';

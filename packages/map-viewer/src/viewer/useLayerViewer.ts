@@ -517,16 +517,26 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       if (mapTime.value !== next) mapTime.value = next;
     }
   }, { immediate: true, flush: 'sync' });
+  let previousRasterLayerKey = '';
   watch([rasterLayers, mapTime], async (_values, _old, onCleanup) => {
     const current = ++rasterGeneration;
+    const nextLayerKey = rasterLayers.value
+      .map(layer => `${layer.id}\0${layer.featureId}\0${layer.variable}`)
+      .join('\n');
+    const sameLayers = nextLayerKey !== '' && nextLayerKey === previousRasterLayerKey;
+    previousRasterLayerKey = nextLayerKey;
     rasterLoading.value = !!rasterLayers.value.length;
     rasterErrors.value = {};
-    rasters.value = rasters.value.filter(raster => rasterLayers.value.some(layer => layer.id === raster.id));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let resume: (() => void) | undefined;
-    onCleanup(() => { clearTimeout(timer); resume?.(); });
-    await new Promise<void>(resolve => { resume = resolve; timer = setTimeout(resolve, 80); });
-    if (current !== rasterGeneration) return;
+    rasters.value = rasters.value.filter(raster =>
+      rasterLayers.value.some(layer => layer.id === raster.id && (sameLayers || layer.sourceTitle === raster.sourceTitle)),
+    );
+    if (sameLayers) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let resume: (() => void) | undefined;
+      onCleanup(() => { clearTimeout(timer); resume?.(); });
+      await new Promise<void>(resolve => { resume = resolve; timer = setTimeout(resolve, 80); });
+      if (current !== rasterGeneration) return;
+    }
     const next = await Promise.all(rasterLayers.value.map(async (layer): Promise<RasterDisplay[]> => {
       try {
         const frames = layer.source.frames ? await layer.source.frames(layer.variable, mapTime.value ?? 0)

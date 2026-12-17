@@ -1,3 +1,4 @@
+import '@observatory/data/dispose-polyfill';
 import './theme.css';
 export { default as MapDataViewer } from './MapDataViewer.vue';
 export { default as MapOverlayLayout } from './viewer/MapOverlayLayout.vue';

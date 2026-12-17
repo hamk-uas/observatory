@@ -1,3 +1,4 @@
+import '@observatory/data/dispose-polyfill';
 import { SeriesEngine } from './series-engine';
 import type { SeriesRequest } from './series-protocol';
 

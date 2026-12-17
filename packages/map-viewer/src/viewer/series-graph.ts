@@ -169,6 +169,40 @@ interface DerivedNodeState {
 
 type SeriesNodeState = StreamNodeState | DerivedNodeState;
 
+type ParkedNodeSnapshot =
+  | {
+      readonly kind: 'stream';
+      readonly displayName: string;
+      readonly coverage: TimeRange[];
+      readonly chunks: Map<string, TemporalSeries>;
+      readonly lastAttrs?: Readonly<Record<string, unknown>>;
+      readonly lastAttrsJson: string;
+      readonly bytes: number;
+    }
+  | {
+      readonly kind: 'derived';
+      readonly displayName: string;
+      readonly result: TemporalSeries;
+      readonly bytes: number;
+    };
+
+const MAX_PARKED_NODES = 64;
+const MAX_PARKED_BYTES = 16 * 1024 * 1024;
+
+function temporalSeriesBytes(series: TemporalSeries): number {
+  let total = series.values.byteLength
+    + series.axis.values.byteLength
+    + (series.axis.nominalValues?.byteLength ?? 0)
+    + (series.axis.bounds ? series.axis.bounds.start.byteLength + series.axis.bounds.end.byteLength : 0)
+    + (series.axis.cellBounds ? series.axis.cellBounds.start.byteLength + series.axis.cellBounds.end.byteLength : 0);
+  if (series.uncertainty) {
+    for (const slot of series.uncertainty.slots) {
+      total += slot.values.byteLength + (slot.signedValues?.byteLength ?? 0);
+    }
+  }
+  return total + 256;
+}
+
 export interface SeriesGraphHost {
   readonly series: SeriesClient;
   readonly seriesPlugins: readonly TimeSeriesComputationPlugin[];
@@ -196,12 +230,30 @@ const abortedError = () => new DOMException('Computation cancelled', 'AbortError
  */
 export function createSeriesGraphRunner(host: SeriesGraphHost) {
   const nodes = new Map<string, SeriesNodeState>();
+  const parkedNodes = new Map<string, ParkedNodeSnapshot>();
+  let parkedBytes = 0;
   const loading = new Set<string>();
   let settledTimeRange: TimeRange = [0, 1];
   let latestTimeRange: TimeRange = [0, 1];
   let rangeInitialized = false;
   let rangeTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+
+  const parkSnapshot = (key: string, snapshot: ParkedNodeSnapshot) => {
+    if (snapshot.bytes > MAX_PARKED_BYTES || key.includes('"unready"')) return;
+    const prev = parkedNodes.get(key);
+    if (prev) {
+      parkedNodes.delete(key);
+      parkedBytes -= prev.bytes;
+    }
+    parkedNodes.set(key, snapshot);
+    parkedBytes += snapshot.bytes;
+    for (const [oldestKey, oldest] of parkedNodes) {
+      if (parkedNodes.size <= MAX_PARKED_NODES && parkedBytes <= MAX_PARKED_BYTES) break;
+      parkedNodes.delete(oldestKey);
+      parkedBytes -= oldest.bytes;
+    }
+  };
 
   const setLoading = (sourceId: string, active: boolean) => {
     const changed = active ? (!loading.has(sourceId) && (loading.add(sourceId), true)) : loading.delete(sourceId);
@@ -263,6 +315,28 @@ export function createSeriesGraphRunner(host: SeriesGraphHost) {
     const existing = nodes.get(id);
     if (!existing) return;
     nodes.delete(id);
+    if (!disposed) {
+      if (existing.kind === 'stream' && !existing.error && existing.chunks.size > 0) {
+        let bytes = 0;
+        for (const part of existing.chunks.values()) bytes += temporalSeriesBytes(part);
+        parkSnapshot(existing.structuralKey, {
+          kind: 'stream',
+          displayName: existing.displayName,
+          coverage: existing.coverage.map(r => [r[0], r[1]] as TimeRange),
+          chunks: new Map(existing.chunks),
+          lastAttrs: existing.lastAttrs,
+          lastAttrsJson: existing.lastAttrsJson,
+          bytes,
+        });
+      } else if (existing.kind === 'derived' && existing.status === 'ready' && existing.result) {
+        parkSnapshot(existing.structuralKey, {
+          kind: 'derived',
+          displayName: existing.displayName,
+          result: existing.result,
+          bytes: temporalSeriesBytes(existing.result),
+        });
+      }
+    }
     if (existing.kind === 'stream') {
       existing.runController?.abort();
       for (const w of [...existing.waiters]) {
@@ -900,6 +974,26 @@ export function createSeriesGraphRunner(host: SeriesGraphHost) {
         continue;
       }
       if (isPluginSeriesLayer(layer, layers)) {
+        const parked = parkedNodes.get(key);
+        if (parked?.kind === 'derived') {
+          parkedNodes.delete(key);
+          parkedNodes.set(key, parked);
+          const patchedAttrs = parked.displayName !== name
+            ? patchRenamedAttrs(parked.result.attrs, parked.displayName, name)
+            : parked.result.attrs;
+          const result = patchedAttrs === parked.result.attrs ? parked.result : { ...parked.result, attrs: patchedAttrs };
+          host.onMetadata(layer.id, result.attrs);
+          nodes.set(layer.id, {
+            kind: 'derived',
+            id: layer.id,
+            structuralKey: key,
+            displayName: name,
+            status: 'ready',
+            result,
+            subRangeMemo: new Map(),
+          });
+          continue;
+        }
         nodes.set(layer.id, {
           kind: 'derived',
           id: layer.id,
@@ -909,6 +1003,36 @@ export function createSeriesGraphRunner(host: SeriesGraphHost) {
           subRangeMemo: new Map(),
         });
       } else {
+        const parked = parkedNodes.get(key);
+        if (parked?.kind === 'stream') {
+          parkedNodes.delete(key);
+          parkedNodes.set(key, parked);
+          const chunks = new Map<string, TemporalSeries>();
+          for (const [chunkId, part] of parked.chunks) {
+            const patchedAttrs = parked.displayName !== name
+              ? patchRenamedAttrs(part.attrs, parked.displayName, name)
+              : part.attrs;
+            chunks.set(chunkId, patchedAttrs === part.attrs ? part : { ...part, attrs: patchedAttrs });
+          }
+          const lastAttrs = parked.lastAttrs
+            ? (parked.displayName !== name ? patchRenamedAttrs(parked.lastAttrs, parked.displayName, name) : parked.lastAttrs)
+            : undefined;
+          const lastAttrsJson = lastAttrs ? JSON.stringify(lastAttrs) : parked.lastAttrsJson;
+          if (lastAttrs) host.onMetadata(layer.id, lastAttrs);
+          nodes.set(layer.id, {
+            kind: 'stream',
+            id: layer.id,
+            structuralKey: key,
+            displayName: name,
+            coverage: parked.coverage.map(r => [r[0], r[1]] as TimeRange),
+            chunks,
+            ...(lastAttrs ? { lastAttrs } : {}),
+            lastAttrsJson,
+            waiters: new Set(),
+            runningTargetsJson: '',
+          });
+          continue;
+        }
         nodes.set(layer.id, {
           kind: 'stream',
           id: layer.id,
@@ -994,6 +1118,8 @@ export function createSeriesGraphRunner(host: SeriesGraphHost) {
     disposed = true;
     clearTimeout(rangeTimer);
     for (const id of [...nodes.keys()]) dropNode(id, false);
+    parkedNodes.clear();
+    parkedBytes = 0;
     loading.clear();
   };
 
