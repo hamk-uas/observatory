@@ -349,12 +349,12 @@ export async function inspectNetCDFFeature(feature: DataFeature, resolveHref: (h
       }
       const policy = nativePolicy(asset);
       pending = (options ? client.open(asset.href, options) : client.open(asset.href)).then(async info => {
+        for (const adapter of adapters) if (adapter.repairInfo) info = await adapter.repairInfo(info, { feature, asset, client }) ?? info;
         for (const native of info.rewrites ?? []) {
           const rewrite = { ...native, asset: `${asset.key}/${native.asset}` };
           rewrites.push(rewrite); report(rewrite);
           console.warn(rewrite.message, { source: asset.href, diff: rewrite.diff });
         }
-        for (const adapter of adapters) if (adapter.repairInfo) info = await adapter.repairInfo(info, { feature, asset, client }) ?? info;
         if (!info.projection) {
           const stacCrs = stacDeclaredCRS(asset.metadata);
           if (stacCrs) {

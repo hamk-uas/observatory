@@ -1175,7 +1175,12 @@ export class SpatialComputation {
           ? selectFixedScaleFrame(rawDataFrame, fused.data, fusedDataLevel, 'Spatial reduction')
           : rawDataFrame)
         : undefined;
-      const axis = frame.timeAxis ?? createTimeAxis([frame.asset.start]);
+      const axis = frame.timeAxis ?? createTimeAxis(
+        [frame.asset.start],
+        Number.isFinite(frame.asset.start) && Number.isFinite(frame.asset.end) && frame.asset.end > frame.asset.start
+          ? { cellBounds: { start: Float64Array.of(frame.asset.start), end: Float64Array.of(frame.asset.end) } }
+          : undefined,
+      );
       const annual = groups.some(group => isAnnualRasterGroup(group) && group.assets.some(asset => asset.href === sourceAssetHref(frame)));
       const nominal = annual ? Float64Array.from(axis.values, time => Date.UTC(new Date(time).getUTCFullYear(), 0, 1)) : axis.nominalValues;
       const footprint = frame.footprint === undefined ? await this.footprint(input, frame) : frame.footprint;

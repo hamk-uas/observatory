@@ -8,7 +8,7 @@ import { formatScaleTicks } from '@observatory/data/number-format';
 import { defaultRasterLegendLabels, type RasterLegendLabels } from '../labels';
 import { overlayItemHandleKey } from '../viewer/overlay-layout';
 import './map-controls.css';
-const props = withDefaults(defineProps<{ editable?: boolean; raster?: RasterDisplay; scale?: LegendScaleDisplay; locale: string; layerColors?: readonly string[]; scaleChanged?: boolean; labels?: RasterLegendLabels }>(), { editable: true, labels: () => defaultRasterLegendLabels });
+const props = withDefaults(defineProps<{ editable?: boolean; raster?: RasterDisplay; scale?: LegendScaleDisplay; note?: string; locale: string; layerColors?: readonly string[]; scaleChanged?: boolean; labels?: RasterLegendLabels }>(), { editable: true, labels: () => defaultRasterLegendLabels });
 const legend = ref<HTMLElement | null>(null);
 const emit = defineEmits<{ scale: [maximum: number]; minimum: [minimum: number]; reset: [] }>();
 const overlayHandle = inject(overlayItemHandleKey, undefined);
@@ -18,7 +18,7 @@ const rawMinimum = computed(() => props.scale ? props.scale.minimum : props.rast
 const sequential = computed(() => rawMinimum.value !== undefined);
 const minimum = computed(() => rawMinimum.value ?? -maximum.value);
 const variableLabel = computed(() => props.scale?.title ?? (props.raster ? rasterVariableLabel(props.raster.frame) : ''));
-const scaleNote = computed(() => props.scale?.note?.trim() || undefined);
+const scaleNote = computed(() => (props.note ?? props.scale?.note)?.trim() || undefined);
 const unitLabel = computed(() => formatUnit(props.scale ? props.scale.units : props.raster?.frame.variable.attrs.units));
 // Legend colours are dimmed like the map under its overlay (Spinal Tap's 11 down to 10, see mapDimming), so they match it exactly.
 const css = (rgb: readonly number[]) => `rgb(${dimmedColor(rgb).join(' ')})`;
