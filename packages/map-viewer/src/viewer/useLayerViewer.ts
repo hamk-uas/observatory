@@ -10,7 +10,7 @@ import { createSeriesGraphRunner, type SeriesTransform } from './series-graph';
 import { layerDependsOn } from './layer-info';
 import { clampRange, type TimeRange } from '../time-range';
 import { rasterLayout, type RasterDisplay } from './raster-tiles';
-import { isAnnualRasterGroup, type NetCDFFrame } from './netcdf-source';
+import { isAnnualRasterGroup, nearestTimeIndex, type NetCDFFrame } from './netcdf-source';
 import { rasterSourceAdaptersFor, type RasterColorRange, type RasterSourceAdapter } from './source-adapters';
 import { type DataFeature } from '@observatory/data';
 import type { GeometryFeature } from './geometry';
@@ -426,24 +426,96 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
     const assets = [...rasterLayers.value.flatMap(layer => layer.source.groups.filter(group => group.variables.some(variable => variable.name === layer.variable)).flatMap(group => group.assets)), ...loaded].filter(asset => Number.isFinite(asset.start) && Number.isFinite(asset.end));
     return assets.length ? [Math.min(...assets.map(asset => asset.start)), Math.max(...assets.map(asset => asset.end))] : [0, 1];
   });
-  // New and out-of-range map times start at the latest data: the last year's nominal date for annual groups, the last
-  // known native time of an asset, or the end of the bounds when an asset's times are not yet known.
-  const latestMapTime = (bounds: TimeRange) => {
-    let latest: { end: number; time: number } | undefined;
+  // New and out-of-range map times start at the available data closest to the current time: the closest year's nominal
+  // date for annual groups, a covering or nearest native timestamp when known, or the closest point in the asset's bounds.
+  let autoMapTime: number | undefined;
+  let autoLayerKey = '';
+  watch(mapTime, value => {
+    if (value !== autoMapTime) autoMapTime = undefined;
+  }, { flush: 'sync' });
+  const closestMapTime = (bounds: TimeRange, target = Date.now()) => {
+    let best: { intervalDistance: number; pointDistance: number; time: number } | undefined;
+    const consider = (intervalDistance: number, pointDistance: number, time: number) => {
+      if (!best
+        || intervalDistance < best.intervalDistance
+        || (intervalDistance === best.intervalDistance && (pointDistance < best.pointDistance
+          || (pointDistance === best.pointDistance && time > best.time)))) {
+        best = { intervalDistance, pointDistance, time };
+      }
+    };
+    const targetYear = new Date(target).getUTCFullYear();
     for (const layer of rasterLayers.value) for (const group of layer.source.groups) {
-      if (!group.variables.some(variable => variable.name === layer.variable)) continue;
+      const groupVar = group.variables.find(variable => variable.name === layer.variable);
+      if (!groupVar) continue;
+      const annual = isAnnualRasterGroup(group);
+      const timed = Boolean(groupVar.metadata?.['viewer:time-dependent']);
       for (const asset of group.assets) {
-        if (!Number.isFinite(asset.start) || !Number.isFinite(asset.end) || (latest && asset.end <= latest.end)) continue;
-        const time = isAnnualRasterGroup(group) ? Date.UTC(new Date(asset.end - 1).getUTCFullYear(), 0, 1)
-          : asset.times?.length ? asset.times.at(-1)! : asset.end - 1;
-        latest = { end: asset.end, time };
+        if (!Number.isFinite(asset.start) || !Number.isFinite(asset.end) || asset.end <= asset.start) continue;
+        if (annual) {
+          if (asset.times?.length) {
+            for (const sample of asset.times) {
+              const year = new Date(sample).getUTCFullYear();
+              const yearStart = Date.UTC(year, 0, 1);
+              const yearEnd = Date.UTC(year + 1, 0, 1) - 1;
+              const dist = Math.max(yearStart - target, target - yearEnd, 0);
+              consider(dist, Math.abs(yearStart - target), yearStart);
+            }
+          } else {
+            const firstYear = new Date(asset.start).getUTCFullYear();
+            const lastYear = new Date(asset.end - 1).getUTCFullYear();
+            const year = Math.max(firstYear, Math.min(lastYear, targetYear));
+            const yearStart = Date.UTC(year, 0, 1);
+            const yearEnd = Date.UTC(year + 1, 0, 1) - 1;
+            const dist = Math.max(yearStart - target, target - yearEnd, 0);
+            consider(dist, Math.abs(yearStart - target), yearStart);
+          }
+          continue;
+        }
+        const inferredEnd = asset.times && asset.times.length > 1
+          ? Math.min(asset.end, asset.times.at(-1)! + (asset.times.at(-1)! - asset.times.at(-2)!))
+          : asset.end;
+        const [covStart, covEnd] = asset.coverage && asset.coverage[1] > asset.coverage[0]
+          ? asset.coverage
+          : [asset.start, Math.max(asset.start + 1, inferredEnd)];
+        const intervalDistance = Math.max(covStart - target, target - (covEnd - 1), 0);
+        if (asset.times?.length) {
+          const cellBounds = asset.timeAxis?.bounds;
+          let time: number | undefined;
+          if (cellBounds) {
+            for (let i = 0; i < asset.times.length; i++) {
+              if (cellBounds.start[i]! <= target && target < cellBounds.end[i]!
+                && (time === undefined || Math.abs(asset.times[i]! - target) < Math.abs(time - target))) {
+                time = asset.times[i]!;
+              }
+            }
+          }
+          time ??= asset.times[nearestTimeIndex(asset.times, target)]!;
+          consider(intervalDistance, Math.abs(time - target), time);
+        } else if (!timed) {
+          consider(intervalDistance, Math.abs(asset.start - target), asset.start);
+        } else {
+          const time = Math.max(asset.start, Math.min(asset.end - 1, target));
+          consider(intervalDistance, Math.abs(time - target), time);
+        }
       }
     }
-    const time = latest?.time ?? bounds[1] - 1;
-    return time >= bounds[0] && time < bounds[1] ? time : bounds[1] - 1;
+    const fallback = Math.max(bounds[0], Math.min(bounds[1] - 1, target));
+    const time = best?.time ?? fallback;
+    return time >= bounds[0] && time < bounds[1] ? time : fallback;
   };
-  watch(rasterBounds, bounds => {
-    if (bounds[1] > 1 && (mapTime.value === undefined || mapTime.value < bounds[0] || mapTime.value >= bounds[1])) mapTime.value = latestMapTime(bounds);
+  watch([rasterBounds, rasterLayers], ([bounds, activeLayers]) => {
+    if (bounds[1] <= 1) {
+      autoLayerKey = '';
+      return;
+    }
+    const layerKey = activeLayers.map(layer => `${layer.id}\0${layer.variable}\0${layer.source.groups.flatMap(g => g.assets.map(a => a.href)).join('\0')}`).join('\n');
+    const outOfBounds = mapTime.value === undefined || mapTime.value < bounds[0] || mapTime.value >= bounds[1];
+    if (outOfBounds || (mapTime.value === autoMapTime && layerKey !== autoLayerKey)) {
+      const next = closestMapTime(bounds);
+      autoMapTime = next;
+      autoLayerKey = layerKey;
+      if (mapTime.value !== next) mapTime.value = next;
+    }
   }, { immediate: true, flush: 'sync' });
   watch([rasterLayers, mapTime], async (_values, _old, onCleanup) => {
     const current = ++rasterGeneration;

@@ -676,4 +676,86 @@ describe('NetCDF metadata compatibility', () => {
     expect(await source.frame('hourly::flux', Date.UTC(2021, 0, 1))).toBeUndefined();
     warn.mockRestore();
   });
+  it('selects the available raster time closest to the current date across displayed layers', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 10, 20, 12));
+    const yearlyAsset = (year: number) => ({
+      href: `${year}.nc`,
+      type: 'application/netcdf',
+      roles: ['data'],
+      start_datetime: `${year}-01-01T00:00:00Z`,
+      end_datetime: `${year}-12-31T23:59:59Z`,
+      ...cubeMetadata(info),
+    });
+    const pastFeature = new DataFeature(new STACFeature({
+      id: 'past',
+      sourceHref: 'https://example.org/past.json',
+      properties: {},
+      assets: { '2020-yearly': yearlyAsset(2020), '2024-yearly': yearlyAsset(2024) },
+    }));
+    const scenarioFeature = new DataFeature(new STACFeature({
+      id: 'scenario',
+      sourceHref: 'https://example.org/scenario.json',
+      properties: {},
+      assets: {
+        '2020-yearly': yearlyAsset(2020),
+        '2026-yearly': yearlyAsset(2026),
+        '2027-yearly': yearlyAsset(2027),
+        '2050-yearly': yearlyAsset(2050),
+      },
+    }));
+    const futureFeature = new DataFeature(new STACFeature({
+      id: 'future',
+      sourceHref: 'https://example.org/future.json',
+      properties: {},
+      assets: { '2030-yearly': yearlyAsset(2030), '2050-yearly': yearlyAsset(2050) },
+    }));
+    const yearInfo = (year: number): NetCDFInfo => ({
+      ...info,
+      coords: info.coords.map(coord => coord.name === 'time'
+        ? { ...coord, values: new Float64Array([0]), attrs: { units: `days since ${year}-01-01`, calendar: 'standard' } }
+        : coord),
+      variables: [{ ...info.variables[0]!, shape: [1, 2, 2], chunks: [1, 2, 2] }],
+    });
+    const client = {
+      open: vi.fn(async (href: string) => yearInfo(Number(/(\d{4})\.nc$/.exec(href)![1]))),
+      chunk: vi.fn(async () => ({ values: new Float64Array([1, 2, 3, 4]), shape: [1, 2, 2], origin: [0, 0, 0] })),
+      dispose: vi.fn(),
+    };
+    const byHref = new Map([pastFeature, scenarioFeature, futureFeature].map(f => [f.href, f]));
+    const source = createFeatureSource();
+    vi.spyOn(source, 'loadViewerFeature').mockImplementation(async href => byHref.get(href)!);
+    vi.spyOn(source, 'inspectFeatureNetCDF').mockImplementation((feature, resolve, report) => inspectNetCDFFeature(feature, resolve, client, report));
+
+    const features = ref([{ id: 'p', href: pastFeature.href }]);
+    const layers = ref([{ id: 'a', featureId: 'p', variable: 'yearly::flux' }]);
+    const scope = effectScope();
+    try {
+      const viewer = scope.run(() => useLayerViewer(() => features.value, () => layers.value, href => href, source))!;
+      await vi.waitFor(() => expect(viewer.mapTime.value).toBe(Date.UTC(2024, 0, 1)));
+
+      // When a scenario layer covering the current year loads before any user interaction, mapTime advances to 2026
+      // (even in November 2026, rather than jumping to 2027 or 2050).
+      features.value = [{ id: 'p', href: pastFeature.href }, { id: 's', href: scenarioFeature.href }];
+      layers.value = [
+        { id: 'a', featureId: 'p', variable: 'yearly::flux' },
+        { id: 'b', featureId: 's', variable: 'yearly::flux' },
+      ];
+      await vi.waitFor(() => expect(viewer.mapTime.value).toBe(Date.UTC(2026, 0, 1)));
+
+      // Once the user manually chooses 2020, adding another layer preserves their choice while still in bounds.
+      viewer.mapTime.value = Date.UTC(2020, 0, 1);
+      features.value = [...features.value, { id: 'f', href: futureFeature.href }];
+      layers.value = [...layers.value, { id: 'c', featureId: 'f', variable: 'yearly::flux' }];
+      await vi.waitFor(() => expect(viewer.rasterLayers.value).toHaveLength(3));
+      expect(viewer.mapTime.value).toBe(Date.UTC(2020, 0, 1));
+
+      // Future-only rasters pick the earliest available year (closest to 2026) rather than 2050.
+      features.value = [{ id: 'f', href: futureFeature.href }];
+      layers.value = [{ id: 'c', featureId: 'f', variable: 'yearly::flux' }];
+      await vi.waitFor(() => expect(viewer.mapTime.value).toBe(Date.UTC(2030, 0, 1)));
+    } finally {
+      scope.stop();
+      nowSpy.mockRestore();
+    }
+  });
 });
