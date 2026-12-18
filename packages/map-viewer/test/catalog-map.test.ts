@@ -38,6 +38,9 @@ vi.mock('ol/Map', () => ({ default: class {
   updateSize() {}
   addLayer(layer: BaseLayer) { mapLayers.push(layer); }
   removeLayer(layer: BaseLayer) { const index = mapLayers.indexOf(layer); if (index >= 0) mapLayers.splice(index, 1); }
+  getEventPixel(event: MouseEvent) { return [event.clientX, event.clientY]; }
+  getCoordinateFromPixel(pixel: number[]) { return pixel; }
+  getInteractions() { return { getArray: () => [] }; }
   getSize() { return mapSize; }
   getView() { return this.options.view; }
   setView(view: View) { this.options.view = view; }
@@ -45,7 +48,26 @@ vi.mock('ol/Map', () => ({ default: class {
   setTarget(target?: HTMLElement) { this.options.target = target; }
   dispose() {}
 } }));
-vi.mock('ol/control/Attribution', () => ({ default: class { setMap() {} setTarget() {} } }));
+vi.mock('ol/control/Attribution', () => ({ default: class {
+  private target?: HTMLElement;
+  private element = Object.assign(document.createElement('div'), {
+    className: 'ol-attribution ol-unselectable ol-control ol-collapsed',
+    innerHTML: '<button type="button"><span>i</span></button><ul><li>Credit</li></ul>',
+  });
+  setMap(map: { getTarget: () => HTMLElement | undefined } | null) {
+    this.element.remove();
+    if (!map) return;
+    const host = this.target ?? map.getTarget();
+    if (!host) return;
+    let container = host.querySelector<HTMLElement>('.ol-overlaycontainer-stopevent');
+    if (!container && host === map.getTarget()) {
+      container = Object.assign(document.createElement('div'), { className: 'ol-overlaycontainer-stopevent' });
+      host.appendChild(container);
+    }
+    (container ?? host).appendChild(this.element);
+  }
+  setTarget(target?: HTMLElement) { this.target = target; }
+} }));
 
 let intersect: (visible: boolean) => void;
 let resizeElement: () => void;
@@ -57,10 +79,12 @@ beforeEach(() => {
     observe() {}
     disconnect() {}
   });
+  const resizeCallbacks = new Set<() => void>();
+  resizeElement = () => resizeCallbacks.forEach(cb => cb());
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) { resizeElement = callback; }
+    constructor(private callback: () => void) { resizeCallbacks.add(callback); }
     observe() {}
-    disconnect() {}
+    disconnect() { resizeCallbacks.delete(this.callback); }
   });
 });
 afterEach(() => { mapSize = undefined; hitFeatures = []; mapLayers = []; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -818,6 +842,83 @@ it('repaints choropleth polygon fills on fillColor changes while preserving cach
     const updatedStyle = layer.getStyleFunction()!(feature, 1000) as Style;
     expect(updatedStyle.getFill()?.getColor()).toBe('rgb(200 40 40)');
     expect(project).toHaveBeenCalledTimes(1);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('mounts the shared map-control attribution styling on noninteractive STAC Browser previews', async () => {
+  vi.spyOn(View.prototype, 'fit').mockImplementation(() => {});
+  const wrapper = mount(CatalogMap, { props: { label: 'Preview', record }, attachTo: document.body });
+  try {
+    intersect(true);
+    const attr = wrapper.element.querySelector('.ol-overlaycontainer-stopevent > .ol-attribution');
+    expect(attr).not.toBeNull();
+    expect(attr!.classList.contains('map-control')).toBe(true);
+    expect(attr!.querySelector('[data-blur-halo="layer"]')).not.toBeNull();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('stacks multiple map tooltip values on top of each other aligned by ± or decimal separator', async () => {
+  vi.useRealTimers();
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+  vi.stubGlobal('cancelAnimationFrame', (handle: number) => clearTimeout(handle));
+  const polygon = {
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'Polygon', coordinates: [[[24, 60], [26, 60], [26, 62], [24, 62], [24, 60]]] },
+  };
+  const wrapper = mount(CatalogMap, {
+    attachTo: document.body,
+    props: {
+      label: 'Map',
+      interactive: true,
+      projection: 'EPSG:4326',
+      records: [
+        { key: 'r1', record: polygon, inspection: { title: 'Uusimaa', variable: 'flux', value: 1865.4, uncertainty: 12.3, units: 'ppb' } },
+        { key: 'r2', record: polygon, inspection: { title: 'Pirkanmaa', variable: 'flux', value: 94.2, uncertainty: 3.5, units: 'ppb', note: 'Preliminary' } },
+      ],
+    },
+  });
+  try {
+    intersect(true);
+    const mapEl = wrapper.get('.catalog-map').element as HTMLElement;
+    mapEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0, toJSON() {} });
+    hitFeatures = mapLayers.filter(layer => layer.getClassName() === 'catalog-footprints')
+      .flatMap(layer => (layer as VectorLayer<VectorSource>).getSource()!.getFeatures());
+
+    mapEl.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 100, clientY: 100 }));
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const tooltip = document.body.querySelector('.raster-tooltip.is-multi-value')!;
+    expect(tooltip).toBeTruthy();
+    expect([...tooltip.querySelectorAll('.tooltip-row-label')].map(el => el.textContent?.trim())).toEqual([
+      'Uusimaa: flux',
+      'Pirkanmaa: flux',
+    ]);
+    expect([...tooltip.querySelectorAll('.tooltip-num-lead')].map(el => el.textContent)).toEqual(['(1\u202f865', '(94.2']);
+    expect([...tooltip.querySelectorAll('.tooltip-num-pm')].map(el => el.textContent)).toEqual(['±', '±']);
+    expect([...tooltip.querySelectorAll('.tooltip-num-tail')].map(el => el.textContent)).toEqual(['12)', '3.5)']);
+    expect(tooltip.querySelector('.tooltip-details')?.textContent).toContain('Pirkanmaa: flux · Preliminary');
+
+    // Update records without uncertainty: aligns on decimal separator instead.
+    await wrapper.setProps({
+      records: [
+        { key: 'r1', record: polygon, inspection: { title: 'Uusimaa', variable: 'flux', value: 1865.42, units: 'ppb' } },
+        { key: 'r2', record: polygon, inspection: { title: 'Pirkanmaa', variable: 'flux', value: 940, units: 'ppb' } },
+      ],
+    });
+    hitFeatures = mapLayers.filter(layer => layer.getClassName() === 'catalog-footprints')
+      .flatMap(layer => (layer as VectorLayer<VectorSource>).getSource()!.getFeatures());
+    mapEl.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 105, clientY: 100 }));
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    const decimalTooltip = document.body.querySelector('.raster-tooltip.is-multi-value')!;
+    expect([...decimalTooltip.querySelectorAll('.tooltip-num-lead')].map(el => el.textContent)).toEqual(['1\u202f865', '940']);
+    expect([...decimalTooltip.querySelectorAll('.tooltip-num-pm')].map(el => el.textContent)).toEqual(['', '']);
+    expect([...decimalTooltip.querySelectorAll('.tooltip-num-tail')].map(el => el.textContent)).toEqual(['.42', '']);
   } finally {
     wrapper.unmount();
   }

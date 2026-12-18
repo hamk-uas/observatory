@@ -72,6 +72,17 @@
 
 /* Floating readouts shared by map inspection and chart hover. */
 .viewer-tooltip { position: fixed; z-index: 30; pointer-events: none; display: grid; gap: 0.2rem; box-sizing: border-box; width: max-content; max-width: min(20rem, calc(100vw - 16px)); padding: 0.55rem 0.7rem; border: 1px solid rgb(255 255 255 / 35%); border-radius: 4px; background: rgb(20 24 28 / 94%); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 25%); font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.viewer-tooltip.is-multi-value { max-width: min(28rem, calc(100vw - 16px)); }
+.tooltip-value-grid { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content max-content max-content; row-gap: 0.2rem; column-gap: 0; align-items: baseline; font-variant-numeric: tabular-nums; }
+.tooltip-row-label { display: block; min-width: 0; padding-right: 0.65rem; overflow-wrap: anywhere; }
+.tooltip-num-lead { text-align: right; font-weight: 700; white-space: nowrap; }
+.tooltip-num-pm { text-align: center; font-weight: 700; white-space: nowrap; }
+.tooltip-num-pm:not(:empty) { padding-inline: 0.22em; }
+.tooltip-num-tail { text-align: left; font-weight: 700; white-space: nowrap; }
+.tooltip-num-unit { text-align: left; white-space: nowrap; }
+.tooltip-num-unit:not(:empty) { padding-left: 0.3em; }
+.tooltip-num-unit > strong { font-weight: 700; }
+.tooltip-details { display: grid; gap: 0.15rem; margin-top: 0.15rem; padding-top: 0.35rem; border-top: 1px solid rgb(255 255 255 / 18%); color: #cbd0d5; font-size: 0.7rem; font-variant-numeric: tabular-nums; }
 
 .map-control-surface, .ol-attribution.map-control:not(.ol-collapsed) {
   border-radius: 8px;
@@ -132,6 +143,9 @@
 :is(.overlay-top, .overlay-bottom) > .align-start .ol-attribution.map-control { --credit-inline: start; --credit-float: left; --credit-shape-x: 0.875rem; --credit-exclusion-width: 2.5rem; --credit-shape-radius: 1.375rem; }
 .overlay-bottom .ol-attribution.map-control,
 :is(.overlay-left, .overlay-right) > .align-end .ol-attribution.map-control { --credit-block: end; --credit-shape-y: calc(100% - 0.875rem); }
+/* Inline map attributions (such as STAC Browser previews without an external overlay target) sit in the bottom-right corner. */
+.ol-overlaycontainer-stopevent > .ol-attribution.map-control { --credit-block: end; --credit-shape-y: calc(100% - 0.875rem); position: absolute; right: 0.35rem; bottom: 0.35rem; }
+.ol-overlaycontainer-stopevent > .ol-attribution.map-control:not(.ol-collapsed) { max-width: calc(100% - 0.7rem); max-height: calc(100% - 0.7rem); overflow: auto; }
 
 /*
  * Overlay controls (not charts) capture pointers only on rectangular content boxes, so touches in their voids pan the

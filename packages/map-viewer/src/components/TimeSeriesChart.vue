@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LoadingDots from './LoadingDots.vue';
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
-import { CalendarCheck, Calculator, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Info, Map as MapIcon, Maximize2, Minimize2 } from '@lucide/vue';
+import { CalendarCheck, Calculator, Camera, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Download, Info, Map as MapIcon, Maximize2, Minimize2 } from '@lucide/vue';
 import type { ChunkVariable } from '@observatory/data/ndarray';
 import { parseTimeStep } from '@observatory/data/temporal';
 import type { ChartLayer, ChartLegendMoveTarget } from '../viewer/layers';
@@ -11,10 +11,11 @@ import { triggerBlobDownload } from '../download';
 import type { SeriesClient } from '../viewer/series-client';
 import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartItemInfoContext, ChartLayerSpec, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, ColumnColors, ProbeInterval, ProbeResult, SeriesDisplayOptions } from '../viewer/series-protocol';
 import { columnColor, layerColor } from '../viewer/series-data';
+import { exportChartSvg } from '../viewer/series-render';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
-import { formatIntervalBounds, formatNumber, formatQuantity, formatScalarValue, formatUncertaintyComponent, uncertaintyCoverageFactor, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { formatAlignedQuantities, formatIntervalBounds, formatNumber, formatQuantity, formatScalarValue, formatUncertaintyComponent, uncertaintyCoverageFactor, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { useUncertaintyFormat } from '../viewer/context';
 import { buildChartDescriptionGroups, markdownText, type MarkdownSource } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
@@ -1039,8 +1040,80 @@ onBeforeUnmount(() => {
   chart.dispose();
 });
 
+const downloadSvgLabel = computed(() => props.labels.downloadSvg ?? defaultChartLabels.downloadSvg!);
+
+const alignedChartTooltipRows = computed(() => {
+  const current = active.value;
+  if (!current || current.series.length <= 1) return [];
+  const aligned = formatAlignedQuantities(current.series.map((entry, index) => {
+    const track = tracks.value[index]!;
+    const rawPdf = track.definition.metadata?.pdf_shape;
+    return {
+      value: entry.value,
+      locale: props.locale,
+      unit: trackUnit(track),
+      uncertainty: entry.uncertainty,
+      coverageFactor: trackEffectiveSigma(track) === '2' ? 2 : 1,
+      pdfShape: typeof rawPdf === 'string' ? rawPdf : undefined,
+    };
+  }));
+  return current.series.map((entry, index) => {
+    const track = tracks.value[index]!;
+    const dualExpanded = formatDualExpandedDetail(entry.uncertainty, track);
+    const details: string[] = [];
+    if (dualExpanded) details.push(`${expandedUncertaintyLabel.value}: ${dualExpanded}`);
+    for (const [compName, uVal] of Object.entries(entry.uncertaintyComponents ?? {})) {
+      details.push(`${compName}: ${formatSeriesComponent(uVal, track)}`);
+    }
+    for (const interval of entry.uncertaintyIntervals ?? []) {
+      details.push(`${formatProbeIntervalLabel(interval)}: ${formatProbeIntervalBounds(interval, track)}`);
+    }
+    for (const [name, qVal] of Object.entries(entry.quality)) {
+      details.push(`${name}: ${formatQualityValue(qVal)}`);
+    }
+    return {
+      id: entry.id,
+      label: trackDisplayLabel(track),
+      color: trackColor(track),
+      parts: aligned[index]!,
+      details,
+    };
+  });
+});
+const alignedChartTooltipDetails = computed(() => alignedChartTooltipRows.value.flatMap(row =>
+  row.details.map((detail, index) => ({ key: `${row.id}:${index}`, label: row.label, color: row.color, detail })),
+));
+
 async function download() {
   triggerBlobDownload([await chart.exportCSV()], `${props.variable.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`);
+}
+
+function downloadSvg() {
+  if (!frame.value) return;
+  const computedStyle = sectionRef.value ? getComputedStyle(sectionRef.value) : undefined;
+  const svgMarkup = exportChartSvg({
+    frame: frame.value,
+    width: plotWidth.value,
+    height: plotHeight.value,
+    title: heading.value,
+    unit: unit.value,
+    dark: dark.value,
+    theme: computedStyle ? {
+      background: computedStyle.getPropertyValue('--surface-raised'),
+      heading: computedStyle.getPropertyValue('--heading'),
+      text: computedStyle.getPropertyValue('--text'),
+      textMuted: computedStyle.getPropertyValue('--text-muted'),
+      border: computedStyle.getPropertyValue('--border'),
+      fontFamily: computedStyle.fontFamily,
+    } : undefined,
+    legend: tracks.value.map(track => ({
+      label: `${trackDisplayLabel(track)}${tracks.value.length > 1 ? ` (${trackUnit(track) || props.labels.noUnit})` : ''}`,
+      color: trackColor(track),
+      ...(props.columnColors && trackEffectiveDrawingMode(track) === 'columns' ? { columnColors: props.columnColors } : {}),
+    })),
+  });
+  const baseName = (heading.value || props.variable.name).replace(/[^a-zA-Z0-9_-]/g, '_') || 'plot';
+  triggerBlobDownload([svgMarkup], `${baseName}.svg`);
 }
 </script>
 
@@ -1119,6 +1192,7 @@ async function download() {
             <path d="m15 15 6 6M6 10h8m-6-2-2 2 2 2m4-4 2 2-2 2" />
           </svg>
         </button>
+        <button type="button" :title="downloadSvgLabel" :aria-label="downloadSvgLabel" :disabled="!frame || !samples || renderPending" @click="downloadSvg"><Camera :size="18" aria-hidden="true" /></button>
         <button type="button" :title="labels.download" :aria-label="labels.download" :disabled="!samples || renderPending" @click="download"><Download :size="18" /></button>
         <button ref="fullscreenButton" class="chart-fullscreen" type="button" :aria-pressed="fullscreen" :title="fullscreenLabel" :aria-label="fullscreenLabel" @click="toggleFullscreen">
           <Minimize2 v-if="fullscreen" :size="18" aria-hidden="true" />
@@ -1207,15 +1281,31 @@ async function download() {
     </ul>
     <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="dual-expanded-readout">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="interval in series.uncertaintyIntervals ?? []" :key="`int-${interval.id}`">{{ formatProbeIntervalLabel(interval) }}: {{ formatProbeIntervalBounds(interval, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
     <Teleport to="body" :disabled="fullscreen">
-      <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
+      <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" :class="{ 'is-multi-value': active.series.length > 1 }" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
-        <template v-for="(series, index) in active.series" :key="series.id">
-          <span class="chart-tooltip-value"><span v-if="tracks.length > 1" class="chart-tooltip-swatch" :style="{ background: trackColor(tracks[index]!) }" />{{ tracks.length > 1 ? `${trackDisplayLabel(tracks[index]!)} ` : '' }}<strong>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).primary }}</strong><span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier" class="uncertainty-qualifier"> ({{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier }})</span></span>
-          <span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail" class="chart-tooltip-quality">{{ trackEffectiveSigma(tracks[index]!) === '2' ? expandedUncertaintyLabel : standardUncertaintyLabel }}: {{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail }}</span>
-          <span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="chart-tooltip-quality">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span>
-          <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span>
-          <span v-for="interval in series.uncertaintyIntervals ?? []" :key="`int-${interval.id}`" class="chart-tooltip-quality">{{ formatProbeIntervalLabel(interval) }}: {{ formatProbeIntervalBounds(interval, tracks[index]!) }}</span>
-          <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ formatQualityValue(value) }}</span>
+        <template v-if="active.series.length > 1">
+          <div class="tooltip-value-grid">
+            <template v-for="row in alignedChartTooltipRows" :key="row.id">
+              <span class="tooltip-row-label"><span class="chart-tooltip-swatch" :style="{ background: row.color }" />{{ row.label }}</span>
+              <span class="tooltip-num-lead">{{ row.parts.lead }}</span>
+              <span class="tooltip-num-pm">{{ row.parts.plusMinus }}</span>
+              <span class="tooltip-num-tail">{{ row.parts.tail }}</span>
+              <span class="tooltip-num-unit"><strong v-if="row.parts.unit">{{ row.parts.unit }}</strong><span v-if="row.parts.qualifier" class="uncertainty-qualifier">{{ row.parts.unit ? ` (${row.parts.qualifier})` : `(${row.parts.qualifier})` }}</span></span>
+            </template>
+          </div>
+          <div v-if="alignedChartTooltipDetails.length" class="tooltip-details">
+            <span v-for="item in alignedChartTooltipDetails" :key="item.key" class="chart-tooltip-quality"><span class="chart-tooltip-swatch" :style="{ background: item.color }" />{{ item.label }} · {{ item.detail }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <template v-for="(series, index) in active.series" :key="series.id">
+            <span class="chart-tooltip-value"><strong>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).primary }}</strong><span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier" class="uncertainty-qualifier"> ({{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).qualifier }})</span></span>
+            <span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail" class="chart-tooltip-quality">{{ trackEffectiveSigma(tracks[index]!) === '2' ? expandedUncertaintyLabel : standardUncertaintyLabel }}: {{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail }}</span>
+            <span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="chart-tooltip-quality">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span>
+            <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span>
+            <span v-for="interval in series.uncertaintyIntervals ?? []" :key="`int-${interval.id}`" class="chart-tooltip-quality">{{ formatProbeIntervalLabel(interval) }}: {{ formatProbeIntervalBounds(interval, tracks[index]!) }}</span>
+            <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ formatQualityValue(value) }}</span>
+          </template>
         </template>
       </div>
     </Teleport>

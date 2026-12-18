@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   createNumberFormatter,
+  formatAlignedQuantities,
   formatIntervalBounds,
   formatNumber,
   formatQuantity,
@@ -117,4 +118,36 @@ it('formats asymmetric uncertainty and quantile intervals with aligned decimals 
   expect(formatIntervalBounds(-2791.4, -882.1, { locale: 'fi-FI', unit: 'kg CO₂eq / (ha · yr)' })).toBe('−2\u202f791 … −882 kg CO₂eq / (ha · yr)');
   expect(formatIntervalBounds(-1.8432, -1.152, { locale: 'sv-SE', unit: 'Mt / yr' })).toBe('−1,843 … −1,152 Mt / yr');
   expect(formatIntervalBounds(NaN, 1)).toBe('—');
+});
+
+it('aligns stacked quantities on ± when uncertainty is available and on the locale decimal separator otherwise', () => {
+  // With uncertainty: aligns on ±, keeping deterministic and missing siblings aligned neatly in the lead/unit columns.
+  expect(formatAlignedQuantities([
+    { value: 1865.4, uncertainty: 12.3, unit: 'ppb' },
+    { value: 94.26, uncertainty: 3.51, unit: 'ppb', coverageFactor: 2, pdfShape: 'gaussian' },
+    { value: 1.2345e-8, uncertainty: 1.23e-9, unit: 'mol m⁻² s⁻¹' },
+    { value: 1870.5, unit: 'ppb' },
+    { value: null, unit: 'ppb' },
+  ])).toEqual([
+    { lead: '(1\u202f865', plusMinus: '±', tail: '12)', unit: 'ppb', qualifier: '1σ', text: '(1\u202f865 ± 12) ppb (1σ)' },
+    { lead: '(94.3', plusMinus: '±', tail: '7.0)', unit: 'ppb', qualifier: '2σ, ≈ 95%', text: '(94.3 ± 7.0) ppb (2σ, ≈ 95%)' },
+    { lead: '(1.23', plusMinus: '±', tail: '0.12) × 10⁻⁸', unit: 'mol m⁻² s⁻¹', qualifier: '1σ', text: '(1.23 ± 0.12) × 10⁻⁸ mol m⁻² s⁻¹ (1σ)' },
+    { lead: '1\u202f870.5', plusMinus: '', tail: '', unit: 'ppb', text: '1\u202f870.5 ppb' },
+    { lead: '—', plusMinus: '', tail: '', unit: '', text: '—' },
+  ]);
+
+  // Without uncertainty: aligns on the locale decimal separator (with integers anchored just left of it).
+  expect(formatAlignedQuantities([
+    { value: 1865.42, unit: 'ppb', locale: 'fi' },
+    { value: 940.1, unit: 'ppb', locale: 'fi' },
+    { value: 1900, unit: 'ppb', locale: 'fi' },
+    { value: -0.0452, unit: 'ppb', locale: 'fi' },
+    { value: 2e6, unit: 'ppb', locale: 'fi' },
+  ])).toEqual([
+    { lead: '1\u202f865', plusMinus: '', tail: ',42', unit: 'ppb', text: '1\u202f865,42 ppb' },
+    { lead: '940', plusMinus: '', tail: ',1', unit: 'ppb', text: '940,1 ppb' },
+    { lead: '1\u202f900', plusMinus: '', tail: '', unit: 'ppb', text: '1\u202f900 ppb' },
+    { lead: '−0', plusMinus: '', tail: ',0452', unit: 'ppb', text: '−0,0452 ppb' },
+    { lead: '2', plusMinus: '', tail: '\u00a0× 10⁶', unit: 'ppb', text: '2 × 10⁶ ppb' },
+  ]);
 });

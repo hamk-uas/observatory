@@ -25,6 +25,7 @@ import { layerColor } from '../viewer/series-data';
 import { isDocumentDark, observeDarkTheme } from '../viewer/theme';
 import { createBlueMarbleSource, finlandTileGrid } from './blue-marble';
 import { mountAttribution } from './attribution';
+import '../theme.css';
 import './map-controls.css';
 import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterLayout, rasterReadBudget, rasterVariableLabel, type RasterDisplay } from '../viewer/raster-tiles';
 import { unByKey } from 'ol/Observable';
@@ -32,7 +33,7 @@ import type { EventsKey } from 'ol/events';
 import { registerDebugMap } from '../viewer/debug';
 import { useRasterInspection, type MapInspectionInterval, type MapRecordInspection, type RecordInspectionSample } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
-import { formatIntervalBounds, formatQuantity, formatUncertaintyComponent, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { formatAlignedQuantities, formatIntervalBounds, formatQuantity, formatUncertaintyComponent, uncertaintyCoverageFactor, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { defaultChartLabels, formatLabel } from '../labels';
 import { useUncertaintyFormat } from '../viewer/context';
 
@@ -144,6 +145,96 @@ function formatInspectionIntervalBounds(interval: MapInspectionInterval, units: 
     unit: formatUnit(units),
   });
 }
+const isMultiSampleTooltip = computed(() => samples.value.length + recordSamples.value.length > 1);
+const alignedMapTooltipRows = computed(() => {
+  if (!isMultiSampleTooltip.value) return [];
+  const locale = props.locale ?? 'en';
+  const coverageFactor = uncertaintyCoverageFactor(activeUncertaintyFormat.value);
+  const rasterBaseLabels = samples.value.map(entry => {
+    const varLabel = rasterVariableLabel(entry.raster.frame);
+    const src = entry.raster.sourceTitle?.trim();
+    return src && src !== varLabel ? `${src}: ${varLabel}` : varLabel;
+  });
+  const recordBaseLabels = recordSamples.value.map(entry => {
+    const title = entry.inspection.title;
+    const variable = entry.inspection.variable?.trim();
+    return variable && variable !== title ? `${title}: ${variable}` : title;
+  });
+  const baseLabelCounts = new globalThis.Map<string, number>();
+  for (const base of [...rasterBaseLabels, ...recordBaseLabels]) {
+    baseLabelCounts.set(base, (baseLabelCounts.get(base) ?? 0) + 1);
+  }
+
+  const aligned = formatAlignedQuantities([
+    ...samples.value.map(entry => {
+      const rawPdf = entry.raster.frame.variable.attrs.pdf_shape;
+      return {
+        value: entry.value,
+        locale,
+        unit: formatUnit(entry.raster.frame.variable.attrs.units),
+        uncertainty: entry.uncertainty,
+        coverageFactor,
+        pdfShape: typeof rawPdf === 'string' ? rawPdf : undefined,
+      };
+    }),
+    ...recordSamples.value.map(entry => ({
+      value: entry.inspection.value,
+      locale,
+      unit: formatUnit(entry.inspection.units),
+      uncertainty: entry.inspection.uncertainty,
+      coverageFactor,
+      pdfShape: entry.inspection.pdfShape,
+    })),
+  ]);
+
+  const rows: { key: string; label: string; iconColor: string; parts: (typeof aligned)[number]; details: string[] }[] = [];
+  samples.value.forEach((entry, index) => {
+    const base = rasterBaseLabels[index]!;
+    const label = (baseLabelCounts.get(base) ?? 0) > 1 ? `${base} (${entry.raster.frame.asset.key})` : base;
+    const details: string[] = [];
+    for (const [compName, compValue] of Object.entries(entry.uncertaintyComponents ?? {})) {
+      details.push(`${compName}: ${formatRasterComponent(compValue, entry.raster.frame.variable.attrs.units)}`);
+    }
+    for (const interval of entry.uncertaintyIntervals ?? []) {
+      details.push(`${formatInspectionIntervalLabel(interval)}: ${formatInspectionIntervalBounds(interval, entry.raster.frame.variable.attrs.units)}`);
+    }
+    rows.push({
+      key: `raster:${entry.raster.id}:${index}`,
+      label,
+      iconColor: layerColor(entry.raster.id, true, props.colors),
+      parts: aligned[index]!,
+      details,
+    });
+  });
+
+  const offset = samples.value.length;
+  recordSamples.value.forEach((entry, index) => {
+    const base = recordBaseLabels[index]!;
+    const label = (baseLabelCounts.get(base) ?? 0) > 1 && entry.inspection.subtitle
+      ? `${base} (${entry.inspection.subtitle})`
+      : base;
+    const details: string[] = [];
+    if (entry.inspection.note) details.push(entry.inspection.note);
+    for (const [compName, compValue] of Object.entries(entry.inspection.uncertaintyComponents ?? {})) {
+      details.push(`${compName}: ${formatRasterComponent(compValue, entry.inspection.units)}`);
+    }
+    for (const interval of entry.inspection.uncertaintyIntervals ?? []) {
+      details.push(`${formatInspectionIntervalLabel(interval)}: ${formatInspectionIntervalBounds(interval, entry.inspection.units)}`);
+    }
+    rows.push({
+      key: `record:${entry.id}:${index}`,
+      label,
+      iconColor: entry.inspection.iconColor ?? layerColor(entry.id, true, props.colors),
+      parts: aligned[offset + index]!,
+      details,
+    });
+  });
+
+  return rows;
+});
+const alignedMapTooltipDetails = computed(() => alignedMapTooltipRows.value.flatMap(row =>
+  row.details.map((detail, index) => ({ key: `${row.key}:${index}`, label: row.label, iconColor: row.iconColor, detail })),
+));
 let observer: IntersectionObserver | undefined;
 let dark = isDocumentDark();
 let stopThemeObserver: (() => void) | undefined;
@@ -252,12 +343,13 @@ function updateRasters() {
   }
 }
 function placeAttribution() {
-  if (!map || !attribution || !props.interactive) return;
+  if (!map || !attribution) return;
   attributionHalo?.destroy();
   attribution.setMap(null);
-  if (props.attributionTarget) attribution.setTarget(props.attributionTarget);
+  const externalTarget = props.interactive ? props.attributionTarget : undefined;
+  if (externalTarget) attribution.setTarget(externalTarget);
   attribution.setMap(map);
-  const element = (props.attributionTarget ?? target.value)?.querySelector<HTMLElement>('.ol-attribution');
+  const element = (externalTarget ?? target.value)?.querySelector<HTMLElement>('.ol-attribution');
   if (element) attributionHalo = mountAttribution(element);
 }
 const vectorSources: VectorSource[] = [new VectorSource()];
@@ -1161,27 +1253,43 @@ onBeforeUnmount(() => {
 <template>
   <div v-show="interactive || shapes.length" ref="target" class="catalog-map" :class="{ 'interactive-map': interactive }" role="group" :aria-label="label" @pointerleave="clearHover" @pointercancel="clearHover" />
   <Teleport to="body">
-    <div v-if="samples.length || recordSamples.length" ref="tooltip" class="viewer-tooltip raster-tooltip" :class="tooltipCaret && `caret-${tooltipCaret.side}`" role="tooltip"
+    <div v-if="samples.length || recordSamples.length" ref="tooltip" class="viewer-tooltip raster-tooltip" :class="[tooltipCaret && `caret-${tooltipCaret.side}`, { 'is-multi-value': isMultiSampleTooltip }]" role="tooltip"
       :style="{ ...tooltipPosition, '--caret-x': tooltipCaret ? `${tooltipCaret.x}px` : undefined }">
-      <div v-for="(entry, index) in samples" :key="`${entry.raster.id}:${index}`" class="raster-tooltip-entry">
-        <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
-        <strong v-if="entry.raster.sourceTitle" class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</strong>
-        <span class="raster-tooltip-asset">{{ entry.raster.frame.asset.key }}</span>
-        <span class="raster-tooltip-value">{{ formatRasterSample(entry).primary }}<span v-if="formatRasterSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRasterSample(entry).qualifier }})</span></span>
-        <span v-if="formatRasterSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRasterSample(entry).uncertaintyDetail }}</span>
-        <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.raster.frame.variable.attrs.units) }}</span>
-        <span v-for="(interval, idx) in entry.uncertaintyIntervals ?? []" :key="`int:${idx}`" class="raster-tooltip-asset">{{ formatInspectionIntervalLabel(interval) }}: {{ formatInspectionIntervalBounds(interval, entry.raster.frame.variable.attrs.units) }}</span>
-      </div>
-      <div v-for="(entry, index) in recordSamples" :key="`record:${entry.id}:${index}`" class="raster-tooltip-entry">
-        <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: entry.inspection.iconColor ?? layerColor(entry.id, true, props.colors) }" aria-hidden="true" /><span>{{ entry.inspection.title }}</span></strong>
-        <strong v-if="entry.inspection.variable" class="raster-tooltip-variable">{{ entry.inspection.variable }}</strong>
-        <span v-if="entry.inspection.subtitle" class="raster-tooltip-asset">{{ entry.inspection.subtitle }}</span>
-        <span v-if="entry.inspection.note" class="raster-tooltip-asset">{{ entry.inspection.note }}</span>
-        <span class="raster-tooltip-value">{{ formatRecordSample(entry).primary }}<span v-if="formatRecordSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRecordSample(entry).qualifier }})</span></span>
-        <span v-if="formatRecordSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRecordSample(entry).uncertaintyDetail }}</span>
-        <span v-for="(compValue, compName) in entry.inspection.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.inspection.units) }}</span>
-        <span v-for="(interval, idx) in entry.inspection.uncertaintyIntervals ?? []" :key="`int:${idx}`" class="raster-tooltip-asset">{{ formatInspectionIntervalLabel(interval) }}: {{ formatInspectionIntervalBounds(interval, entry.inspection.units) }}</span>
-      </div>
+      <template v-if="isMultiSampleTooltip">
+        <div class="tooltip-value-grid">
+          <template v-for="row in alignedMapTooltipRows" :key="row.key">
+            <span class="tooltip-row-label"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: row.iconColor }" aria-hidden="true" /><span>{{ row.label }}</span></span>
+            <span class="tooltip-num-lead">{{ row.parts.lead }}</span>
+            <span class="tooltip-num-pm">{{ row.parts.plusMinus }}</span>
+            <span class="tooltip-num-tail">{{ row.parts.tail }}</span>
+            <span class="tooltip-num-unit"><strong v-if="row.parts.unit">{{ row.parts.unit }}</strong><span v-if="row.parts.qualifier" class="uncertainty-qualifier">{{ row.parts.unit ? ` (${row.parts.qualifier})` : `(${row.parts.qualifier})` }}</span></span>
+          </template>
+        </div>
+        <div v-if="alignedMapTooltipDetails.length" class="tooltip-details">
+          <span v-for="item in alignedMapTooltipDetails" :key="item.key" class="raster-tooltip-asset"><MapIcon class="raster-tooltip-icon" :size="12" :style="{ color: item.iconColor }" aria-hidden="true" />{{ item.label }} · {{ item.detail }}</span>
+        </div>
+      </template>
+      <template v-else>
+        <div v-for="(entry, index) in samples" :key="`${entry.raster.id}:${index}`" class="raster-tooltip-entry">
+          <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: layerColor(entry.raster.id, true, props.colors) }" aria-hidden="true" /><span v-if="entry.raster.sourceTitle" class="raster-tooltip-source">{{ entry.raster.sourceTitle }}</span><span v-else class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</span></strong>
+          <strong v-if="entry.raster.sourceTitle" class="raster-tooltip-variable">{{ rasterVariableLabel(entry.raster.frame) }}</strong>
+          <span class="raster-tooltip-asset">{{ entry.raster.frame.asset.key }}</span>
+          <span class="raster-tooltip-value">{{ formatRasterSample(entry).primary }}<span v-if="formatRasterSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRasterSample(entry).qualifier }})</span></span>
+          <span v-if="formatRasterSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRasterSample(entry).uncertaintyDetail }}</span>
+          <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.raster.frame.variable.attrs.units) }}</span>
+          <span v-for="(interval, idx) in entry.uncertaintyIntervals ?? []" :key="`int:${idx}`" class="raster-tooltip-asset">{{ formatInspectionIntervalLabel(interval) }}: {{ formatInspectionIntervalBounds(interval, entry.raster.frame.variable.attrs.units) }}</span>
+        </div>
+        <div v-for="(entry, index) in recordSamples" :key="`record:${entry.id}:${index}`" class="raster-tooltip-entry">
+          <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: entry.inspection.iconColor ?? layerColor(entry.id, true, props.colors) }" aria-hidden="true" /><span>{{ entry.inspection.title }}</span></strong>
+          <strong v-if="entry.inspection.variable" class="raster-tooltip-variable">{{ entry.inspection.variable }}</strong>
+          <span v-if="entry.inspection.subtitle" class="raster-tooltip-asset">{{ entry.inspection.subtitle }}</span>
+          <span v-if="entry.inspection.note" class="raster-tooltip-asset">{{ entry.inspection.note }}</span>
+          <span class="raster-tooltip-value">{{ formatRecordSample(entry).primary }}<span v-if="formatRecordSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRecordSample(entry).qualifier }})</span></span>
+          <span v-if="formatRecordSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRecordSample(entry).uncertaintyDetail }}</span>
+          <span v-for="(compValue, compName) in entry.inspection.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.inspection.units) }}</span>
+          <span v-for="(interval, idx) in entry.inspection.uncertaintyIntervals ?? []" :key="`int:${idx}`" class="raster-tooltip-asset">{{ formatInspectionIntervalLabel(interval) }}: {{ formatInspectionIntervalBounds(interval, entry.inspection.units) }}</span>
+        </div>
+      </template>
     </div>
   </Teleport>
 </template>
@@ -1193,7 +1301,7 @@ onBeforeUnmount(() => {
 /* Spinal Tap in reverse: a black overlay turns the map from 11 down to 10 (alpha mapDimming = 23/255, about 1/11, leaving
    about 10/11 of every colour). Raster legends darken their colours by the same factor so they match the map. */
 .interactive-map::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: v-bind(mapDimmingColor); }
-.raster-tooltip { gap: 0.55rem; max-width: min(17rem, calc(100vw - 16px)); }
+.raster-tooltip:not(.is-multi-value) { gap: 0.55rem; max-width: min(17rem, calc(100vw - 16px)); }
 .raster-tooltip-entry { display: grid; gap: 0.2rem; }
 .raster-tooltip-entry + .raster-tooltip-entry { padding-top: 0.55rem; border-top: 1px solid rgb(255 255 255 / 18%); }
 .raster-tooltip-icon { flex: none; margin-right: 0.35rem; vertical-align: -0.15em; }
@@ -1205,8 +1313,4 @@ onBeforeUnmount(() => {
 .raster-tooltip-value { font-variant-numeric: tabular-nums; }
 .uncertainty-qualifier { font-size: 0.78em; color: rgb(203 208 213 / 78%); font-weight: 400; }
 .catalog-map :deep(.catalog-footprints) { filter: drop-shadow(0 0 3px rgb(0 0 0 / 65%)); }
-.catalog-map :deep(.ol-attribution) { max-width: calc(100% - 1rem); background: rgb(2 6 21 / 75%); border-radius: 4px; }
-.catalog-map :deep(.ol-attribution button) { color: #d7f0c7; background: transparent; cursor: pointer; }
-.catalog-map :deep(.ol-attribution ul) { color: #fff; text-shadow: none; white-space: normal; }
-.catalog-map :deep(.ol-attribution a) { color: #d7f0c7; }
 </style>

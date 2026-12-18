@@ -1326,3 +1326,97 @@ it('switches between 1σ, 2σ, and dual 1σ+2σ on charts and exposes per-item o
   }
 });
 
+it('stacks multi-series tooltip values in an aligned grid (± when available, decimal otherwise) and exports a standalone plot SVG', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  let includeUncertainty = true;
+  const { client, charts } = fakeClient(async time => ({
+    time,
+    layers: [
+      { id: 'a', value: 1865.42, ...(includeUncertainty ? { uncertainty: 12.3 } : {}), quality: { QC: 0 }, y: 30 },
+      { id: 'b', value: 94.1, ...(includeUncertainty ? { uncertainty: 3.5 } : {}), quality: {}, y: 80 },
+    ],
+  }));
+  const bounds = [Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 3)] as const;
+  const times = Float64Array.from([Date.UTC(2020, 0, 1), Date.UTC(2020, 0, 2)]);
+  const series = [layer('a', 'ppb'), layer('b', 'ppb')];
+  const wrapper = mount(TimeSeriesChart, {
+    attachTo: document.body,
+    props: {
+      client,
+      chartTitle: 'Methane mole fraction',
+      variable: series[0]!.definition,
+      series,
+      bounds,
+      range: bounds,
+    },
+  });
+
+  let downloadedParts: BlobPart[] = [];
+  let downloadedFilename = '';
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = vi.fn((blob: Blob) => {
+    downloadedParts = [blob];
+    return 'blob:chart-svg';
+  });
+  URL.revokeObjectURL = vi.fn();
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloadedFilename = this.download;
+  });
+
+  try {
+    await flushPromises();
+    const frame = renderChart(charts[0]!.spec!, [
+      { id: 'a', color: '#2166ac', scale: 'ppb', segments: [{ time: times, values: [1865.42, 1870.1], uncertainty: [12.3, 11.8] }] },
+      { id: 'b', color: '#b2182b', scale: 'ppb', segments: [{ time: times, values: [94.1, 96.4], uncertainty: [3.5, 3.2] }] },
+    ]);
+    charts[0]!.listener!(frame);
+    await flushPromises();
+
+    // Hover the plot to open the multi-series tooltip.
+    const hit = wrapper.get('.hit').element;
+    hit.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: frame.plot.left + frame.plot.width / 2, clientY: frame.plot.top + 20 }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await flushPromises();
+
+    const tooltip = document.body.querySelector('.chart-tooltip.is-multi-value')!;
+    expect(tooltip).toBeTruthy();
+    expect([...tooltip.querySelectorAll('.tooltip-num-lead')].map(el => el.textContent)).toEqual(['(1\u202f865', '(94.1']);
+    expect([...tooltip.querySelectorAll('.tooltip-num-pm')].map(el => el.textContent)).toEqual(['±', '±']);
+    expect([...tooltip.querySelectorAll('.tooltip-num-tail')].map(el => el.textContent)).toEqual(['12)', '3.5)']);
+    expect(tooltip.querySelector('.tooltip-details')?.textContent).toContain('a station: flux · QC: 0');
+
+    // Without uncertainty, switches to decimal-separator alignment while keeping values stacked together.
+    includeUncertainty = false;
+    hit.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: frame.plot.left + frame.plot.width / 3, clientY: frame.plot.top + 20 }));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await flushPromises();
+    const decimalTooltip = document.body.querySelector('.chart-tooltip.is-multi-value')!;
+    expect([...decimalTooltip.querySelectorAll('.tooltip-num-lead')].map(el => el.textContent)).toEqual(['1\u202f865', '94']);
+    expect([...decimalTooltip.querySelectorAll('.tooltip-num-pm')].map(el => el.textContent)).toEqual(['', '']);
+    expect([...decimalTooltip.querySelectorAll('.tooltip-num-tail')].map(el => el.textContent)).toEqual(['.42', '.1']);
+
+    // Save plot as SVG: includes title, unit, axes/ticks, series paths, and legend with no unresolved CSS vars.
+    const svgBtn = wrapper.get('[aria-label="Save plot as SVG"]');
+    expect(svgBtn.find('.lucide-camera').exists()).toBe(true);
+    await svgBtn.trigger('click');
+    expect(downloadedFilename).toBe('Methane_mole_fraction.svg');
+    const svgText = await (downloadedParts[0] as Blob).text();
+    expect(svgText).not.toContain('var(--');
+    const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+    expect(doc.querySelector('parsererror')).toBeNull();
+    expect(doc.querySelector('.export-title')?.textContent).toBe('Methane mole fraction');
+    expect(doc.querySelector('.export-unit')?.textContent).toBe('ppb');
+    expect(doc.querySelectorAll('.export-plot .tick').length).toBeGreaterThan(2);
+    expect(doc.querySelector('.export-plot .axes')).not.toBeNull();
+    expect(doc.querySelectorAll('.export-plot .series')).toHaveLength(2);
+    const legendLabels = [...doc.querySelectorAll('.export-legend-label')].map(el => el.textContent);
+    expect(legendLabels).toEqual(['a station: flux (ppb)', 'b station: flux (ppb)']);
+  } finally {
+    clickSpy.mockRestore();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    wrapper.unmount();
+  }
+});
+

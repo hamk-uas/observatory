@@ -371,6 +371,119 @@ export function formatQuantity(
   };
 }
 
+export interface AlignedQuantityInput {
+  readonly value: number | null | undefined;
+  readonly locale?: string;
+  readonly unit?: string;
+  readonly uncertainty?: number | null;
+  readonly coverageFactor?: 1 | 2;
+  readonly uncertaintySignificantDigits?: number;
+  readonly significantDigits?: number;
+  readonly pdfShape?: string;
+  readonly missingText?: string;
+}
+
+export interface AlignedQuantityParts {
+  /** Right-aligned leading part (before `±` when aligning on `±`, or integer/sign part before the decimal separator). */
+  readonly lead: string;
+  /** Centered `±` sign when this entry carries uncertainty in `±` alignment mode, else `''`. */
+  readonly plusMinus: string;
+  /** Left-aligned trailing numeric part (uncertainty after `±`, or decimal separator + fraction/exponent when no `±` is present). */
+  readonly tail: string;
+  /** Left-aligned unit label (already formatted), or `''`. */
+  readonly unit: string;
+  /** Optional coverage qualifier such as `'1σ'` or `'2σ'`. */
+  readonly qualifier?: string;
+  /** Single-line plain text combining primary and qualifier. */
+  readonly text: string;
+}
+
+const decimalSeparators = new Map<string, string>();
+function localeDecimalSeparator(locale: string): string {
+  let sep = decimalSeparators.get(locale);
+  if (!sep) {
+    sep = new Intl.NumberFormat(locale).formatToParts(1.1).find(part => part.type === 'decimal')?.value ?? '.';
+    decimalSeparators.set(locale, sep);
+  }
+  return sep;
+}
+
+/**
+ * Formats a vertical stack of quantities for aligned multi-value tooltips.
+ *
+ * When any entry has a positive finite uncertainty, entries with uncertainty are formatted with `±`
+ * (`plus-minus-1sigma` or `expanded-2sigma` per `coverageFactor`) and aligned vertically on the `±` sign,
+ * while entries without uncertainty align right-justified immediately to the left of the `±` column.
+ * When no entry has uncertainty, values align on the locale decimal separator (with integers aligned immediately
+ * left of the decimal position) and units align in a trailing column.
+ */
+export function formatAlignedQuantities(items: readonly AlignedQuantityInput[]): AlignedQuantityParts[] {
+  const prepared = items.map(item => {
+    const locale = item.locale ?? 'en';
+    const unit = item.unit?.trim() ?? '';
+    const missingText = item.missingText ?? '—';
+    const uncertaintyFormat: UncertaintyDisplayFormat = item.coverageFactor === 2 ? 'expanded-2sigma' : 'plus-minus-1sigma';
+    const formatted = formatQuantity(item.value, {
+      locale,
+      unit,
+      uncertainty: item.uncertainty,
+      uncertaintyFormat,
+      uncertaintySignificantDigits: item.uncertaintySignificantDigits,
+      significantDigits: item.significantDigits,
+      pdfShape: item.pdfShape,
+      missingText,
+    });
+    const isMissing = item.value == null || Number.isNaN(item.value);
+    const body = !isMissing && unit && formatted.primary.endsWith(` ${unit}`)
+      ? formatted.primary.slice(0, -(unit.length + 1))
+      : formatted.primary;
+    const pmIndex = !isMissing ? body.indexOf(' ± ') : -1;
+    return { locale, unit: isMissing ? '' : unit, formatted, isMissing, body, pmIndex };
+  });
+
+  const hasPlusMinus = prepared.some(entry => entry.pmIndex >= 0);
+
+  return prepared.map(({ locale, unit, formatted, isMissing, body, pmIndex }) => {
+    if (isMissing) {
+      return { lead: body, plusMinus: '', tail: '', unit: '', text: formatted.text };
+    }
+    if (hasPlusMinus) {
+      if (pmIndex >= 0) {
+        return {
+          lead: body.slice(0, pmIndex),
+          plusMinus: '±',
+          tail: body.slice(pmIndex + 3),
+          unit,
+          ...(formatted.qualifier ? { qualifier: formatted.qualifier } : {}),
+          text: formatted.text,
+        };
+      }
+      return { lead: body, plusMinus: '', tail: '', unit, text: formatted.text };
+    }
+    const expIndex = body.indexOf(' × 10');
+    const mantissa = expIndex >= 0 ? body.slice(0, expIndex) : body;
+    const exponent = expIndex >= 0 ? body.slice(expIndex) : '';
+    const decSep = localeDecimalSeparator(locale);
+    const decIndex = mantissa.indexOf(decSep);
+    if (decIndex >= 0) {
+      return {
+        lead: mantissa.slice(0, decIndex),
+        plusMinus: '',
+        tail: `${mantissa.slice(decIndex)}${exponent}`,
+        unit,
+        text: formatted.text,
+      };
+    }
+    return {
+      lead: mantissa,
+      plusMinus: '',
+      tail: exponent ? `\u00a0${exponent.slice(1)}` : '',
+      unit,
+      text: formatted.text,
+    };
+  });
+}
+
 export interface FormatIntervalOptions {
   locale?: string;
   unit?: string;

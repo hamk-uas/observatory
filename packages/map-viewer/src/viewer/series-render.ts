@@ -1,5 +1,5 @@
 import type { TimeRange } from '../time-range';
-import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, PlotArea } from './series-protocol';
+import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, ColumnColors, PlotArea } from './series-protocol';
 import { formatScaleTicks } from '@observatory/data/number-format';
 import { sampleTime, validateTimeBounds, type TimeBounds } from '@observatory/data/temporal';
 import { columnColor } from './series-data';
@@ -825,3 +825,190 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
 function pathMarkup(layer: RenderLayer, d: string): string {
   return d ? `<path class="series" fill="none" stroke="${safeColor(layer.color)}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" d="${d}"/>` : '';
 }
+
+export interface ExportChartSvgLegendItem {
+  readonly label: string;
+  readonly color: string;
+  readonly columnColors?: ColumnColors;
+}
+
+export interface ExportChartSvgTheme {
+  readonly background: string;
+  readonly heading: string;
+  readonly text: string;
+  readonly textMuted: string;
+  readonly border: string;
+  readonly fontFamily: string;
+}
+
+export interface ExportChartSvgOptions {
+  readonly frame: ChartFrame;
+  readonly width: number;
+  readonly height: number;
+  readonly title: string;
+  readonly unit: string;
+  readonly legend: readonly ExportChartSvgLegendItem[];
+  readonly dark?: boolean;
+  readonly theme?: Partial<ExportChartSvgTheme>;
+}
+
+function cleanExportToken(value: string | undefined, fallback: string): string {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed.includes('var(') || /[<>"';]/.test(trimmed)) return fallback;
+  return trimmed;
+}
+
+function wrapSvgText(text: string, maxChars: number): string[] {
+  const normalized = text.trim();
+  if (!normalized) return [];
+  const limit = Math.max(12, maxChars);
+  if (normalized.length <= limit) return [normalized];
+  const tokens = normalized.split(/(\s+|(?<=[_/-]))/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  for (const token of tokens) {
+    if (!current) {
+      if (token.length <= limit) {
+        current = token;
+      } else {
+        for (let i = 0; i < token.length; i += limit) lines.push(token.slice(i, i + limit));
+      }
+      continue;
+    }
+    if ((current + token).length <= limit) {
+      current += token;
+    } else {
+      lines.push(current.trimEnd());
+      const next = token.trimStart();
+      if (next.length <= limit) {
+        current = next;
+      } else {
+        for (let i = 0; i < next.length; i += limit) {
+          const slice = next.slice(i, i + limit);
+          if (i + limit < next.length) lines.push(slice);
+          else current = slice;
+        }
+      }
+    }
+  }
+  if (current.trim()) lines.push(current.trimEnd());
+  return lines.length ? lines : [normalized];
+}
+
+/**
+ * Composes a standalone, self-contained SVG document containing the chart's title, unit,
+ * axes, grid, ticks, rendered series/uncertainties, and wrapped legend.
+ */
+export function exportChartSvg(options: ExportChartSvgOptions): string {
+  const dark = Boolean(options.dark);
+  const theme: ExportChartSvgTheme = {
+    background: cleanExportToken(options.theme?.background, dark ? '#202823' : '#ffffff'),
+    heading: cleanExportToken(options.theme?.heading, dark ? '#f0f5f1' : '#20372e'),
+    text: cleanExportToken(options.theme?.text, dark ? '#e3ece6' : '#243028'),
+    textMuted: cleanExportToken(options.theme?.textMuted, dark ? '#b7c4bc' : '#59645e'),
+    border: cleanExportToken(options.theme?.border, dark ? '#4b5850' : '#cbd5cf'),
+    fontFamily: cleanExportToken(options.theme?.fontFamily, "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"),
+  };
+
+  const padX = 20;
+  const padTop = 16;
+  const padBottom = 16;
+  const contentWidth = Math.max(240, Math.round(options.width));
+  const plotHeight = Math.max(120, Math.round(options.height));
+  const svgWidth = contentWidth + padX * 2;
+
+  const titleLines = wrapSvgText(options.title, Math.floor(contentWidth / 8.5));
+  const unitLines = wrapSvgText(options.unit, Math.floor(contentWidth / 6.8));
+
+  const headerParts: string[] = [];
+  let cursorY = padTop;
+  for (const line of titleLines) {
+    cursorY += 16;
+    headerParts.push(`<text class="export-title" x="${padX}" y="${cursorY}" fill="${escapeMarkup(theme.heading)}" font-size="16" font-weight="700">${escapeMarkup(line)}</text>`);
+    cursorY += 6;
+  }
+  if (unitLines.length) {
+    cursorY += 2;
+    for (const line of unitLines) {
+      cursorY += 12;
+      headerParts.push(`<text class="export-unit" x="${padX}" y="${cursorY}" fill="${escapeMarkup(theme.textMuted)}" font-size="12">${escapeMarkup(line)}</text>`);
+      cursorY += 4;
+    }
+  }
+
+  const plotTop = cursorY + 8;
+  const innerPlot = options.frame.svg
+    .replace(/^<svg\b[^>]*>/i, '')
+    .replace(/<\/svg>\s*$/i, '')
+    .replace(/<path class="grid" fill="none"/g, `<path class="grid" fill="none" stroke="${escapeMarkup(theme.border)}" stroke-width="1"`)
+    .replace(/<text class="(tick|axis-label)"/g, `<text class="$1" fill="${escapeMarkup(theme.textMuted)}" font-size="12"`)
+    .replace(/\bdominant-baseline="middle"/g, 'dy="0.35em"')
+    .replace(/\bcurrentColor\b/g, escapeMarkup(theme.text));
+
+  const { plot } = options.frame;
+  const plotBottom = plot.top + plot.height;
+  const plotRight = plot.left + plot.width;
+  const axisPath = `M${plot.left} ${plot.top}V${plotBottom}H${plotRight}${options.frame.scales.length > 1 ? `M${plotRight} ${plot.top}V${plotBottom}` : ''}`;
+
+  const legendTop = plotTop + plotHeight + 10;
+  const legendParts: string[] = [];
+  let legendX = 0;
+  let legendY = 0;
+  let legendHeight = 0;
+  const charWidth = 6.7;
+  const itemGap = 16;
+  const rowStep = 20;
+
+  for (const item of options.legend) {
+    const signed = item.columnColors;
+    const prefixWidth = signed ? 86 : 18;
+    const maxLabelChars = Math.max(12, Math.floor((contentWidth - prefixWidth) / charWidth));
+    const labelLines = wrapSvgText(item.label, maxLabelChars);
+    const firstLine = labelLines[0] ?? '';
+    const itemWidth = Math.min(contentWidth, prefixWidth + Math.ceil(firstLine.length * charWidth));
+    if (legendX > 0 && legendX + itemWidth > contentWidth) {
+      legendX = 0;
+      legendY += rowStep;
+    }
+    const baseY = legendY + 12;
+    if (signed) {
+      const posColor = cleanExportToken(signed.positive, theme.text);
+      const negColor = cleanExportToken(signed.negative, theme.text);
+      legendParts.push(
+        `<rect x="${legendX}" y="${baseY - 5.5}" width="12" height="3.2" rx="1" fill="${escapeMarkup(posColor)}"/>`,
+        `<text x="${legendX + 16}" y="${baseY}" fill="${escapeMarkup(theme.text)}" font-size="12">&gt; 0</text>`,
+        `<rect x="${legendX + 42}" y="${baseY - 5.5}" width="12" height="3.2" rx="1" fill="${escapeMarkup(negColor)}"/>`,
+        `<text x="${legendX + 58}" y="${baseY}" fill="${escapeMarkup(theme.text)}" font-size="12">&lt; 0</text>`,
+      );
+    } else {
+      const swatchColor = cleanExportToken(item.color, theme.text);
+      legendParts.push(`<rect x="${legendX}" y="${baseY - 5.5}" width="12" height="3.2" rx="1" fill="${escapeMarkup(swatchColor)}"/>`);
+    }
+    for (let i = 0; i < labelLines.length; i++) {
+      const lineY = baseY + i * 16;
+      legendParts.push(`<text class="export-legend-label" x="${legendX + prefixWidth}" y="${lineY}" fill="${escapeMarkup(theme.text)}" font-size="12">${escapeMarkup(labelLines[i]!)}</text>`);
+    }
+    const blockHeight = Math.max(rowStep, 16 + (labelLines.length - 1) * 16);
+    legendHeight = Math.max(legendHeight, legendY + blockHeight);
+    if (labelLines.length > 1) {
+      legendX = 0;
+      legendY += blockHeight;
+    } else {
+      legendX += itemWidth + itemGap;
+    }
+  }
+
+  const svgHeight = (legendParts.length ? legendTop + legendHeight : plotTop + plotHeight) + padBottom;
+  const styleMarkup = `<style>text{font-family:${escapeMarkup(theme.fontFamily)};font-variant-numeric:tabular-nums}.grid{stroke:${escapeMarkup(theme.border)};stroke-width:1}.tick,.axis-label{fill:${escapeMarkup(theme.textMuted)};font-size:12px}</style>`;
+
+  return `<?xml version="1.0" encoding="UTF-8"?>`
+    + `<svg xmlns="http://www.w3.org/2000/svg" width="${svgWidth}" height="${svgHeight}" viewBox="0 0 ${svgWidth} ${svgHeight}" font-family="${escapeMarkup(theme.fontFamily)}" color="${escapeMarkup(theme.text)}">`
+    + `<title>${escapeMarkup(options.title)}</title>`
+    + styleMarkup
+    + `<rect width="${svgWidth}" height="${svgHeight}" rx="8" fill="${escapeMarkup(theme.background)}"/>`
+    + `<g class="export-header">${headerParts.join('')}</g>`
+    + `<g class="export-plot" transform="translate(${padX} ${plotTop})">${innerPlot}<path class="axes" fill="none" stroke="${escapeMarkup(theme.textMuted)}" stroke-opacity="0.55" stroke-width="1" d="${axisPath}"/></g>`
+    + (legendParts.length ? `<g class="export-legend" transform="translate(${padX} ${legendTop})">${legendParts.join('')}</g>` : '')
+    + `</svg>`;
+}
+
