@@ -9,12 +9,12 @@ import { overlayItemHandleKey } from '../viewer/overlay-layout';
 import { useFullscreenItem } from '../viewer/fullscreen-stack';
 import { triggerBlobDownload } from '../download';
 import type { SeriesClient } from '../viewer/series-client';
-import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartItemInfoContext, ChartLayerSpec, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, ColumnColors, ProbeResult, SeriesDisplayOptions } from '../viewer/series-protocol';
+import type { ChartColumn, ChartDrawingMode, ChartFrame, ChartItemInfoContext, ChartLayerSpec, ChartSpec, ChartUncertaintyMode, ChartUncertaintySigma, ColumnColors, ProbeInterval, ProbeResult, SeriesDisplayOptions } from '../viewer/series-protocol';
 import { columnColor, layerColor } from '../viewer/series-data';
 import DescriptionText from './DescriptionText.vue';
 import { clampRange, type TimeRange } from '../time-range';
 import { formatUnit } from '../units';
-import { formatNumber, formatQuantity, formatScalarValue, formatUncertaintyComponent, uncertaintyCoverageFactor, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { formatIntervalBounds, formatNumber, formatQuantity, formatScalarValue, formatUncertaintyComponent, uncertaintyCoverageFactor, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
 import { useUncertaintyFormat } from '../viewer/context';
 import { buildChartDescriptionGroups, markdownText, type MarkdownSource } from '../markdown';
 import { defaultChartAggregationLevels, type ChartAggregationLevel } from '../viewer/chart-aggregation';
@@ -165,14 +165,17 @@ const effectiveUncertaintyMode = computed<'band' | 'bars' | 'hidden'>(() =>
     ? (frame.value?.uncertaintyMode ?? (drawingMode.value === 'columns' ? 'bars' : 'band'))
     : uncertaintyMode.value,
 );
+const hasSigmaUncertainty = computed(() => frame.value?.hasSigmaUncertainty ?? !!frame.value?.hasUncertainty);
 const uncertaintyDisplayLabel = computed(() => props.labels.uncertaintyDisplay ?? defaultChartLabels.uncertaintyDisplay!);
 const uncertaintyCoverageLabel = computed(() => props.labels.uncertaintyCoverage ?? defaultChartLabels.uncertaintyCoverage!);
 const uncertaintyBandOptionLabel = computed(() => {
+  if (!hasSigmaUncertainty.value) return props.labels.uncertaintyBandInterval ?? defaultChartLabels.uncertaintyBandInterval!;
   if (effectiveChartSigma.value === '2') return props.labels.uncertaintyBandExpanded ?? defaultChartLabels.uncertaintyBandExpanded!;
   if (effectiveChartSigma.value === '1+2') return props.labels.uncertaintyBandDual ?? defaultChartLabels.uncertaintyBandDual!;
   return props.labels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!;
 });
 const uncertaintyBarsOptionLabel = computed(() => {
+  if (!hasSigmaUncertainty.value) return props.labels.uncertaintyBarsInterval ?? defaultChartLabels.uncertaintyBarsInterval!;
   if (effectiveChartSigma.value === '2') return props.labels.uncertaintyBarsExpanded ?? defaultChartLabels.uncertaintyBarsExpanded!;
   if (effectiveChartSigma.value === '1+2') return props.labels.uncertaintyBarsDual ?? defaultChartLabels.uncertaintyBarsDual!;
   return props.labels.uncertaintyBars ?? defaultChartLabels.uncertaintyBars!;
@@ -219,6 +222,20 @@ function formatSeriesComponent(value: number | null, track: ChartLayer): string 
     locale: props.locale,
     unit: trackUnit(track),
     uncertaintyFormat: trackReadoutFormat(track),
+  });
+}
+function formatProbeIntervalLabel(interval: ProbeInterval): string {
+  if (interval.label) return interval.label;
+  if (interval.coverage !== undefined && Number.isFinite(interval.coverage) && interval.coverage > 0 && interval.coverage < 1) {
+    const coverage = new Intl.NumberFormat(props.locale, { style: 'percent', maximumFractionDigits: 1 }).format(interval.coverage);
+    return formatLabel(props.labels.uncertaintyCoverageIntervalLabel ?? defaultChartLabels.uncertaintyCoverageIntervalLabel!, { coverage });
+  }
+  return props.labels.uncertaintyIntervalLabel ?? defaultChartLabels.uncertaintyIntervalLabel!;
+}
+function formatProbeIntervalBounds(interval: ProbeInterval, track: ChartLayer): string {
+  return formatIntervalBounds(interval.lower, interval.upper, {
+    locale: props.locale,
+    unit: trackUnit(track),
   });
 }
 function formatQualityValue(value: number | null): string {
@@ -496,10 +513,17 @@ const trackInfoLabel = (track: ChartLayer) => {
 const inspectedChartItemContext = computed<ChartItemInfoContext | undefined>(() => {
   const track = inspectedTrack.value;
   if (!track) return undefined;
+  const hasTrackSigmaUnc = Boolean(
+    frame.value?.layerHasSigmaUncertainty?.[track.id]
+    ?? (frame.value?.hasSigmaUncertainty ?? (
+      frame.value?.layerNeedsTemporalCorrelation?.[track.id]
+      || track.definition.related?.some(r => ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(r.relation))
+    )),
+  );
   const hasTrackUnc = Boolean(
-    frame.value?.hasUncertainty
-    || frame.value?.layerNeedsTemporalCorrelation?.[track.id]
-    || track.definition.related?.some(r => ['standard_error', 'random_uncertainty', 'systematic_uncertainty'].includes(r.relation)),
+    hasTrackSigmaUnc
+    || frame.value?.hasUncertainty
+    || track.definition.related?.some(r => ['lower_bound', 'upper_bound'].includes(r.relation)),
   );
   return {
     options: trackOptionsOf(track.id),
@@ -511,6 +535,7 @@ const inspectedChartItemContext = computed<ChartItemInfoContext | undefined>(() 
     aggregationLevels: aggregationLevels.value,
     availableAggregationSteps: frame.value?.layerAvailableAggregationSteps?.[track.id] ?? frame.value?.availableAggregationSteps,
     hasUncertainty: hasTrackUnc,
+    hasSigmaUncertainty: hasTrackSigmaUnc,
     needsTemporalCorrelation: Boolean(frame.value?.layerNeedsTemporalCorrelation?.[track.id]),
     missingTemporalCorrelation: Boolean(frame.value?.missingTemporalCorrelationLayers?.includes(track.id)),
   };
@@ -1051,7 +1076,7 @@ async function download() {
             <option value="hidden">{{ labels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
           </select>
         </div>
-        <select v-if="hasUncertainty && effectiveUncertaintyMode !== 'hidden'" :value="effectiveChartSigma" class="aggregation-method uncertainty-sigma"
+        <select v-if="hasUncertainty && hasSigmaUncertainty && effectiveUncertaintyMode !== 'hidden'" :value="effectiveChartSigma" class="aggregation-method uncertainty-sigma"
           data-uncertainty-sigma
           :aria-label="uncertaintyCoverageLabel"
           :title="uncertaintyCoverageLabel"
@@ -1180,7 +1205,7 @@ async function download() {
         <button v-if="$slots.info" type="button" class="chart-info-button legend-info-button" aria-haspopup="dialog" :aria-expanded="inspectedTrackId === track.id" :title="trackInfoLabel(track)" :aria-label="trackInfoLabel(track)" @click.stop="toggleTrackInfo(track.id, $event)"><Info :size="14" aria-hidden="true" /></button>
       </li>
     </ul>
-    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="dual-expanded-readout">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
+    <output class="readout-status"><template v-if="active"><time>{{ date.format(active.time) }} UTC</time><template v-for="(series, index) in active.series" :key="series.id"><strong><template v-if="tracks.length > 1">{{ `${trackDisplayLabel(tracks[index]!)} ` }}</template>{{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).text }}</strong><span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="dual-expanded-readout">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span><span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span><span v-for="interval in series.uncertaintyIntervals ?? []" :key="`int-${interval.id}`">{{ formatProbeIntervalLabel(interval) }}: {{ formatProbeIntervalBounds(interval, tracks[index]!) }}</span><span v-for="(value, name) in series.quality" :key="name">{{ name }}: {{ formatQualityValue(value) }}</span></template></template></output>
     <Teleport to="body" :disabled="fullscreen">
       <div v-if="active && readoutAnchor" ref="readout" class="viewer-tooltip chart-tooltip" aria-hidden="true" :style="readoutPosition">
         <time class="chart-tooltip-time">{{ date.format(active.time) }} UTC</time>
@@ -1189,6 +1214,7 @@ async function download() {
           <span v-if="formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail" class="chart-tooltip-quality">{{ trackEffectiveSigma(tracks[index]!) === '2' ? expandedUncertaintyLabel : standardUncertaintyLabel }}: {{ formatSeriesQuantity(series.value, series.uncertainty, tracks[index]!).uncertaintyDetail }}</span>
           <span v-if="formatDualExpandedDetail(series.uncertainty, tracks[index]!)" class="chart-tooltip-quality">{{ expandedUncertaintyLabel }}: {{ formatDualExpandedDetail(series.uncertainty, tracks[index]!) }}</span>
           <span v-for="(uVal, compName) in series.uncertaintyComponents ?? {}" :key="`unc-${compName}`" class="chart-tooltip-quality">{{ compName }}: {{ formatSeriesComponent(uVal, tracks[index]!) }}</span>
+          <span v-for="interval in series.uncertaintyIntervals ?? []" :key="`int-${interval.id}`" class="chart-tooltip-quality">{{ formatProbeIntervalLabel(interval) }}: {{ formatProbeIntervalBounds(interval, tracks[index]!) }}</span>
           <span v-for="(value, name) in series.quality" :key="name" class="chart-tooltip-quality">{{ name }}: {{ formatQualityValue(value) }}</span>
         </template>
       </div>
@@ -1275,10 +1301,10 @@ header .chart-heading { min-width: 0; color: inherit; font-size: inherit; }
 .plot :deep([data-series-layer].is-series-highlighted) { filter: drop-shadow(0 0 3.5px rgb(255 243 106 / 65%)); }
 .plot :deep([data-series-layer].is-series-highlighted .series) { stroke-width: 2.75; }
 .plot :deep([data-series-layer].is-series-highlighted .series-column) { fill-opacity: 1; stroke: var(--heading); stroke-width: 1; }
-.plot :deep([data-series-layer].is-series-highlighted .series-uncertainty-band:not(.series-uncertainty-band-2sigma)) { fill-opacity: 0.36; }
-.plot :deep([data-series-layer].is-series-highlighted .series-uncertainty-band-2sigma) { fill-opacity: 0.22; }
-.plot :deep([data-series-layer].is-series-highlighted .series-error-bars:not(.series-error-bars-2sigma)) { stroke-width: 2.6; stroke-opacity: 1; }
-.plot :deep([data-series-layer].is-series-highlighted .series-error-bars-2sigma) { stroke-width: 1.45; stroke-opacity: 0.78; }
+.plot :deep([data-series-layer].is-series-highlighted .series-uncertainty-band:not(.series-uncertainty-band-2sigma)) { fill-opacity: 0.3; }
+.plot :deep([data-series-layer].is-series-highlighted .series-uncertainty-band-2sigma) { fill-opacity: 0.2; }
+.plot :deep([data-series-layer].is-series-highlighted .series-error-bars:not(.series-error-bars-2sigma)) { stroke-width: 2.3; stroke-opacity: 0.72; }
+.plot :deep([data-series-layer].is-series-highlighted .series-error-bars-2sigma) { stroke-width: 1.3; stroke-opacity: 0.52; }
 .plot :deep(.tick), .plot :deep(.axis-label) { fill: var(--text-muted); font-size: 12px; }
 .hit { fill: transparent; cursor: grab; }
 .hit.selectable { cursor: pointer; }

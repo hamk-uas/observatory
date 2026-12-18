@@ -6,6 +6,14 @@ import { columnColor } from './series-data';
 import { lowerBound } from '@observatory/data/utils';
 import { escapeMarkup } from '../markup';
 
+export interface SeriesIntervalSegment {
+  readonly id: string;
+  readonly label?: string;
+  readonly coverage?: number;
+  readonly lower: ArrayLike<number>;
+  readonly upper: ArrayLike<number>;
+}
+
 /** A regularly or irregularly sampled run; `time` is ascending Unix milliseconds. */
 export interface SeriesSegment {
   time: Float64Array;
@@ -13,6 +21,8 @@ export interface SeriesSegment {
   values: ArrayLike<number>;
   /** 1-sigma standard uncertainty half-width (`value ± uncertainty`) aligned with `values`. */
   uncertainty?: ArrayLike<number>;
+  /** Asymmetric lower/upper uncertainty or quantile intervals aligned with `values`, ordered narrowest-to-widest. */
+  uncertaintyIntervals?: readonly SeriesIntervalSegment[];
   bounds?: TimeBounds;
   integration?: 'instantaneous';
   timezoneOffsetMinutes?: number;
@@ -227,7 +237,7 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, in
   let maximum = -Infinity;
   let count = 0;
   for (let s = 0; s < layer.segments.length; s++) {
-    const { time, values, uncertainty, bounds } = layer.segments[s]!;
+    const { time, values, uncertainty, uncertaintyIntervals, bounds } = layer.segments[s]!;
     const [from, to] = bounds
       ? boundedSlice(bounds, range, layer.prepared?.monotonicBounds[s] ?? false)
       : [lowerBound(time, range[0]), lowerBound(time, range[1])];
@@ -238,8 +248,20 @@ function visibleExtent(layer: RenderLayer, range: TimeRange, stepped = false, in
       if (!Number.isFinite(value)) continue;
       const u = includeUncertainty && uncertainty ? uncertainty[index]! : 0;
       const delta = Number.isFinite(u) && u > 0 ? u * coverageFactor : 0;
-      if (value - delta < minimum) minimum = value - delta;
-      if (value + delta > maximum) maximum = value + delta;
+      let low = value - delta;
+      let high = value + delta;
+      if (includeUncertainty && uncertaintyIntervals?.length) {
+        for (const interval of uncertaintyIntervals) {
+          const ilo = interval.lower[index]!;
+          const ihi = interval.upper[index]!;
+          if (Number.isFinite(ilo)) low = Math.min(low, ilo);
+          if (Number.isFinite(ihi)) high = Math.max(high, ihi);
+          if (Number.isFinite(ilo)) high = Math.max(high, ilo);
+          if (Number.isFinite(ihi)) low = Math.min(low, ihi);
+        }
+      }
+      if (low < minimum) minimum = low;
+      if (high > maximum) maximum = high;
     }
   }
   if (stepped) for (const { value } of stepPoints(layer, range)) {
@@ -293,8 +315,58 @@ function collectUncertaintySpans(layer: RenderLayer, range: TimeRange, coverageF
   return spans;
 }
 
-export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>, coverageFactor = 1): string {
-  const spans = collectUncertaintySpans(layer, range, coverageFactor);
+interface UncertaintySpan {
+  start: number;
+  end: number;
+  mid: number;
+  low: number;
+  high: number;
+  connected: boolean;
+}
+
+function collectIntervalSpans(layer: RenderLayer, range: TimeRange, intervalIndex: number): UncertaintySpan[] {
+  const cadence = layerCadence(layer);
+  const spans: UncertaintySpan[] = [];
+  let prevEnd = NaN;
+  for (let s = 0; s < layer.segments.length; s++) {
+    const { time, values, uncertaintyIntervals, bounds } = layer.segments[s]!;
+    const interval = uncertaintyIntervals?.[intervalIndex];
+    if (!interval) continue;
+    if (bounds) {
+      const [from, to] = boundedSlice(bounds, range, layer.prepared?.monotonicBounds[s] ?? false);
+      for (let i = from; i < to; i++) {
+        const start = Math.max(range[0], bounds.start[i]!);
+        const end = Math.min(range[1], bounds.end[i]!);
+        if (end <= start) continue;
+        const v = values[i]!, lo = interval.lower[i]!, hi = interval.upper[i]!;
+        if (!Number.isFinite(v) || !Number.isFinite(lo) || !Number.isFinite(hi)) { prevEnd = NaN; continue; }
+        const mid = Math.max(range[0], Math.min(range[1], (bounds.start[i]! + bounds.end[i]!) / 2));
+        spans.push({ start, end, mid, low: Math.min(lo, hi), high: Math.max(lo, hi), connected: start === prevEnd });
+        prevEnd = end;
+      }
+      continue;
+    }
+    const step = time.length > 1 ? time[1]! - time[0]! : Number.isFinite(cadence) ? cadence : 0;
+    const gap = 1.5 * (step || Infinity);
+    const from = Math.max(0, lowerBound(time, range[0]) - 1);
+    const to = Math.min(time.length, lowerBound(time, range[1]) + 1);
+    for (let i = from; i < to; i++) {
+      const t = time[i]!, v = values[i]!, lo = interval.lower[i]!, hi = interval.upper[i]!;
+      if (!Number.isFinite(v) || !Number.isFinite(lo) || !Number.isFinite(hi)) { prevEnd = NaN; continue; }
+      const left = i > 0 && time[i]! - time[i - 1]! <= gap ? (time[i - 1]! + t) / 2 : t - step * 0.5;
+      const right = i + 1 < time.length && time[i + 1]! - t <= gap ? (t + time[i + 1]!) / 2 : t + step * 0.5;
+      const start = Math.max(range[0], left);
+      const end = Math.min(range[1], Math.max(start, right));
+      if (end < range[0] || start > range[1]) continue;
+      if (end === start && (t < range[0] || t >= range[1])) continue;
+      spans.push({ start, end, mid: t, low: Math.min(lo, hi), high: Math.max(lo, hi), connected: Math.abs(start - prevEnd) <= 1e-6 });
+      prevEnd = end;
+    }
+  }
+  return spans;
+}
+
+function spansToBandPath(spans: readonly UncertaintySpan[], range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>): string {
   if (!spans.length) return '';
   const kx = area.width / (range[1] - range[0]);
   const ky = area.height / (scale.max - scale.min);
@@ -366,15 +438,14 @@ export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: 
   return parts.join('');
 }
 
-export function uncertaintyErrorBarsPath(
-  layer: RenderLayer,
+function spansToErrorBarsPath(
+  allSpans: readonly UncertaintySpan[],
   range: TimeRange,
   area: PlotArea,
   scale: Pick<ScaleDomain, 'min' | 'max'>,
-  coverageFactor = 1,
   withCaps = true,
 ): string {
-  const spans = collectUncertaintySpans(layer, range, coverageFactor).filter(s => s.mid >= range[0] && s.mid <= range[1]);
+  const spans = allSpans.filter(s => s.mid >= range[0] && s.mid <= range[1]);
   if (!spans.length) return '';
   const kx = area.width / (range[1] - range[0]);
   const ky = area.height / (scale.max - scale.min);
@@ -398,6 +469,21 @@ export function uncertaintyErrorBarsPath(
     }
   }
   return parts.join('');
+}
+
+export function uncertaintyBandPath(layer: RenderLayer, range: TimeRange, area: PlotArea, scale: Pick<ScaleDomain, 'min' | 'max'>, coverageFactor = 1): string {
+  return spansToBandPath(collectUncertaintySpans(layer, range, coverageFactor), range, area, scale);
+}
+
+export function uncertaintyErrorBarsPath(
+  layer: RenderLayer,
+  range: TimeRange,
+  area: PlotArea,
+  scale: Pick<ScaleDomain, 'min' | 'max'>,
+  coverageFactor = 1,
+  withCaps = true,
+): string {
+  return spansToErrorBarsPath(collectUncertaintySpans(layer, range, coverageFactor), range, area, scale, withCaps);
 }
 
 /** Min/max per pixel column (first, extremes in order, last), so dense data keeps its envelope. */
@@ -612,31 +698,70 @@ export function renderChart(spec: ChartSpec, layers: readonly RenderLayer[]): Ch
     const escapedId = escapeMarkup(layer.id);
     let uncertaintyBefore = '';
     let uncertaintyAfter = '';
+    const maxIntervalCount = layer.segments.reduce((m, seg) => Math.max(m, seg.uncertaintyIntervals?.length ?? 0), 0);
     if (scale && cfg.uncertaintyMode !== 'hidden') {
-      if (cfg.uncertaintyMode === 'band') {
+      const bandOverBars = cfg.drawingMode === 'columns';
+      const bandFill = bandOverBars ? 'currentColor' : safeColor(layer.color);
+      const outerBandOpacity = bandOverBars ? '0.12' : '0.14';
+      const innerBandOpacity = bandOverBars ? '0.18' : '0.24';
+      const singleBandOpacity = bandOverBars ? '0.18' : '0.22';
+      if (maxIntervalCount > 0) {
+        if (cfg.uncertaintyMode === 'band') {
+          let bandMarkup = '';
+          if (maxIntervalCount >= 2) {
+            const outerBand = spansToBandPath(collectIntervalSpans(layer, range, maxIntervalCount - 1), range, area, scale);
+            const innerBand = spansToBandPath(collectIntervalSpans(layer, range, 0), range, area, scale);
+            const parts: string[] = [];
+            if (outerBand) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-2sigma" fill="${bandFill}" fill-opacity="${outerBandOpacity}" d="${outerBand}"/>`);
+            if (innerBand) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-1sigma" fill="${bandFill}" fill-opacity="${innerBandOpacity}" d="${innerBand}"/>`);
+            bandMarkup = parts.join('');
+          } else {
+            const band = spansToBandPath(collectIntervalSpans(layer, range, 0), range, area, scale);
+            if (band) bandMarkup = `<path class="series-uncertainty-band" fill="${bandFill}" fill-opacity="${singleBandOpacity}" d="${band}"/>`;
+          }
+          if (bandOverBars) uncertaintyAfter = bandMarkup;
+          else uncertaintyBefore = bandMarkup;
+        } else {
+          const stroke = cfg.drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
+          if (maxIntervalCount >= 2) {
+            const outerBars = spansToErrorBarsPath(collectIntervalSpans(layer, range, maxIntervalCount - 1), range, area, scale, true);
+            const innerBars = spansToErrorBarsPath(collectIntervalSpans(layer, range, 0), range, area, scale, false);
+            const parts: string[] = [];
+            if (outerBars) parts.push(`<path class="series-error-bars series-error-bars-2sigma" fill="none" stroke="${stroke}" stroke-opacity="0.34" stroke-width="1.05" d="${outerBars}"/>`);
+            if (innerBars) parts.push(`<path class="series-error-bars series-error-bars-1sigma" fill="none" stroke="${stroke}" stroke-opacity="0.42" stroke-width="2" d="${innerBars}"/>`);
+            uncertaintyAfter = parts.join('');
+          } else {
+            const bars = spansToErrorBarsPath(collectIntervalSpans(layer, range, 0), range, area, scale, true);
+            if (bars) uncertaintyAfter = `<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.48" stroke-width="1.15" d="${bars}"/>`;
+          }
+        }
+      } else if (cfg.uncertaintyMode === 'band') {
+        let bandMarkup = '';
         if (cfg.sigma === '1+2') {
           const band2 = uncertaintyBandPath(layer, range, area, scale, 2);
           const band1 = uncertaintyBandPath(layer, range, area, scale, 1);
           const parts: string[] = [];
-          if (band2) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-2sigma" fill="${safeColor(layer.color)}" fill-opacity="0.14" d="${band2}"/>`);
-          if (band1) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-1sigma" fill="${safeColor(layer.color)}" fill-opacity="0.24" d="${band1}"/>`);
-          uncertaintyBefore = parts.join('');
+          if (band2) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-2sigma" fill="${bandFill}" fill-opacity="${outerBandOpacity}" d="${band2}"/>`);
+          if (band1) parts.push(`<path class="series-uncertainty-band series-uncertainty-band-1sigma" fill="${bandFill}" fill-opacity="${innerBandOpacity}" d="${band1}"/>`);
+          bandMarkup = parts.join('');
         } else {
           const band = uncertaintyBandPath(layer, range, area, scale, cfg.sigma === '2' ? 2 : 1);
-          if (band) uncertaintyBefore = `<path class="series-uncertainty-band" fill="${safeColor(layer.color)}" fill-opacity="0.22" d="${band}"/>`;
+          if (band) bandMarkup = `<path class="series-uncertainty-band" fill="${bandFill}" fill-opacity="${singleBandOpacity}" d="${band}"/>`;
         }
+        if (bandOverBars) uncertaintyAfter = bandMarkup;
+        else uncertaintyBefore = bandMarkup;
       } else {
         const stroke = cfg.drawingMode === 'columns' ? 'currentColor' : safeColor(layer.color);
         if (cfg.sigma === '1+2') {
           const bars2 = uncertaintyErrorBarsPath(layer, range, area, scale, 2, true);
           const bars1 = uncertaintyErrorBarsPath(layer, range, area, scale, 1, false);
           const parts: string[] = [];
-          if (bars2) parts.push(`<path class="series-error-bars series-error-bars-2sigma" fill="none" stroke="${stroke}" stroke-opacity="0.52" stroke-width="1.1" d="${bars2}"/>`);
-          if (bars1) parts.push(`<path class="series-error-bars series-error-bars-1sigma" fill="none" stroke="${stroke}" stroke-opacity="0.95" stroke-width="2.2" d="${bars1}"/>`);
+          if (bars2) parts.push(`<path class="series-error-bars series-error-bars-2sigma" fill="none" stroke="${stroke}" stroke-opacity="0.34" stroke-width="1.05" d="${bars2}"/>`);
+          if (bars1) parts.push(`<path class="series-error-bars series-error-bars-1sigma" fill="none" stroke="${stroke}" stroke-opacity="0.42" stroke-width="2" d="${bars1}"/>`);
           uncertaintyAfter = parts.join('');
         } else {
           const bars = uncertaintyErrorBarsPath(layer, range, area, scale, cfg.sigma === '2' ? 2 : 1, true);
-          if (bars) uncertaintyAfter = `<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.82" stroke-width="1.25" d="${bars}"/>`;
+          if (bars) uncertaintyAfter = `<path class="series-error-bars" fill="none" stroke="${stroke}" stroke-opacity="0.48" stroke-width="1.15" d="${bars}"/>`;
         }
       }
     }

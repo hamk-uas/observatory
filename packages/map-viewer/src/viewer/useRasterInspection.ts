@@ -4,11 +4,19 @@ import type Interaction from 'ol/interaction/Interaction';
 import { transform } from 'ol/proj';
 import { createRasterProbe, createRasterUncertaintyProbe, rasterOverviewFrame, rasterOverviewLevelForView, type RasterDisplay } from './raster-tiles';
 
+export interface MapInspectionInterval {
+  readonly label?: string;
+  readonly coverage?: number;
+  readonly lower: number;
+  readonly upper: number;
+}
+
 export interface RasterSample {
   raster: RasterDisplay;
   value: number;
   uncertainty?: number;
   uncertaintyComponents?: Readonly<Record<string, number>>;
+  uncertaintyIntervals?: readonly MapInspectionInterval[];
 }
 
 export interface MapRecordInspection {
@@ -20,6 +28,7 @@ export interface MapRecordInspection {
   readonly units?: string;
   readonly uncertainty?: number;
   readonly uncertaintyComponents?: Readonly<Record<string, number>>;
+  readonly uncertaintyIntervals?: readonly MapInspectionInterval[];
   readonly pdfShape?: string;
   readonly iconColor?: string;
 }

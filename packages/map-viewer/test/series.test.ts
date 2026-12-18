@@ -778,6 +778,161 @@ it('uses fixed-offset year boundaries for legacy annual bars without labelling a
   expect(frame.svg).not.toContain('>2019</text>');
 });
 
+it('renders, probes, scales and exports single and dual asymmetric uncertainty intervals without Gaussian sigma flags', async () => {
+  const messages: SeriesResponse[] = [];
+  const engine = new SeriesEngine(message => messages.push(message));
+  const axis = createTimeAxis([Date.UTC(2019, 0, 1), Date.UTC(2020, 0, 1)], { integration: { start: {}, end: { years: 1 } } });
+  try {
+    // 1. Computed series with dual 50% + 95% quantile intervals (PREBAS pattern).
+    engine.handle({
+      type: 'computed',
+      source: 'prebas',
+      variable: 'NBE',
+      pending: false,
+      series: {
+        axis,
+        width: 1,
+        values: Float64Array.of(-38.2, -41.0),
+        attrs: { units: 'Mt / year', 'viewer:annual': true },
+        uncertaintyIntervals: [
+          { id: 'q25_75', coverage: 0.5, label: '50% quantiles', lower: Float64Array.of(-44.6, -48.0), upper: Float64Array.of(-31.4, -34.0) },
+          { id: 'q025_975', coverage: 0.95, label: '95% quantiles', lower: Float64Array.of(-57.9, -62.0), upper: Float64Array.of(12.5, -18.0) },
+        ],
+      },
+    });
+    const baseSpec: ChartSpec = {
+      width: 500,
+      height: 260,
+      range: [Date.UTC(2019, 0, 1), Date.UTC(2021, 0, 1)],
+      locale: 'en',
+      drawingMode: 'columns',
+      layers: [{ id: 'p', source: 'prebas', variable: 'NBE', color: '#2166ac', scale: 'Mt', title: 'PREBAS' }],
+      scales: [{ key: 'Mt', label: 'Mt / yr' }],
+    };
+    engine.handle({ type: 'chart', chart: 'c', revision: 1, spec: baseSpec });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 1)).toBe(true));
+    const barsFrame = (messages.findLast(m => m.type === 'frame' && m.revision === 1) as Extract<SeriesResponse, { type: 'frame' }>).frame;
+    expect(barsFrame.hasUncertainty).toBe(true);
+    expect(barsFrame.hasSigmaUncertainty).toBe(false);
+    expect(barsFrame.scales[0]!.min).toBeLessThanOrEqual(-62);
+    expect(barsFrame.scales[0]!.max).toBeGreaterThanOrEqual(12.5);
+    expect(barsFrame.svg).toContain('series-error-bars-2sigma');
+    expect(barsFrame.svg).toContain('series-error-bars-1sigma');
+
+    engine.handle({ type: 'chart', chart: 'c', revision: 2, spec: { ...baseSpec, uncertaintyMode: 'band' } });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.revision === 2)).toBe(true));
+    const bandFrame = (messages.findLast(m => m.type === 'frame' && m.revision === 2) as Extract<SeriesResponse, { type: 'frame' }>).frame;
+    expect(bandFrame.svg).toContain('series-uncertainty-band-2sigma');
+    expect(bandFrame.svg).toContain('series-uncertainty-band-1sigma');
+    // For column (bar) series with shaded fill intervals, the bars draw first and the shaded interval fills draw on top.
+    expect(bandFrame.svg.indexOf('class="series-column"')).toBeGreaterThan(0);
+    expect(bandFrame.svg.indexOf('series-uncertainty-band-2sigma')).toBeGreaterThan(bandFrame.svg.indexOf('class="series-column"'));
+    expect(bandFrame.svg.indexOf('series-uncertainty-band-1sigma')).toBeGreaterThan(bandFrame.svg.indexOf('series-uncertainty-band-2sigma'));
+
+    engine.handle({ type: 'probe', chart: 'c', id: 1, time: Date.UTC(2019, 6, 1) });
+    expect(messages.at(-1)).toMatchObject({
+      type: 'probe',
+      result: {
+        layers: [{
+          id: 'p',
+          value: -38.2,
+          uncertaintyIntervals: [
+            { id: 'q25_75', coverage: 0.5, label: '50% quantiles', lower: -44.6, upper: -31.4 },
+            { id: 'q025_975', coverage: 0.95, label: '95% quantiles', lower: -57.9, upper: 12.5 },
+          ],
+        }],
+      },
+    });
+
+    engine.handle({ type: 'export', chart: 'c', id: 2 });
+    expect(messages.at(-1)).toMatchObject({
+      type: 'export',
+      csv: [
+        '"time","NBE","NBE_q25_75_lower","NBE_q25_75_upper","NBE_q025_975_lower","NBE_q025_975_upper"',
+        '2019-01-01T00:00:00.000Z,-38.2,-44.6,-31.4,-57.9,12.5',
+        '2020-01-01T00:00:00.000Z,-41,-48,-34,-62,-18',
+      ].join('\r\n'),
+    });
+
+    // 2. CSV source with lower_bound + upper_bound relations (RF-MIP prediction bounds pattern, including non-SI unit string).
+    engine.handle({
+      type: 'open',
+      source: 'rf',
+      spec: {
+        sampling: { startColumn: 'date', timestampFormat: 'yyyy', step: 'P1Y', periodMilliseconds: 0, integration: { start: {}, end: { years: 1 } } },
+        documents: {
+          a: {
+            header: ['date', 'predicted_flux', 'estimated_prediction_lower', 'estimated_prediction_upper'],
+            rows: [['2019', '-72.8', '-202.3', '8.0'], ['2020', '-69.2', '-144.0', '-29.1']],
+          },
+        },
+        plan: {
+          sources: [{ id: 'a', href: 'https://example.org/rf.csv', start: Date.UTC(2019, 0, 1), end: Date.UTC(2021, 0, 1) }],
+          variables: [
+            {
+              name: 'predicted_flux',
+              metadata: { unit: 'MtCO2 / year' },
+              related: [
+                { column: 'estimated_prediction_lower', relation: 'lower_bound', intervalId: 'prediction', label: 'Prediction bounds' },
+                { column: 'estimated_prediction_upper', relation: 'upper_bound', intervalId: 'prediction', label: 'Prediction bounds' },
+              ],
+            },
+            { name: 'estimated_prediction_lower', metadata: { unit: 'MtCO2 / year' } },
+            { name: 'estimated_prediction_upper', metadata: { unit: 'MtCO2 / year' } },
+          ],
+          chunkVariables: {},
+        },
+      },
+    });
+    engine.handle({ type: 'load', source: 'rf', generation: 1, variables: ['predicted_flux'], range: [Date.UTC(2019, 0, 1), Date.UTC(2021, 0, 1)] });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'done' && m.source === 'rf')).toBe(true), { timeout: 5000 });
+    engine.handle({
+      type: 'chart',
+      chart: 'rfChart',
+      revision: 1,
+      spec: {
+        width: 500,
+        height: 260,
+        range: [Date.UTC(2019, 0, 1), Date.UTC(2021, 0, 1)],
+        locale: 'en',
+        drawingMode: 'columns',
+        layers: [{ id: 'r', source: 'rf', variable: 'predicted_flux', color: '#2166ac', scale: 'Mt', title: 'RF' }],
+        scales: [{ key: 'Mt', label: 'MtCO2 / year' }],
+      },
+    });
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'frame' && m.chart === 'rfChart')).toBe(true));
+    const rfFrame = (messages.findLast(m => m.type === 'frame' && m.chart === 'rfChart') as Extract<SeriesResponse, { type: 'frame' }>).frame;
+    expect(rfFrame.hasUncertainty).toBe(true);
+    expect(rfFrame.hasSigmaUncertainty).toBe(false);
+    expect(rfFrame.svg).toContain('class="series-error-bars"');
+    expect(rfFrame.scales[0]!.min).toBeLessThanOrEqual(-202.3);
+    expect(rfFrame.scales[0]!.max).toBeGreaterThanOrEqual(8.0);
+    engine.handle({ type: 'probe', chart: 'rfChart', id: 3, time: Date.UTC(2019, 6, 1) });
+    expect(messages.at(-1)).toMatchObject({
+      type: 'probe',
+      result: {
+        layers: [{
+          id: 'r',
+          value: -72.8,
+          quality: {},
+          uncertaintyIntervals: [{ id: 'prediction', label: 'Prediction bounds', lower: -202.3, upper: 8.0 }],
+        }],
+      },
+    });
+    engine.handle({ type: 'export', chart: 'rfChart', id: 4 });
+    expect(messages.at(-1)).toMatchObject({
+      type: 'export',
+      csv: [
+        '"time","predicted_flux","estimated_prediction_lower","estimated_prediction_upper"',
+        '2019-01-01T00:00:00.000Z,-72.8,-202.3,8',
+        '2020-01-01T00:00:00.000Z,-69.2,-144,-29.1',
+      ].join('\r\n'),
+    });
+  } finally {
+    engine.dispose();
+  }
+});
+
 it.each(['nominal', 'interval'] as const)('probes different acquisition timestamps by shared %s coordinates', async by => {
   const day = 86400000;
   const messages: SeriesResponse[] = [];

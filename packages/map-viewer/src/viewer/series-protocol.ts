@@ -73,6 +73,7 @@ export interface ChartItemInfoContext {
   readonly aggregationLevels: readonly ChartAggregationLevel[];
   readonly availableAggregationSteps?: readonly string[];
   readonly hasUncertainty?: boolean;
+  readonly hasSigmaUncertainty?: boolean;
   readonly needsTemporalCorrelation?: boolean;
   readonly missingTemporalCorrelation?: boolean;
 }
@@ -123,6 +124,8 @@ export interface ChartFrame {
   uncertaintyMode?: 'band' | 'bars' | 'hidden';
   uncertaintySigma?: ChartUncertaintySigma;
   hasUncertainty?: boolean;
+  hasSigmaUncertainty?: boolean;
+  layerHasSigmaUncertainty?: Record<string, boolean>;
   needsTemporalCorrelation?: boolean;
   needsTemporalCorrelationPrompt?: boolean;
   layerAvailableAggregationSteps?: Record<string, string[]>;
@@ -138,11 +141,19 @@ export interface ChartFrame {
   aggregationError?: string;
 }
 
+export interface ProbeInterval {
+  id: string;
+  label?: string;
+  coverage?: number;
+  lower: number | null;
+  upper: number | null;
+}
 export interface ProbeLayer {
   id: string;
   value: number | null;
   uncertainty?: number | null;
   uncertaintyComponents?: Record<string, number | null>;
+  uncertaintyIntervals?: readonly ProbeInterval[];
   quality: Record<string, number | null>;
   y?: number;
 }

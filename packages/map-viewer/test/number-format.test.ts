@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   createNumberFormatter,
+  formatIntervalBounds,
   formatNumber,
   formatQuantity,
   formatScaleTicks,
@@ -109,4 +110,11 @@ it('formats axis and legend scale ticks with step-derived precision without dupl
   ]);
   expect(formatScaleTicks([0, 0.25, 0.5, 0.75, 1], 0.25)).toEqual(['0.00', '0.25', '0.50', '0.75', '1.00']);
   expect(formatScaleTicks([0, 1e-6, 2e-6], 1e-6)).toEqual(['0', '1 × 10⁻⁶', '2 × 10⁻⁶']);
+});
+
+it('formats asymmetric uncertainty and quantile intervals with aligned decimals and locale grouping', () => {
+  expect(formatIntervalBounds(-202.28, 7.96, { locale: 'en', unit: 'MtCO2 / year' })).toBe('−202 … 8 MtCO2 / year');
+  expect(formatIntervalBounds(-2791.4, -882.1, { locale: 'fi-FI', unit: 'kg CO₂eq / (ha · yr)' })).toBe('−2\u202f791 … −882 kg CO₂eq / (ha · yr)');
+  expect(formatIntervalBounds(-1.8432, -1.152, { locale: 'sv-SE', unit: 'Mt / yr' })).toBe('−1,843 … −1,152 Mt / yr');
+  expect(formatIntervalBounds(NaN, 1)).toBe('—');
 });

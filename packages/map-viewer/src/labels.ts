@@ -255,6 +255,8 @@ export interface ChartLabels {
   uncertaintyBarsExpanded?: string;
   uncertaintyBandDual?: string;
   uncertaintyBarsDual?: string;
+  uncertaintyBandInterval?: string;
+  uncertaintyBarsInterval?: string;
   uncertaintyHidden?: string;
   uncertaintyCoverage?: string;
   uncertaintySigma1?: string;
@@ -262,6 +264,8 @@ export interface ChartLabels {
   uncertaintySigmaDual?: string;
   standardUncertaintyLabel?: string;
   expandedUncertaintyLabel?: string;
+  uncertaintyIntervalLabel?: string;
+  uncertaintyCoverageIntervalLabel?: string;
   uncertaintyAssumptions?: string;
   uncertaintySpaceIndependent?: string;
   uncertaintySpaceCorrelated?: string;
@@ -286,6 +290,8 @@ export const defaultChartLabels: ChartLabels = {
   uncertaintyBarsExpanded: 'Error bars (±2σ, k = 2)',
   uncertaintyBandDual: 'Shaded area (±1σ & ±2σ)',
   uncertaintyBarsDual: 'Error bars (±1σ & ±2σ)',
+  uncertaintyBandInterval: 'Shaded interval',
+  uncertaintyBarsInterval: 'Error bars',
   uncertaintyHidden: 'Hide uncertainty',
   uncertaintyCoverage: 'Uncertainty coverage',
   uncertaintySigma1: '1σ standard (k = 1)',
@@ -293,6 +299,8 @@ export const defaultChartLabels: ChartLabels = {
   uncertaintySigmaDual: '1σ & 2σ dual (k = 1, 2)',
   standardUncertaintyLabel: 'Standard uncertainty (1σ)',
   expandedUncertaintyLabel: 'Expanded uncertainty (2σ, k = 2)',
+  uncertaintyIntervalLabel: 'Uncertainty interval',
+  uncertaintyCoverageIntervalLabel: '{coverage} interval',
   uncertaintyAssumptions: 'Uncertainty assumption: {assumptions}',
   uncertaintySpaceIndependent: 'spatial independent (0% correlation)',
   uncertaintySpaceCorrelated: 'spatial 100% correlated',

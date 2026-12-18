@@ -30,13 +30,13 @@ import { createRasterTileQueue, createRasterTileSource, mapDimming, rasterLayout
 import { unByKey } from 'ol/Observable';
 import type { EventsKey } from 'ol/events';
 import { registerDebugMap } from '../viewer/debug';
-import { useRasterInspection, type MapRecordInspection, type RecordInspectionSample } from '../viewer/useRasterInspection';
+import { useRasterInspection, type MapInspectionInterval, type MapRecordInspection, type RecordInspectionSample } from '../viewer/useRasterInspection';
 import { formatUnit } from '../units';
-import { formatQuantity, formatUncertaintyComponent, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
-import { defaultChartLabels } from '../labels';
+import { formatIntervalBounds, formatQuantity, formatUncertaintyComponent, type FormattedQuantity, type UncertaintyDisplayFormat } from '@observatory/data/number-format';
+import { defaultChartLabels, formatLabel } from '../labels';
 import { useUncertaintyFormat } from '../viewer/context';
 
-const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; fillColor?: string; inspection?: MapRecordInspection; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; standardUncertaintyLabel?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
+const props = withDefaults(defineProps<{ record?: unknown; records?: readonly { key: string; record: unknown; raster?: boolean; order?: number; colorKey?: string; fillColor?: string; inspection?: MapRecordInspection; label?: string; labelOrder?: number; hideFootprint?: boolean; hideLabel?: boolean; skipFit?: boolean; selectable?: boolean }[]; rasters?: readonly RasterDisplay[]; selectedKeys?: readonly string[]; highlightedKeys?: readonly string[]; selectionMode?: 'geometry' | 'cycle'; inherited?: unknown; label: string; interactive?: boolean; padding?: number[]; attributionTarget?: HTMLElement; projection?: string; locale?: string; uncertaintyFormat?: UncertaintyDisplayFormat; standardUncertaintyLabel?: string; uncertaintyIntervalLabel?: string; uncertaintyCoverageIntervalLabel?: string; fitReady?: boolean; fitExtent?: number[]; initialView?: { center: [number, number]; zoom: number }; colors?: Record<string, number>; viewOptions?: Partial<ViewOptions>; interactionOptions?: DefaultsOptions; drawMode?: CustomPolygonMode; polygonPreview?: CustomPolygonPreview }>(), { fitReady: true });
 /** `over-budget` labels the rasters skipped because the view would read too much of them (see `rasterReadBudget`). */
 const emit = defineEmits<{ select: [keys: string[]]; 'raster-error': [message: string]; loading: [value: boolean]; 'over-budget': [labels: string[]]; 'draw-rectangle': [bounds: [number, number, number, number]]; 'draw-point': [point: [number, number]]; 'draw-move-point': [payload: { index: number; point: [number, number] }]; 'draw-hover': [point: [number, number] | undefined]; 'draw-hover-target': [target: MapHoverTarget | undefined]; 'draw-edge-click': [edgeIndex: number] }>();
 // The pointer cursor promises a click action, so it is shown only when the host handles selection.
@@ -128,6 +128,20 @@ function formatRasterComponent(value: number, units: unknown): string {
     locale: props.locale ?? 'en',
     unit: formatUnit(units),
     uncertaintyFormat: activeUncertaintyFormat.value,
+  });
+}
+function formatInspectionIntervalLabel(interval: MapInspectionInterval): string {
+  if (interval.label) return interval.label;
+  if (interval.coverage !== undefined && Number.isFinite(interval.coverage) && interval.coverage > 0 && interval.coverage < 1) {
+    const coverage = new Intl.NumberFormat(props.locale ?? 'en', { style: 'percent', maximumFractionDigits: 1 }).format(interval.coverage);
+    return formatLabel(props.uncertaintyCoverageIntervalLabel ?? defaultChartLabels.uncertaintyCoverageIntervalLabel!, { coverage });
+  }
+  return props.uncertaintyIntervalLabel ?? defaultChartLabels.uncertaintyIntervalLabel!;
+}
+function formatInspectionIntervalBounds(interval: MapInspectionInterval, units: unknown): string {
+  return formatIntervalBounds(interval.lower, interval.upper, {
+    locale: props.locale ?? 'en',
+    unit: formatUnit(units),
   });
 }
 let observer: IntersectionObserver | undefined;
@@ -1156,6 +1170,7 @@ onBeforeUnmount(() => {
         <span class="raster-tooltip-value">{{ formatRasterSample(entry).primary }}<span v-if="formatRasterSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRasterSample(entry).qualifier }})</span></span>
         <span v-if="formatRasterSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRasterSample(entry).uncertaintyDetail }}</span>
         <span v-for="(compValue, compName) in entry.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.raster.frame.variable.attrs.units) }}</span>
+        <span v-for="(interval, idx) in entry.uncertaintyIntervals ?? []" :key="`int:${idx}`" class="raster-tooltip-asset">{{ formatInspectionIntervalLabel(interval) }}: {{ formatInspectionIntervalBounds(interval, entry.raster.frame.variable.attrs.units) }}</span>
       </div>
       <div v-for="(entry, index) in recordSamples" :key="`record:${entry.id}:${index}`" class="raster-tooltip-entry">
         <strong class="raster-tooltip-title"><MapIcon class="raster-tooltip-icon" :size="14" :style="{ color: entry.inspection.iconColor ?? layerColor(entry.id, true, props.colors) }" aria-hidden="true" /><span>{{ entry.inspection.title }}</span></strong>
@@ -1165,6 +1180,7 @@ onBeforeUnmount(() => {
         <span class="raster-tooltip-value">{{ formatRecordSample(entry).primary }}<span v-if="formatRecordSample(entry).qualifier" class="uncertainty-qualifier"> ({{ formatRecordSample(entry).qualifier }})</span></span>
         <span v-if="formatRecordSample(entry).uncertaintyDetail" class="raster-tooltip-asset">{{ uncertaintyLineLabel }}: {{ formatRecordSample(entry).uncertaintyDetail }}</span>
         <span v-for="(compValue, compName) in entry.inspection.uncertaintyComponents ?? {}" :key="compName" class="raster-tooltip-asset">{{ compName }}: {{ formatRasterComponent(compValue, entry.inspection.units) }}</span>
+        <span v-for="(interval, idx) in entry.inspection.uncertaintyIntervals ?? []" :key="`int:${idx}`" class="raster-tooltip-asset">{{ formatInspectionIntervalLabel(interval) }}: {{ formatInspectionIntervalBounds(interval, entry.inspection.units) }}</span>
       </div>
     </div>
   </Teleport>

@@ -77,6 +77,22 @@ export interface UncertaintyState {
     readonly omittedProductTerm?: Float64Array;
 }
 
+/**
+ * Asymmetric uncertainty, quantile, or prediction interval (`[lower, upper]` in the measurand's physical units).
+ * Used when a source publishes explicit lower/upper bounds (such as 25%–75% / 2.5%–97.5% quantiles or prediction bounds)
+ * rather than symmetric Gaussian 1-sigma standard uncertainties.
+ */
+export interface UncertaintyInterval {
+    readonly id: string;
+    readonly label?: string;
+    /** Fractional coverage probability in `(0, 1)` (e.g. `0.5` for 50%, `0.95` for 95%). */
+    readonly coverage?: number;
+    readonly lower: Float64Array;
+    readonly upper: Float64Array;
+    /** Optional source column names when backed by tabular lower/upper bound columns. */
+    readonly columns?: readonly [string, string];
+}
+
 export function isCorrelationAssumption(value: unknown): value is CorrelationAssumption {
     return value === 'independent' || value === 'correlated';
 }

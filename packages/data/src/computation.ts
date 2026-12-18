@@ -5,10 +5,10 @@ import {
 } from './temporal.js';
 import {
     assertCorrelationAssumption, concatenateUncertaintyStates, pickUncertaintyState,
-    type CorrelationAssumption, type UncertaintyState,
+    type CorrelationAssumption, type UncertaintyInterval, type UncertaintyState,
 } from './uncertainty.js';
 
-export type { CorrelationAssumption, UncertaintyState } from './uncertainty.js';
+export type { CorrelationAssumption, UncertaintyInterval, UncertaintyState } from './uncertainty.js';
 
 export type ComputationRange = readonly [number, number];
 export type ComputationNode =
@@ -36,6 +36,7 @@ export interface TemporalSeries {
     readonly coverage?: Float64Array;
     readonly counts?: Uint32Array;
     readonly uncertainty?: UncertaintyState;
+    readonly uncertaintyIntervals?: readonly UncertaintyInterval[];
 }
 export interface ComputationSource {
     /** Read all observations whose support intersects range, including end-labelled intervals. */
@@ -97,6 +98,13 @@ function validateSeries(series: TemporalSeries): void {
             }
         }
     }
+    if (series.uncertaintyIntervals) {
+        for (const interval of series.uncertaintyIntervals) {
+            if (interval.lower.length !== series.values.length || interval.upper.length !== series.values.length) {
+                throw new Error('Computation uncertainty interval does not match values');
+            }
+        }
+    }
 }
 
 function compile(graph: ComputationGraph): Plan {
@@ -146,6 +154,11 @@ function pickSeries(series: TemporalSeries, indices: readonly number[]): Tempora
     const pick = (values: Float64Array) => Float64Array.from(indices, index => values[index]!);
     const axis = series.axis;
     const uncertainty = pickUncertaintyState(series.uncertainty, indices, series.width);
+    const uncertaintyIntervals = series.uncertaintyIntervals?.map(interval => ({
+        ...interval,
+        lower: Float64Array.from(cells, index => interval.lower[index]!),
+        upper: Float64Array.from(cells, index => interval.upper[index]!),
+    }));
     return {
         ...series,
         axis: {
@@ -163,6 +176,7 @@ function pickSeries(series: TemporalSeries, indices: readonly number[]): Tempora
             counts: Uint32Array.from(cells, index => series.aggregation!.counts[index]!),
         },
         ...(uncertainty !== undefined ? { uncertainty } : {}),
+        ...(uncertaintyIntervals !== undefined ? { uncertaintyIntervals } : {}),
     };
 }
 
@@ -232,6 +246,7 @@ function bufferBytes(series: TemporalSeries): number {
         series.axis.cellBounds?.start, series.axis.cellBounds?.end, series.coverage, series.counts,
         series.aggregation?.sums, series.aggregation?.weights, series.aggregation?.counts,
         series.uncertainty?.omittedProductTerm,
+        ...(series.uncertaintyIntervals?.flatMap(interval => [interval.lower, interval.upper]) ?? []),
         ...(series.uncertainty?.slots.flatMap(slot => [
             slot.values, slot.signedValues,
             typeof slot.correlation.time === 'object' && slot.correlation.time.kind === 'matrix' ? slot.correlation.time.values : undefined,

@@ -371,6 +371,49 @@ export function formatQuantity(
   };
 }
 
+export interface FormatIntervalOptions {
+  locale?: string;
+  unit?: string;
+  /** Significant digits when lower and upper coincide or require scientific notation (default 6). */
+  significantDigits?: number;
+  /** Significant digits of the half-span used to align both endpoints to a common decimal place (default 3). */
+  spanSignificantDigits?: number;
+  missingText?: string;
+}
+
+/**
+ * Formats an asymmetric uncertainty, quantile, or prediction interval (`lower … upper`) with
+ * SI thin-space grouping, Unicode minus sign (U+2212), aligned endpoint rounding, and unit.
+ */
+export function formatIntervalBounds(
+  lower: number | null | undefined,
+  upper: number | null | undefined,
+  options: FormatIntervalOptions = {},
+): string {
+  const missingText = options.missingText ?? '—';
+  if (lower == null || upper == null || !Number.isFinite(lower) || !Number.isFinite(upper)) {
+    return missingText;
+  }
+  const locale = options.locale ?? 'en';
+  const unit = options.unit?.trim() ?? '';
+  const sigFigs = options.significantDigits ?? 6;
+  const spanDigits = options.spanSignificantDigits ?? 3;
+  const lo = Math.min(lower, upper);
+  const hi = Math.max(lower, upper);
+  const halfSpan = (hi - lo) / 2;
+  if (!(halfSpan > 0)) {
+    const formatted = formatScalarValue(lo, locale, sigFigs);
+    return appendUnit(`${formatted} \u2026 ${formatted}`, unit);
+  }
+  const spanRounded = roundHalfEvenSigFigs(halfSpan, spanDigits);
+  const lsdExp = Math.floor(Math.log10(spanRounded)) - (spanDigits - 1);
+  const mag = Math.max(Math.abs(lo), Math.abs(hi), spanRounded);
+  if (mag >= 1e6 || mag < 1e-3 || -lsdExp > 6) {
+    return appendUnit(`${formatScalarValue(lo, locale, sigFigs)} \u2026 ${formatScalarValue(hi, locale, sigFigs)}`, unit);
+  }
+  return appendUnit(`${formatAtLsdExp(lo, lsdExp, locale)} \u2026 ${formatAtLsdExp(hi, lsdExp, locale)}`, unit);
+}
+
 /**
  * Formats a standalone non-negative uncertainty component (e.g. `random`, `systematic`)
  * without `±`, scaled by the active coverage factor `k` and paired with its unit.

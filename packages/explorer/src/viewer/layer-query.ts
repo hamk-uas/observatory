@@ -2,7 +2,7 @@ import {
   expectedDlmStateCount, isComputeLayer, isDataLayer, isDlmSeasonalProcessGrouping, isDlmTrendComponent, isDlmTrendOperation,
   isGeometryLayer, isLinearTrendOperation, isSpatialReduction, isSpatialReductionOperation, isTrendObsNoiseMode,
   isUncertaintyBindingRole, validateDlmTrendOperation, validateLayerGraph, validateLinearTrendOperation,
-  type ComputeOperation, type CorrelationAssumption, type DlmTrendOperation, type LayerUncertaintyBinding, type LinearTrendOperation, type ViewerLayer,
+  type ComputeOperation, type CorrelationAssumption, type DlmTrendOperation, type LayerUncertaintyBinding, type LayerUncertaintyInterval, type LinearTrendOperation, type ViewerLayer,
 } from '@observatory/map-viewer/viewer/layers';
 import { isCorrelationAssumption } from '@observatory/data/uncertainty';
 import { parseTimeStep } from '@observatory/data/temporal';
@@ -396,6 +396,38 @@ export function parseLayerQuery(query: Record<string, unknown>): ViewerQuery {
       });
     }
   }
+  if (query.uncBounds !== undefined) {
+    if (typeof query.uncBounds !== 'string') throw new Error('Invalid uncertainty interval bindings.');
+    const uncBounds: unknown = JSON.parse(query.uncBounds);
+    if (!uncBounds || typeof uncBounds !== 'object' || Array.isArray(uncBounds)) throw new Error('Invalid uncertainty interval bindings.');
+    for (const [id, rawList] of Object.entries(uncBounds)) {
+      const layer = layers.find(candidate => candidate.id === id);
+      if (!layer || !isDataLayer(layer) || !Array.isArray(rawList)) throw new Error(`Invalid uncertainty interval binding for layer: ${id}`);
+      layer.uncertaintyIntervals = rawList.map((item): LayerUncertaintyInterval => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Invalid uncertainty interval entry for layer: ${id}`);
+        const { id: intId, lower, upper, coverage, label } = item as Record<string, unknown>;
+        if (typeof lower !== 'string' || !lower.trim() || typeof upper !== 'string' || !upper.trim()) {
+          throw new Error(`Invalid uncertainty interval entry for layer: ${id}`);
+        }
+        if (intId !== undefined && (typeof intId !== 'string' || !intId.trim())) {
+          throw new Error(`Invalid uncertainty interval id for layer: ${id}`);
+        }
+        if (coverage !== undefined && (typeof coverage !== 'number' || !Number.isFinite(coverage) || coverage <= 0 || coverage >= 1)) {
+          throw new Error(`Invalid uncertainty interval coverage for layer: ${id}`);
+        }
+        if (label !== undefined && (typeof label !== 'string' || !label.trim())) {
+          throw new Error(`Invalid uncertainty interval label for layer: ${id}`);
+        }
+        return {
+          ...(intId ? { id: intId } : {}),
+          lower,
+          upper,
+          ...(coverage !== undefined ? { coverage } : {}),
+          ...(label ? { label } : {}),
+        };
+      });
+    }
+  }
   validateLayerGraph(layers);
   let columnLayers: string[] | undefined;
   if (query.columns !== undefined) {
@@ -621,6 +653,8 @@ export function serializeLayerQuery(value: ViewerQuery): Record<string, string> 
   if (Object.keys(units).length) query.units = JSON.stringify(units);
   const unc = Object.fromEntries(value.layers.filter(isDataLayer).filter(layer => layer.uncertainty !== undefined).map(layer => [layer.id, layer.uncertainty]));
   if (Object.keys(unc).length) query.unc = JSON.stringify(unc);
+  const uncBounds = Object.fromEntries(value.layers.filter(isDataLayer).filter(layer => layer.uncertaintyIntervals !== undefined).map(layer => [layer.id, layer.uncertaintyIntervals]));
+  if (Object.keys(uncBounds).length) query.uncBounds = JSON.stringify(uncBounds);
   if (value.columnLayers?.length) query.columns = [...new Set(value.columnLayers)].join(',');
   if (value.chartGroups?.length) {
     const groups = value.chartGroups.filter(group => group.length > 0);

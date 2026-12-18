@@ -492,7 +492,9 @@ const uncertaintySigmaText = (sigma: '1' | '2' | '1+2') =>
 
 const uncertaintyModeText = (mode: 'auto' | 'band' | 'bars' | 'hidden', sigma: '1' | '2' | '1+2') => {
   if (mode === 'hidden') return props.chartLabels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden!;
+  const hasSigma = props.chartItemContext?.hasSigmaUncertainty !== false;
   if (mode === 'band') {
+    if (!hasSigma) return props.chartLabels.uncertaintyBandInterval ?? defaultChartLabels.uncertaintyBandInterval!;
     return sigma === '2'
       ? (props.chartLabels.uncertaintyBandExpanded ?? defaultChartLabels.uncertaintyBandExpanded!)
       : sigma === '1+2'
@@ -500,6 +502,7 @@ const uncertaintyModeText = (mode: 'auto' | 'band' | 'bars' | 'hidden', sigma: '
         : (props.chartLabels.uncertaintyBand ?? defaultChartLabels.uncertaintyBand!);
   }
   if (mode === 'bars') {
+    if (!hasSigma) return props.chartLabels.uncertaintyBarsInterval ?? defaultChartLabels.uncertaintyBarsInterval!;
     return sigma === '2'
       ? (props.chartLabels.uncertaintyBarsExpanded ?? defaultChartLabels.uncertaintyBarsExpanded!)
       : sigma === '1+2'
@@ -634,7 +637,7 @@ function onItemTemporalCorrelationChange(event: Event) {
               <option value="hidden">{{ chartLabels.uncertaintyHidden ?? defaultChartLabels.uncertaintyHidden }}</option>
             </select>
           </label>
-          <label v-if="effectiveItemUncertaintyMode !== 'hidden'" class="name">
+          <label v-if="effectiveItemUncertaintyMode !== 'hidden' && chartItemContext.hasSigmaUncertainty !== false" class="name">
             <span>{{ chartLabels.uncertaintyCoverage ?? defaultChartLabels.uncertaintyCoverage }}</span>
             <select :value="chartItemContext.options.uncertaintySigma ?? ''" data-series-uncertainty-sigma @change="onItemUncertaintySigmaChange">
               <option value="">{{ useChartSettingText(uncertaintySigmaText(chartItemContext.chartUncertaintySigma)) }}</option>

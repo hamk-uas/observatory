@@ -25,6 +25,15 @@ export interface LayerUncertaintyBinding {
   readonly variable: string;
   readonly role: UncertaintyBindingRole;
 }
+/** Lower/upper bound column pair defining an asymmetric uncertainty, quantile, or prediction interval on a tabular layer. */
+export interface LayerUncertaintyInterval {
+  readonly id?: string;
+  readonly lower: string;
+  readonly upper: string;
+  /** Optional fractional coverage probability in `(0, 1)` (e.g. `0.5`, `0.95`). */
+  readonly coverage?: number;
+  readonly label?: string;
+}
 export function isUncertaintyBindingRole(value: unknown): value is UncertaintyBindingRole {
   return value === 'standard_error' || value === 'random' || value === 'systematic';
 }
@@ -53,6 +62,8 @@ export interface DataLayer extends LayerState {
   variable: string;
   /** Companion uncertainty variable(s) paired with `variable`; `[]` explicitly disables metadata-declared uncertainty. */
   uncertainty?: readonly LayerUncertaintyBinding[];
+  /** Companion lower/upper bound variable pair(s) defining asymmetric uncertainty or prediction intervals. */
+  uncertaintyIntervals?: readonly LayerUncertaintyInterval[];
 }
 /** A standalone region-of-interest geometry, for example `builtin(finland_administrative)`. `name` overrides the registered title. */
 export interface GeometryLayer extends LayerState { geometry: string; name?: string; geojsonNormalized?: boolean }
@@ -534,6 +545,18 @@ export function validateLayerGraph(layers: readonly ViewerLayer[]): void {
           throw new Error(`Invalid uncertainty binding on layer ${id}`);
         }
         seen.add(binding.variable);
+      }
+    }
+    if (isDataLayer(layer) && layer.uncertaintyIntervals !== undefined) {
+      if (!Array.isArray(layer.uncertaintyIntervals)) throw new Error(`Invalid uncertainty interval bindings on layer ${id}`);
+      for (const interval of layer.uncertaintyIntervals) {
+        if (!interval
+          || typeof interval.lower !== 'string' || !interval.lower.trim() || interval.lower === layer.variable
+          || typeof interval.upper !== 'string' || !interval.upper.trim() || interval.upper === layer.variable
+          || interval.lower === interval.upper
+          || (interval.coverage !== undefined && (typeof interval.coverage !== 'number' || !Number.isFinite(interval.coverage) || interval.coverage <= 0 || interval.coverage >= 1))) {
+          throw new Error(`Invalid uncertainty interval binding on layer ${id}`);
+        }
       }
     }
     if (isComputeLayer(layer)) {

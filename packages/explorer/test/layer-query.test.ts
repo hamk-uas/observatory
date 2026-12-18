@@ -433,6 +433,23 @@ it('round-trips layer uncertainty bindings and spatial-reduction correlation ass
   expect(detached.layers[0]).toMatchObject({ uncertainty: [] });
   expect(serializeLayerQuery(detached)).toEqual({ a: 'cat.item', b: 'a.xch4', unc: '{"b":[]}' });
 
+  // Asymmetric lower/upper bound intervals round-trip cleanly via uncBounds.
+  const boundsQuery = {
+    a: 'data-driven-methods.fmi-ml-fluxes-satellite.rf-mip-yearly-20180501-20251231',
+    b: 'a.predicted_flux',
+    uncBounds: JSON.stringify({
+      b: [{ id: 'prediction', lower: 'estimated_prediction_lower', upper: 'estimated_prediction_upper', label: 'Prediction bounds' }],
+    }),
+  };
+  const parsedBounds = parseLayerQuery(boundsQuery);
+  expect(parsedBounds.layers[0]).toEqual({
+    id: 'b',
+    featureId: 'a',
+    variable: 'predicted_flux',
+    uncertaintyIntervals: [{ id: 'prediction', lower: 'estimated_prediction_lower', upper: 'estimated_prediction_upper', label: 'Prediction bounds' }],
+  });
+  expect(serializeLayerQuery(parsedBounds)).toEqual(boundsQuery);
+
   // Reject invalid correlation keywords, self-referencing uncertainty variables, or non-data layer bindings.
   for (const bad of [
     { ...query, c: 'weighted-mean(b,unknown)' },
@@ -440,6 +457,8 @@ it('round-trips layer uncertainty bindings and spatial-reduction correlation ass
     { ...query, unc: '{"c":[]}' },
     { ...query, unc: JSON.stringify({ b: [{ variable: 'data::CH4_column_volume_mixing_ratio_dry_air', role: 'standard_error' }] }) },
     { ...query, unc: JSON.stringify({ b: [{ variable: 'data::u', role: 'invalid' }] }) },
+    { ...boundsQuery, uncBounds: JSON.stringify({ b: [{ lower: 'predicted_flux', upper: 'estimated_prediction_upper' }] }) },
+    { ...boundsQuery, uncBounds: JSON.stringify({ b: [{ lower: 'same', upper: 'same' }] }) },
   ]) {
     expect(() => parseLayerQuery(bad)).toThrow();
   }

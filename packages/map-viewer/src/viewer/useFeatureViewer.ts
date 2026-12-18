@@ -8,9 +8,10 @@ import { createSeriesClient, type SeriesClient } from './series-client';
 import type { SeriesSourceSpec, SourceEvent } from './series-protocol';
 import { clampRange, type TimeRange } from '../time-range';
 import { type MetadataRewrite, type NetCDFSource } from './netcdf-source';
-import type { LayerUncertaintyBinding, UncertaintyBindingRole } from './layers';
+import type { LayerUncertaintyBinding, LayerUncertaintyInterval, UncertaintyBindingRole } from './layers';
 
 const UNCERTAINTY_RELATIONS = new Set(['standard_error', 'random_uncertainty', 'systematic_uncertainty']);
+const INTERVAL_RELATIONS = new Set(['lower_bound', 'upper_bound']);
 function relationToBindingRole(relation: string): UncertaintyBindingRole {
   return relation === 'random_uncertainty' ? 'random' : relation === 'systematic_uncertainty' ? 'systematic' : 'standard_error';
 }
@@ -29,6 +30,7 @@ export function useFeatureViewer(
   source = createFeatureSource(),
   series?: SeriesClient,
   requestedUncertainty?: () => Readonly<Record<string, readonly LayerUncertaintyBinding[] | undefined>> | undefined,
+  requestedUncertaintyIntervals?: () => Readonly<Record<string, readonly LayerUncertaintyInterval[] | undefined>> | undefined,
 ) {
   const { forgetFeature, inspectFeatureCSV, loadViewerFeature, retainFeature } = source;
   const sourceId = `feature-${++sessions}`;
@@ -59,6 +61,7 @@ export function useFeatureViewer(
   const expected = ref(0);
   const quality = reactive<Record<string, string>>({});
   const uncertainty = reactive<Record<string, LayerUncertaintyBinding[]>>({});
+  const uncertaintyIntervals = reactive<Record<string, LayerUncertaintyInterval[]>>({});
   const sampling = reactive<CSVSampling>({ startColumn: '', periodMilliseconds: 0, timestampFormat: 'iso8601' });
   const settings = reactive({ minutes: 0, calendarStep: '', irregular: false, origin: '', offset: '', startColumn: '', endColumn: '', timestampFormat: 'iso8601' as CSVSampling['timestampFormat'], assetEnd: 'inclusive' as 'inclusive' | 'exclusive' });
   let inspection: InspectedCSV | undefined;
@@ -163,7 +166,8 @@ export function useFeatureViewer(
           return undefined;
         },
         variables: variables.value.map(variable => {
-          const baseNonUnc = (variable.related ?? []).filter(relation => !UNCERTAINTY_RELATIONS.has(relation.relation));
+          const baseNonUnc = (variable.related ?? []).filter(relation =>
+            !UNCERTAINTY_RELATIONS.has(relation.relation) && !INTERVAL_RELATIONS.has(relation.relation));
           const chosenUnc = uncertainty[variable.name];
           const uncRels = chosenUnc !== undefined
             ? chosenUnc.filter(b => b.variable && b.variable !== variable.name).map(binding => {
@@ -173,11 +177,28 @@ export function useFeatureViewer(
                 : { column: binding.variable, relation: bindingRoleToRelation(binding.role), provenance: 'selected' };
             })
             : (variable.related ?? []).filter(relation => UNCERTAINTY_RELATIONS.has(relation.relation));
+          const chosenIntervals = uncertaintyIntervals[variable.name];
+          const intervalRels = chosenIntervals !== undefined
+            ? chosenIntervals.filter(b => b.lower && b.upper && b.lower !== variable.name && b.upper !== variable.name).flatMap((interval, idx) => {
+              const intervalId = interval.id || `interval_${idx + 1}`;
+              const meta = {
+                intervalId,
+                provenance: 'selected',
+                ...(interval.coverage !== undefined ? { coverage: interval.coverage } : {}),
+                ...(interval.label ? { label: interval.label } : {}),
+              };
+              return [
+                { column: interval.lower, relation: 'lower_bound', ...meta },
+                { column: interval.upper, relation: 'upper_bound', ...meta },
+              ];
+            })
+            : (variable.related ?? []).filter(relation => INTERVAL_RELATIONS.has(relation.relation));
           return {
             ...variable,
             related: [
               ...baseNonUnc,
               ...uncRels,
+              ...intervalRels,
               ...(quality[variable.name] && !baseNonUnc.some(relation => relation.column === quality[variable.name])
                 ? [{ column: quality[variable.name]!, relation: 'quality_flag' }] : []),
             ],
@@ -201,6 +222,7 @@ export function useFeatureViewer(
 
   function syncUncertaintyDefaults(vars: readonly ChunkVariable[]) {
     const external = requestedUncertainty?.() ?? {};
+    const externalIntervals = requestedUncertaintyIntervals?.() ?? {};
     for (const variable of vars) {
       const override = external[variable.name];
       if (override !== undefined) {
@@ -210,6 +232,12 @@ export function useFeatureViewer(
         if (declared.length) {
           uncertainty[variable.name] = declared.map(r => ({ variable: r.column, role: relationToBindingRole(r.relation) }));
         }
+      }
+      const intervalOverride = externalIntervals[variable.name];
+      if (intervalOverride !== undefined) {
+        uncertaintyIntervals[variable.name] = intervalOverride.map(b => ({ ...b }));
+      } else {
+        delete uncertaintyIntervals[variable.name];
       }
     }
   }
@@ -235,6 +263,7 @@ export function useFeatureViewer(
     feature.value = undefined; loaded.value = 0; variables.value = []; selected.value = []; warnings.value = []; failures.value = []; error.value = '';
     for (const name of Object.keys(quality)) delete quality[name];
     for (const name of Object.keys(uncertainty)) delete uncertainty[name];
+    for (const name of Object.keys(uncertaintyIntervals)) delete uncertaintyIntervals[name];
     status.value = 'preparing';
     try {
       if (!value) throw new Error('Open an Item from the STAC Browser.');
@@ -286,7 +315,7 @@ export function useFeatureViewer(
   }, { immediate: true });
 
   watch(requested, names => { if (inspection || raster.value) { choose(names); void load(); } }, { deep: true });
-  watch(() => JSON.stringify(requestedUncertainty?.() ?? null), () => {
+  watch(() => JSON.stringify([requestedUncertainty?.() ?? null, requestedUncertaintyIntervals?.() ?? null]), () => {
     if (!variables.value.length) return;
     syncUncertaintyDefaults(variables.value);
     if (inspection && spec) void apply();

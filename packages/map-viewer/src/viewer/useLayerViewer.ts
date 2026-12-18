@@ -3,7 +3,7 @@ import { createFeatureSource, type FeatureSource, type HrefResolver } from './fe
 import { useFeatureViewer } from './useFeatureViewer';
 import { createSeriesClient } from './series-client';
 import { formatTemporalSeriesCSV } from './series-engine';
-import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isPluginSeriesLayer, isSeriesLayer, isTrendOperation, layerMultiscaleLevels, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type RasterMultiscaleLevel, type ViewerFeature, type ViewerLayer } from './layers';
+import { computeInputs, groupLayerCharts, isComputeLayer, isDataLayer, isDlmTrendOperation, isGeometryLayer, isPluginSeriesLayer, isSeriesLayer, isTrendOperation, layerMultiscaleLevels, layerUncertaintyInfo, parseLinearTrendBounds, rasterScaleId, validateLayerGraph, type ChartLayer, type ComputeLayer, type LayerUncertaintyBinding, type LayerUncertaintyInterval, type RasterMultiscaleLevel, type ViewerFeature, type ViewerLayer } from './layers';
 import { resolveLayerSemantics, resolveVariableSemantics, type ResolvedDataLayerVariable } from './variable-semantics';
 import { attachDataFrameUncertainty, SpatialComputation } from './spatial-computation';
 import { createSeriesGraphRunner, type SeriesTransform } from './series-graph';
@@ -66,7 +66,15 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
       }
       return map;
     });
-    return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source, series, () => requestedUnc.value));
+    const requestedIntervals = computed<Record<string, readonly LayerUncertaintyInterval[] | undefined>>(() => {
+      const aliases = new Set(features().filter(feature => feature.href === entry.href).map(feature => feature.id));
+      const map: Record<string, readonly LayerUncertaintyInterval[] | undefined> = {};
+      for (const layer of dataLayers.value) {
+        if (aliases.has(layer.featureId) && layer.uncertaintyIntervals !== undefined) map[layer.variable] = layer.uncertaintyIntervals;
+      }
+      return map;
+    });
+    return reactive(useFeatureViewer(() => entry.href, () => JSON.parse(requested.value) as string[], () => entry.collectionHref, resolveHref, source, series, () => requestedUnc.value, () => requestedIntervals.value));
   };
   type Session = { href: string; state: ReturnType<typeof createState>; scope: EffectScope };
   const sessions = shallowRef<Session[]>([]);
@@ -242,7 +250,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   };
   const depSignature = (id: string) => [
     ...computeLayers.value.filter(cl => cl.id !== id && layerDependsOn(id, cl.id, layers())).map(cl => [cl.id, cl.compute, cl.unit ?? null]),
-    ...dataLayers.value.filter(dl => layerDependsOn(id, dl.id, layers())).map(dl => [dl.id, dl.variable, dl.uncertainty ?? null]),
+    ...dataLayers.value.filter(dl => layerDependsOn(id, dl.id, layers())).map(dl => [dl.id, dl.variable, dl.uncertainty ?? null, dl.uncertaintyIntervals ?? null]),
   ];
   // Visibility edits elsewhere (and republished layer objects) keep the same selection, so running series are not restarted.
   const reductions = computed<ComputeLayer[]>(previous => {
@@ -715,7 +723,7 @@ export function useLayerViewer(features: () => readonly ViewerFeature[], layers:
   });
   watch(
     [
-      () => layers().map(l => JSON.stringify([l.id, isComputeLayer(l) ? [l.compute, l.name ?? null, l.unit ?? null] : isDataLayer(l) ? [l.featureId, l.variable, l.uncertainty ?? null] : [l.geometry]])).join('\n'),
+      () => layers().map(l => JSON.stringify([l.id, isComputeLayer(l) ? [l.compute, l.name ?? null, l.unit ?? null] : isDataLayer(l) ? [l.featureId, l.variable, l.uncertainty ?? null, l.uncertaintyIntervals ?? null] : [l.geometry]])).join('\n'),
       () => [...hidden()].sort().join('\n'),
       spatialGraphRevision,
       tabularPluginStatusKey,
