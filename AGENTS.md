@@ -78,7 +78,7 @@ the views. README, Best practices and API pages are English.
   caches and retry with browser-cache refresh (`reload` then `no-store`) because
   sparse HTTP caches without `Cache-Control` (and Azure `2009-09-19` ignoring
   `If-Range`) can mix bytes across in-place shard updates.
-  NetCDF/wasm datasets need disposal.
+  NetCDF/wasm datasets need disposal. Safari/WebKit environments without native Explicit Resource Management require `@observatory/data/dispose-polyfill` (`packages/data/src/dispose-polyfill.ts`, kept as a zero-import externalized leaf module) to evaluate before `@hamk-uas/jax-js-nonconsuming`, `dlm-js`, or `h5wasm` in every main-thread entry and Web Worker (`apps/lab/test/safari-dispose.test.mjs` and `@observatory/explorer/tooling/safari-dispose-harness.mjs` verify both production chunk evaluation order and end-to-end website/worker execution with `Symbol.dispose` stripped).
   Reprojected OpenLayers `DataTile` sources must extend `CpuFallbackDataTileSource`
   (`packages/map-viewer/src/viewer/cpu-reproj.ts`) rather than bare `ol/source/DataTile`,
   whose `ol/reproj/DataTile` requires WebGL and fails when GPU/WebGL is disabled.

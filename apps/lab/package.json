@@ -10,7 +10,7 @@
     "build": "pnpm --filter @observatory/data schemas:generate && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "node --test test/*.test.mjs && vitest run"
   },
   "dependencies": {
     "@lucide/vue": "^1.41.0",
