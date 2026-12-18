@@ -88,6 +88,12 @@ const preset = computed(() => {
 });
 const name = ref(preset.value);
 const nameEdited = ref(false);
+const editingComputeText = ref(false);
+function onFormPointerDown(event: PointerEvent) {
+  if (editingComputeText.value && event.target !== document.activeElement) {
+    editingComputeText.value = false;
+  }
+}
 const conversionError = computed(() => {
   if (computation.value.kind === 'convert') {
     try { validateUnitConversion(computation.value); return ''; }
@@ -111,6 +117,7 @@ const canAdd = computed(() => {
   return choice.value === 'compute' && !conversionError.value && validComputeSelection(computation.value, props.layers);
 });
 function submit() {
+  editingComputeText.value = false;
   if (!canAdd.value) return;
   const value = name.value.trim();
   if (customPolygonMode.value) {
@@ -140,7 +147,7 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
       <a class="catalog-link" :href="catalogHref" target="_blank" @click="emit('open-catalog', $event)"><FolderTree :size="16" aria-hidden="true" /><span>{{ labels.catalog }}</span><ArrowUpRight :size="16" aria-hidden="true" /></a>
       <p>{{ labels.catalogHint }}</p>
     </div>
-    <form @submit.prevent="submit">
+    <form @submit.prevent="submit" @pointerdown="onFormPointerDown">
       <div class="category-radios">
         <fieldset v-if="builtins.length">
           <legend>{{ labels.builtins }}</legend>
@@ -196,8 +203,8 @@ onMounted(() => panel.value?.focus({ preventScroll: true }));
             @derived-name="onDerivedGeojsonName"
           />
           <div v-else-if="choice === 'compute'" class="compute">
-            <ComputeInputs v-model="computation" :layers="layers" :computed-metadata="computedMetadata" :labels="labels" :locale="locale" />
-            <p v-if="conversionError" role="alert">{{ conversionError }}</p>
+            <ComputeInputs v-model="computation" v-model:editing-text="editingComputeText" :layers="layers" :computed-metadata="computedMetadata" :labels="labels" :locale="locale" />
+            <p v-if="conversionError && !editingComputeText" role="alert">{{ conversionError }}</p>
             <p class="pending" role="status">{{ labels.computePending }}</p>
           </div>
           <label class="name">{{ labels.name }}<input v-model="name" type="text" required @input="nameEdited = true" /></label>

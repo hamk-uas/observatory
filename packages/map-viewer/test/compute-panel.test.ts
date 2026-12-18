@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import AddLayerPanel from '../src/components/AddLayerPanel.vue';
+import LayerInfoPanel from '../src/components/LayerInfoPanel.vue';
 import ViewerLayers from '../src/components/ViewerLayers.vue';
 import { defaultViewerLabels } from '../src/labels';
 import { createViewerContext, viewerContextKey } from '../src/viewer/context';
@@ -441,6 +442,176 @@ it('requires multiscale level selection for mask/series/area/mismatched multiply
     await menuOptions[2]!.trigger('click');
     expect(layersHost.emitted('download')![1]).toEqual(['conv', 2]);
   } finally { layersHost.unmount(); }
+});
+
+it('preserves free-form decimal typing (0.001) and Backspace edits in DLM inputs and validates on apply', async () => {
+  const typeInput = async (wrapper: ReturnType<typeof mount>, selector: string, text: string) => {
+    const input = wrapper.get<HTMLInputElement>(selector);
+    input.element.value = text;
+    await input.trigger('input');
+    return input.element;
+  };
+
+  const dlmContext = createViewerContext({ seriesPlugins: [dlmTimeSeriesPlugin({ worker: false })] });
+  const layers = [{ id: 's', title: 'CH4 mean', kind: 'series' as const, computed: true }];
+  const panel = mount(AddLayerPanel, {
+    props: { builtins: [], labels: defaultViewerLabels.addLayer, layers },
+    global: { provide: { [viewerContextKey as symbol]: dlmContext } },
+  });
+  try {
+    await panel.get('input[value="compute"]').setValue(true);
+    await panel.get('select').setValue('dlm-trend');
+
+    const details = panel.get<HTMLDetailsElement>('[data-dlm-advanced]');
+    details.element.open = true;
+    await details.trigger('toggle');
+
+    // Keystroke-by-keystroke decimal entry (`0` -> `0.` -> `0.0` -> `0.00` -> `0.001`) must never eat `.0`.
+    for (const partial of ['0', '0.', '0.0', '0.00', '0.001']) {
+      const el = await typeInput(panel, '[data-dlm-fixed-process]', partial);
+      expect(el.value).toBe(partial);
+      expect(panel.find('[role="alert"]').exists()).toBe(false);
+    }
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+
+    // Same free-form decimal typing for fixed obs noise, period, and signed AR coefficient.
+    await panel.get('[data-trend-obs-noise]').setValue('fixed');
+    for (const partial of ['0', '0.', '0.0', '0.00', '0.001']) {
+      const el = await typeInput(panel, '[data-trend-fixed-obs]', partial);
+      expect(el.value).toBe(partial);
+    }
+    for (const partial of ['365', '365.', '365.0', '365.00', '365.001']) {
+      const el = await typeInput(panel, '[data-dlm-period]', partial);
+      expect(el.value).toBe(partial);
+    }
+    for (const partial of ['-', '-0', '-0.', '-0.0', '-0.00', '-0.005']) {
+      const el = await typeInput(panel, '[data-dlm-fixed-ar]', partial);
+      expect(el.value).toBe(partial);
+    }
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![0]).toEqual([{
+      name: 'Dynamic linear model (DLM)',
+      compute: {
+        kind: 'dlm-trend',
+        input: 's',
+        periodDays: 365.001,
+        obsNoise: 'fixed',
+        fixedObsStd: 0.001,
+        fixedProcessStd: 0.001,
+        fixedArCoefficients: -0.005,
+      },
+    }]);
+
+    // Mid-vector Backspace (`0.001` -> `0.00` -> `0.0` -> `0.` -> `_`) and clearing must neither rewrite text nor close <details>.
+    await typeInput(panel, '[data-dlm-fixed-process]', '0, 0.001, _, _, _, _, _');
+    for (const step of [
+      '0, 0.00, _, _, _, _, _',
+      '0, 0.0, _, _, _, _, _',
+      '0, 0., _, _, _, _, _',
+      '0, _, _, _, _, _, _',
+      '',
+    ]) {
+      const el = await typeInput(panel, '[data-dlm-fixed-process]', step);
+      expect(el.value).toBe(step);
+      expect(details.element.open).toBe(true);
+    }
+
+    // Incomplete vector stays editable without premature alert while focused, then validates on blur/apply.
+    await typeInput(panel, '[data-dlm-fixed-process]', '0, 0.001, ');
+    expect(panel.find('[role="alert"]').exists()).toBe(false);
+    expect(panel.get('.add-button').attributes('disabled')).toBeDefined();
+    await panel.get('[data-dlm-fixed-process]').trigger('blur');
+    expect(panel.get('[role="alert"]').text()).toBe(defaultViewerLabels.addLayer.invalidDlmOptions);
+
+    // Underscore `_` is accepted as free (MLE) for Fixed AR coefficients on both AR(1) and AR(2), and as scalar all-free on Fixed process σ.
+    await panel.get('[data-trend-obs-noise]').setValue('auto');
+    await typeInput(panel, '[data-dlm-period]', '');
+    expect(panel.get<HTMLInputElement>('[data-dlm-fixed-ar]').attributes('placeholder')).toBe('_');
+    const ar1El = await typeInput(panel, '[data-dlm-fixed-ar]', '_');
+    expect(ar1El.value).toBe('_');
+    await typeInput(panel, '[data-dlm-fixed-process]', '_');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![1]).toEqual([{
+      name: 'Dynamic linear model (DLM)',
+      compute: {
+        kind: 'dlm-trend',
+        input: 's',
+        fixedProcessStd: [null, null, null, null, null, null, null],
+      },
+    }]);
+
+    await panel.get('[data-dlm-ar]').setValue('2');
+    expect(panel.get<HTMLInputElement>('[data-dlm-fixed-ar]').attributes('placeholder')).toBe('_, _');
+    await typeInput(panel, '[data-dlm-fixed-process]', '');
+    await typeInput(panel, '[data-dlm-fixed-ar]', '_');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![2]).toEqual([{
+      name: 'Dynamic linear model (DLM)',
+      compute: {
+        kind: 'dlm-trend',
+        input: 's',
+        arOrder: 2,
+      },
+    }]);
+
+    await typeInput(panel, '[data-dlm-fixed-ar]', '0.5, _');
+    expect(panel.get('.add-button').attributes('disabled')).toBeUndefined();
+    await panel.get('form').trigger('submit');
+    expect(panel.emitted('add')![3]).toEqual([{
+      name: 'Dynamic linear model (DLM)',
+      compute: {
+        kind: 'dlm-trend',
+        input: 's',
+        arOrder: 2,
+        fixedArCoefficients: [0.5, null],
+      },
+    }]);
+  } finally { panel.unmount(); }
+
+  // LayerInfoPanel preserves in-progress DLM drafts across parent layer-array clones and saves `0.001` cleanly.
+  const dlmLayer = {
+    id: 'dlm',
+    name: 'CH4 DLM',
+    compute: { kind: 'dlm-trend' as const, input: 's', fixedProcessStd: [0, 0.00174, null, null, null, null, null] },
+  };
+  const baseLayers = [{ id: 'r', featureId: 'f', variable: 'ch4' }, { id: 's', compute: { kind: 'mean' as const, input: 'r' } }];
+  const info = mount(LayerInfoPanel, {
+    props: {
+      row: { id: 'dlm', raster: false, geometry: false, layers: [dlmLayer] },
+      title: 'CH4 DLM',
+      layers: [...baseLayers, dlmLayer],
+      inputs: [{ id: 'r', title: 'Raster', kind: 'raster' }, ...layers],
+      details: {},
+      labels: defaultViewerLabels.layerInfo,
+      computeLabels: defaultViewerLabels.addLayer,
+      editable: true,
+    },
+    global: { provide: { [viewerContextKey as symbol]: dlmContext } },
+  });
+  try {
+    expect(info.get<HTMLDetailsElement>('[data-dlm-advanced]').element.open).toBe(true);
+    expect(info.get<HTMLInputElement>('[data-dlm-fixed-process]').element.value).toBe('0, 0.00174, _, _, _, _, _');
+
+    const el = await typeInput(info, '[data-dlm-fixed-process]', '0, 0.00, _, _, _, _, _');
+    // Parent re-passing a cloned layers array with unchanged compute must not clobber the user's mid-edit draft.
+    const clonedLayer = { ...dlmLayer, compute: { ...dlmLayer.compute, fixedProcessStd: [...dlmLayer.compute.fixedProcessStd] } };
+    await info.setProps({
+      row: { id: 'dlm', raster: false, geometry: false, layers: [clonedLayer] },
+      layers: [...baseLayers, clonedLayer],
+    });
+    expect(el.value).toBe('0, 0.00, _, _, _, _, _');
+
+    await typeInput(info, '[data-dlm-fixed-process]', '0, 0.001, _, _, _, _, _');
+    await info.get('form').trigger('submit');
+    const saved = info.emitted('save')![0]![0] as Array<{ id: string; compute?: unknown }>;
+    expect(saved.find(l => l.id === 'dlm')?.compute).toEqual({
+      kind: 'dlm-trend',
+      input: 's',
+      fixedProcessStd: [0, 0.001, null, null, null, null, null],
+    });
+  } finally { info.unmount(); }
 });
 
 

@@ -134,26 +134,34 @@ export function computationExpression(id: string, layers: readonly ViewerLayer[]
   } else if (isLinearTrendOperation(layer.compute)) {
     const op = layer.compute;
     if (op.startDate || op.endDate) inputs.push(`${op.startDate ?? ''}..${op.endDate ?? ''}`);
-    if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${op.fixedObsStd}`);
+    if (op.fixedObsStd !== undefined && Number.isFinite(op.fixedObsStd)) inputs.push(`fixedObs=${op.fixedObsStd}`);
     else if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(op.obsNoise);
-    if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
+    if (op.forecastDays && Number.isFinite(op.forecastDays) && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
   } else if (isDlmTrendOperation(layer.compute)) {
     const op = layer.compute;
     if (op.component && op.component !== 'level') inputs.push(`out=${op.component}`);
     if (op.harmonics !== undefined && op.harmonics !== 2) inputs.push(`harmonics=${op.harmonics}`);
     if (op.arOrder !== undefined && op.arOrder !== 1) inputs.push(`ar=${op.arOrder}`);
-    if (op.fixedObsStd !== undefined) inputs.push(`fixedObs=${op.fixedObsStd}`);
+    if (op.fixedObsStd !== undefined && Number.isFinite(op.fixedObsStd)) inputs.push(`fixedObs=${op.fixedObsStd}`);
     else if (op.obsNoise && op.obsNoise !== 'auto') inputs.push(`noise=${op.obsNoise}`);
-    if (op.processStdGroups) inputs.push(`groups=${op.processStdGroups.join(':')}`);
+    if (op.processStdGroups && op.processStdGroups.every(v => Number.isFinite(v) && v >= 0)) inputs.push(`groups=${op.processStdGroups.join(':')}`);
     else if (op.seasonalProcessGrouping && op.seasonalProcessGrouping !== 'tied') inputs.push(`groups=${op.seasonalProcessGrouping}`);
     if (op.fixedProcessStd !== undefined) {
-      inputs.push(`fixedProcess=${typeof op.fixedProcessStd === 'number' ? op.fixedProcessStd : op.fixedProcessStd.map(v => v ?? '_').join(':')}`);
+      if (typeof op.fixedProcessStd === 'number' && Number.isFinite(op.fixedProcessStd)) {
+        inputs.push(`fixedProcess=${op.fixedProcessStd}`);
+      } else if (Array.isArray(op.fixedProcessStd) && op.fixedProcessStd.every(v => v === null || Number.isFinite(v))) {
+        inputs.push(`fixedProcess=${op.fixedProcessStd.map(v => v ?? '_').join(':')}`);
+      }
     }
     if (op.fixedArCoefficients !== undefined) {
-      inputs.push(`fixedAr=${typeof op.fixedArCoefficients === 'number' ? op.fixedArCoefficients : op.fixedArCoefficients.map(v => v ?? '_').join(':')}`);
+      if (typeof op.fixedArCoefficients === 'number' && Number.isFinite(op.fixedArCoefficients)) {
+        inputs.push(`fixedAr=${op.fixedArCoefficients}`);
+      } else if (Array.isArray(op.fixedArCoefficients) && op.fixedArCoefficients.every(v => v === null || Number.isFinite(v))) {
+        inputs.push(`fixedAr=${op.fixedArCoefficients.map(v => v ?? '_').join(':')}`);
+      }
     }
-    if (op.periodDays !== undefined) inputs.push(`period=${op.periodDays}d`);
-    if (op.forecastDays && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
+    if (op.periodDays !== undefined && Number.isFinite(op.periodDays)) inputs.push(`period=${op.periodDays}d`);
+    if (op.forecastDays && Number.isFinite(op.forecastDays) && op.forecastDays > 0) inputs.push(`forecast=${op.forecastDays}d`);
     if (op.startDate || op.endDate) inputs.push(`${op.startDate ?? ''}..${op.endDate ?? ''}`);
   }
   return `${layer.compute.kind}(${inputs.join(', ')})`;

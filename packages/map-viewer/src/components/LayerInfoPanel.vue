@@ -229,7 +229,21 @@ watch(() => props.row.layers, values => {
   hideLabel.value = Object.fromEntries(values.map(value => [value.id, !!value.hideLabel]));
   skipFit.value = Object.fromEntries(values.map(value => [value.id, !!value.skipFit]));
 }, { immediate: true });
-watch(layer, value => { if (value) { computation.value = { ...value.compute }; name.value = value.name ?? ''; unit.value = value.unit ?? ''; } }, { immediate: true });
+const editingComputeText = ref(false);
+function onFormPointerDown(event: PointerEvent) {
+  if (editingComputeText.value && event.target !== document.activeElement) {
+    editingComputeText.value = false;
+  }
+}
+watch(() => layer.value ? JSON.stringify([layer.value.id, layer.value.compute, layer.value.name ?? null, layer.value.unit ?? null]) : '', () => {
+  const value = layer.value;
+  if (value) {
+    editingComputeText.value = false;
+    computation.value = { ...value.compute };
+    name.value = value.name ?? '';
+    unit.value = value.unit ?? '';
+  }
+}, { immediate: true });
 watch(geometryLayer, value => { geometryName.value = value?.name ?? ''; }, { immediate: true });
 const inputs = computed(() => props.inputs.filter(input => !layer.value || !layerDependsOn(input.id, layer.value.id, props.layers)));
 const candidate = computed(() => props.editable ? props.layers.map(value => {
@@ -444,6 +458,7 @@ const fitSummaryRows = computed(() => {
   return rows;
 });
 function save() {
+  editingComputeText.value = false;
   if (!props.editable || error.value) return;
   closing = true;
   emit('save', [...candidate.value]);
@@ -709,7 +724,7 @@ function onItemTemporalCorrelationChange(event: Event) {
       <p v-for="value in row.layers.filter(value => value.hideLabel)" :key="value.id" class="hide-label">{{ labels.hideLabel }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
       <p v-for="value in row.layers.filter(value => value.skipFit)" :key="value.id" class="skip-fit">{{ labels.skipFit ?? defaultLayerInfoLabels.skipFit }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></p>
     </template>
-    <form v-if="editable" @submit.prevent="save">
+    <form v-if="editable" @submit.prevent="save" @pointerdown="onFormPointerDown">
       <label v-if="geometryBuiltin?.selector" class="name builtin-selection">{{ geometryBuiltin.selector.label }}
         <select v-model="geometrySelection" required>
           <option v-for="option in geometryBuiltin.selector.options" :key="option.value" :value="option.value">{{ option.title }}</option>
@@ -731,7 +746,7 @@ function onItemTemporalCorrelationChange(event: Event) {
             <template v-for="item in fitSummaryRows" :key="item.label"><dt>{{ item.label }}</dt><dd class="tabular">{{ item.value }}<span v-if="item.qualifier" class="uncertainty-qualifier"> ({{ item.qualifier }})</span><span v-if="item.detail" class="uncertainty-qualifier"> ({{ item.detail }})</span></dd></template>
           </dl>
         </div>
-        <ComputeInputs v-model="computation" :layers="inputs" :computed-metadata="computedMetadata" :labels="computeLabels" :locale="locale" />
+        <ComputeInputs v-model="computation" v-model:editing-text="editingComputeText" :layers="inputs" :computed-metadata="computedMetadata" :labels="computeLabels" :locale="locale" />
         <p>{{ computeLabels.computePending }}</p>
         <label class="name">{{ computeLabels.name }}<input v-model="name" type="text" /></label>
         <label class="name unit-override">{{ labels.unit }}<input v-model="unit" type="text" :placeholder="labels.automaticUnit" :aria-describedby="`${id}-unit-hint`" /></label>
@@ -741,7 +756,7 @@ function onItemTemporalCorrelationChange(event: Event) {
       <label v-for="value in row.layers" :key="value.id" class="hide-footprint"><input v-model="hideFootprint[value.id]" type="checkbox" :data-footprint-layer="value.id" /><span>{{ labels.hideFootprint }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
       <label v-for="value in row.layers" :key="value.id" class="hide-label"><input v-model="hideLabel[value.id]" type="checkbox" :data-label-layer="value.id" /><span>{{ labels.hideLabel }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
       <label v-for="value in row.layers" :key="value.id" class="skip-fit"><input v-model="skipFit[value.id]" type="checkbox" :data-skip-fit-layer="value.id" /><span>{{ labels.skipFit ?? defaultLayerInfoLabels.skipFit }}<template v-if="row.layers.length > 1">: {{ titles.get(value.id) }}</template></span></label>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error && !editingComputeText" role="alert">{{ error }}</p>
       <button class="save-computation" type="submit" :disabled="!!error">{{ labels.save }}</button>
     </form>
     <p v-if="!sources.length">{{ labels.missing }}</p>
